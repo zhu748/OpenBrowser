@@ -21,7 +21,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: installers-${{ inputs.staging_tag || inputs.release_tag }}
+  group: installers-arm-recovery-${{ inputs.staging_tag || inputs.release_tag }}
   cancel-in-progress: false
 
 env:
@@ -111,7 +111,7 @@ jobs:
             {id:'windows-x86_64',platform:'Windows x86_64',runner:'windows-2022',arch:'x86_64'},
             {id:'linux-x86_64',platform:'Linux x86_64',runner:'ubuntu-22.04',arch:'x86_64'},
             {id:'macos-x86_64',platform:'macOS Intel',runner:'macos-15-intel',arch:'x86_64'},
-            {id:'macos-arm64',platform:'macOS ARM',runner:'macos-latest',arch:'arm64'},
+            {id:'macos-arm64',platform:'macOS ARM',runner:'macos-15',arch:'arm64'},
           ];
           const target = process.env.TARGET_PLATFORM || 'all';
           const selected = platforms.filter(p => target === 'all' || p.id === target);
