@@ -42,12 +42,14 @@ function closePageFingerprintConnections(item, liveIds = new Set()) {
   }
 }
 
-async function pageFingerprintConnection(engine, item, tab) {
+async function pageFingerprintConnection(engine, item, tab, { signal } = {}) {
+  signal?.throwIfAborted();
   if (item.stopping || item.cleanedUp) throw new Error('Browser is stopping');
   const entries = item.fingerprintPageConnections ||= new Map();
   const entry = pageFingerprintRegistration(item, tab);
   if (!entry.opening) {
     entry.opening = cdp.connect(tab.webSocketDebuggerUrl, {
+      signal,
       async onDisconnect(error, connection) {
         forgetFingerprintOwner(connection);
         forgetTargetRuntimePolicy(item, tab.id, entry);
@@ -62,16 +64,10 @@ async function pageFingerprintConnection(engine, item, tab) {
         const obsolete = () => entry.closed || item.stopping || item.cleanedUp || hasFlatOwner();
         if (obsolete()) return;
         item.fpAppliedTargets?.delete(tab.id);
-        let timer;
-        try {
-          const tabs = await Promise.race([
-            cdp.tabs(item.port).catch(() => null),
-            new Promise((resolve) => { timer = setTimeout(() => resolve(null), 1500); }),
-          ]);
-          // Closing a tab normally also closes its page socket. A fresh target
-          // snapshot distinguishes it from losing injection on a live page.
-          if (tabs && !tabs.some((current) => current.id === tab.id)) return;
-        } finally { clearTimeout(timer); }
+        const tabs = await cdp.tabs(item.port, { timeoutMs: 1500, signal: item.watchController?.signal ?? signal }).catch(() => null);
+        // Closing a tab normally also closes its page socket. A fresh target
+        // snapshot distinguishes it from losing injection on a live page.
+        if (tabs && !tabs.some((current) => current.id === tab.id)) return;
         const replacement = entries.get(tab.id);
         if (obsolete() || (replacement?.verified && !replacement.connection.closed)) return;
         // Losing the owner also loses future-document injection. Stop the

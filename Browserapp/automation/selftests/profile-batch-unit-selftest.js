@@ -23,6 +23,8 @@ async function run() {
   }
   const stopped = [];
   engine.running.set('env-005', { pid: 12345 });
+  engine.emit({ type: 'profile-start-progress', id: 'env-006', phase: 'error', message: 'Previous start failed' });
+  assert(engine.profileLifecycles.has('env-006'));
   engine.stop = async (id) => { stopped.push(id); engine.running.delete(id); return { id, running: false }; };
 
   const deleted = await engine.deleteProfiles(['env-005', 'env-006'], true);
@@ -30,6 +32,7 @@ async function run() {
   assert.strictEqual(deleted.stopped, 1);
   assert.deepStrictEqual(stopped, ['env-005']);
   assert(!engine.profiles.has('env-005') && !engine.profiles.has('env-006'));
+  assert(!engine.profileLifecycles.has('env-006'), 'removing a profile clears its transient state before the next status query');
   assert(!engine.assignments.has('env-005') && !engine.assignments.has('env-006'));
   assert(!fs.existsSync(engine.profileRoot('env-005')) && !fs.existsSync(engine.profileRoot('env-006')));
   assert(engine.listExtensions().find((item) => item.id === 'ext-global').enabledAll);

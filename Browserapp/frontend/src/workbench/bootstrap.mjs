@@ -127,16 +127,18 @@ async function showNativeDialog(app) {
 
 async function startWorkbench() {
   globalThis.isElectron = true;
-  const { appVersion, profileStartupFailures } = await globalThis.ops.getInfo();
+  const { appVersion, profileStartupFailures } = await globalThis.ops.getInfo({ workbenchStartup: true });
   globalThis.$appVersion = appVersion;
   globalThis.$rendererAbiVersion = '4.1.0';
   globalThis.mixpanel = { track() {} };
   // Both calls depend on the same local store. Put the settings read and its
   // recovery before dictionary loading, locale setup and all mount side effects.
   const settings = await readStartupSettings();
-  await globalThis.__loadLocalDictionary();
   globalThis.__localSettings = settings;
-  await loadLocale({ defaultLocale: settings.language || 'zh-CN' });
+  await Promise.all([
+    globalThis.__loadLocalDictionary(),
+    loadLocale({ defaultLocale: settings.language || 'zh-CN' }),
+  ]);
   const app = createApp({ setup: setupWorkbenchRoot });
   app.use(i18n);
   installPrimeVue(app);

@@ -1,11 +1,6 @@
 'use strict';
 
-/**
- * init mixin for BrowserEngine (prototype-assigned by engine.js).
- * Extracted verbatim from engine.js during the decomposition; see the class
- * body in engine.js for the remaining methods and engine/start.js for the
- * startup routine that drives these.
- */
+/** Load and recover engine state before accepting requests. */
 
 const { KERNEL_POLICY_VERSION, EngineStateUnavailableError,
   inspectSQLiteDatabase, loadEngineStartupState, preserveCorruptEngineState } = require('./index');
@@ -18,6 +13,34 @@ const { recoverProfileDeletions } = require('./profile-deletion');
 // Storage is authoritative: UI pagination must never truncate the state that
 // the next save will persist. Both backends already decode the full snapshot.
 const snapshotProfileIds = saved => new Set((saved.profiles || []).map(profile => profile?.id));
+const extensionReadConcurrency = 8;
+
+async function refreshStartupExtensions(engine, entries, bundleDirectory) {
+  const refreshed = new Array(entries.length);
+  let nextIndex = 0;
+  const readNext = async () => {
+    while (nextIndex < entries.length) {
+      const index = nextIndex++;
+      const previous = entries[index];
+      let directory;
+      try {
+        directory = path.resolve(previous.path);
+        const metadata = await engine.readExtension(directory, Boolean(previous.builtIn));
+        // Keep installation metadata and the id already referenced by assignments.
+        const extension = { ...previous, ...metadata, id: previous.id,
+          addedAt: previous.addedAt || metadata.addedAt };
+        const bundle = previous.builtIn && directory === bundleDirectory ? metadata : null;
+        refreshed[index] = { extension, bundle, changed: !isDeepStrictEqual(previous, extension) };
+      } catch (error) {
+        // A missing root is different from a failed read inside an installed extension.
+        const removed = directory !== undefined && error.code === 'ENOENT' && error.path === directory;
+        refreshed[index] = removed ? { missing: previous, changed: true } : { extension: previous };
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(extensionReadConcurrency, entries.length) }, readNext));
+  return refreshed;
+}
 
 function prepareLegacyProfiles(engine, state, collect = false) {
   const prepared = collect ? [] : null;
@@ -49,7 +72,9 @@ module.exports = {
     let migrateKernelPolicy = false;
     let recoveredState = false;
     let extensionsChanged = false;
+    let refreshedExtensions = [];
     let storedIds;
+    const bundleDirectory = bundledExtensionPath ? path.resolve(bundledExtensionPath) : null;
     const existingDatabase = Boolean(inspectSQLiteDatabase(this.dbFile));
 
     const storageUnavailable = (cause) => Object.assign(new Error(
@@ -89,31 +114,20 @@ module.exports = {
 
     if (this.usingSqlite && this.sqliteStore) {
       const extensions = this.sqliteStore.listExtensions();
-      // Extension directories are independent; refresh them concurrently
-      // instead of serializing manifest/locale/hash reads at every startup.
-      await Promise.all(extensions.map(async (extension) => {
-        if (!fs.existsSync(extension.path)) {
-          extensionsChanged = true;
-          return;
-        }
-        try {
-          const refreshed = await this.readExtension(extension.path, Boolean(extension.builtIn));
-          refreshed.addedAt = extension.addedAt || refreshed.addedAt;
-          if (!isDeepStrictEqual(refreshed, extension)) extensionsChanged = true;
-          this.extensions.set(refreshed.id, refreshed);
-        } catch (_) {
-          this.extensions.set(extension.id, extension);
-        }
-      }));
       const assignments = this.sqliteStore.getAssignments();
       for (const [profileId, ids] of assignments.entries()) {
         this.assignments.set(profileId, ids);
       }
-      // IPC remains behind the startup barrier while storage yields between batches.
-      const loadedProfiles = await this.sqliteStore.loadStartupProfiles(
-        profile => this.sanitizeProfile(profile),
-        profile => this.profiles.set(profile.id, profile),
-      );
+      // Overlap directory reads with profile hydration. Publish extensions only
+      // after both finish and before any recovery can persist the engine state.
+      let loadedProfiles;
+      [refreshedExtensions, loadedProfiles] = await Promise.all([
+        refreshStartupExtensions(this, extensions, bundleDirectory),
+        this.sqliteStore.loadStartupProfiles(
+          profile => this.sanitizeProfile(profile),
+          profile => this.profiles.set(profile.id, profile),
+        ),
+      ]);
       if (typeof this.profiles.contentHash === 'function') {
         this.profiles.acknowledgeWrites(this.profiles.pendingWrites().filter(([id]) =>
           this.sqliteStore.hasPersistedProfileHash(id, this.profiles.contentHash(id))));
@@ -146,17 +160,7 @@ module.exports = {
           await recoverProfileDeletions(this, { recoveredState, storedIds, validateOnly: true });
           await preserveCorruptEngineState(this.stateFile);
         }
-        for (const extension of saved.extensions || []) {
-          if (fs.existsSync(extension.path)) {
-            try {
-              const refreshed = await this.readExtension(extension.path, Boolean(extension.builtIn));
-              refreshed.addedAt = extension.addedAt || refreshed.addedAt;
-              this.extensions.set(refreshed.id, refreshed);
-            } catch (_) {
-              this.extensions.set(extension.id, extension);
-            }
-          }
-        }
+        refreshedExtensions = await refreshStartupExtensions(this, saved.extensions || [], bundleDirectory);
         for (const [profileId, ids] of Object.entries(saved.assignments || {})) this.assignments.set(profileId, new Set(ids));
         // Profiles (incl. cookies / proxy auth / platform secrets) live in main-process state,
         // not renderer localStorage, so XSS cannot dump them from the UI store.
@@ -174,25 +178,39 @@ module.exports = {
         }
       }
     }
+    let bundleMetadata;
+    const missingExtensions = [];
+    for (const { extension, bundle, changed, missing } of refreshedExtensions) {
+      if (extension) this.extensions.set(extension.id, extension);
+      if (bundle) bundleMetadata = bundle;
+      if (missing) missingExtensions.push(missing);
+      if (this.usingSqlite && changed) extensionsChanged = true;
+    }
     await recoverProfileDeletions(this, { recoveredState, storedIds });
-    if (bundledExtensionPath && fs.existsSync(path.join(bundledExtensionPath, 'manifest.json'))) {
-      const builtIn = await this.readExtension(bundledExtensionPath, true);
-      const previous = this.extensions.get(builtIn.id);
-      if (previous?.addedAt) builtIn.addedAt = previous.addedAt;
-      const obsoleteBuiltInIds = [...this.extensions.values()]
-        .filter((extension) => extension.builtIn && path.basename(extension.path) === 'bundled-extension' && extension.id !== builtIn.id)
-        .map((extension) => extension.id);
-
-      if (obsoleteBuiltInIds.length) {
-        for (const assigned of this.assignments.values()) {
-          const hadOldMarker = obsoleteBuiltInIds.some((id) => assigned.has(id));
-          for (const id of obsoleteBuiltInIds) assigned.delete(id);
-          if (hadOldMarker) assigned.add(builtIn.id);
-        }
-        for (const id of obsoleteBuiltInIds) this.extensions.delete(id);
+    const removedIds = new Set(missingExtensions.map(extension => extension.id));
+    const replacedMarkerIds = new Set();
+    if (bundleDirectory && (bundleMetadata || fs.existsSync(path.join(bundleDirectory, 'manifest.json')))) {
+      bundleMetadata ??= await this.readExtension(bundleDirectory, true);
+      const previous = this.extensions.get(bundleMetadata.id);
+      const builtIn = { ...previous, ...bundleMetadata, addedAt: previous?.addedAt || bundleMetadata.addedAt };
+      for (const extension of [...this.extensions.values(), ...missingExtensions]) {
+        if (!extension.builtIn || extension.id === builtIn.id || path.basename(extension.path) !== 'bundled-extension') continue;
+        replacedMarkerIds.add(extension.id);
+        removedIds.add(extension.id);
+        this.extensions.delete(extension.id);
       }
       this.extensions.set(builtIn.id, builtIn);
-      extensionsChanged ||= obsoleteBuiltInIds.length > 0 || !isDeepStrictEqual(previous, builtIn);
+      removedIds.delete(builtIn.id);
+      extensionsChanged ||= replacedMarkerIds.size > 0 || !isDeepStrictEqual(previous, builtIn);
+    }
+    if (removedIds.size) {
+      for (const assigned of this.assignments.values()) {
+        for (const id of assigned) {
+          if (!removedIds.has(id)) continue;
+          assigned.delete(id);
+          if (replacedMarkerIds.has(id)) assigned.add(bundleMetadata.id);
+        }
+      }
     }
     this.storageRecovery = recoveredState;
     if (migrateKernelPolicy || extensionsChanged || (recoveredState && !this.usingSqlite)

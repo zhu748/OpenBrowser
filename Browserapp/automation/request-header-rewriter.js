@@ -71,13 +71,15 @@ class RequestHeaderRewriter {
   }
 
   refreshUrlPolicy(profile = this.getPolicyProfile ? this.getPolicyProfile() : this.profile) {
-    const key = JSON.stringify([profile?.advanced?.allowUrls || '', profile?.advanced?.blockUrls || '']);
-    if (key !== this.urlPolicyKey) {
+    const allow = String(profile?.advanced?.allowUrls || '');
+    const block = String(profile?.advanced?.blockUrls || '');
+    if (allow !== this.urlPolicyAllow || block !== this.urlPolicyBlock) {
       // Publish both only after successful validation; bad edits never become
       // an empty, permissive policy or replace the launch fingerprint.
       const policy = compileUrlAccessPolicy(profile);
       this.urlPolicy = policy;
-      this.urlPolicyKey = key;
+      this.urlPolicyAllow = allow;
+      this.urlPolicyBlock = block;
     }
     return this.urlPolicy;
   }

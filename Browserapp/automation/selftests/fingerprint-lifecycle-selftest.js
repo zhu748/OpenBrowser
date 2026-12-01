@@ -1,6 +1,8 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const http = require('node:http');
+const { setTimeout: delay } = require('node:timers/promises');
 const { buildFingerprint, applyFingerprintToTab, forgetFingerprintOwner, forgetFingerprintTarget } = require('../fingerprint');
 const { ensureLegacyFingerprintSeed } = require('../../engine/start');
 const { pageFingerprintConnection, confirmPageFingerprintConnection,
@@ -130,6 +132,33 @@ const count = (owner, method) => owner.calls.filter((call) => call.method === me
       await disconnect(new Error('normal tab closure'), owner);
       assert.equal(stops, 0);assert.equal(item.fingerprintPageConnections.size, 0);
     } finally { cdp.connect = original;cdp.tabs = originalTabs; }
+  });
+  await test('stopping the browser aborts an outstanding fallback tab request', async () => {
+    const original = cdp.connect, owner = transport();
+    const requested = deferred(), closed = deferred();
+    const server = http.createServer((request) => {
+      request.socket.once('close', closed.resolve);
+      requested.resolve();
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const item = { port: server.address().port, watchController: new AbortController() };
+    let disconnect, stops = 0;
+    cdp.connect = async (_url, options) => { disconnect = options.onDisconnect; return owner; };
+    try {
+      const engine = { handleBrowserGone() { stops++; } };
+      await pageFingerprintConnection(engine, item, { id: 'page', webSocketDebuggerUrl: 'ws://127.0.0.1/page' });
+      const checking = disconnect(new Error('page socket lost'), owner);
+      await requested.promise;
+      item.stopping = true;
+      item.watchController.abort();
+      await Promise.race([Promise.all([checking, closed.promise]),
+        delay(1000, undefined, { ref: false }).then(() => assert.fail('fallback HTTP request stayed open'))]);
+      assert.equal(stops, 0);
+    } finally {
+      cdp.connect = original;
+      server.closeAllConnections();
+      await new Promise(resolve => server.close(resolve));
+    }
   });
   await test('a delayed fallback disconnect cannot close a page that acquired an auto-attach owner', async () => {
     const saved = { connect: cdp.connect, tabs: cdp.tabs };

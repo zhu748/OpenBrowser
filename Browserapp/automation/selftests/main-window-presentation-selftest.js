@@ -10,6 +10,7 @@ const path = require('node:path');
 const { test } = require('node:test');
 const { runInNewContext } = require('node:vm');
 const { parse } = require('acorn');
+const { mainWindowBounds } = require('../../main/desktop-chrome');
 const { createWindowCloseHandler } = require('../../main/window-close');
 
 const filename = path.resolve(__dirname, '../../main.js');
@@ -21,8 +22,47 @@ function mainFunction(name, context) {
   return runInNewContext(source.slice(declaration.start, declaration.end) + '\n' + name, context, { filename });
 }
 
+test('main window nearly fills the work area while leaving room for native resizing', () => {
+  assert.deepEqual(mainWindowBounds({ x: 0, y: 0, width: 1920, height: 1040 }), {
+    x: 12, y: 12, width: 1896, height: 1016, minWidth: 960, minHeight: 680,
+  });
+  assert.deepEqual(mainWindowBounds({ x: -1366, y: 32, width: 1366, height: 728 }), {
+    x: -1354, y: 44, width: 1342, height: 704, minWidth: 960, minHeight: 680,
+  });
+  assert.deepEqual(mainWindowBounds({ x: 0, y: 24, width: 800, height: 576 }), {
+    x: 0, y: 24, width: 800, height: 576, minWidth: 800, minHeight: 576,
+  });
+  assert.deepEqual(mainWindowBounds({ x: 0, y: 0, width: 3840, height: 2160 }), {
+    x: 960, y: 440, width: 1920, height: 1280, minWidth: 960, minHeight: 680,
+  });
+});
+
+test('sync startup survives an unavailable window theme but checks that the session is still active', async () => {
+  const events = [];
+  const failure = new Error('Loading of unpacked extensions is disabled by the administrator.');
+  const context = {
+    syncSelection: [], syncState: { active: false }, sanitizeIds: ids => ids,
+    engine: { runningWithCdp: ids => ids }, tile: async () => {}, syncTabsFromMaster: async () => ({ tabCount: 2 }),
+    liveSync: { start: async () => {} }, emit: event => events.push(event),
+    endSync: () => assert.fail('a theme error cannot stop a working session'),
+    localUiSync: { request: async () => { throw failure; } },
+  };
+  context.syncSnapshot = mainFunction('syncSnapshot', context);
+  const start = mainFunction('beginSyncInner', context);
+  const result = await start(['master', 'slave']);
+  assert.equal(result.state.active, true);
+  assert.equal(result.state.master, 'master');
+  assert.equal(events[0].action, 'master-color');
+  assert.match(events[0].payload, /禁止|disabled/);
+  assert.equal(events[1].type, 'sync-state');
+  context.localUiSync.request = async () => { context.syncState.active = false; };
+  await assert.rejects(start(['master', 'slave']), /同步会话已结束/);
+});
+
 function fixture({ settingsStore, loadSettingsForStartup = () => Promise.resolve(), ask = async () => ({ mode: 'tray', remember: true }) } = {}) {
   const loading = Promise.withResolvers();
+  const retry = Promise.withResolvers();
+  const retryStarted = Promise.withResolvers();
   const calls = { ask: 0, hide: 0, close: 0 };
   let window;
   class BrowserWindow extends EventEmitter {
@@ -32,10 +72,12 @@ function fixture({ settingsStore, loadSettingsForStartup = () => Promise.resolve
       this.webContents = new EventEmitter();
       this.webContents.getURL = () => this.url;
       this.webContents.isCrashed = () => false;
+      this.webContents.isLoadingMainFrame = () => false;
       this.visible = false;
       this.destroyed = false;
       this.shows = 0;
       this.focuses = 0;
+      this.loadAttempts = 0;
     }
     isDestroyed() { return this.destroyed; }
     isVisible() { assert.equal(this.destroyed, false); return this.visible; }
@@ -51,24 +93,34 @@ function fixture({ settingsStore, loadSettingsForStartup = () => Promise.resolve
     }
     close() { this.requestClose(); }
     setMenu() {}
-    loadURL() { return loading.promise; }
+    loadURL(url) {
+      const pending = ++this.loadAttempts === 1 ? loading : retry;
+      if (pending === retry) retryStarted.resolve();
+      return pending.promise.then(() => {
+        if (this.destroyed) return;
+        this.url = url;
+        this.webContents.emit('dom-ready');
+      });
+    }
   }
   const context = {
     BrowserWindow, mainWindow: null, windows: new Set(), path, __dirname: path.dirname(filename),
     quitting: false, app: { getVersion: () => 'fixture' }, roxyPreview: true,
-    windowIconPath() {}, windowBackground() {},
+    windowIconPath() {}, windowBackground() {}, mainWindowBounds,
+    pickWorkArea: () => ({ x: 0, y: 0, width: 1366, height: 768 }),
     settingsStore, loadSettingsForStartup,
     askCloseAction: () => { calls.ask++; return ask(); },
     destroyTray() {},
     hideMainWindowToTray: win => { calls.hide++; win.hide(); },
     createWindowCloseHandler: (win, options) => createWindowCloseHandler(win, { ...options, platform: 'linux' }),
     attachShellNavigationGuard() {}, createShellNavigationPolicy() {},
+    setTimeout, clearTimeout,
     rebuildProtocol: { DOCUMENT: 'local-workbench-fixture' },
     isTrustedAppIndexUrl: value => value?.startsWith('local-workbench-fixture'),
   };
   const createWindow = mainFunction('createWindow', context);
   const creation = createWindow();
-  return { window, loading, creation, calls, startQuit() { context.quitting = true; } };
+  return { window, loading, retry, retryStarted: retryStarted.promise, creation, calls, startQuit() { context.quitting = true; } };
 }
 
 function startupSettings(closeAction) {
@@ -133,6 +185,7 @@ function hostStartupFixture() {
     session: { defaultSession: { webRequest: { onBeforeRequest() {} }, setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } },
     registerTrustedIpc() {}, loadSettingsForStartup: () => settings.promise,
     createWindow() { documentStarted.resolve(); return document.promise; },
+    startPageReady: Promise.resolve(),
     async ensureDataRootIsolationSecure() { return { ok: true }; },
     runEngineFixture() { engineStarted.resolve(); return engine.promise; },
     resolveStartupReady() { calls.ready++; }, rejectStartupReady: error => calls.rejected.push(error),
@@ -146,7 +199,7 @@ function hostStartupFixture() {
   assert.ok(startup, 'main must register its initial readiness callback');
   const body = source.slice(startup.start, startup.end);
   const begin = body.indexOf('  engine = new BrowserEngine(');
-  const end = body.indexOf('  await windowPromise;');
+  const end = body.indexOf('  await Promise.all([windowPromise, startPageReady]);');
   assert.ok(begin > 0 && end > begin);
   if (declarations.some(node => node.id?.name === 'reportStartupFailure'))
     context.reportStartupFailure = mainFunction('reportStartupFailure', context);
@@ -170,24 +223,19 @@ test('a hard initial document failure is reported even while settings are stalle
   assert.equal(host.calls.watcher, 0);
 });
 
-test('initial document cancellation and clean quit do not raise startup failure', async () => {
+test('persistent initial document cancellation is fatal while a clean quit stays quiet', async () => {
   for (const errorCode of [{ code: 'ERR_ABORTED' }, { errno: -3 }, null]) {
     const host = hostStartupFixture();
     await host.documentStarted;
     if (!errorCode) host.startQuit();
     host.document.reject(errorCode ? Object.assign(new Error('superseded navigation'), errorCode) : new Error('window closed during quit'));
     await new Promise(setImmediate);
-    assert.deepEqual(host.calls.exits, []);
-    assert.deepEqual(host.calls.dialogs, []);
+    assert.deepEqual(host.calls.exits, errorCode ? [1] : []);
+    assert.equal(host.calls.dialogs.length, errorCode ? 1 : 0);
     host.settings.resolve({ profileDataRoot: '/synthetic' });
-    if (errorCode) {
-      await host.engineStarted;
-      host.engine.resolve();
-    }
     await host.startupComplete;
-    assert.deepEqual(host.calls.exits, []);
-    assert.equal(host.calls.ready, errorCode ? 1 : 0);
-    assert.equal(host.calls.watcher, errorCode ? 1 : 0);
+    assert.equal(host.calls.ready, 0);
+    assert.equal(host.calls.watcher, 0);
   }
 });
 
@@ -846,9 +894,23 @@ test('a replacement navigation can present the window after the initial load is 
   const { window, loading, creation } = fixture();
   const cancelled = Object.assign(new Error('superseded navigation'), { code: 'ERR_ABORTED' });
   loading.reject(cancelled);
-  await assert.rejects(creation, error => error === cancelled);
-  window.emit('ready-to-show');
+  await new Promise(setImmediate);
+  window.url = 'local-workbench-fixture';
+  window.webContents.emit('dom-ready');
+  await creation;
   assert.equal(window.shows, 1);
+  assert.equal(window.loadAttempts, 1);
+});
+
+test('startup retries a cancelled navigation when no replacement arrives', async () => {
+  const { window, loading, retry, retryStarted, creation } = fixture();
+  loading.reject(Object.assign(new Error('initial navigation aborted'), { code: 'ERR_ABORTED' }));
+  await retryStarted;
+  assert.equal(window.shows, 0);
+  retry.resolve();
+  await creation;
+  assert.equal(window.shows, 1);
+  assert.equal(window.loadAttempts, 2);
 });
 
 test('a generic Electron load error preserves a ready workbench document', async () => {

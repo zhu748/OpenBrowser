@@ -16,7 +16,7 @@ const { registerAutomationControlIpc } = require('./main/automation-ipc');
 const { registerSystemIpc } = require('./main/system-ipc');
 const { createProfileRootRecoveryProbe } = require('./main/profile-root-recovery');
 const { registerProxyIpc } = require('./main/proxy-ipc');
-const { applyDockIcon, applyWindowChrome, trayIconImage, windowBackground, windowIconPath } = require('./main/desktop-chrome');
+const { applyDockIcon, applyWindowChrome, mainWindowBounds, trayIconImage, windowBackground, windowIconPath } = require('./main/desktop-chrome');
 const { createWindowCloseHandler } = require('./main/window-close');
 const { LiveSyncController } = require('./live-sync-v5');
 
@@ -705,7 +705,14 @@ async function beginSyncInner(ids = syncSelection) {
   await liveSync.start(selected);
   syncSelection = selected;
   syncState = { active: true, master: selected[0], selected };
-  try{await localUiSync?.request('sync:apply-color');}catch(error){await endSync();throw error;}
+  let colorError;
+  try { await localUiSync?.request('sync:apply-color'); }
+  catch (error) { colorError = error; }
+  if (!syncState.active || syncState.master !== selected[0]) throw new Error('同步会话已结束，请重新选择窗口');
+  if (colorError) {
+    const message = `同步已启动，主控窗口配色未应用：${colorError.message || colorError}`;
+    emit({ type: 'sync-warning', action: 'master-color', message, channel: 'local:error', payload: message });
+  }
   emit({ type: 'sync-state', ...syncSnapshot() });
   return { success: true, ...tabs, state: syncSnapshot() };
 }
@@ -854,10 +861,7 @@ function loadSettingsForStartup() {
 async function createWindow() {
   /** @type {Record<string, any>} */
   const options = {
-    width: 1280,
-    height: 860,
-    minWidth: 960,
-    minHeight: 680,
+    ...mainWindowBounds(pickWorkArea()),
     title: 'OpenBrowser',
     icon: windowIconPath(),
     backgroundColor: windowBackground(),
@@ -914,19 +918,42 @@ async function createWindow() {
   const recordDocumentReady = () => { trustedDocumentReady = isTrustedAppIndexUrl(contents.getURL()); };
   contents.on('did-start-navigation', resetDocument);
   contents.on('dom-ready', recordDocumentReady);
+  const ready = () => !win.isDestroyed() && !contents.isCrashed()
+    && trustedDocumentReady && isTrustedAppIndexUrl(contents.getURL());
+  const waitForReplacement = () => new Promise((resolve) => {
+    const finish = (success) => {
+      clearTimeout(timer);
+      contents.removeListener('dom-ready', observe);
+      win.removeListener('closed', closed);
+      resolve(success);
+    };
+    const observe = () => { if (ready()) finish(true); };
+    const closed = () => finish(false);
+    const timer = setTimeout(() => finish(ready()), contents.isLoadingMainFrame() ? 1500 : 250);
+    contents.on('dom-ready', observe);
+    win.once('closed', closed);
+  });
+  const loadDocument = () => roxyPreview ? win.loadURL(rebuildProtocol.DOCUMENT) : win.loadFile('index.html');
   try {
-    if (roxyPreview) await win.loadURL(rebuildProtocol.DOCUMENT);
-    else await win.loadFile('index.html');
+    await loadDocument();
   } catch (error) {
-    // Electron can report a generic load failure when its load promise stops
-    // tracking a navigation. The trusted main document may already be ready.
     const genericFailure = error?.code === 'ERR_FAILED' || error?.errno === -2;
-    if (!genericFailure || !trustedDocumentReady || win.isDestroyed() || contents.isCrashed()
-        || !isTrustedAppIndexUrl(contents.getURL())) throw error;
+    const aborted = error?.code === 'ERR_ABORTED' || error?.errno === -3;
+    if (win.isDestroyed() || quitting) return;
+    if (aborted && !ready() && !await waitForReplacement()) {
+      if (win.isDestroyed() || quitting) return;
+      if (contents.isCrashed()) throw error;
+      try { await loadDocument(); }
+      catch (retryError) { if (!ready()) throw retryError; }
+    } else if (!aborted && (!genericFailure || !ready())) {
+      throw error;
+    }
   } finally {
     contents.removeListener('did-start-navigation', resetDocument);
     contents.removeListener('dom-ready', recordDocumentReady);
   }
+  if (quitting || win.isDestroyed()) return;
+  if (!ready()) throw new Error('OpenBrowser 工作台文档未完成加载');
   // A paint event and a successful load are alternatives, not two restores.
   present();
 }
@@ -1009,28 +1036,29 @@ app.whenReady().then(async () => {
       return localUiService.request(method, payload);
     }));
   }
-  registerTrustedIpc('system:info', async () => {
+  registerTrustedIpc('system:info', async (_event, options) => {
     // The first frame may paint while storage and automation initialize, but
     // renderer initialization must wait until its whole IPC surface exists.
     await startupReady;
+    const workbenchInfo = { appVersion: app.getVersion(), profileStartupFailures: engine?.profileStartupFailures || 0 };
+    if (options?.workbenchStartup === true) return workbenchInfo;
     return {
-    appVersion: app.getVersion(),
-    chrome: process.versions.chrome,
-    browsers: engine?.candidates?.() ?? [],
-    profileRoot: engine?.getProfileDataRoot?.() ?? '',
-    profileStartupFailures: engine?.profileStartupFailures || 0,
-    defaultProfileRoot: defaultProfileDataRoot,
-    localApi: automation?.info || null,
-    startPage: engine?.startPageServer?.info?.() || null,
-    kernel: engine?.kernelStatus?.() ?? { installed: false },
-    kernelSelection: engine?.browserSelection?.() ?? [],
-    systemBrowsers: engine?.systemBrowserCandidates?.().filter((item) => fs.existsSync(item.path)) ?? [],
-    preferIndependentKernel: engine?.preferIndependentKernel ?? true,
-    allowSystemBrowserFallback: engine?.allowSystemBrowserFallback ?? false,
-    systemBrowserPath: engine?.systemBrowserPath ?? '',
-    titleBarIntegrated: false,
-    platform: process.platform,
-    closeAction: settingsStore.normalizeCloseAction(settingsStore.getLocalSettings().closeAction),
+      ...workbenchInfo,
+      chrome: process.versions.chrome,
+      browsers: engine?.candidates?.() ?? [],
+      profileRoot: engine?.getProfileDataRoot?.() ?? '',
+      defaultProfileRoot: defaultProfileDataRoot,
+      localApi: automation?.info || null,
+      startPage: engine?.startPageServer?.info?.() || null,
+      kernel: engine?.kernelStatus?.() ?? { installed: false },
+      kernelSelection: engine?.browserSelection?.() ?? [],
+      systemBrowsers: engine?.systemBrowserCandidates?.().filter((item) => fs.existsSync(item.path)) ?? [],
+      preferIndependentKernel: engine?.preferIndependentKernel ?? true,
+      allowSystemBrowserFallback: engine?.allowSystemBrowserFallback ?? false,
+      systemBrowserPath: engine?.systemBrowserPath ?? '',
+      titleBarIntegrated: false,
+      platform: process.platform,
+      closeAction: settingsStore.normalizeCloseAction(settingsStore.getLocalSettings().closeAction),
     };
   });
   // The renderer's initialize() also invokes sync:state right after getInfo —
@@ -1039,9 +1067,6 @@ app.whenReady().then(async () => {
   registerTrustedIpc('sync:state', () => syncSnapshot());
   const localSettingsPromise = loadSettingsForStartup();
   const windowPromise = createWindow().catch((error) => {
-    // An aborted navigation can be superseded by a healthy load. Keep the
-    // window's ready-to-show listener and allow the engine to become ready.
-    if (error?.code === 'ERR_ABORTED' || error?.errno === -3) return;
     // A hard document failure cannot be recovered by the unrelated storage
     // startup path. Surface it without waiting for disk or engine readiness.
     reportStartupFailure(error);
@@ -1057,15 +1082,19 @@ app.whenReady().then(async () => {
     requestSystemNetwork: require('./main/system-network').createSystemNetworkRequester(session),
   });
   liveSync = new LiveSyncController(engine, handleLiveSyncEvent);
+  const apiConfigReady = require('./rebuild/local-api').startupConfig(app.getPath('userData')).catch(error => {
+    emit({ type: 'local-api-error', message: error.message });
+    console.error('Local API configuration could not be loaded:', error.message);
+    return { open: false };
+  });
   await engine.init(path.join(__dirname, 'bundled-extension'));
   engineInitComplete = true;
-  try {
-    const startPage = await engine.ensureStartPage();
+  const startPageReady = engine.ensureStartPage().then(startPage => {
     startPage.setEngine?.(engine);
     console.log('OpenBrowser start page:', startPage.info?.() || startPage.port);
-  } catch (error) {
+  }).catch(error => {
     console.error('OpenBrowser start page server failed:', error.message);
-  }
+  });
   engine.on((value) => {
     emit(value);
     // Hub/ix style: when an opted-in profile closes, auto-push that env to cloud
@@ -1102,14 +1131,7 @@ app.whenReady().then(async () => {
   }
 
   try {
-    let apiConfig;
-    try {
-      apiConfig = await require('./rebuild/local-api').startupConfig(app.getPath('userData'));
-    } catch (error) {
-      apiConfig = { open: false };
-      emit({ type: 'local-api-error', message: error.message });
-      console.error('Local API configuration could not be loaded:', error.message);
-    }
+    const apiConfig = await apiConfigReady;
     automation = await startAutomation({
       beforeApiStart: (proxyStore) => cloudOps.recoverPendingRestore({ proxyStore }),
       app,
@@ -1312,7 +1334,7 @@ app.whenReady().then(async () => {
 
   // Window creation and engine initialization run in parallel, but ordinary
   // renderer IPC opens only when both startup branches are done.
-  await windowPromise;
+  await Promise.all([windowPromise, startPageReady]);
   if (startupFailed || quitting) return;
   resolveStartupReady();
   handleProfileLaunch(process.argv);

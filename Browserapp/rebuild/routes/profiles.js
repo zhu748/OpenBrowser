@@ -10,8 +10,9 @@ const { buildFingerprint, assertFingerprintConsistency } = require("../../automa
 const { createFingerprintSeed } = require("../../automation/fingerprint/generation");
 const { buildFirefoxFingerprint } = require("../../automation/firefox-fingerprint");
 const { fromRoxy, toRoxy } = require("../profile-dto");
-const { buildProjectLookup, decorateProfile } = require("../profile-index");
+const { buildProfileLookups, decorateProfile } = require("../profile-index");
 const { profileFromPreview, savePreviewProfiles } = require('../fingerprint-draft');
+const { profileLifecycle } = require('../../engine/profile-lifecycle');
 const { hostScreenSummary } = require('../../engine/launch-display');
 const { readKernelVersion } = require('../../engine/launch-profile');
 const object = (value) =>
@@ -21,8 +22,26 @@ async function profilesQuery(service, p) {
   return require("../profile-query").queryProfiles(service, p);
 }
 
-function profilesCount(service) {
-  return { count: service.profileIndex().activeCount };
+const activeProfileCounts = new WeakMap();
+
+function profilesCount({ engine }) {
+  const profiles = engine.profiles;
+  const version = profiles.version;
+  const cached = version === undefined ? undefined : activeProfileCounts.get(profiles);
+  if (cached && cached.version === version) return { count: cached.count };
+  let count = 0;
+  for (const profile of profiles.values()) if (!profile.trashed) count++;
+  if (version !== undefined) activeProfileCounts.set(profiles, { version, count });
+  return { count };
+}
+
+function profilesRunningCount({ engine }) {
+  let count = 0;
+  for (const id of engine.running.keys()) {
+    const profile = engine.profiles.get(id);
+    if (profile && !profile.trashed && engine.publicRunning(id).running) count++;
+  }
+  return { count };
 }
 
 async function profilesClearCache(service, p) {
@@ -117,16 +136,46 @@ function profilesSelectionStatus(service, p) {
 
 function profilesOpenRows(service, p) {
   if (p.ids != null && (!Array.isArray(p.ids) || p.ids.length > 5000)) throw Error("无效的窗口选择");
+  const { engine } = service;
   const ids = p.ids == null ? null : new Set(p.ids.map(String));
-  return service.engine.status().filter(profile => !profile.trashed && (ids ? ids.has(profile.id) : profile.running))
-    .map(profile => service.decorate(profile));
+  const candidates = ids ?? engine.running;
+  if (!candidates.size) return [];
+  let lookups;
+  const rows = [];
+  // Keep profile order and only build public views for matching windows.
+  for (const id of engine.profiles.keys()) {
+    if (!candidates.has(id)) continue;
+    const profile = engine.profiles.get(id);
+    if (profile.trashed) continue;
+    const runtime = engine.publicRunning(id);
+    if (!ids && !runtime.running) continue;
+    lookups ??= buildProfileLookups(service.data.groups, service.data.labels);
+    rows.push(decorateProfile(engine.publicProfileView(profile, runtime), lookups));
+  }
+  return rows;
 }
 
-function profilesLifecycleRows(service) {
-  return service.engine.status()
-    .filter(profile => !profile.trashed && (profile.running || profile.lifecycle?.pending || profile.lifecycle?.error))
-    .map(profile => ({ id: profile.id, openStatus: Boolean(profile.running), lifecycle: profile.lifecycle,
-      ...(profile.running && profile.launchStatus ? { launchStatus: profile.launchStatus } : {}) }));
+function profilesLifecycleRows({ engine }, { ids } = {}) {
+  if (ids != null && (!Array.isArray(ids) || ids.length > 5000)) throw Error("无效的窗口选择");
+  // Profiles with no running window or lifecycle record cannot contribute a row.
+  const selected = ids == null
+    ? new Set([...engine.running.keys(), ...(engine.profileLifecycles?.keys() ?? [])])
+    : new Set(ids.map(value => assertProfileId(String(value))));
+  const rows = [];
+  for (const id of selected) {
+    const profile = engine.profiles.get(id);
+    if (!profile || profile.trashed) continue;
+    if (!engine.running.has(id)) {
+      const lifecycle = profileLifecycle(engine, id);
+      if (lifecycle?.pending || lifecycle?.error) rows.push({ id, openStatus: false, lifecycle });
+      continue;
+    }
+    const { running, lifecycle, launchStatus } = engine.publicRunning(id);
+    if (running || lifecycle?.pending || lifecycle?.error) {
+      rows.push({ id, openStatus: Boolean(running), lifecycle, ...(running && launchStatus ? { launchStatus } : {}) });
+    }
+  }
+  return rows;
 }
 
 function profilesPlatformOptions(service) {
@@ -173,29 +222,29 @@ async function profilesCreateBatch(service, p) {
   const count = Number(p.createCount);
   if (!Number.isInteger(count) || count < 1 || count > 100)
     throw Error("一次只能创建 1–100 个窗口");
-  const proxies = p.proxyInfoList || [],
-    fingers = p.fingerDetail || [];
+  const { fingerDetail, ...defaults } = p;
+  const proxies = p.proxyInfoList || [], fingers = fingerDetail || [];
   const accounts = [
     ...(p.windowPlatformList || []),
     ...(p.platformUrlIds || []).map((id) => ({ accountId: id })),
   ];
   if (proxies.length > count ||
-    (Object.hasOwn(p, "fingerDetail") && (!Array.isArray(p.fingerDetail) || fingers.length !== count)))
+    (Object.hasOwn(p, "fingerDetail") && (!Array.isArray(fingerDetail) || fingers.length !== count)))
     throw Error("批量代理或指纹数量与窗口数量不一致");
   if (p.platformBindType !== 2 && accounts.length > count)
     throw Error("账号数量不能大于窗口数量");
   let number = maxProfileNumber(e.profiles.values());
   const allocated = new Set();
+  const namePrefix = String(p.windowNamePrefix || p.windowName || "窗口");
   const profiles = Array.from({ length: count }, (_, i) => {
     const selected =
       p.platformBindType === 2 ? accounts : accounts.slice(i, i + 1);
     const proxy = proxies[i] || { proxyCategory: "noproxy" };
     const profileInput = service.resolveInputs({
-      ...p,
+      ...defaults,
       ...fingers[i],
       sortNum: ++number,
-      windowName:
-        String(p.windowNamePrefix || p.windowName || "窗口") + " " + (i + 1),
+      windowName: `${namePrefix} ${i + 1}`,
       proxyCategory: proxy.proxyCategory,
       proxyInfoList: [proxy],
       windowPlatformList: selected.filter((a) => !a.accountId),
@@ -221,17 +270,14 @@ async function profilesUpdate(service, p) {
   return e.commitProfileCommand({
     kind: "modify", id, baseRev: rev,
     profile: { ...profile, credentialsAction: "replace", proxyAuthAction: "clear" },
-  }, updated => decorateProfile(updated, {
-    groupById: buildProjectLookup(service.data.groups),
-    labelById: new Map((service.data.labels || []).map(row => [row.id, row])),
-  }));
+  }, updated => decorateProfile(updated, buildProfileLookups(service.data.groups, service.data.labels)));
 }
 
-async function profilesStart(service, p) {
+async function profilesStart(service, p, method) {
   const e = service.engine;
-  const id = String(p.id),
-    result = await e.start(e.profileForEdit(id).profile);
-  if (result.alreadyRunning) return result;
+  const id = String(p.id);
+  const result = await (method === "profiles:restart" ? e.restart(id) : e.start(e.profileForEdit(id).profile));
+  if (result.running !== true || result.alreadyRunning) return result;
   const lifecycleGeneration = result.lifecycle?.generation;
   const refreshed = () => {
     if (!result.launchStatus || lifecycleGeneration == null) return result;
@@ -241,7 +287,7 @@ async function profilesStart(service, p) {
   };
   try {
     const current = e.profileForEdit(id);
-    await e.applyProfileCommands(
+    await e.commitProfileCommands(
       [
         {
           kind: "modify",
@@ -253,7 +299,6 @@ async function profilesStart(service, p) {
           },
         },
       ],
-      { delta: true },
     );
   } catch (error) {
     const warning = "窗口已启动，但最后打开时间保存失败：" + error.message;
@@ -321,7 +366,7 @@ async function profilesPatch(service, p) {
       },
     };
   });
-  if (commands.length) await e.applyProfileCommands(commands, { delta: true });
+  if (commands.length) await e.commitProfileCommands(commands);
   return true;
 }
 
@@ -428,7 +473,7 @@ async function profilesEditData(service, p) {
     };
   });
   if (append) await e.commitActiveProfileCommands(commands);
-  else await e.applyProfileCommands(commands, { delta: true });
+  else await e.commitProfileCommands(commands);
   return true;
 }
 
@@ -516,12 +561,13 @@ async function profilesProxyResults(service, p) {
       }),
     };
   });
-  if (commands.length) await e.applyProfileCommands(commands, { delta: true });
+  if (commands.length) await e.commitProfileCommands(commands);
   return true;
 }
 
 module.exports = [
-  ["profiles:count", profilesCount, "parallel"],
+  ["profiles:count", profilesCount, "parallel", false],
+  ["profiles:running-count", profilesRunningCount, "parallel", false],
   ["profiles:query", profilesQuery, "parallel"],
   ["profiles:clear-cache", profilesClearCache, "serial"],
   ["profiles:choose-import", profilesChooseImport, "parallel"],
@@ -539,6 +585,7 @@ module.exports = [
   ["profiles:create-batch", profilesCreateBatch, "serial"],
   ["profiles:update", profilesUpdate, "serial"],
   ["profiles:start", profilesStart, "parallel"],
+  ["profiles:restart", profilesStart, "parallel"],
   ["profiles:clone", profilesClone, "serial"],
   ["profiles:patch", profilesPatch, "serial"],
   ["profiles:upgrade-kernels", profilesUpgradeKernels, "serial"],

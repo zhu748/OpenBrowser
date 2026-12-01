@@ -30,14 +30,7 @@ export const SidebarFooter = {
     });
 
     const runningUsage = createUsageCounter({
-      read: async () => {
-        const rows = await ipc("profiles:lifecycle-rows");
-        return {
-          count: Array.isArray(rows)
-            ? rows.filter((row) => row?.openStatus).length
-            : 0,
-        };
-      },
+      read: () => ipc("profiles:running-count"),
       update: (value) => {
         running.value = value;
       },
@@ -56,9 +49,10 @@ export const SidebarFooter = {
 
     onMounted(async () => {
       dispose = globalThis.ops.onEvent((event) => {
-        if (["profiles", "profile-delta", "status"].includes(event.type)) {
-          void refreshAll();
-        }
+        const profilesChanged = ["profiles", "profile-delta"].includes(event.type) ||
+          ["profiles-update", "profile-write-rollback"].includes(event.action);
+        if (profilesChanged) void totalUsage.refresh();
+        if (profilesChanged || (event.type === "status" && typeof event.running === "boolean")) void runningUsage.refresh();
       });
       await refreshAll();
     });

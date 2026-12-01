@@ -116,6 +116,7 @@ module.exports = {
         this.profiles.delete(id);
         this.assignments.delete(id);
         this.networkInfo.delete(id);
+        this.profileLifecycles?.delete(id);
       }
       this.invalidateStatusCache?.();
     });

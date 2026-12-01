@@ -9,7 +9,7 @@
 
 const { assertProfileId } = require('../automation/isolation');
 const { prepareProfileSync } = require('./profile-sync');
-const { persistProfileSync } = require('./profile-publication');
+const { persistProfileSync, emitProfileWriteStatus } = require('./profile-publication');
 const { assertProfileNotMaintained, acquireProfileMaintenance } = require('./profile-maintenance');
 const { assertProfileRestoreReady } = require('../automation/cloud/file-restore');
 const { FIREFOX_COOKIES, isFirefoxProfile, removeBrowserFiles, clearBrowserCache } = require('../automation/browser-data');
@@ -26,8 +26,8 @@ async function commitProfileSync(engine, values, options, prepareReply) {
   return { staged, reply };
 }
 
-function notifyProfileCommit(engine) {
-  try { engine.emit({ type: 'status', action: 'profiles-update' }); }
+function notifyProfileCommit(engine, profiles) {
+  try { emitProfileWriteStatus(engine, 'profiles-update', profiles.keys()); }
   catch (_) {
     try { console.warn('[BrowserEngine] Profile update notification failed after commit'); }
     catch (_) { /* diagnostics must not change the commit result */ }
@@ -113,7 +113,7 @@ module.exports = {
 
   async syncProfiles(values, options = {}) {
     const { staged } = await commitProfileSync(this, values, options);
-    this.emit({ type: 'status', action: 'profiles-update' });
+    emitProfileWriteStatus(this, 'profiles-update', staged.profiles.keys());
     const rows = this.status();
     return options.delta === true ? rows.filter((row) => staged.profiles.has(row.id)) : rows;
   },
@@ -122,8 +122,8 @@ module.exports = {
   // the write, not a status projection. Nothing after commit should tell
   // them to compensate or retry an already persisted profile change.
   async commitProfiles(values, { prepareReply, ...options } = {}) {
-    const { reply } = await commitProfileSync(this, values, options, prepareReply);
-    notifyProfileCommit(this);
+    const { staged, reply } = await commitProfileSync(this, values, options, prepareReply);
+    notifyProfileCommit(this, staged.profiles);
     return reply;
   },
 
@@ -131,9 +131,14 @@ module.exports = {
   // selection if a target was recycled. Validate them in the same synchronous
   // staging pass as revisions, before publishing or persisting any row.
   async commitActiveProfileCommands(commands) {
-    const { staged } = stageProfileCommands(this, commands, { activeOnly: true });
+    await this.commitProfileCommands(commands, { activeOnly: true });
+  },
+
+  // Internal routes that only return an acknowledgement can skip status rows.
+  async commitProfileCommands(commands, options) {
+    const { staged } = stageProfileCommands(this, commands, options);
     await persistProfileSync(this, staged);
-    notifyProfileCommit(this);
+    notifyProfileCommit(this, staged.profiles);
   },
 
   // The editor needs its own detached DTO and revision, not a fresh read
@@ -146,7 +151,7 @@ module.exports = {
     // the revision of these staged fields before awaiting the disk write.
     const rev = this.profiles.revisionOf(command.id);
     await writing;
-    notifyProfileCommit(this);
+    notifyProfileCommit(this, staged.profiles);
     return { ...reply, rev };
   },
 
@@ -168,7 +173,7 @@ module.exports = {
   async applyProfileCommands(commands, options = {}) {
     const { seen, staged } = stageProfileCommands(this, commands);
     await persistProfileSync(this, staged);
-    this.emit({ type: 'status', action: 'profiles-update' });
+    emitProfileWriteStatus(this, 'profiles-update', seen);
     const rows = this.status();
     return options?.delta === true ? rows.filter((row) => seen.has(row.id)) : rows;
   },

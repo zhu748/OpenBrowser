@@ -19,7 +19,7 @@ function mergeLaunchProfileUpdate(engine, snapshot, assertCurrent) {
     });
   const next = engine.sanitizeProfile(snapshot);
   engine.profiles.set(next.id, next);
-  engine.invalidateStatusCache?.();
+  engine.invalidateStatusCache?.(next.id);
   return next;
 }
 

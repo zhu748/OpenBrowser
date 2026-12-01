@@ -25,14 +25,14 @@ const { acquireProfileLock, updateProfileLock, validateProfileRootSecure } = req
 const { fingerprintForNativeKernelInject, isOpenBrowser148, writeOpenBrowserKernelInit } = require('../automation/kernel-init-sync');
 const { resolveProfileTimezone } = require('../automation/locale-from-country');
 const { mergeLoadExtensionArgs } = require('../automation/protocol/app-center-protocol');
-const { portConnection, reconcileOnConnection, isExtensionsCdpUnavailable } = require('./extension-pipe');
+const { browserConnection, reconcileOnConnection, isExtensionsCdpUnavailable } = require('./extension-pipe');
 const { appendDiagnosticOutput, formatBrowserStartupError, isChildExited, removeSingletonFiles, writeBrowserStartupDiagnostic } = require('./index');
-const { prepareLaunchProfile, createStartupResources, reportPlatformPreflight } = require('./launch-preparation');
+const { prepareLaunchProfile, createStartupResources, reportPlatformPreflight, waitForLaunchProbe } = require('./launch-preparation');
 const { spawn } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
-const { readDeferredSessionUrls, openVerifiedStartupTabs } = require('./startup-session');
+const { readDeferredSessionUrls, openVerifiedStartupTabs, reportStartupNavigationError } = require('./startup-session');
 
 // Browserapp/ app root (this file lives in Browserapp/engine/). Resource
 // bundles such as kernels/ and bundled-extension/ sit next to main.js, one
@@ -84,12 +84,13 @@ module.exports = {
     let startUrl = null;
     let injectionFailed = false;
     const startupResources = createStartupResources();
+    const signal = this.starting?.get(profile.id)?.abortController?.signal;
     try {
       ({ profile, assertCurrent: assertLaunchProfileCurrent } = await prepareLaunchProfile(this, profile, {
         lifecycleGeneration,
         assertCurrent: assertLaunchProfileCurrent,
         onStage: stage => { currentStage = stage; },
-        signal: this.starting?.get(profile.id)?.abortController?.signal,
+        signal,
       }));
     const extensions = this.assignedExtensions(profile.id);
     currentStage = 'kernel'; this.emitStartProgress(profile.id, 'kernel', 30, '正在准备浏览器内核…', lifecycleGeneration);
@@ -171,12 +172,12 @@ module.exports = {
     if (clearedLaunchData.length) {
       this.emit({ type: 'profile-launch-data-cleared', id: profile.id, removed: clearedLaunchData });
     }
-    let customStartUrls = this.resolveStartupUrls(profile);
+    let customStartUrls = this.resolveStartupUrls(profile, message => reportStartupNavigationError(this, profile.id, message, lifecycleGeneration));
     if (restoreSession) {
       const restoredUrls = await readDeferredSessionUrls(root);
       if (restoredUrls.length) customStartUrls = restoredUrls;
     }
-    const infoStartUrl = openWorkbench(profile)
+    const infoStartUrl = !customStartUrls.length && openWorkbench(profile)
       ? await this.buildStartPageUrl(
         { ...profile, exitIp: pageNetwork.ip || profile.exitIp || '', title: profile.title || profile.name },
         root,
@@ -376,15 +377,10 @@ module.exports = {
       child.on('error', (error) => { startupDiagnostic.spawnError = error.message; });
       currentStage = 'cdp';
       this.emitStartProgress(profile.id, 'cdp', 76, '正在等待调试端口…', lifecycleGeneration);
-      const signal = this.starting?.get(profile.id)?.abortController?.signal;
-      port = await this.waitForPort(root, 30000, child, signal);
+      const endpoint = await this.waitForDevToolsEndpoint(root, 30000, child, signal);
       signal?.throwIfAborted();
-      try {
-        connection = await portConnection(port, { signal });
-      } catch (error) {
-        signal?.throwIfAborted();
-        throw error;
-      }
+      port = endpoint.port;
+      connection = browserConnection(endpoint.webSocketUrl);
       startupResources.connection = connection;
       this.assertStartGenerationActive(profile.id, lifecycleGeneration);
     } catch (error) {
@@ -413,15 +409,31 @@ module.exports = {
       }
       throw new Error(formatBrowserStartupError(error, child, diagnostic));
     }
-    const browserVersion = await connection.command('Browser.getVersion', {}, 4000);
+    const startupConnection = {
+      command(method, params, timeout) {
+        signal?.throwIfAborted();
+        return connection.command(method, params, timeout, { signal });
+      },
+    };
+    const browserVersion = await startupConnection.command('Browser.getVersion', {}, 4000);
+    signal?.throwIfAborted();
     this.assertStartGenerationActive(profile.id, lifecycleGeneration);
     assertBrowserKernelMajor(browser.version, browserVersion?.product);
-    if (profile.cookies && profile.advanced.saveCookies && !profile.advanced.clearCookiesOnStart) { try { await this.importProfileCookies(connection, profile.cookies); } catch (error) { this.emit({ type: 'sync-error', action: 'import-cookies', id: profile.id, message: 'Cookie 导入失败：' + error.message }); } }
+    if (profile.cookies && profile.advanced.saveCookies && !profile.advanced.clearCookiesOnStart) {
+      try {
+        await this.importProfileCookies(startupConnection, profile.cookies);
+      } catch (error) {
+        signal?.throwIfAborted();
+        this.emit({ type: 'sync-error', action: 'import-cookies', id: profile.id, message: 'Cookie 导入失败：' + error.message });
+      }
+    }
+    signal?.throwIfAborted();
     let reconciled;
     try {
       currentStage = 'extensions';
       const managedPaths = [...this.extensions.values()].map((item) => item.path).filter(Boolean);
-      reconciled = await reconcileOnConnection(connection, extensions, managedPaths);
+      reconciled = await reconcileOnConnection(startupConnection, extensions, managedPaths);
+      signal?.throwIfAborted();
       if (reconciled?.skipped) {
         // Some kernels load extensions only via --load-extension.
         this.emit({
@@ -434,6 +446,7 @@ module.exports = {
         });
       }
     } catch (error) {
+      signal?.throwIfAborted();
       const msg = String(error && error.message || error || '');
       if (error?.code !== 'EXTENSION_STARTUP_FAILED' && isExtensionsCdpUnavailable(msg)) {
         reconciled = { installed: extensions, extensions: [], skipped: true, reason: msg };
@@ -453,6 +466,8 @@ module.exports = {
     for (const message of reconciled.warnings || []) {
       this.emit({ type: 'profile-extension-warning', id: profile.id, message, lifecycleGeneration });
     }
+    signal?.throwIfAborted();
+    this.assertStartGenerationActive(profile.id, lifecycleGeneration);
     const markerProcess = this.startNativeProfileMarker(child.pid, envNumber);
     item = {
       child, cdpConnection: connection, proxyForwarder, markerProcess, profileLock,
@@ -467,6 +482,7 @@ module.exports = {
       childExitState: childExitState || { exited: isChildExited(child), code: child.exitCode, signal: child.signalCode, error: null },
       lifecycleGeneration,
       launchProfileSnapshot,
+      startupPending: true,
       cleanupState: 'active',
       cleanupAttempts: 0,
       cleanedUp: false,
@@ -480,7 +496,17 @@ module.exports = {
     this.assertStartGenerationActive(profile.id, lifecycleGeneration);
 
     attachBrowserExitHandlers(this, profile.id, item, child);
-    item.startupExtensionGuard = this.suppressStartupExtensionPages(connection, reconciled.installed).catch((error) => this.emit({ type: 'sync-error', action: 'startup-extension-pages', id: profile.id, message: error.message }));
+    if (reconciled.installed?.some(extension => extension.chromeExtensionId)) {
+      const guard = new AbortController();
+      item.startupExtensionGuardController = guard;
+      const guardSignal = signal ? AbortSignal.any([signal, guard.signal]) : guard.signal;
+      item.startupExtensionGuard = this.suppressStartupExtensionPages(connection, reconciled.installed, { signal: guardSignal })
+        .catch(error => {
+          if (!guardSignal.aborted) this.emit({ type: 'sync-error', action: 'startup-extension-pages', id: profile.id, message: error.message });
+        }).finally(() => {
+          if (item.startupExtensionGuardController === guard) item.startupExtensionGuardController = null;
+        });
+    }
     try {
       item.startUrl = startUrl;
       item.fpAppliedTargets = new Set();
@@ -506,26 +532,28 @@ module.exports = {
 
       // Fail-closed pre-inject with bounded retries (2 retries, total 3 attempts)
       for (let attempt = 1; attempt <= 3; attempt += 1) {
+        signal?.throwIfAborted();
         try {
           item.fingerprint = await this.applyRuntimeSettings(item.port, profile, injectFp, {
             appliedTargetIds: item.fpAppliedTargets,
             appliedFingerprintHash: item.fpAppliedHash,
             trackOn: item,
             phase: 'pre-startpage',
+            signal,
           }) || fingerprint;
           injectSucceeded = true;
           injectError = null;
           break;
         } catch (err) {
+          signal?.throwIfAborted();
           injectError = err;
           await fpLog('start.pre-inject-fail-attempt', {
             profileId: profile.id,
             attempt,
             error: String(err?.message || err),
           });
-          if (attempt < 3) {
-            await new Promise((resolve) => setTimeout(resolve, 120));
-          }
+          if (err?.code === 'FINGERPRINT_REGISTRATION_UNCONFIRMED') throw err;
+          if (attempt < 3) await waitForLaunchProbe(new Promise(resolve => setTimeout(resolve, 120)), signal);
         }
       }
 
@@ -556,16 +584,16 @@ module.exports = {
       let workerSucceeded = false;
       let workerError = null;
       for (let attempt = 1; attempt <= 3; attempt += 1) {
+        signal?.throwIfAborted();
         try {
-          await this.startWorkerFingerprintInjection(item, injectFp);
+          await this.startWorkerFingerprintInjection(item, injectFp, { signal });
           workerSucceeded = true;
           workerError = null;
           break;
         } catch (err) {
+          signal?.throwIfAborted();
           workerError = err;
-          if (attempt < 3) {
-            await new Promise((resolve) => setTimeout(resolve, 100));
-          }
+          if (attempt < 3) await waitForLaunchProbe(new Promise(resolve => setTimeout(resolve, 100)), signal);
         }
       }
 
@@ -598,8 +626,9 @@ module.exports = {
         currentStage = 'verify'; this.emitStartProgress(profile.id, 'verify', 92, '正在校验指纹交付…', lifecycleGeneration);
         let deliveryResult = { ok: false, blocked: true, mismatches: [], warnings: [] };
         try {
-          deliveryResult = await this.verifyStartupFingerprintDelivery(item, profile, item.fingerprint || fingerprint);
+          deliveryResult = await this.verifyStartupFingerprintDelivery(item, profile, item.fingerprint || fingerprint, { signal });
         } catch (verifyError) {
+          signal?.throwIfAborted();
           deliveryResult.mismatches.push({ field: 'probe', message: verifyError.message || String(verifyError) });
           await fpLog('start.delivery-verify-exception', {
             profileId: profile.id,
@@ -607,6 +636,10 @@ module.exports = {
           });
         }
 
+        signal?.throwIfAborted();
+        if (this.running.get(profile.id) !== item || item.stopping || item.cleanedUp || item.childExitState?.exited || item.childExitState?.error) {
+          throw new Error(item.cdpError || '浏览器在指纹交付校验期间退出');
+        }
         if (!deliveryResult?.ok) {
           const mismatchMessages = (deliveryResult?.mismatches || []).map((m) => typeof m === 'object' ? (m.message || JSON.stringify(m)) : String(m));
           const failureDetails = mismatchMessages.join('\n');
@@ -627,16 +660,21 @@ module.exports = {
           ...(item.fingerprintWarnings || []), ...(deliveryResult.warnings || []),
         ])];
         if (startUrl) {
+          currentStage = 'navigate';
+          this.emitStartProgress(profile.id, 'navigate', 95, '正在打开启动网址…', lifecycleGeneration);
           await fpLog('start.navigate-startpage', { profileId: profile.id, startUrl });
           try {
-            await openVerifiedStartupTabs(this, item, [startUrl, ...customStartUrls.slice(1)]);
+            await openVerifiedStartupTabs(this, item, [startUrl, ...customStartUrls.slice(1)], { signal });
           } catch (navError) {
             await fpLog('start.navigate-fail', { profileId: profile.id, error: String(navError.message || navError) });
             throw navError;
           }
+          currentStage = 'verify';
+          signal?.throwIfAborted();
           try {
-            await this.ensureStartPageFingerprint(item, profile, injectFp);
+            await this.ensureStartPageFingerprint(item, profile, injectFp, { signal });
           } catch (reInjectError) {
+            signal?.throwIfAborted();
             await fpLog('start.reinject-fail', { profileId: profile.id, error: String(reInjectError.message || reInjectError) });
             this.emit({
               type: 'fingerprint-injection-failed',
@@ -648,14 +686,13 @@ module.exports = {
         }
         item.fingerprintVerified = true;
       }
-      // Brand window title as 环境 N (not generic Chrome)
-      await this.applyEnvWindowTitle(item.port, profile).catch(() => {});
       await fpLog('start.done', {
         profileId: profile.id,
         port: item.port,
         reported: summarizeFp(item.fingerprint),
       });
     } catch (error) {
+      signal?.throwIfAborted();
       if (item) item.cdpError = error.message;
       await fpLog('start.fail', { profileId: profile.id, error: String(error.message || error) });
       // Never navigate a target after an unverified startup exception.
@@ -665,6 +702,7 @@ module.exports = {
       }
       throw error;
     }
+    signal?.throwIfAborted();
     // Detect user closing browser with X (process may stay alive; CDP/pages are source of truth)
     // A crash may have left the transient sync marker enabled in this profile.
     // Restore the captured native theme before publishing a new running window.
@@ -673,6 +711,7 @@ module.exports = {
     if (this.running.get(profile.id) !== item || item.cleanedUp || item.stopping || item.childExitState?.exited || item.childExitState?.error) {
       throw new Error(item.cdpError || '浏览器在启动过程中异常退出');
     }
+    item.startupPending = false;
     this.startRunningWatch(item);
     currentStage = 'ready'; this.emitStartProgress(profile.id, 'ready', 100, '启动完成', lifecycleGeneration);
     this.emit({ type: 'status', id: profile.id, running: true, blocked: Boolean(item.verificationBlocked), ...this.publicRunning(profile.id) });

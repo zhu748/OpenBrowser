@@ -3,26 +3,36 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const cdp = require('../cdp');
+const { setTimeout: delay } = require('node:timers/promises');
+const { waitForLaunchProbe } = require('./launch-preparation');
 const { writeRawAtomically } = require('./state-storage');
+const { isChildExited } = require('./browser-candidates');
 const { assertSafeProfileChild } = require('../automation/isolation');
 const SESSION_FILE = 'OpenBrowserSession.json';
+const MAX_SESSION_URLS = 100;
+const DEVTOOLS_PAGE_PATH = '/devtools/page/';
 
 function startupNavigationUrl(value) {
   const raw = String(value || '').trim();
   if (!raw || raw.startsWith('-') || /[\u0000-\u001f]/.test(raw)) return null;
+  const authority = /^(localhost|[\w-]+(?:\.[\w-]+)+|\[[\da-f:.]+\])(?::\d+)?(?:[/?#]|$)/i.exec(raw);
+  if (authority && !/\s/.test(raw)) {
+    const local = /^(localhost|127(?:\.\d{1,3}){3}|\[::1\])$/i.test(authority[1]);
+    try { return new URL((local ? 'http://' : 'https://') + raw).href; } catch (_) { return null; }
+  }
   if (/^[a-z][a-z0-9+.-]*:/i.test(raw)) {
     if (!/^(https?|file|about):/i.test(raw)) return null;
     try { return new URL(raw).href; } catch (_) { return null; }
   }
-  if (!/\s/.test(raw) && /^(localhost|[\w-]+(?:\.[\w-]+)+)(?::\d+)?(?:[/?#]|$)/i.test(raw)) {
-    try { return new URL((/^localhost[:/?#]/i.test(raw) ? 'http://' : 'https://') + raw).href; } catch (_) { return null; }
-  }
   return 'https://www.google.com/search?q=' + encodeURIComponent(raw);
 }
 
+function isRestorableSessionUrl(url) {
+  return typeof url === 'string' && url.length <= 8192 && /^(https?:\/\/|file:\/\/|about:blank$)/i.test(url);
+}
+
 function sessionUrls(values) {
-  return [...new Set((Array.isArray(values) ? values : []).filter((url) => typeof url === 'string'
-    && url.length <= 8192 && /^(https?:\/\/|file:\/\/|about:blank$)/i.test(url)))].slice(0, 100);
+  return [...new Set((Array.isArray(values) ? values : []).filter(isRestorableSessionUrl))].slice(0, MAX_SESSION_URLS);
 }
 
 async function readDeferredSessionUrls(root) {
@@ -79,15 +89,78 @@ async function preserveLegacySession(root, engine = 'chromium') {
   } finally { await fs.rm(temporary, { recursive: true, force: true }); }
 }
 
-async function saveDeferredSession(item, isInternalUrl = () => false) {
-  if (!item?.root || !item.fingerprint || item.verificationBlocked) return;
-  let urls = item.sessionUrls;
+function canSaveDeferredSession(item) {
+  // A child can exit before the startup catch marks delivery as blocked.
+  // Preserve the previous session until launch has finished opening its tabs.
+  return Boolean(item?.root && item.fingerprint && !item.startupPending && !item.verificationBlocked);
+}
+
+function hasCompleteSessionTabs(tabs) {
+  return Array.isArray(tabs) && tabs.length > 0 && tabs.every(tab => typeof tab?.url === 'string' && tab.url);
+}
+
+function rememberSessionTabs(item, tabs, revision) {
+  if (item.sessionTabRevision !== revision || !hasCompleteSessionTabs(tabs)) return false;
+  if (tabs.every(tab => tab.id)) {
+    const targets = item.sessionTabUrlsByTarget ||= new Map();
+    targets.clear();
+    for (const tab of tabs) targets.set(tab.id, isRestorableSessionUrl(tab.url) ? tab.url : '');
+  } else {
+    item.sessionTabUrlsByTarget?.clear();
+    item.sessionUrls = tabs.map(tab => isRestorableSessionUrl(tab.url) ? tab.url : '');
+  }
+  return true;
+}
+
+function observeSessionTab(item, info) {
+  if (info?.type !== 'page' || info.subtype || !info.targetId || typeof info.url !== 'string' || !info.url) return;
+  const targets = item.sessionTabUrlsByTarget ||= new Map();
+  const url = isRestorableSessionUrl(info.url) ? info.url : '';
+  if (targets.get(info.targetId) === url || (!targets.has(info.targetId) && targets.size >= MAX_SESSION_URLS)) return;
+  // Chromium emits navigation updates between watchdog polls. Keep them until
+  // a nonempty list confirms which tabs remain after a close.
+  targets.set(info.targetId, url);
+  item.sessionTabRevision = (item.sessionTabRevision || 0) + 1;
+}
+
+function canReadSessionTabs(item) {
+  if (!canSaveDeferredSession(item) || (item.child && isChildExited(item.child))) return false;
+  if (item.engine === 'firefox') return Boolean(item.bidiConnection && !item.bidiConnection.closed);
+  // The owned browser socket can close before the child exit event arrives.
+  return Boolean(item.port && !item.cdpConnection?.closed && !item.workerFingerprintConnection?.closed);
+}
+
+async function captureDeferredSessionUrls(item) {
+  if (!canReadSessionTabs(item)) return false;
+  const revision = item.sessionTabRevision;
+  let tabs;
   try {
-    if (item.engine === 'firefox' && item.bidiConnection && !item.bidiConnection.closed) {
-      urls = (await item.bidiConnection.command('browsingContext.getTree', { maxDepth: 0 }, 2000)).contexts.map((context) => context.url);
-    } else if (item.port) urls = (await cdp.tabs(item.port)).map((tab) => tab.url);
-  } catch (_) {}
-  if (!Array.isArray(urls)) return;
+    if (item.engine === 'firefox') {
+      tabs = (await item.bidiConnection.command('browsingContext.getTree', { maxDepth: 0 }, 1500)).contexts;
+    } else {
+      const signal = AbortSignal.timeout(1500);
+      const readTabs = () => cdp.tabs(item.port, { timeoutMs: 1500, signal });
+      tabs = await readTabs();
+      // Chromium briefly reports an empty URL while a navigation commits.
+      if (tabs.length && !hasCompleteSessionTabs(tabs)) {
+        await delay(50, undefined, { signal });
+        if (!canReadSessionTabs(item)) return false;
+        tabs = await readTabs();
+      }
+    }
+  } catch (_) { return false; }
+  // The original browser could exit while the list is being read.
+  if (!canReadSessionTabs(item)) return false;
+  return rememberSessionTabs(item, tabs, revision);
+}
+
+async function saveDeferredSession(item, isInternalUrl = () => false) {
+  if (!canSaveDeferredSession(item)) return;
+  // After the last tab closes, an empty or failed query cannot describe the
+  // session the user just closed. Keep the last observed nonempty tab list.
+  await (item.stopSessionCapture || captureDeferredSessionUrls(item));
+  const urls = item.sessionTabUrlsByTarget?.size ? [...item.sessionTabUrlsByTarget.values()] : item.sessionUrls;
+  if (!canSaveDeferredSession(item) || !urls?.length) return;
   await writeRawAtomically(path.join(item.root, SESSION_FILE), JSON.stringify({ version: 1, urls: sessionUrls(urls).filter((url) => !isInternalUrl(url)) }), 0o600);
 }
 
@@ -96,13 +169,21 @@ function reportStartupNavigationError(engine, profileId, error, lifecycleGenerat
     lifecycleGeneration, message: `启动网址加载失败：${error}` });
 }
 
-async function navigateStartupDocument(tab, url, { onNavigationError, timeout = 15000 } = {}) {
+async function navigateStartupDocument(tab, url, { onNavigationError, assertReady, timeout = 15000, signal } = {}) {
+  signal?.throwIfAborted();
   if (!tab?.webSocketDebuggerUrl) throw new Error('启动标签页调试连接不可用');
   const ready = Promise.withResolvers();
   ready.promise.catch(() => {});
   const completed = new Set();
   let navigating = false, target, timer;
-  const connection = await cdp.connect(tab.webSocketDebuggerUrl, {
+  let connection;
+  const cancel = () => {
+    ready.reject(signal.reason);
+    connection?.close();
+  };
+  signal?.addEventListener('abort', cancel, { once: true });
+  const opening = cdp.connect(tab.webSocketDebuggerUrl, {
+    signal,
     onEvent(event) {
       if (!navigating || event.method !== 'Page.lifecycleEvent') return;
       const { frameId, loaderId, name } = event.params || {};
@@ -113,13 +194,23 @@ async function navigateStartupDocument(tab, url, { onNavigationError, timeout = 
       else if (!target && completed.size < 256) completed.add(key);
     },
     onDisconnect: ready.reject,
+  }).then(opened => {
+    connection = opened;
+    if (signal?.aborted) opened.close();
+    return opened;
   });
+  const navigationTimeout = new Error('启动页面等待 DOMContentLoaded 超时');
   try {
+    await waitForLaunchProbe(opening, signal);
+    signal?.throwIfAborted();
     await connection.command('Page.enable');
     await connection.command('Page.setLifecycleEventsEnabled', { enabled: true });
+    signal?.throwIfAborted();
+    assertReady?.();
     navigating = true;
-    timer = setTimeout(() => ready.reject(new Error('启动页面等待 DOMContentLoaded 超时')), timeout);
+    timer = setTimeout(() => ready.reject(navigationTimeout), timeout);
     const result = await connection.command('Page.navigate', { url }, { timeout });
+    signal?.throwIfAborted();
     if (result.errorText) {
       if (!onNavigationError) throw new Error(result.errorText);
       onNavigationError(result.errorText);
@@ -131,30 +222,126 @@ async function navigateStartupDocument(tab, url, { onNavigationError, timeout = 
     target = `${result.frameId}:${result.loaderId}`;
     if (completed.has(target)) ready.resolve();
     await ready.promise;
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (!onNavigationError || (error !== navigationTimeout && error?.message !== 'CDP timeout: Page.navigate')) throw error;
+    // The caller still verifies the current document before publishing readiness.
+    await connection.command('Page.stopLoading', {}, { timeout: 3000 });
+    signal?.throwIfAborted();
+    onNavigationError(navigationTimeout.message);
   } finally {
     clearTimeout(timer);
-    connection.close();
+    signal?.removeEventListener('abort', cancel);
+    if (!signal?.aborted) connection?.close();
   }
 }
 
-async function openVerifiedStartupTabs(engine, item, urls) {
+async function runStartupNavigations(urls, navigate, signal) {
+  signal?.throwIfAborted();
+  const group = new AbortController();
+  const navigationSignal = signal ? AbortSignal.any([signal, group.signal]) : group.signal;
+  let next = 0;
+  const run = async () => {
+    while (!navigationSignal.aborted && next < urls.length) {
+      const index = next++;
+      try { await navigate(urls[index], index, navigationSignal); }
+      catch (error) { group.abort(error); }
+    }
+  };
+  // A completed tab frees a slot even when another tab is still loading.
+  await Promise.all(Array.from({ length: Math.min(urls.length, 3) }, run));
+  navigationSignal.throwIfAborted();
+}
+
+function trackStartupTabs(item) {
+  const waiting = new Map();
+  const destroyed = new Set();
+  let disconnected = false;
+  const notReady = () => new Error('新标签页指纹未就绪，已停止打开启动网址');
+
+  return {
+    async wait(targetId, signal) {
+      signal.throwIfAborted();
+      if (disconnected || destroyed.has(targetId) || item.cleanedUp || item.stopping) throw notReady();
+      if (item.fpAppliedTargets?.has(targetId)) return;
+      const ready = Promise.withResolvers();
+      waiting.set(targetId, ready);
+      const timer = setTimeout(() => ready.reject(notReady()), 10000);
+      try { await waitForLaunchProbe(ready.promise, signal); }
+      finally {
+        clearTimeout(timer);
+        waiting.delete(targetId);
+      }
+    },
+    ready(targetId) { waiting.get(targetId)?.resolve(); },
+    destroyed(targetId) {
+      // Target events can precede the CreateTarget response.
+      if (destroyed.size >= 256) destroyed.delete(destroyed.values().next().value);
+      destroyed.add(targetId);
+      waiting.get(targetId)?.reject(notReady());
+    },
+    disconnect() {
+      disconnected = true;
+      for (const ready of waiting.values()) ready.reject(notReady());
+    },
+  };
+}
+
+function standardPageEndpoint(tab) {
+  try {
+    const endpoint = new URL(tab.webSocketDebuggerUrl);
+    // Derive new page sockets only for the standard route observed on this browser.
+    if ((endpoint.protocol === 'ws:' || endpoint.protocol === 'wss:') && !endpoint.search && !endpoint.hash
+      && endpoint.pathname === DEVTOOLS_PAGE_PATH + encodeURIComponent(tab.id)) return endpoint;
+  } catch (_) { /* Use the advertised tab listing for other endpoints. */ }
+}
+
+async function openVerifiedStartupTabs(engine, item, urls, { signal } = {}) {
+  signal?.throwIfAborted();
   const targets = [...new Set(urls.map(startupNavigationUrl).filter(Boolean))];
   if (!targets.length) return;
   // A successful CDP command can still return a network error for the page.
   const warn = error => reportStartupNavigationError(engine, item.profile?.id, error, item.lifecycleGeneration);
-  await engine.keepDefaultTab(item.port, targets[0], { strict: true, onNavigationError: warn });
-  for (const url of targets.slice(1)) {
-    const target = await item.workerFingerprintConnection.command('Target.createTarget', { url: 'about:blank' });
-    const deadline = Date.now() + 10000;
-    while (!item.fpAppliedTargets?.has(target.targetId)) {
-      if (item.cleanedUp || item.stopping || Date.now() >= deadline) throw new Error('新标签页指纹未就绪，已停止打开启动网址');
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    }
-    const tab = (await cdp.tabs(item.port)).find((value) => value.id === target.targetId);
-    if (!tab) throw new Error('新启动标签页已关闭');
-    await navigateStartupDocument(tab, url, { onNavigationError: warn });
+  const first = await engine.keepDefaultTab(item.port, targets[0], {
+    strict: true, prepareOnly: true, verifiedTargets: item.fpAppliedTargets, signal,
+  });
+  const connection = item.workerFingerprintConnection;
+  const unavailable = () => new Error('启动标签页不可用或指纹校验已失效');
+  if (targets.length > 1 && typeof connection?.command !== 'function') throw unavailable();
+  const assertActive = () => {
+    if (item.stopping || item.cleanedUp || connection?.closed || item.workerFingerprintConnection !== connection) throw unavailable();
+  };
+  const assertReady = targetId => {
+    assertActive();
+    if (!targetId || !item.fpAppliedTargets?.has(targetId)) throw unavailable();
+  };
+  assertReady(first?.id);
+  const readiness = targets.length > 1 ? trackStartupTabs(item) : null;
+  const endpoint = readiness ? standardPageEndpoint(first) : null;
+  if (readiness) item.startupTabReadiness = readiness;
+  try {
+    await runStartupNavigations(targets, async (url, index, navigationSignal) => {
+      let tab = first;
+      if (index > 0) {
+        assertActive();
+        const { targetId } = await waitForLaunchProbe(connection.command('Target.createTarget', { url: 'about:blank' }), navigationSignal);
+        if (typeof targetId !== 'string' || !targetId) throw new Error('内核未返回启动标签页标识');
+        await readiness.wait(targetId, navigationSignal);
+        navigationSignal.throwIfAborted();
+        tab = endpoint
+          ? { id: targetId, webSocketDebuggerUrl: new URL(DEVTOOLS_PAGE_PATH + encodeURIComponent(targetId), endpoint).href }
+          : (await cdp.tabs(item.port, { signal: navigationSignal })).find(value => value.id === targetId);
+      }
+      assertReady(tab?.id);
+      await navigateStartupDocument(tab, url, {
+        onNavigationError: warn, assertReady: () => assertReady(tab.id), signal: navigationSignal,
+      });
+    }, signal);
+  } finally {
+    if (readiness && item.startupTabReadiness === readiness) delete item.startupTabReadiness;
   }
 }
 
 module.exports = { sessionUrls, startupNavigationUrl, readDeferredSessionUrls, preserveLegacySession,
-  saveDeferredSession, navigateStartupDocument, openVerifiedStartupTabs, reportStartupNavigationError };
+  rememberSessionTabs, observeSessionTab, captureDeferredSessionUrls, saveDeferredSession, navigateStartupDocument,
+  openVerifiedStartupTabs, reportStartupNavigationError, runStartupNavigations };

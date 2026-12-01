@@ -14,6 +14,11 @@
 
 const COOKIE_SNAPSHOT_INTERVAL_MS = 30_000;
 const COOKIE_RETRY_INTERVAL_MS = 5_000;
+const COOKIE_CHANGE_SETTLE_MS = 100;
+const COOKIE_CHANGE_INTERVAL_MS = 1_000;
+const COOKIE_CLOSE_TIMEOUT_MS = 1_500;
+const CHROMIUM_WATCH_TIMEOUT_MS = 5_000;
+const PAGE_TARGET_FILTER = [{ type: 'page' }];
 
 const HELPER_CLEANUP_ATTEMPTS = process.platform === 'win32' ? 32 : 3;
 const HELPER_CLEANUP_DELAY_MS = process.platform === 'win32' ? 250 : 120;
@@ -26,47 +31,123 @@ const { fingerprintForNativeKernelInject } = require('../automation/kernel-init-
 const { killProcessTree } = require('../automation/protocol/cross-platform');
 const { isChildExited, managedBrowserKillOptions, removeSingletonFiles, stopIpcStubForWindow } = require('./index');
 const fs = require('fs');
-const { saveDeferredSession } = require('./startup-session');
+const { saveDeferredSession, rememberSessionTabs } = require('./startup-session');
 const { assertUrlAccessPolicySupported } = require('../automation/url-access-policy');
 const { runtimePolicyProfile } = require('./runtime-policy');
 const { closePageFingerprintConnections } = require('./fingerprint-transport');
-const { beginProfileStop, observeProfileStop } = require('./profile-lifecycle');
+const { beginProfileStop, observeProfileStop, startCancelledError } = require('./profile-lifecycle');
 const { persistProfileSync } = require('./profile-publication');
-
-function startCancelledError(id) {
-  return Object.assign(new Error(`Browser start was cancelled for profile ${id}`), { code: 'BROWSER_START_CANCELLED' });
-}
+const { waitForLaunchProbe } = require('./launch-preparation');
 
 function shouldSyncCookies(profile) {
   return profile && !profile.trashed && profile.advanced?.saveCookies !== false
     && profile.advanced?.syncCookiesOnClose !== false;
 }
 
+async function readChromiumWatchTabs(item, signal) {
+  const connection = item.cdpConnection;
+  if (connection?.closed) return { alive: false };
+  const browserSocket = connection?.webSocketUrl;
+  const endpoint = URL.parse(browserSocket || '');
+  const worker = item.workerFingerprintConnection;
+  const deadline = performance.now() + CHROMIUM_WATCH_TIMEOUT_MS;
+  if (endpoint?.protocol === 'ws:' && /^\/devtools\/browser\/[^/]+$/.test(endpoint.pathname) && !endpoint.search && !endpoint.hash) {
+    try {
+      // Reuse the browser's long-lived socket. Watchdog retries and fingerprint
+      // command timeouts have separate failure policies.
+      const params = { filter: PAGE_TARGET_FILTER };
+      const { targetInfos } = worker && !worker.closed && worker.webSocketUrl === browserSocket
+        ? await worker.command('Target.getTargets', params, { timeout: 2500, signal, trackTimeouts: false })
+        : await connection.command('Target.getTargets', params, 2500, { signal });
+      signal.throwIfAborted();
+      const tabs = targetInfos.filter(target => target.type === 'page' && !target.subtype).map(target => {
+        if (typeof target.targetId !== 'string' || !target.targetId) throw new Error('CDP page target has no id');
+        return { id: target.targetId, type: target.type, url: target.url, title: target.title,
+          webSocketDebuggerUrl: new URL('/devtools/page/' + encodeURIComponent(target.targetId), endpoint).href };
+      });
+      return { alive: true, tabs };
+    } catch (_) { if (signal.aborted) return { alive: false }; }
+  }
+
+  // With older kernels the HTTP list may be the only available source. The
+  // endpoint must belong to the original process on both sides of that read.
+  const remaining = Math.ceil(deadline - performance.now());
+  if (remaining <= 0 || signal.aborted) return { alive: false };
+  const options = { timeoutMs: remaining, signal: AbortSignal.any([signal, AbortSignal.timeout(remaining)]) };
+  let alive = false;
+  try {
+    if (browserSocket) {
+      alive = (await cdp.browserSocket(item.port, options)) === browserSocket;
+      if (!alive) return { alive };
+    }
+    const tabs = await cdp.tabs(item.port, options);
+    if (browserSocket) {
+      alive = false;
+      if ((await cdp.browserSocket(item.port, options)) !== browserSocket) return { alive };
+    }
+    return { alive: true, tabs };
+  } catch (_) {
+    if (!browserSocket && !options.signal.aborted) {
+      try { await cdp.json(`http://127.0.0.1:${item.port}/json/version`, 'GET', options); alive = true; }
+      catch (_) { /* No tab list or liveness reply. */ }
+    }
+    return { alive };
+  }
+}
+
 module.exports = {
-  captureRunningCookies(item, { force = false } = {}) {
+  captureRunningCookies(item, { force = false, timeout } = {}) {
     const id = item.profile?.id;
     if (this.running.get(id) !== item || item.cleanedUp || !shouldSyncCookies(this.profiles.get(id))) return;
     if (item.cookieCapture) return item.cookieCapture;
     if (!force && (item.stopping || performance.now() < (item.nextCookieCaptureAt || 0))) return;
     const connection = item.engine === 'firefox' ? item.bidiConnection : item.cdpConnection;
-    if (!connection) return;
-    item.cookieCapture = this.exportProfileCookies(connection, item.engine).then(snapshot => {
+    if (!connection || connection.closed) return;
+    item.cookieCapture = this.exportProfileCookies(connection, item.engine, timeout).then(snapshot => {
       item.nextCookieCaptureAt = performance.now() + (snapshot ? COOKIE_SNAPSHOT_INTERVAL_MS : COOKIE_RETRY_INTERVAL_MS);
       if (snapshot && this.running.get(id) === item && !item.cleanedUp) item.cookieSnapshot = snapshot;
     }).finally(() => { item.cookieCapture = null; });
     return item.cookieCapture;
   },
 
+  scheduleCookieChangeCapture(item) {
+    const id = item.profile?.id;
+    if (item.cookieChangeTimer || item.stopping || item.cleanedUp
+        || this.running.get(id) !== item || !shouldSyncCookies(this.profiles.get(id))) return;
+    const delay = Math.max(COOKIE_CHANGE_SETTLE_MS, (item.nextCookieChangeCaptureAt || 0) - performance.now());
+    const timer = setTimeout(async () => {
+      // An older read can predate the response. Coalesce the burst while it
+      // finishes, then read again after Chromium has applied the new cookies.
+      await item.cookieCapture?.catch(() => {});
+      if (item.cookieChangeTimer !== timer) return;
+      item.cookieChangeTimer = null;
+      if (item.stopping) return;
+      item.nextCookieChangeCaptureAt = performance.now() + COOKIE_CHANGE_INTERVAL_MS;
+      await this.captureRunningCookies(item, { force: true });
+    }, delay);
+    timer.unref?.();
+    item.cookieChangeTimer = timer;
+  },
+
   async saveClosingCookies(id, item) {
-    if (!shouldSyncCookies(this.profiles.get(id))) return false;
-    // An event-driven capture may already be in flight. Request one final
-    // snapshot if the browser is still available, then keep the last good one.
-    if (item.cookieCapture) await item.cookieCapture;
-    if (!isChildExited(item.child)) await this.captureRunningCookies(item, { force: true });
+    const launchCookies = item.profile?.cookies || '';
+    const canSave = profile => this.running.get(id) === item && shouldSyncCookies(profile)
+      && (profile.cookies || '') === launchCookies;
+    if (!canSave(this.profiles.get(id))) return false;
+    // A background read and a final fresh read share the same close deadline.
+    // A stalled reader leaves the last complete snapshot available for saving.
+    const deadline = performance.now() + COOKIE_CLOSE_TIMEOUT_MS;
+    const signal = AbortSignal.timeout(COOKIE_CLOSE_TIMEOUT_MS);
+    const capture = async () => {
+      if (item.cookieCapture) await item.cookieCapture;
+      const remaining = Math.floor(deadline - performance.now());
+      if (signal.aborted || remaining <= 0 || isChildExited(item.child) || !canSave(this.profiles.get(id))) return;
+      await this.captureRunningCookies(item, { force: true, timeout: remaining });
+    };
+    await waitForLaunchProbe(capture(), signal).catch(() => {});
     const latest = this.profiles.get(id);
     const snapshot = item.cookieSnapshot;
-    if (this.running.get(id) !== item || !shouldSyncCookies(latest) || !snapshot
-        || (latest.cookies || '') !== (item.profile.cookies || '')) return false;
+    if (!canSave(latest) || !snapshot) return false;
     if (snapshot === latest.cookies || (snapshot === '[]' && !latest.cookies)) return true;
     try {
       await persistProfileSync(this, {
@@ -298,7 +379,11 @@ module.exports = {
       });
     }
 
-    if (profileId) this.resetFingerprintVerificationFailures(profileId);
+    // Startup failures must survive process cleanup so the next launch can
+    // enforce the consecutive-delivery-failure limit.
+    if (profileId && !item.startupPending && reason !== 'start-failed') {
+      this.resetFingerprintVerificationFailures(profileId);
+    }
     const cleanupPromise = this.cleanupRunningItem(profileId, item, {
       reason,
       expected: options.expected !== undefined ? options.expected : item.stopping === true,
@@ -315,6 +400,18 @@ module.exports = {
     beginProfileStop(this, profileId, item);
     observeProfileStop(this, profileId, cleanupPromise, item);
     return cleanupPromise;
+  },
+
+  waitForBrowserExitAfterClose(child, connection, method, timeout) {
+    if (isChildExited(child)) return Promise.resolve(true);
+    if (connection?.closed || typeof connection?.command !== 'function') return Promise.resolve(false);
+    // A browser can exit before acknowledging the close command. Register the
+    // waiter first and send only to the original browser endpoint.
+    const exited = this.waitForChildExit(child, timeout);
+    try {
+      void Promise.resolve(connection.command(method, {}, Math.min(timeout, 5000))).catch(() => {});
+    } catch (_) { /* Child exit still determines whether force-kill is needed. */ }
+    return exited;
   },
 
   waitForChildExit(child, timeout = 3000) {
@@ -350,20 +447,21 @@ module.exports = {
    * or never fires child 'exit'. Poll CDP — if port dies or all pages are gone, stop env.
    */
   startRunningWatch(item) {
-    if (!item || item.watchToken || item.cleanedUp || item.stopping) return;
+    if (!item || item.watchController || item.cleanedUp || item.stopping) return;
     const profileId = item.profile?.id;
-    const token = Symbol('running watch');
-    item.watchToken = token;
-    const ownsWatch = () => item.watchToken === token && !item.cleanedUp && !item.stopping
+    const controller = new AbortController();
+    const { signal } = controller;
+    item.watchController = controller;
+    const ownsWatch = () => item.watchController === controller && !item.cleanedUp && !item.stopping
       && this.running.get(profileId) === item;
     void this.captureRunningCookies?.(item);
     const tick = async () => {
       if (!ownsWatch()) return;
       item.watchTimer = null;
-      void this.captureRunningCookies?.(item);
       let pageCount = -1;
       let observedTabs = null;
-      let sessionUrls;
+      let observedContexts = null;
+      const sessionRevision = item.sessionTabRevision;
       let cdpAlive = false;
       let processAlive = true;
       if (item.pid) {
@@ -374,38 +472,28 @@ module.exports = {
           processAlive = Boolean(error && (error.code === 'EPERM' || error.code === 'EACCES'));
         }
       }
+      if (processAlive) void this.captureRunningCookies?.(item);
       // Firefox uses its own BiDi connection for liveness and tab snapshots.
       const cdpCapable = Boolean(item.port) && item.engine !== 'firefox';
-      if (cdpCapable) {
-        try {
-          observedTabs = await cdp.tabs(item.port);
-          cdpAlive = true;
-          pageCount = observedTabs.length;
-          if (pageCount) sessionUrls = observedTabs.map(page => page.url);
-        } catch (_) {
-          // A failed list leaves the window count unknown. Check connection
-          // liveness independently before scheduling browser cleanup.
-          try {
-            await cdp.json(`http://127.0.0.1:${item.port}/json/version`);
-            cdpAlive = true;
-          } catch (_) { cdpAlive = false; }
-        }
-      } else if (item.engine === 'firefox') {
+      if (processAlive && cdpCapable) {
+        const { alive, tabs } = await readChromiumWatchTabs(item, signal);
+        cdpAlive = alive;
+        observedTabs = tabs ?? null;
+        pageCount = observedTabs?.length ?? -1;
+      } else if (processAlive && item.engine === 'firefox') {
         if (item.bidiConnection && !item.bidiConnection.closed) {
           try {
             const tree = await item.bidiConnection.command('browsingContext.getTree', { maxDepth: 0 }, 2000);
             cdpAlive = Array.isArray(tree?.contexts) && tree.contexts.every(context => typeof context?.url === 'string');
-            if (cdpAlive && tree.contexts.length) sessionUrls = tree.contexts.map(context => context.url);
+            if (cdpAlive) observedContexts = tree.contexts;
           } catch (_) { cdpAlive = false; }
         }
-      } else {
-        cdpAlive = true;
-      }
+      } else cdpAlive = processAlive;
 
       // Stop may have started while the CDP probes were in flight. Never let a
       // stale watcher callback act on, or reschedule itself for, a torn-down item.
       if (!ownsWatch()) return;
-      if (sessionUrls) item.sessionUrls = sessionUrls;
+      rememberSessionTabs(item, observedTabs || observedContexts, sessionRevision);
 
       if (item.engine === 'firefox') {
         try { assertUrlAccessPolicySupported(runtimePolicyProfile(item.profile, this.profiles?.get?.(profileId)), 'firefox'); }
@@ -474,6 +562,7 @@ module.exports = {
               trackOn: item,
               phase: 'watch-ensure',
               observedTabs,
+              signal,
             }).catch((error) => {
               if (!ownsWatch()) return;
               item.cdpError = `fingerprint injection failed: ${error.message}`;
@@ -489,7 +578,9 @@ module.exports = {
               return this.handleBrowserGone(profileId, item, 'runtime-fingerprint-failed', {
                 expected: false, error: error.message, kill: true, waitForExit: true,
               }).catch((cleanupError) => this.emit({ type: 'sync-error', id: profileId, message: cleanupError.message }));
-            }).finally(() => { item.fpEnsureBusy = false; });
+            }).finally(() => {
+              if (item.watchController === controller) item.fpEnsureBusy = false;
+            });
           }
         }
       }
@@ -504,10 +595,19 @@ module.exports = {
 
   clearRunningWatch(item) {
     if (!item) return;
-    item.watchToken = null;
+    const controller = item.watchController;
+    item.watchController = null;
+    controller?.abort();
+    item.startupExtensionGuardController?.abort();
+    item.startupExtensionGuardController = null;
+    item.fpEnsureBusy = false;
     if (item.watchTimer) {
       clearTimeout(item.watchTimer);
       item.watchTimer = null;
+    }
+    if (item.cookieChangeTimer) {
+      clearTimeout(item.cookieChangeTimer);
+      item.cookieChangeTimer = null;
     }
     item.watchEmptyTicks = 0;
     item.watchDeadTicks = 0;
@@ -549,6 +649,7 @@ module.exports = {
   beginShutdown() {
     this.shuttingDown = true;
     for (const [id, start] of this.starting || []) start.abortController?.abort(startCancelledError(id));
+    for (const [id, restart] of this.restarting || []) restart.abortController.abort(startCancelledError(id));
   },
 
   assertStartGenerationActive(id, generation) {

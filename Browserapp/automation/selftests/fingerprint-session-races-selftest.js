@@ -19,7 +19,7 @@ async function harness(type, behavior = {}) {
   const item = { port: 12345, profile, fingerprint: fp };
   const connection = { closed: false, close() { this.closed = true; }, async command(method, params = {}, options = {}) {
     commands.push({ method, params, sessionId: options.sessionId });
-    if (method === 'Target.getTargets') return behavior.targets?.(target) || { targetInfos: exists ? [target] : [] };
+    if (method === 'Target.getTargets') return behavior.targets?.(target, options) || { targetInfos: exists ? [target] : [] };
     if (method === 'Target.setAutoAttach' && !options.sessionId && behavior.initial !== false && exists) {
       queueMicrotask(() => { onEvent(attach('old'), connection); });
     }
@@ -32,7 +32,9 @@ async function harness(type, behavior = {}) {
     if (method === 'Target.closeTarget') { exists = false;return { success: true }; }
     return {};
   } };
-  function attach(sessionId) { return { method: 'Target.attachedToTarget', params: { sessionId, targetInfo: target, waitingForDebugger: true } }; }
+  function attach(sessionId, targetId = target.targetId) {
+    return { method: 'Target.attachedToTarget', params: { sessionId, targetInfo: { ...target, targetId }, waitingForDebugger: true } };
+  }
   const engine = {
     networkInfo: new Map(), emit: (event) => events.push(event),
     applyFingerprintToSession: async (_connection, sessionId, _item, _fp, info) => behavior.apply?.(sessionId, info),
@@ -48,7 +50,7 @@ async function harness(type, behavior = {}) {
     return onEvent({ method, params }, connection);
   };
   return { item, engine, connection, commands, events, evaluations, startup, dispatch,
-    attach: (id) => { exists = true;return onEvent(attach(id), connection); },
+    attach: (id, targetId) => { exists = true;return onEvent(attach(id, targetId), connection); },
     cleanup() { item.workerFingerprintConnection?.close();Object.assign(cdp, saved); },
   };
 }
@@ -109,12 +111,13 @@ async function harness(type, behavior = {}) {
     try {
       await h.startup;
       let reads = 0;
+      const secondRead = deferred();
       behavior.targets = (target) => {
-        reads += 1;
+        if (++reads === 2) secondRead.resolve();
         return { targetInfos: [target] }; // both snapshots were taken before destruction
       };
       const checking = h.dispatch('Target.detachedFromTarget', { sessionId: 'old', targetId: 'target' });
-      await turn();
+      await secondRead.promise;
       assert.equal(reads, 2);
       assert.equal(h.engine.stopped, undefined);
       h.dispatch('Target.targetDestroyed', { targetId: 'target' });
@@ -124,20 +127,71 @@ async function harness(type, behavior = {}) {
   });
   await test('a closed connection cannot invalidate a replacement after a delayed target check', async () => {
     const behavior = {}, h = await harness('page', behavior);
-    const confirmation = deferred();
+    const confirmation = deferred(), secondRead = deferred();
     let reads = 0;
     try {
       await h.startup;
-      behavior.targets = (target) => ++reads === 1 ? { targetInfos: [target] } : confirmation.promise;
-      h.dispatch('Target.detachedFromTarget', { sessionId: 'old', targetId: 'target' });
-      await turn();
+      behavior.targets = (target) => {
+        if (++reads === 1) return { targetInfos: [target] };
+        secondRead.resolve();
+        return confirmation.promise;
+      };
+      const checking = h.dispatch('Target.detachedFromTarget', { sessionId: 'old', targetId: 'target' });
+      await secondRead.promise;
       assert.equal(reads, 2);
       h.connection.close();
       h.item.workerFingerprintConnection = { close() {} };
       confirmation.resolve({ targetInfos: [{ targetId: 'target', type: 'page' }] });
-      await turn();
+      await checking;
       assert.equal(h.engine.stopped, undefined);
     } finally { h.cleanup(); }
+  });
+  await test('a burst of detached tabs shares one snapshot and cancels it when all targets are destroyed', async () => {
+    const behavior = {}, h = await harness('page', behavior);
+    const read = deferred(), response = deferred();
+    try {
+      await h.startup;
+      const pages = Array.from({ length: 24 }, (_, index) => `page-${index}`);
+      await Promise.all(pages.map(id => h.attach(id, id)));
+      let reads = 0;
+      behavior.targets = (_target, { signal }) => { reads++; read.resolve(signal); return response.promise; };
+      const detached = pages.map(id => h.dispatch('Target.detachedFromTarget', { sessionId: id, targetId: id }));
+      const signal = await read.promise;
+      assert.equal(reads, 1);
+      h.dispatch('Target.targetDestroyed', { targetId: pages[0] });
+      await detached[0];
+      assert.equal(signal.aborted, false, 'other detached tabs still need the same in-flight snapshot');
+      for (const id of pages.slice(1)) h.dispatch('Target.targetDestroyed', { targetId: id });
+      await Promise.all(detached);
+      assert.equal(signal.aborted, true);
+      assert.equal(reads, 1);
+      assert.equal(h.engine.stopped, undefined);
+
+      await h.attach('close-fast', 'close-fast');
+      const fast = h.dispatch('Target.detachedFromTarget', { sessionId: 'close-fast', targetId: 'close-fast' });
+      h.dispatch('Target.targetDestroyed', { targetId: 'close-fast' });
+      await fast;
+      assert.equal(reads, 1, 'destruction before dispatch skips the snapshot entirely');
+    } finally { response.resolve({ targetInfos: [] }); h.cleanup(); }
+  });
+  await test('a detach after dispatch uses its own fresh snapshot and still detects a live target', async () => {
+    const behavior = {}, h = await harness('page', behavior);
+    const firstRead = deferred(), formerSnapshot = deferred();
+    try {
+      await h.startup;
+      let reads = 0;
+      behavior.targets = () => {
+        if (++reads === 1) { firstRead.resolve(); return formerSnapshot.promise; }
+        return { targetInfos: [{ targetId: 'new-target', type: 'page' }] };
+      };
+      const formerCheck = h.dispatch('Target.detachedFromTarget', { sessionId: 'old', targetId: 'target' });
+      await firstRead.promise;
+      await h.attach('new', 'new-target');
+      await h.dispatch('Target.detachedFromTarget', { sessionId: 'new', targetId: 'new-target' });
+      assert.equal(reads, 3, 'the live target requires two fresh snapshots');
+      assert.equal(h.engine.stopped, true);
+      await formerCheck;
+    } finally { formerSnapshot.resolve({ targetInfos: [] }); h.cleanup(); }
   });
   await test('initial enumerations ignore a target destroyed before the snapshot returns', async () => {
     const snapshot = deferred();

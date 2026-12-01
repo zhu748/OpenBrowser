@@ -472,6 +472,59 @@ async function checkFullProfileListSingleSnapshot() {
   assert.deepEqual(await service.request('profiles:list'), []);
 }
 
+async function checkOpenRowsProjection() {
+  const { BrowserEngine } = require('../../engine');
+  const { TrackedProfileMap } = require('../../engine/profile-revisions');
+  const service = Object.create(LocalService.prototype);
+  service.load = async () => {};
+  service.data = { groups: [{ id: 7, projectName: 'Project' }], labels: [{ id: 1, name: 'Label', color: '#000' }] };
+  const profile = { id: 'open', name: 'Open', groupId: '7', tag: '1', cookies: 'private cookies',
+    platform: { accounts: [{ url: 'https://fixture.test', password: 'private password', totpSecret: 'private secret' }] } };
+  const profiles = new TrackedProfileMap([[profile.id, profile], ['idle', { id: 'idle' }], ['closing', { id: 'closing' }],
+    ['trashed', { id: 'trashed', trashed: true }], ['other', { id: 'other' }]]);
+  const runtimeReads = [];
+  service.engine = Object.assign(Object.create(BrowserEngine.prototype), {
+    profiles, running: new Map([['closing', {}], ['trashed', {}], ['open', {}]]),
+    assignments: new Map([['open', new Set(['ext'])]]), networkInfo: new Map([['open', { ip: '192.0.2.1' }]]),
+    publicRunning(id) {
+      runtimeReads.push(id);
+      return id === 'open' ? { running: true, pid: 50, engine: 'firefox' } : { running: false };
+    },
+    status() { throw Error('Open window selection must not build a full status snapshot'); },
+  });
+  const [opened] = await service.request('profiles:open-rows');
+  assert.deepEqual(runtimeReads, ['open', 'closing']);
+  assert.equal(opened.projectName, 'Project');
+  assert.equal(opened.labelInfo[0].labelName, 'Label');
+  assert.equal(opened.pid, 50);
+  assert.equal(opened.lastIp, '192.0.2.1');
+  assert.deepEqual(opened.assignedExtensions, ['ext']);
+  assert.equal(opened.cookie, '');
+  assert.equal(opened.windowPlatformList[0].platformPassword, '');
+  assert.equal(opened.windowPlatformList[0].platformEfa, '');
+  runtimeReads.length = 0;
+  const selected = await service.request('profiles:open-rows', { ids: ['idle', 'trashed', 'open', 'open', 'missing'] });
+  assert.deepEqual(selected.map(row => [row.id, row.openStatus]), [['open', true], ['idle', false]]);
+  assert.deepEqual(runtimeReads, ['open', 'idle']);
+  assert.deepEqual(await service.request('profiles:open-rows', { ids: [] }), []);
+
+  runtimeReads.length = 0;
+  const page = await service.request('profiles:query', { page_size: 1 });
+  assert.deepEqual(runtimeReads, ['open']);
+  assert.equal(page.total, 4);
+  assert.equal(page.rows[0].cookie, '');
+  assert.equal(page.rows[0].windowPlatformList[0].platformPassword, '');
+  assert.equal(page.rows[0].coreType, 'Firefox');
+  assert.equal(page.rows[0].rev, profiles.revisionOf('open'));
+  runtimeReads.length = 0;
+  const firefox = await service.request('profiles:query', { openStatus: true, coreType: ['Firefox'] });
+  assert.deepEqual(runtimeReads, ['open', 'closing']);
+  assert.deepEqual(firefox.rows.map(row => row.id), ['open']);
+  assert.equal(firefox.total, 1);
+  service.engine.running.delete('open');
+  assert.equal((await service.request('profiles:query', { openStatus: true })).total, 0);
+}
+
 async function checkTemplateDeleteWrites() {
   const service = Object.create(LocalService.prototype);
   service.queue = Promise.resolve();
@@ -832,6 +885,7 @@ async function main() {
   await checkExchangeProjectAliases();
   await checkProfileCommitReceipts();
   await checkFullProfileListSingleSnapshot();
+  await checkOpenRowsProjection();
   await checkTemplateDeleteWrites();
   await checkProjectSortWrites();
   await checkProjectDeleteAmbiguity();

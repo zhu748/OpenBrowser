@@ -136,6 +136,45 @@ async function test(name, run) { await run();passed += 1;console.log('PASS ' + n
     const initialized = await h.initialize();
     await assert.rejects(navigateFirefoxStartup(h.connection, initialized.context, ['https://one.test']), /实际 UA 与配置不一致/);
   });
+  await test('a new Firefox startup tab must pass its local document probe before any external request', async () => {
+    const h = fixture({ probe: ({ target }) => target.context === 'second'
+      ? { ...live, userAgent: 'Mismatched new tab' } : live });
+    const initialized = await h.initialize();
+    await assert.rejects(navigateFirefoxStartup(h.connection, initialized.context, ['about:blank', 'https://two.test']), /实际 UA 与配置不一致/);
+    const secondUrls = h.calls.filter(({ method, params }) => method === 'browsingContext.navigate' && params.context === 'second')
+      .map(({ params }) => params.url);
+    assert.deepEqual(secondUrls, ['about:blank']);
+  });
+  await test('Firefox verifies a fresh blank page before downgrading a navigation timeout', async () => {
+    const timedOut = Object.assign(Error('Navigation timed out'), { code: 'timeout' });
+    const h = fixture({ navigate: ({ url }) => {
+      if (url === 'https://one.test/') throw timedOut;
+      return { url };
+    } });
+    const initialized = await h.initialize();
+    const warnings = [];
+    await navigateFirefoxStartup(h.connection, initialized.context, ['https://one.test', 'https://two.test'], {
+      onNavigationError: error => warnings.push(error),
+    });
+    assert.match(warnings[0], /DOMContentLoaded/);
+    const urlsFor = context => h.calls.filter(call => call.method === 'browsingContext.navigate' && call.params.context === context).map(call => call.params.url);
+    assert.deepEqual(urlsFor('initial'), ['https://one.test/', 'about:blank']);
+    assert.deepEqual(urlsFor('second'), ['about:blank', 'https://two.test/']);
+  });
+  await test('Firefox startup cancellation leaves queued tabs unopened', async () => {
+    const sent = deferred(), navigation = deferred();
+    const abort = new AbortController();
+    const h = fixture({ navigate: () => { sent.resolve(); return navigation.promise; } });
+    const initialized = await h.initialize();
+    const started = navigateFirefoxStartup(h.connection, initialized.context,
+      ['https://one.test', 'https://two.test', 'https://three.test', 'https://queued.test'], { signal: abort.signal });
+    await sent.promise;
+    abort.abort(Error('cancelled by caller'));
+    await assert.rejects(started, /cancelled by caller/);
+    navigation.resolve({ url: 'https://one.test/' });
+    assert.equal(h.calls.filter(call => call.method === 'browsingContext.create').length, 2);
+    assert.ok(!h.calls.some(call => call.params?.url === 'https://queued.test/'));
+  });
   await test('startup waits for the shared native context setup before navigating the new tab', async () => {
     const gate = deferred();
     const h = fixture({ emulate: (method, params) => method === 'emulation.setUserAgentOverride' && params.contexts?.[0] === 'second' ? gate.promise : {} });

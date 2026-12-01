@@ -13,25 +13,30 @@ function registrationId(owner) {
 
 // Runtime policy edits must not rebuild a launch identity or change its launch seed.
 function runtimePolicyProfile(launched, saved) {
-  if (!saved) return launched;
+  if (!saved || saved === launched) return launched;
+  const advanced = launched.advanced;
+  const privacy = launched.privacy;
+  const blockVideo = saved.advanced?.blockVideo ?? advanced?.blockVideo;
+  const blockUrls = saved.advanced?.blockUrls ?? advanced?.blockUrls;
+  const allowUrls = saved.advanced?.allowUrls ?? advanced?.allowUrls;
+  const portScanProtect = saved.privacy?.portScanProtect ?? privacy?.portScanProtect;
+  const portScanAllow = saved.privacy?.portScanAllow ?? privacy?.portScanAllow;
+  if (blockVideo === advanced?.blockVideo && blockUrls === advanced?.blockUrls && allowUrls === advanced?.allowUrls
+      && portScanProtect === privacy?.portScanProtect && portScanAllow === privacy?.portScanAllow) return launched;
   return {
     ...launched,
-    advanced: { ...launched.advanced,
-      blockVideo: saved.advanced?.blockVideo ?? launched.advanced?.blockVideo,
-      blockUrls: saved.advanced?.blockUrls ?? launched.advanced?.blockUrls,
-      allowUrls: saved.advanced?.allowUrls ?? launched.advanced?.allowUrls,
-    },
-    privacy: { ...launched.privacy,
-      portScanProtect: saved.privacy?.portScanProtect ?? launched.privacy?.portScanProtect,
-      portScanAllow: saved.privacy?.portScanAllow ?? launched.privacy?.portScanAllow,
-    },
+    advanced: { ...advanced, blockVideo, blockUrls, allowUrls },
+    privacy: { ...privacy, portScanProtect, portScanAllow },
   };
 }
 
-function blockedUrls(profile) {
-  // Website lists have one parser/owner in the request-stage Fetch handler.
-  // Sending the same text as CDP URL globs gave paths and ports two meanings.
-  return profile.advanced?.blockVideo ? ['*.mp4', '*.webm', '*.m3u8', '*.mov', '*.avi'] : [];
+// Website rules belong to the Fetch handler. These CDP patterns cover video only.
+const videoPatterns = Object.freeze(['*.mp4', '*.webm', '*.m3u8', '*.mov', '*.avi']);
+
+function compileTargetRuntimePolicy(profile) {
+  const enabled = profile.privacy?.portScanProtect === true;
+  const allow = enabled ? normalizePortAllowList(profile.privacy?.portScanAllow) : [];
+  return { blockVideo: Boolean(profile.advanced?.blockVideo), enabled, allow, portKey: JSON.stringify([enabled, allow]) };
 }
 
 function statesFor(owner) {
@@ -40,8 +45,8 @@ function statesFor(owner) {
   return states;
 }
 
-async function applyTargetRuntimePolicy({ owner, targetId, invoke, profile, targetType = 'page', waiting = false,
-  registrationOwner = owner, registrationScope = '' }) {
+function applyTargetRuntimePolicy({ owner, targetId, invoke, profile, targetType = 'page', waiting = false,
+  registrationOwner = owner, registrationScope = '', settings = compileTargetRuntimePolicy(profile) }) {
   const states = statesFor(owner);
   const ownerId = registrationId(registrationOwner);
   const key = JSON.stringify([targetId, ownerId, registrationScope]);
@@ -50,6 +55,10 @@ async function applyTargetRuntimePolicy({ owner, targetId, invoke, profile, targ
     state = { targetId, targetType, ownerId, registrationScope, identifier: null, evaluated: false, closed: false };
     states.set(key, state);
   }
+  const { blockVideo, enabled, allow, portKey } = settings;
+  const unchanged = () => state.blockVideo === blockVideo && !state.blockPending &&
+    state.portKey === portKey && !state.evaluationPending && state.evaluated === !waiting;
+  if (!state.pending && !state.closed && !state.registrationError && unchanged()) return;
   const command = async (method, params) => {
     if (state.closed) throw new Error('Runtime policy session was closed');
     return invoke(method, params);
@@ -57,18 +66,18 @@ async function applyTargetRuntimePolicy({ owner, targetId, invoke, profile, targ
   const previous = state.pending || Promise.resolve();
   const task = previous.catch(() => {}).then(async () => {
     if (state.closed) throw new Error('Runtime policy session was closed');
-    const urls = blockedUrls(profile);
-    const blockKey = JSON.stringify(urls);
-    if (state.blockKey !== blockKey) {
-      if (urls.length || state.blockKey && state.blockKey !== '[]') {
+    if (state.registrationError) throw state.registrationError;
+    if (unchanged()) return;
+    if (state.blockVideo !== blockVideo || state.blockPending) {
+      if (blockVideo || state.blockVideo || state.blockPending) {
+        // The browser may have applied a command whose acknowledgement was lost.
+        state.blockPending = true;
         await command('Network.enable', {});
-        await command('Network.setBlockedURLs', { urls });
+        await command('Network.setBlockedURLs', { urls: blockVideo ? videoPatterns : [] });
+        state.blockPending = false;
       }
-      state.blockKey = blockKey;
+      state.blockVideo = blockVideo;
     }
-    const enabled = profile.privacy?.portScanProtect === true;
-    const allow = enabled ? normalizePortAllowList(profile.privacy?.portScanAllow) : [];
-    const portKey = JSON.stringify([enabled, allow]);
     const changed = state.portKey !== portKey;
     const worker = /worker$/.test(targetType);
     if (changed && !worker) {
@@ -83,24 +92,38 @@ async function applyTargetRuntimePolicy({ owner, targetId, invoke, profile, targ
       }
       if (enabled) {
         await command('Page.enable', {});
-        const added = await command('Page.addScriptToEvaluateOnNewDocument', { source: buildPortScanProtectionScript(allow) });
+        const method = 'Page.addScriptToEvaluateOnNewDocument';
+        const unconfirmed = (cause) => {
+          state.registrationError = Object.assign(new Error('Port protection registration could not be confirmed; a fresh target is required', { cause }),
+            { code: 'FINGERPRINT_REGISTRATION_UNCONFIRMED' });
+          return state.registrationError;
+        };
+        let added;
+        try { added = await command(method, { source: buildPortScanProtectionScript(allow) }); }
+        catch (error) {
+          if (error?.message === 'CDP timeout: ' + method) throw unconfirmed(error);
+          throw error;
+        }
         state.identifier = added?.identifier || added?.result?.identifier;
-        if (!state.identifier) throw new Error('Port protection registration returned no identifier');
+        if (!state.identifier) throw unconfirmed();
       }
     }
-    if (!waiting && (changed || !state.evaluated) && (enabled || state.enabled)) {
+    if (!waiting && (state.evaluationPending || (changed || !state.evaluated) && (enabled || state.enabled))) {
+      state.evaluationPending = true;
       const result = await command('Runtime.evaluate', { expression: buildPortScanProtectionScript(allow, { enabled }) });
       const exception = result?.exceptionDetails || result?.result?.exceptionDetails;
       if (exception) throw new Error(exception.exception?.description || exception.text || 'Port protection execution failed');
+      state.evaluationPending = false;
     }
     if (state.closed) throw new Error('Runtime policy session was closed');
     state.portKey = portKey;
     state.enabled = enabled;
     state.evaluated = !waiting;
+  }).finally(() => {
+    if (state.pending === task) state.pending = null;
   });
   state.pending = task;
-  try { await task; }
-  finally { if (state.pending === task) state.pending = null; }
+  return task;
 }
 
 function forgetTargetRuntimePolicy(owner, targetId, registrationOwner, registrationScope) {
@@ -121,4 +144,4 @@ function pruneRuntimePolicyPages(owner, ids) {
   }
 }
 
-module.exports = { runtimePolicyProfile, applyTargetRuntimePolicy, forgetTargetRuntimePolicy, pruneRuntimePolicyPages };
+module.exports = { runtimePolicyProfile, compileTargetRuntimePolicy, applyTargetRuntimePolicy, forgetTargetRuntimePolicy, pruneRuntimePolicyPages };

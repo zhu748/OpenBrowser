@@ -43,12 +43,17 @@ async function json(url, method = 'GET', options = {}) {
   return JSON.parse(await request(url, method, options));
 }
 
+function normalizeCommandTimeout(options) {
+  const parsed = Number(options?.timeout ?? options);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 6000;
+}
+
 // One-shot transport: opens a dedicated socket per command and closes it on settle.
 // Kept as the fallback for pool overflow and as a reference for behaviour parity.
-function callDedicated(webSocketUrl, method, params = {}, timeout = 6000, __deadline = null) {
-  const parsed = Number(timeout);
-  const budget = Number.isFinite(parsed) && parsed > 0 ? parsed : 6000;
-  const deadline = __deadline ?? performance.now() + budget;
+function callDedicated(webSocketUrl, method, params = {}, options = 6000, __deadline = null) {
+  const signal = options?.signal;
+  if (signal?.aborted) return Promise.reject(signal.reason);
+  const deadline = __deadline ?? performance.now() + normalizeCommandTimeout(options);
   if (performance.now() >= deadline) return Promise.reject(new Error(`CDP timeout: ${method}`));
   return new Promise((resolve, reject) => {
     if (typeof WebSocket !== 'function') return reject(new Error('WebSocket API is unavailable in this host runtime'));
@@ -59,14 +64,23 @@ function callDedicated(webSocketUrl, method, params = {}, timeout = 6000, __dead
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
       try { socket.close(); } catch (_) {}
       fn(arg);
     };
+    const abort = () => finish(reject, signal.reason);
     const timer = setTimeout(() => finish(reject, new Error(`CDP timeout: ${method}`)), Math.max(0, Math.ceil(deadline - performance.now())));
+    signal?.addEventListener('abort', abort, { once: true });
+    if (signal?.aborted) { abort(); return; }
     socket.addEventListener('open', () => {
       if (settled) return;
       if (performance.now() >= deadline) return finish(reject, new Error(`CDP timeout: ${method}`));
-      try { socket.send(JSON.stringify({ id, method, params })); }
+      try {
+        const payload = JSON.stringify({ id, method, params });
+        if (settled) return;
+        if (performance.now() >= deadline) return finish(reject, new Error(`CDP timeout: ${method}`));
+        socket.send(payload);
+      }
       catch (error) { finish(reject, error instanceof Error ? error : new Error(`CDP send failed: ${method}`)); }
     });
     socket.addEventListener('message', (event) => {
@@ -182,64 +196,90 @@ function poolAcquire(webSocketUrl, timeout) {
   return entry;
 }
 
-async function call(webSocketUrl, method, params = {}, timeout = 6000, __retried = false, __deadline = null) {
+async function call(webSocketUrl, method, params = {}, options = 6000, __retried = false, __deadline = null) {
+  const signal = options?.signal;
+  signal?.throwIfAborted();
   if (typeof WebSocket !== 'function') {
     return Promise.reject(new Error('WebSocket API is unavailable in this host runtime'));
   }
-  const parsed = Number(timeout);
-  const budget = Number.isFinite(parsed) && parsed > 0 ? parsed : 6000;
-  const deadline = __deadline ?? performance.now() + budget;
+  const deadline = __deadline ?? performance.now() + normalizeCommandTimeout(options);
   const remaining = () => Math.ceil(deadline - performance.now());
   const expired = () => new Error(`CDP timeout: ${method}`);
   if (remaining() <= 0) throw expired();
   const entry = poolAcquire(webSocketUrl, remaining());
-  if (!entry) return callDedicated(webSocketUrl, method, params, budget, deadline);
+  if (!entry) return callDedicated(webSocketUrl, method, params, options, deadline);
 
   // Counts the open phase too: an entry mid-handshake must not look idle to the
   // LRU overflow path below (evicting it would strand the waiter on a 6s timeout).
   entry.inFlight += 1;
-  let timer;
   try {
-    // Each waiter owns its deadline. Timing out a short waiter must neither
-    // close a shared handshake nor dispatch its command after that deadline.
-    let conn;
-    try {
-      conn = await Promise.race([entry.openPromise, new Promise((_resolve, reject) => {
-        timer = setTimeout(() => reject(expired()), Math.max(0, remaining()));
-      })]);
-    } catch (error) {
-      clearTimeout(timer);
-      // A transient handshake failure (target just closed, Chromium momentarily
-      // busy) evicts the pool entry for every concurrent waiter. One retry on a
-      // fresh connection keeps a single slow tick from failing the whole batch —
-      // the __retried guard below previously covered only "dead after race",
-      // letting an open rejection fail every command of the tick outright.
-      if (!__retried && entry.dead && remaining() > 0) {
-        return await call(webSocketUrl, method, params, budget, true, deadline);
+    let conn = entry.conn;
+    if (!conn.opened) {
+      // Only the handshake needs a separate waiter. Each caller owns its
+      // deadline without cutting off any other callers using this connection.
+      let timer, abort;
+      try {
+        conn = await Promise.race([entry.openPromise, new Promise((_resolve, reject) => {
+          timer = setTimeout(() => reject(expired()), Math.max(0, remaining()));
+          if (signal) {
+            abort = () => reject(signal.reason);
+            if (signal.aborted) abort();
+            else signal.addEventListener('abort', abort, { once: true });
+          }
+        })]);
+      } catch (error) {
+        signal?.throwIfAborted();
+        // Retry once when setup failed before sending any command.
+        if (!__retried && entry.dead && remaining() > 0) {
+          return call(webSocketUrl, method, params, options, true, deadline);
+        }
+        throw error;
+      } finally {
+        clearTimeout(timer);
+        if (abort) signal.removeEventListener('abort', abort);
       }
-      throw error;
     }
-    clearTimeout(timer);
+    signal?.throwIfAborted();
     if (entry.dead && !__retried) {
       poolEvict(webSocketUrl, entry);
-      return call(webSocketUrl, method, params, budget, true, deadline);
+      return call(webSocketUrl, method, params, options, true, deadline);
     }
     const commandBudget = remaining();
     if (commandBudget <= 0) throw expired();
     entry.lastUsed = Date.now();
-    const result = await conn.command(method, params, { timeout: commandBudget });
+    const result = await conn.command(method, params, { timeout: commandBudget, signal });
+    signal?.throwIfAborted();
     if (remaining() <= 0) throw expired();
     return result;
   } finally {
-    clearTimeout(timer);
     entry.inFlight -= 1;
     entry.lastUsed = Date.now();
-    if (!entry.dead) armIdleTimer(webSocketUrl, entry);
+    if (!entry.dead) {
+      if (signal?.aborted && !entry.inFlight && !entry.conn.opened) {
+        poolEvict(webSocketUrl, entry);
+        entry.conn.close();
+      } else armIdleTimer(webSocketUrl, entry);
+    }
   }
 }
 
 async function connect(webSocketUrl, options = {}) {
-  return new PersistentConnection(webSocketUrl, options).open(options.timeout);
+  const { signal } = options;
+  signal?.throwIfAborted();
+  const connection = new PersistentConnection(webSocketUrl, options);
+  if (!signal) return connection.open(options.timeout);
+  const cancel = () => connection.close();
+  signal.addEventListener('abort', cancel, { once: true });
+  try {
+    await connection.open(options.timeout);
+    signal.throwIfAborted();
+    return connection;
+  } catch (error) {
+    signal.throwIfAborted();
+    throw error;
+  } finally {
+    signal.removeEventListener('abort', cancel);
+  }
 }
 
 // Explicit teardown for hosts that know a browser is going away (Browser.close flows);
@@ -315,12 +355,12 @@ async function newTab(port, url = 'about:blank') {
   return target;
 }
 
-async function closeTab(port, targetId) {
-  return request(`http://127.0.0.1:${port}/json/close/${encodeURIComponent(targetId)}`);
+async function closeTab(port, targetId, options = {}) {
+  return request(`http://127.0.0.1:${port}/json/close/${encodeURIComponent(targetId)}`, 'GET', options);
 }
 
-async function activateTab(port, targetId) {
-  return request(`http://127.0.0.1:${port}/json/activate/${encodeURIComponent(targetId)}`);
+async function activateTab(port, targetId, options = {}) {
+  return request(`http://127.0.0.1:${port}/json/activate/${encodeURIComponent(targetId)}`, 'GET', options);
 }
 
 async function firstTab(port) {

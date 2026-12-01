@@ -49,6 +49,9 @@ async function startAutomation(context = {}) {
     return null;
   });
 
+  // Transfer records own a separate file and do not depend on profile recovery.
+  const transferStore = new TransferStore(path.join(userDataPath, 'window-transfers.enc'));
+  const transferReady = transferStore.load().catch(error => reportStorageError('transfers', error));
   const proxyStorage = new ProxyStore(path.join(userDataPath, 'proxy-library.json'));
   const proxyStore = await proxyStorage.load().then(() => proxyStorage, error => {
     reportStorageError('proxies', error);
@@ -70,14 +73,10 @@ async function startAutomation(context = {}) {
         message: `账号库恢复时保留了 ${conflicts.length} 个窗口的后续账号修改` });
     },
   });
-  const transferStore = new TransferStore(path.join(userDataPath, 'window-transfers.enc'));
   // A damaged optional store locks that feature without preventing recovery,
   // the local API, or RPA from starting. Writes remain blocked in the store.
-  await Promise.all([['accounts', accountStore], ['transfers', transferStore]].map(async ([feature, store]) => {
-    try { await store.load(); }
-    catch (error) { reportStorageError(feature, error); }
-  }));
-  const [effectiveApiKey, rpaStore] = await Promise.all([apiKeyReady, rpaReady]);
+  const accountReady = accountStore.load().catch(error => reportStorageError('accounts', error));
+  const [effectiveApiKey, rpaStore] = await Promise.all([apiKeyReady, rpaReady, accountReady, transferReady]);
 
   const rpaEngine = rpaStore && new RpaEngine({
     engine,

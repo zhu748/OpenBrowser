@@ -12,16 +12,8 @@ const { assertProfileNotMaintained } = require('./profile-maintenance');
 const { isDeepStrictEqual } = require('node:util');
 const { proxyHasCredentials, sameProxyEndpoint, sameProxyIdentity } = require('./index');
 
-function prepareProfileSync(engine, values, { maintenanceToken, checkRevisions = false, preserveTimestamps = false } = {}) {
-  const profiles = new Map();
-  const assignments = new Map();
-  const networkInvalidations = new Set();
-  const now = new Date().toISOString();
-  // Transport limits bound external requests; full trusted UI snapshots must
-  // accept every loaded profile, including fleets larger than 5000 records.
-  if (!Array.isArray(values)) throw new Error('Invalid profile list');
+function extensionInheritance(engine) {
   const globallyEnabled = engine.listExtensions().filter((extension) => !Array.isArray(extension.assignedGroupIds) && (extension.enabledAll || extension.enabledByDefault)).map((extension) => extension.id);
-  // Hoisted out of the per-profile loop: O(N × E) → O(N + E) for first syncs.
   const builtInIds = [...engine.extensions.values()].filter((extension) => extension.builtIn).map((extension) => extension.id);
   const managedIds = [], projectExtensions = new Map();
   for (const extension of engine.extensions.values()) if (Array.isArray(extension.assignedGroupIds)) {
@@ -31,6 +23,18 @@ function prepareProfileSync(engine, values, { maintenanceToken, checkRevisions =
       projectExtensions.get(group).push(extension.id);
     }
   }
+  return { globallyEnabled, builtInIds, managedIds, projectExtensions };
+}
+
+function prepareProfileSync(engine, values, { maintenanceToken, checkRevisions = false, preserveTimestamps = false } = {}) {
+  const profiles = new Map();
+  const assignments = new Map();
+  const networkInvalidations = new Set();
+  const now = new Date().toISOString();
+  // Transport limits bound external requests; full trusted UI snapshots must
+  // accept every loaded profile, including fleets larger than 5000 records.
+  if (!Array.isArray(values)) throw new Error('Invalid profile list');
+  let inheritance;
   for (const value of values) {
     // Inputs are mutable, and IPC creates fresh objects anyway. Reference
     // equality cannot prove that this profile (or a nested field) is unchanged.
@@ -148,6 +152,10 @@ function prepareProfileSync(engine, values, { maintenanceToken, checkRevisions =
     profiles.set(merged.id, merged);
     const hasSavedAssignment = (assignments.has(merged.id) || engine.assignments.has(merged.id));
     if (isNew || !hasSavedAssignment || previous.groupId !== merged.groupId) {
+      // Ordinary edits keep their assignments. Only resolve fleet-wide
+      // defaults when a row needs to inherit them, at most once per write.
+      inheritance ??= extensionInheritance(engine);
+      const { globallyEnabled, builtInIds, managedIds, projectExtensions } = inheritance;
       const assigned = new Set(assignments.get(merged.id) || engine.assignments.get(merged.id));
       for (const extensionId of globallyEnabled) assigned.add(extensionId);
       for (const extensionId of managedIds) assigned.delete(extensionId);

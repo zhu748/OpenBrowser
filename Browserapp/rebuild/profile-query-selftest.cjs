@@ -150,7 +150,8 @@ async function checkStatusSnapshot(sqlite) {
     const beforeCold = statusState();
     await assert.rejects(readPage({}), error => error === fault);
     const afterColdFailure = statusState();
-    assert.equal(service.profileProjection, undefined, "a failed cold query must not build a search index");
+    const index = service.profileProjection;
+    assert.ok(index, "saved metadata can be reused after a page runtime read fails");
     assert.deepEqual(attempted, ["status-a", "status-b"]);
     const retry = await readPage({ orderName: "windowName", orderType: "asc", pageSize: 2 });
     assert.equal(retry.total, 3, backend + ": a healthy retry must return the entire fleet, not the first partial row");
@@ -159,11 +160,11 @@ async function checkStatusSnapshot(sqlite) {
     const nextPage = await readPage({ orderName: "windowName", orderType: "asc", pageSize: 2, pageIndex: 2 });
     assert.deepEqual(nextPage.rows.map(row => row.id), ["status-c"]);
     assert.equal(nextPage.total, 3);
+    assert.equal(engine._statusCache, beforeCold[0], "pages never prepare the full status cache");
+    assert.deepEqual(attempted, ["status-a", "status-b", "status-b", "status-a", "status-c"]);
     const warm = engine.status();
-    const index = service.profileProjection;
     assert.equal(engine.status(), warm, "subsequent status reads reuse the completed snapshot");
     assert.equal(service.profileIndex(), index, "ordered pages preserve the existing search projection");
-    assert.deepEqual(attempted, ["status-a", "status-b", "status-a", "status-b", "status-c"]);
 
     // A rebuild after invalidation may also fail. An unpublished row with a
     // transient runtime value must not affect the last accepted cursor.
@@ -171,15 +172,15 @@ async function checkStatusSnapshot(sqlite) {
     const positions = engine._statusPositions;
     engine.invalidateStatusCache();
     fail = temporaryRuntime = true;
-    await assert.rejects(readPage({}), error => error === fault);
+    assert.throws(() => engine.status(), error => error === fault);
     assert.equal(engine._statusCache, null);
     assert.equal(engine._statusPositions, positions, "a failed rebuild must not replace the accepted position index");
-    assert.equal(index.snapshot, warm);
+    assert.deepEqual(index.snapshot, live);
     temporaryRuntime = false;
     assert.equal((await readPage({})).total, 3);
+    assert.equal(engine._statusCache, null);
     const delta = engine.statusDelta(cursor, { includeCursor: true, includeWatermark: false });
     assert.deepEqual({ full: delta.full, rows: delta.rows, removed: delta.removed }, { full: false, rows: [], removed: [] });
-    assert.deepEqual(attempted.slice(5), ["status-a", "status-b", "status-a", "status-b", "status-c"]);
     assert.equal(service.profileProjection, index, "a same-version status rebuild does not rebuild membership and ordering");
     assert.equal(engine.profiles, profiles);
     assert.equal(profiles.version, version);

@@ -15,7 +15,7 @@ const membershipActions = new Set(['delete', 'trash', 'restore']);
 export function isProjectListChange(event) {
   // Generic committed profile writes can create profiles or move them between
   // projects. The event has no finer field-level information.
-  if (event?.type === 'status') return event.action === 'profiles-update';
+  if (event?.type === 'status') return ['profiles-update', 'profile-write-rollback'].includes(event.action);
   return event?.type === 'profiles' && (
     event.action === 'group-metadata' ||
     (membershipActions.has(event.action) && (!Array.isArray(event.ids) || event.ids.length > 0))
@@ -121,7 +121,9 @@ export function createTableLoader({ wait, params, read, apply, busy, failed, pag
     } catch (error) {
       if (current()) failed(error);
     } finally {
-      if (latest()) {
+      // Keep foreground selection semantics and the loading state if an
+      // invalidation already queued a replacement for this obsolete read.
+      if (latest() && (readVersion === version?.() || !dirty)) {
         foregroundPending = false;
         busy(false);
       }

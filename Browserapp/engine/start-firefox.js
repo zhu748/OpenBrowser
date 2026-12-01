@@ -155,12 +155,13 @@ module.exports = {
     let liveItem = null;
     let browser = null;
     const startupResources = createStartupResources();
+    const signal = this.starting?.get(profile.id)?.abortController?.signal;
     try {
       ({ profile, assertCurrent: assertLaunchProfileCurrent } = await prepareLaunchProfile(this, profile, {
         lifecycleGeneration,
         assertCurrent: assertLaunchProfileCurrent,
         onStage: stage => { currentStage = stage; },
-        signal: this.starting?.get(profile.id)?.abortController?.signal,
+        signal,
       }));
 
       currentStage = 'kernel'; this.emitStartProgress(profile.id, 'kernel', 30, '正在准备 Firefox 内核…', lifecycleGeneration);
@@ -213,13 +214,13 @@ module.exports = {
         this.emit({ type: 'profile-launch-data-cleared', id: profile.id, removed: clearedLaunchData });
       }
 
-      let customStartUrls = this.resolveStartupUrls(profile);
+      let customStartUrls = this.resolveStartupUrls(profile, message => reportStartupNavigationError(this, profile.id, message, lifecycleGeneration));
       if (profile.advanced.tabMode === 'restore' || profile.advanced.restoreSession) {
         const restoredUrls = await readDeferredSessionUrls(root);
         if (restoredUrls.length) customStartUrls = restoredUrls;
         else await preserveLegacySession(root, 'firefox');
       }
-      const infoStartUrl = openWorkbench(profile)
+      const infoStartUrl = !customStartUrls.length && openWorkbench(profile)
         ? await this.buildStartPageUrl(
           { ...profile, exitIp: pageNetwork.ip || profile.exitIp || '', title: profile.title || profile.name },
           root,
@@ -309,7 +310,6 @@ module.exports = {
 
       currentStage = 'bidi';
       this.emitStartProgress(profile.id, 'bidi', 76, '正在等待 Firefox BiDi…', lifecycleGeneration);
-      const signal = this.starting?.get(profile.id)?.abortController?.signal;
       let endpoint;
       try {
         if (childExitState.error) throw childExitState.error;
@@ -346,6 +346,7 @@ module.exports = {
         childExitState,
         lifecycleGeneration,
         launchProfileSnapshot,
+        startupPending: true,
         cleanupState: 'active',
         cleanupAttempts: 0,
         cleanedUp: false,
@@ -370,37 +371,53 @@ module.exports = {
         },
       });
       item.bidiConnection = connection;
-      await connection.open();
-      const delivered = await initializeFirefoxFingerprint(connection, fingerprint, profile, {
-        installWorkerFilter: () => installFirefoxWorkerFilter(connection, root, workerSource, { allHttpOrigins: true }),
-        onWorkerError: (error) => {
-          item.workerFingerprintError = error.message;
-          this.emit({ type: 'worker-fingerprint-injection-failed', id: profile.id, message: error.message });
-        },
-      });
-      if(profile.advanced?.imageMaxBytes>0&&!launchOptions.blockImages){
-        const {FirefoxImageFilter}=require('../automation/firefox-image-filter');
-        const filter=new FirefoxImageFilter({limit:profile.advanced.imageMaxBytes,onError:error=>{
-          if(item.stopping||item.cleanedUp)return;
-          this.emit({type:'image-size-filter-error',id:profile.id,message:error.message});
-          if(error.fatal)this.handleBrowserGone(profile.id,item,'image-filter-failed',{expected:false,error:error.message,kill:true,waitForExit:true}).catch(cleanupError=>this.emit({type:'sync-error',id:profile.id,message:cleanupError.message}));
-        }});
-        item.firefoxImageFilter=filter;startupResources.firefoxImageFilter=filter;
-        await filter.install(connection,root);
-        delivered.capabilities.imageSizeFilter=true;
+      const cancelBidiSetup = () => connection.close();
+      signal?.throwIfAborted();
+      signal?.addEventListener('abort', cancelBidiSetup, { once: true });
+      let delivered;
+      try {
+        await connection.open();
+        delivered = await initializeFirefoxFingerprint(connection, fingerprint, profile, {
+          installWorkerFilter: () => installFirefoxWorkerFilter(connection, root, workerSource, { allHttpOrigins: true }),
+          onWorkerError: (error) => {
+            item.workerFingerprintError = error.message;
+            this.emit({ type: 'worker-fingerprint-injection-failed', id: profile.id, message: error.message });
+          },
+        });
+        if (profile.advanced?.imageMaxBytes > 0 && !launchOptions.blockImages) {
+          const { FirefoxImageFilter } = require('../automation/firefox-image-filter');
+          const filter = new FirefoxImageFilter({ limit: profile.advanced.imageMaxBytes, onError: error => {
+            if (item.stopping || item.cleanedUp) return;
+            this.emit({ type: 'image-size-filter-error', id: profile.id, message: error.message });
+            if (error.fatal) this.handleBrowserGone(profile.id, item, 'image-filter-failed', {
+              expected: false, error: error.message, kill: true, waitForExit: true,
+            }).catch(cleanupError => this.emit({ type: 'sync-error', id: profile.id, message: cleanupError.message }));
+          } });
+          item.firefoxImageFilter = filter;
+          startupResources.firefoxImageFilter = filter;
+          await filter.install(connection, root);
+          delivered.capabilities.imageSizeFilter = true;
+        }
+      } catch (error) {
+        signal?.throwIfAborted();
+        throw error;
+      } finally {
+        signal?.removeEventListener('abort', cancelBidiSetup);
       }
       this.assertStartGenerationActive(profile.id, lifecycleGeneration);
       item.bidiContext = delivered.context;
       item.fingerprintWarnings = delivered.warnings;
-      currentStage = 'verify'; this.emitStartProgress(profile.id, 'verify', 94, 'Firefox 页面指纹校验完成', lifecycleGeneration);
+      currentStage = 'navigate'; this.emitStartProgress(profile.id, 'navigate', 94, '正在打开 Firefox 启动网址…', lifecycleGeneration);
       await navigateFirefoxStartup(connection, delivered.context, [startUrl, ...extraStartUrls], {
         onNavigationError: error => reportStartupNavigationError(this, profile.id, error, lifecycleGeneration),
+        signal,
       });
       this.assertStartGenerationActive(profile.id, lifecycleGeneration);
       if (this.running.get(profile.id) !== item || item.cleanedUp || item.stopping || item.childExitState?.exited || item.childExitState?.error) {
         throw new Error(item.cdpError || 'Firefox 在启动过程中异常退出');
       }
       item.capabilities = delivered.capabilities;
+      item.startupPending = false;
       currentStage = 'ready'; this.emitStartProgress(profile.id, 'ready', 100, 'Firefox 启动完成', lifecycleGeneration);
       this.startRunningWatch(item);
       // Report verified document delivery and the remaining worker/API limits.

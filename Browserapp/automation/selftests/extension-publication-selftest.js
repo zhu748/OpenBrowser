@@ -22,6 +22,73 @@ function fixture(count = 2) {
   });
 }
 
+async function checkStartupRefresh(root) {
+  const userData = path.join(root, 'startup');
+  const open = () => new BrowserEngine({ getPath: () => userData });
+  const setup = open();
+  const bundle = path.join(root, 'bundled-extension');
+  const installed = path.join(root, 'installed');
+  const damaged = path.join(root, 'damaged');
+  const writeManifest = async (directory, name, version) => {
+    await fs.mkdir(directory, { recursive: true });
+    await fs.writeFile(path.join(directory, 'manifest.json'), JSON.stringify({ manifest_version: 3, name, version }));
+  };
+  await writeManifest(bundle, 'Marker', '1');
+  await writeManifest(installed, 'Installed', '1');
+  await fs.mkdir(damaged);
+  let reopened;
+  try {
+    await setup.init(bundle);
+    const [marker] = setup.extensions.values();
+    const item = await setup.readExtension(installed);
+    setup.extensions.set('legacy-id', { ...item, id: 'legacy-id', source: 'chrome-store', storeId: 'store-id', enabledByDefault: true });
+    setup.extensions.set('old-marker', { ...marker, id: 'old-marker', path: path.join(root, 'old', 'bundled-extension') });
+    setup.extensions.set('missing', { ...item, id: 'missing', path: path.join(root, 'missing') });
+    setup.extensions.set('damaged', { ...item, id: 'damaged', path: damaged });
+    for (let index = 0; index < 6; index++) {
+      const directory = path.join(root, `installed-${index}`);
+      await writeManifest(directory, `Extension ${index}`, '1');
+      const extension = await setup.readExtension(directory);
+      setup.extensions.set(extension.id, extension);
+    }
+    setup.profiles.set('p', setup.sanitizeProfile({ id: 'p', name: 'Fixture' }));
+    setup.assignments.set('p', new Set(['old-marker', 'legacy-id', 'missing', 'damaged']));
+    await setup._persistNow();
+    setup.sqliteStore.close();
+    await writeManifest(installed, '__MSG_extensionName__', '2');
+    await fs.mkdir(path.join(installed, '_locales', 'en'), { recursive: true });
+    await fs.writeFile(path.join(installed, '_locales', 'en', 'messages.json'), '{"extensionName":{"message":"Updated"}}');
+
+    reopened = open();
+    const readExtension = reopened.readExtension.bind(reopened);
+    let active = 0, peak = 0, bundleReads = 0;
+    reopened.readExtension = async (directory, builtIn) => {
+      peak = Math.max(peak, ++active);
+      if (directory === bundle) bundleReads++;
+      try { return await readExtension(directory, builtIn); }
+      finally { active--; }
+    };
+    await reopened.init(bundle);
+    assert.equal(bundleReads, 1, 'startup verifies the installed bundle once');
+    assert.ok(peak > 1 && peak <= 8, 'extension directory reads use bounded concurrency');
+    assert.deepEqual(reopened.extensions.get('legacy-id'), {
+      ...item, id: 'legacy-id', source: 'chrome-store', storeId: 'store-id', enabledByDefault: true, name: 'Updated', version: '2',
+    });
+    assert.equal(reopened.extensions.has('missing'), false);
+    assert.equal(reopened.extensions.has('old-marker'), false);
+    assert.equal(reopened.extensions.has('damaged'), true, 'an existing directory with no readable manifest keeps its record');
+    const expected = new Set([marker.id, 'legacy-id', 'damaged']);
+    assert.deepEqual(reopened.assignments.get('p'), expected);
+    assert.deepEqual(reopened.sqliteStore.getAssignments().get('p'), expected);
+    const before = reopened.extensions.size;
+    assert.equal((await reopened.addExtension(installed)).id, 'legacy-id');
+    assert.equal(reopened.extensions.size, before, 'adding the same path reuses its stored id');
+  } finally {
+    setup.sqliteStore?.close();
+    reopened?.sqliteStore?.close();
+  }
+}
+
 async function main() {
   const engine = fixture();
   const original = new Set(['other']); engine.assignments.set('p0', original);
@@ -104,7 +171,8 @@ async function main() {
     await durable.removeExtension('ext');
     assert.equal(store.listExtensions().length, 0);
     assert.equal(store.getAssignments().get('p0')?.has('ext') || false, false);
-    console.log('EXTENSION_PUBLICATION_SELFTEST OK (rollback, shared provenance, serialized writes, maintenance, metadata, 1201 profiles, empty-fleet defaults, SQLite atomic removal)');
+    await checkStartupRefresh(root);
+    console.log('EXTENSION_PUBLICATION_SELFTEST OK (rollback, shared provenance, serialized writes, maintenance, metadata, 1201 profiles, SQLite removal and startup refresh)');
   } finally {
     store.close();
     if (keyFile === undefined) delete process.env.OPENBROWSER_MASTER_KEY_FILE; else process.env.OPENBROWSER_MASTER_KEY_FILE = keyFile;

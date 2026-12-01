@@ -192,6 +192,11 @@ const {
       },
     ]);
     service.accountStore = () => accounts;
+    const resolveInputs = service.resolveInputs;
+    service.resolveInputs = function (input) {
+      assert.equal(Object.hasOwn(input, 'fingerDetail'), false, 'each profile only resolves its own fingerprint');
+      return resolveInputs.call(this, input);
+    };
     const batch = await service.request("profiles:create-batch", {
       createCount: 2,
       windowNamePrefix: "批量",
@@ -212,6 +217,7 @@ const {
         { id: 0, proxyCategory: "noproxy" },
       ],
     });
+    service.resolveInputs = resolveInputs;
     const first = engine.profileForEdit(batch[0].id).profile,
       last = engine.profileForEdit(batch[1].id).profile;
     assert.equal(first.userAgent, "Batch-UA-one");

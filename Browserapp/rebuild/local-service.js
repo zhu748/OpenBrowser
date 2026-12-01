@@ -154,20 +154,23 @@ class LocalService {
   async save() {
     await writeRawAtomically(this.file, encodeLocalStore(this.data));
   }
-  profileIndex(snapshot = this.engine.status()) {
+  profileIndex(snapshot) {
     const profiles = this.engine.profiles,
       version = profiles?.version,
       groups = this.data.groups,
       labels = this.data.labels;
+    const fromSavedProfiles = version !== undefined && typeof this.engine.publicProfileView === "function";
+    if (!fromSavedProfiles) snapshot ??= this.engine.status();
     const cached = this.profileProjection;
     if (
       cached && cached.groups === groups && cached.labels === labels &&
-      (cached.snapshot === snapshot || (version !== undefined && cached.profiles === profiles && cached.version === version))
+      cached.fromSavedProfiles === fromSavedProfiles &&
+      (fromSavedProfiles ? cached.profiles === profiles && cached.version === version : cached.snapshot === snapshot)
     ) {
-      cached.snapshot = snapshot;
       return cached;
     }
-    this.profileProjection = buildProfileIndex({ snapshot, profiles, version, groups, labels });
+    if (fromSavedProfiles) snapshot = [...profiles.values()];
+    this.profileProjection = buildProfileIndex({ snapshot, profiles, version, groups, labels, fromSavedProfiles });
     return this.profileProjection;
   }
   decorate(profile, index = this.profileIndex()) {

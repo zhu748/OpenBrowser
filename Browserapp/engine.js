@@ -5,7 +5,7 @@ const { spawn } = require('child_process');
 const cdp = require('./cdp');
 const { TaskScheduler } = require('./automation/task-scheduler');
 const { recordProfileLifecycle, profileLifecycle, recordProfileLaunchWarning, profileLaunchStatus,
-  beginProfileStop, observeProfileStop } = require('./engine/profile-lifecycle');
+  beginProfileStop, observeProfileStop, startCancelledError } = require('./engine/profile-lifecycle');
 const { profileWriteGuard } = require('./engine/profile-write-guard');
 const { allowGoogleLogin } = require('./automation/profile-defaults');
 const { compareKernelVersions } = require('./automation/kernel-versions');
@@ -35,7 +35,7 @@ function loadPreferencesForUpdate(engine, root, id) {
     throw error;
   });
 }
-const { preserveLegacySession } = require('./engine/startup-session');
+const { preserveLegacySession, startupNavigationUrl, captureDeferredSessionUrls } = require('./engine/startup-session');
 const { platformPreflight } = require('./automation/platform-preflight');
 const { ensureStartPageServer } = require('./automation/start-page-server');
 const { killProcessTree } = require('./automation/protocol/cross-platform');
@@ -138,6 +138,7 @@ class BrowserEngine {
     // can acquire the same profile.
     this.starting = new Map();
     this.stopping = new Map();
+    this.restarting = new Map();
     this.deletingProfiles = new Set();
     this.profileMaintenance = new Map();
     this.lifecycleGenerations = new Map(); // Active ownership, not queued start requests.
@@ -765,7 +766,7 @@ class BrowserEngine {
     if (failed) throw failed.reason;
   }
 
-  resolveStartupUrls(profile) {
+  resolveStartupUrls(profile, onInvalid) {
     const urls = [];
     // blank page: no platform URL
     if (String(profile.platform?.type || '') !== 'blank') {
@@ -774,37 +775,18 @@ class BrowserEngine {
       const platformUrl = String(profile.platform?.startUrl || '').trim();
       if (platformUrl && !urls.includes(platformUrl)) urls.push(platformUrl);
     }
-    // Startup-URL 防注入（见 P2 系列）：这些行会原样进入两个内核的 CLI 位置参数
-    // （start.js:582 / start-firefox.js extraStartUrls），与 customArgs 同属
-    // 命令行注入面 —— 但 customArgs 在 profile-sanitizer 有白名单正则，
-    // 这里此前完全没有校验。导入/云端恢复的 profile 会在无人交互时重放该字段。
-    const lines = String(profile.advanced?.startUrls || '')
-      .split(/\r?\n/)
-      .map((s) => s.trim())
-      .filter(Boolean)
-      .filter((line) => {
-        // 硬拒绝 '-'/'--' 开头：浏览器把它们当开关解析（flag 注入第二通道）。
-        if (line.startsWith('-')) {
-          console.warn(`[BrowserEngine] 拒绝可疑启动参数（'-' 前缀，不作为 URL 传递）: ${line.slice(0, 120)}`);
-          return false;
-        }
-        // 带 scheme 的行只允许安全导航目标；注意 chrome:// 等内核 scheme
-        // 仍需显式列入才可用（默认排除，最小攻击面）。
-        const schemeMatch = line.match(/^([a-z][a-z0-9+.-]*):/i);
-        if (schemeMatch) {
-          const scheme = schemeMatch[1].toLowerCase();
-          const allowed = ['http', 'https', 'file', 'about'];
-          if (!allowed.includes(scheme)) {
-            console.warn(`[BrowserEngine] 拒绝非白名单 scheme 的启动 URL（仅 ${allowed.join('/')}）: ${line.slice(0, 120)}`);
-            return false;
-          }
-        }
-        // 无 scheme 的行（example.com）保持放行：浏览器按搜索查询处理，保留 UX。
-        return true;
-      });
-    for (const line of lines) if (!urls.includes(line)) urls.push(line);
-    if (String(profile.platform?.type || '') === 'blank' && !urls.length) urls.push('about:blank');
-    return urls.slice(0, 20);
+    const normalized = new Set();
+    let rejected = false;
+    for (const value of urls.concat(String(profile.advanced?.startUrls || '').split(/\r?\n/))) {
+      if (!value.trim()) continue;
+      const url = startupNavigationUrl(value);
+      if (url) normalized.add(url);
+      else rejected = true;
+      if (normalized.size === 20) break;
+    }
+    if (rejected) onInvalid?.('已跳过格式无效或协议不受支持的启动网址');
+    if (String(profile.platform?.type || '') === 'blank' && !normalized.size) normalized.add('about:blank');
+    return [...normalized];
   }
 
   isolationAudit() {
@@ -861,34 +843,16 @@ class BrowserEngine {
     const cleanup = async () => {
       const child = resources.child;
       const connection = resources.connection;
-      let exited = isChildExited(child);
-
-      if (connection && !exited) {
-        try {
-          await Promise.race([
-            (async () => {
-              try {
-                await connection.command?.('Browser.close', {}, { timeout: 5000 });
-              } catch (_) {}
-            })(),
-            new Promise((resolve) => {
-              const timer = setTimeout(resolve, 1800);
-              timer.unref?.();
-            }),
-          ]);
-        } catch (_) {}
-      }
-
-      if (child) {
-        exited = exited || await this.waitForChildExit(child, 2500);
-        if (!exited && !isChildExited(child) && child.pid) {
+      let exited = await this.waitForBrowserExitAfterClose(child, connection, 'Browser.close', 2500);
+      if (!exited) {
+        if (child.pid && !isChildExited(child)) {
           await killProcessTree(child.pid, managedBrowserKillOptions(
             resources.browser,
             resources.root,
             resources.launchBinary,
           )).catch(() => {});
-          exited = await this.waitForChildExit(child, 2500);
         }
+        exited = await this.waitForChildExit(child, 2500);
       }
 
       try { connection?.close?.(); } catch (_) {}
@@ -931,7 +895,7 @@ class BrowserEngine {
     return resources.cleanupPromise;
   }
 
-  async waitForPort(root, timeout = 30000, child = null, signal) {
+  async waitForDevToolsEndpoint(root, timeout = 30000, child = null, signal) {
     const file = path.join(root, 'DevToolsActivePort');
     const deadline = performance.now() + timeout;
     const controller = new AbortController();
@@ -975,14 +939,20 @@ class BrowserEngine {
         assertChildAlive();
         try {
           const content = await fsp.readFile(file, { encoding: 'utf8', signal: controller.signal });
-          const port = Number(content.split(/\r?\n/)[0]);
+          const [portLine, debuggerPath] = content.trim().split(/\r?\n/);
+          const port = Number(portLine);
           if (Number.isInteger(port) && port > 0 && port <= 65535 && active()) {
-            await cdp.json(`http://127.0.0.1:${port}/json/version`, 'GET', {
+            const webSocketUrl = await cdp.browserSocket(port, {
               timeoutMs: Math.max(1, Math.min(5000, deadline - performance.now())), signal: controller.signal,
             });
-            if (active()) {
+            const endpoint = new URL(webSocketUrl);
+            const loopback = endpoint.protocol === 'ws:' && (endpoint.hostname === '127.0.0.1' || endpoint.hostname === 'localhost')
+              && Number(endpoint.port || 80) === port;
+            // Chromium records the browser-specific path alongside the port.
+            // A listener which reused a stale port must not receive commands.
+            if (active() && loopback && (!debuggerPath || endpoint.pathname === debuggerPath.trim())) {
               assertChildAlive();
-              return port;
+              return { port, webSocketUrl };
             }
           }
         } catch (_) { /* The browser may publish the port before it can serve requests. */ }
@@ -1102,6 +1072,9 @@ class BrowserEngine {
     assertProfileNotMaintained(this, id);
     if (this.deletingProfiles?.has(id)) {
       throw Object.assign(new Error(`Profile ${id} is being deleted`), { code: 'PROFILE_DELETING' });
+    }
+    if (existing?.trashed || candidate.trashed) {
+      throw Object.assign(new Error('所选窗口已移入回收站，请恢复后再打开'), { code: 'PROFILE_INACTIVE' });
     }
     const pendingStart = this.starting.get(id);
     if ((launchOptions.headless || launchOptions.blockImages) && (pendingStart || (this.running.has(id) && !this.stopping.has(id)))) {
@@ -1327,8 +1300,38 @@ class BrowserEngine {
     return task;
   }
 
-  async stop(id) {
+  async restart(id) {
     const safe = assertProfileId(id);
+    if (this.shuttingDown || this.stopAllInProgress) throw startCancelledError(safe);
+    assertProfileNotMaintained(this, safe);
+    this.restarting ||= new Map();
+    const pending = this.restarting.get(safe);
+    if (pending && !pending.abortController.signal.aborted) return pending.task;
+    const abortController = new AbortController();
+    const { signal } = abortController;
+    const restart = { abortController, task: null };
+    // Register the intent before stop can publish progress or a second
+    // request can interleave with the close and reopen.
+    restart.task = Promise.resolve().then(async () => {
+      signal.throwIfAborted();
+      const closed = await this.stop(safe, restart);
+      signal.throwIfAborted();
+      if (closed?.running || closed?.cleanupBlocked) {
+        throw Object.assign(new Error('窗口关闭尚未确认，请稍后重试'), { code: 'BROWSER_EXIT_UNCONFIRMED' });
+      }
+      // Closing may save browser data and advance the profile revision.
+      return this.start(this.profileForEdit(safe).profile);
+    }).finally(() => {
+      if (this.restarting.get(safe) === restart) this.restarting.delete(safe);
+    });
+    this.restarting.set(safe, restart);
+    return restart.task;
+  }
+
+  async stop(id, restartOwner) {
+    const safe = assertProfileId(id);
+    const restart = this.restarting?.get(safe);
+    if (restart && restart !== restartOwner) restart.abortController.abort(startCancelledError(safe));
     this.resetFingerprintVerificationFailures(safe);
     const pendingStop = this.stopping.get(safe);
     if (pendingStop?.lifecycleSettled && this.stopping.get(safe) === pendingStop) this.stopping.delete(safe);
@@ -1366,33 +1369,16 @@ class BrowserEngine {
     item.expectedExit = true;
     item.stopping = true;
     this.clearRunningWatch(item);
+    const profile = this.profiles.get(safe) || item.profile || {};
+    item.stopSessionCapture = captureDeferredSessionUrls(item);
+    const [cookieExported] = await Promise.all([
+      this.saveClosingCookies(safe, item), item.stopSessionCapture,
+    ]);
     item.workerFingerprintConnection?.close();
     item.workerFingerprintConnection = null;
-    const profile = this.profiles.get(safe) || item.profile || {};
-    const cookieExported = await this.saveClosingCookies(safe, item);
-    let graceful = !item.child || isChildExited(item.child);
-    let closeTimer = null;
-    if (!graceful && item.child) {
-      // Prefer Browser.close so window-X / empty-window auto-stop fully quits Chromium helpers
-      try {
-        await Promise.race([
-          (async () => {
-            if (item.engine === 'firefox' && item.bidiConnection) {
-              await item.bidiConnection.command('browser.close', {}, 5000);
-              return;
-            }
-            try {
-              await item.cdpConnection?.command?.('Browser.close', {}, { timeout: 5000 });
-            } catch (_) {
-              const ws = await cdp.browserSocket(item.port).catch(() => null);
-              if (ws) await cdp.call(ws, 'Browser.close', {}, 4000).catch(() => {});
-            }
-          })(),
-          new Promise((resolve) => { closeTimer = setTimeout(resolve, 1800); if (closeTimer.unref) closeTimer.unref(); }),
-        ]).finally(() => clearTimeout(closeTimer));
-      } catch (_) {}
-      graceful = await this.waitForChildExit(item.child, 6500);
-    }
+    const connection = item.engine === 'firefox' ? item.bidiConnection : item.cdpConnection;
+    const method = item.engine === 'firefox' ? 'browser.close' : 'Browser.close';
+    const graceful = await this.waitForBrowserExitAfterClose(item.child, connection, method, 6500);
     const cleanupResult = await this.cleanupRunningItem(safe, item, {
       reason: 'stop',
       expected: true,
@@ -1419,6 +1405,7 @@ class BrowserEngine {
   async stopAll() {
     if (this.stopAllPromise) return this.stopAllPromise;
     this.stopAllInProgress = true;
+    for (const [id, restart] of this.restarting || []) restart.abortController.abort(startCancelledError(id));
     const task = this._stopAll();
     this.stopAllPromise = task;
     try {

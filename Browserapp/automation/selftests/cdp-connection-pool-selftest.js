@@ -14,6 +14,7 @@
  */
 
 const assert = require('assert');
+const { getEventListeners } = require('node:events');
 
 const cdp = require('../../cdp');
 const { callPool, POOL_MAX, setIdleMs } = cdp.__test.pool;
@@ -124,6 +125,77 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
       const result = await observed;
       assert.equal(result.value?.echoed, 'Long.waiter');
       assert.deepEqual(socket.received.map((message) => message.method), ['Long.waiter'], 'expired commands must never be dispatched later');
+    });
+    await checkAsync('aborting a handshake waiter cannot dispatch its command or disturb a peer', async () => {
+      const url = URL(910), controller = new AbortController();
+      const reason = new Error('fixture startup cancelled');
+      MockSocket.behaviors.set(url, { manualOpen: true });
+      const aborting = assert.rejects(cdp.call(url, 'Cancelled.command', {}, { timeout: 1000, signal: controller.signal }), error => error === reason);
+      const unaffected = cdp.call(url, 'Peer.command');
+      const socket = MockSocket.socketsFor(url)[0];
+      controller.abort(reason);
+      await aborting;
+      assert.equal(socket.readyState, 'connecting');
+      assert.equal(callPool.get(url).inFlight, 1);
+      socket.readyState = 'open'; socket.emit('open', {});
+      assert.equal((await unaffected).echoed, 'Peer.command');
+      assert.deepEqual(socket.received.map(message => message.method), ['Peer.command']);
+      assert.equal(getEventListeners(controller.signal, 'abort').length, 0);
+    });
+    await checkAsync('a lone aborted handshake closes its socket, including the dedicated fallback', async () => {
+      for (const [url, method] of [[URL(911), cdp.call], [URL(912), cdp.__test.callDedicated]]) {
+        MockSocket.behaviors.set(url, { manualOpen: true });
+        const controller = new AbortController();
+        const reason = new Error('no remaining waiters');
+        const cancelled = assert.rejects(method(url, 'Cancelled.command', {}, { signal: controller.signal }), error => error === reason);
+        const socket = MockSocket.socketsFor(url)[0];
+        controller.abort(reason);
+        await cancelled;
+        assert.equal(socket.readyState, 'closed');
+        assert.equal(callPool.has(url), false);
+        socket.emit('open', {});
+        assert.deepEqual(socket.received, []);
+        await assert.rejects(method(url, 'Already.cancelled', {}, { signal: controller.signal }), error => error === reason);
+        assert.equal(MockSocket.socketsFor(url).length, 1);
+        assert.equal(getEventListeners(controller.signal, 'abort').length, 0);
+      }
+    });
+    await checkAsync('aborting a dispatched request removes its pending record and accepts a peer reply', async () => {
+      const url = URL(913), controller = new AbortController();
+      const reason = new Error('fixture request cancelled');
+      MockSocket.behaviors.set(url, { manual: true });
+      const aborted = assert.rejects(cdp.call(url, 'Cancelled.command', {}, { timeout: 1000, signal: controller.signal }), error => error === reason);
+      const peer = cdp.call(url, 'Peer.command');
+      await new Promise(resolve => setImmediate(resolve));
+      const socket = MockSocket.socketsFor(url)[0];
+      const entry = callPool.get(url);
+      assert.equal(entry.conn.pending.size, 2);
+      controller.abort(reason);
+      await aborted;
+      assert.equal(entry.conn.pending.size, 1);
+      assert.equal(entry.conn.consecutiveTimeouts || 0, 0);
+      socket.serverReply(socket.received[0].id, { unexpected: true });
+      socket.serverReply(socket.received[1].id, { healthy: true });
+      assert.deepEqual(await peer, { healthy: true });
+      assert.equal(entry.conn.pending.size, 0);
+      assert.equal(entry.inFlight, 0);
+      assert.equal(socket.readyState, 'open');
+      assert.equal(getEventListeners(controller.signal, 'abort').length, 0);
+    });
+    await checkAsync('commands on an open socket use only the command timeout', async () => {
+      const url = URL(914);
+      await cdp.call(url, 'Warmup.command');
+      const schedule = globalThis.setTimeout;
+      let timers = 0;
+      globalThis.setTimeout = (callback, timeout, ...args) => {
+        if (timeout < 5000) timers++;
+        return schedule(callback, timeout, ...args);
+      };
+      try {
+        for (let index = 0; index < 5; index++) await cdp.call(url, 'Warm.command', {}, 1000);
+        assert.equal(timers, 5);
+        assert.equal(MockSocket.socketsFor(url).length, 1);
+      } finally { globalThis.setTimeout = schedule; }
     });
     await checkAsync('connection setup and command execution share one monotonic budget', async () => {
       const url = URL(901), original = Object.getOwnPropertyDescriptor(globalThis, 'performance');

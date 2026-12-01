@@ -2,7 +2,7 @@
 
 const assert = require('assert');
 const http = require('node:http');
-const { PersistentConnection, newTab, closeAllPooledSockets } = require('../../cdp');
+const { PersistentConnection, connect, newTab, closeAllPooledSockets } = require('../../cdp');
 const { PersistentCdp } = require('../../live-sync-v4');
 
 class FakeWebSocket {
@@ -91,6 +91,26 @@ async function testTimeout() {
   assert.strictEqual(connection.socket, null);
   await rejectsFast(connection.command('Runtime.evaluate'), /connection is closed/, 'command after timeout');
   return elapsed;
+}
+
+async function testCancellableConnect() {
+  const cancelled = new AbortController();
+  const reason = new Error('cancel handshake');
+  const pending = connect('ws://fake.test/cancelled', { signal: cancelled.signal });
+  const socket = latestSocket();
+  cancelled.abort(reason);
+  await assert.rejects(pending, error => error === reason);
+  assert.equal(socket.closeCount, 1);
+  await assert.rejects(connect('ws://fake.test/not-opened', { signal: cancelled.signal }), error => error === reason);
+  assert.equal(latestSocket(), socket);
+
+  const ready = new AbortController();
+  const opening = connect('ws://fake.test/ready', { signal: ready.signal });
+  latestSocket().open();
+  const connection = await opening;
+  ready.abort(reason);
+  assert.equal(connection.closed, false, 'the handshake signal does not own an established connection');
+  connection.close();
 }
 
 async function testDisconnectRejectsPending() {
@@ -220,6 +240,32 @@ async function testSendFailureClosesTransport() {
   assert.strictEqual(events, 0, 'late events from a closed connection are ignored');
 }
 
+async function testLivenessReadsDoNotChangeCommandTimeouts() {
+  const connection = new PersistentConnection('ws://fake.test/liveness');
+  const opening = connection.open(100);
+  const socket = latestSocket();
+  socket.open();
+  await opening;
+  const expire = async (method, options) => {
+    const failed = assert.rejects(connection.command(method, {}, options), /CDP timeout/);
+    connection.expireCommand(socket.sent.at(-1).id);
+    await failed;
+  };
+  try {
+    await expire('Page.enable');
+    const read = connection.command('Target.getTargets', {}, { trackTimeouts: false });
+    socket.emit('message', { data: JSON.stringify({ id: socket.sent.at(-1).id, result: { targetInfos: [] } }) });
+    await read;
+    assert.equal(connection.consecutiveTimeouts, 1, 'a liveness reply does not reset command timeouts');
+    await expire('Page.enable');
+    for (let attempt = 0; attempt < 3; attempt++) await expire('Target.getTargets', { trackTimeouts: false });
+    assert.equal(connection.closed, false, 'periodic checks do not close the connection');
+    assert.equal(connection.consecutiveTimeouts, 2);
+    await expire('Page.enable');
+    assert.equal(connection.closed, true, 'the regular threshold still closes the connection');
+  } finally { connection.close(); }
+}
+
 async function testSyncTransportCompatibility() {
   const events = [];
   const connection = new PersistentCdp('ws://fake.test/sync', (event) => events.push(event));
@@ -305,8 +351,10 @@ async function main() {
     const explicitCloseElapsed = await testExplicitCloseRejectsPending();
     await testPostOpenErrorRejectsPending();
     await testCloseDuringHandshake();
+    await testCancellableConnect();
     await testSharedHandshake();
     await testSendFailureClosesTransport();
+    await testLivenessReadsDoNotChangeCommandTimeouts();
     await testSyncTransportCompatibility();
     await testNewTabNavigation();
     process.stdout.write([

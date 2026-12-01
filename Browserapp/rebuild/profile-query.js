@@ -57,11 +57,11 @@ function dateFilter(index, key, start, end, calendar) {
   };
 }
 
-function compileFilters(p, index) {
+function compileFilters(p, index, runtimeFor) {
   const { snapshot } = index;
   const filters = [];
   if (p.windowName) filters.push(row => row.windowName.includes(p.windowName));
-  if (p.openStatus) filters.push(row => snapshot[row.position].running);
+  if (p.openStatus) filters.push(row => runtimeFor(row)?.running);
   if (p.isOften) filters.push(row => row.isOften);
   if (p.projectId || p.projectIds) {
     const ids = new Set(String(p.projectId || p.projectIds).split(",").map(id => id === "local-default" ? "" : id));
@@ -93,7 +93,10 @@ function compileFilters(p, index) {
   }
   if (p.coreType?.length) {
     const selected = new Set(values(p.coreType));
-    filters.push(row => selected.has(row.coreType));
+    filters.push(row => {
+      const engine = runtimeFor(row)?.engine;
+      return selected.has(engine ? (engine === "firefox" ? "Firefox" : "Chrome") : row.coreType);
+    });
   }
   if (p.labelIds?.length) {
     const selected = new Set(values(p.labelIds));
@@ -183,15 +186,28 @@ function selectPage(rows, filters, start, end) {
   return { total, page };
 }
 
-// The ordering cache belongs to the profile projection. Runtime-only changes
-// retain the order and use the current snapshot for open-state filters.
+// Sorting and metadata filters use saved rows. Read runtime state only for
+// the page being returned, or when an explicit filter needs to count open rows.
 function queryProfiles(service, p = {}) {
   const { offset, limit } = pageBounds(p.page_index ?? p.pageIndex ?? 1, p.page_size ?? p.pageSize ?? 10);
   const projection = service.profileIndex();
   const snapshot = projection.snapshot;
+  const { engine } = service;
+  const runtimeViews = projection.fromSavedProfiles && (p.openStatus || p.coreType?.length) ? new Map() : null;
+  const runtimeFor = row => {
+    const profile = snapshot[row.position];
+    if (!runtimeViews) return profile;
+    if (!engine.running.has(profile.id)) return undefined;
+    if (!runtimeViews.has(profile.id)) runtimeViews.set(profile.id, engine.publicRunning(profile.id));
+    return runtimeViews.get(profile.id);
+  };
   const trashed = p.isDelete === true || p.isDelete === 1 || p.isDelete === "1" || p.isDelete === "true";
-  const [candidates, filters] = orderedCandidates(projection, p, trashed, compileFilters(p, projection));
+  const [candidates, filters] = orderedCandidates(projection, p, trashed, compileFilters(p, projection, runtimeFor));
   const { total, page } = selectPage(candidates, filters, offset, offset + limit);
-  return { rows: page.map(row => service.decorate(snapshot[row.position], projection)), total };
+  return { rows: page.map(row => {
+    const profile = snapshot[row.position];
+    const view = projection.fromSavedProfiles ? engine.publicProfileView(profile, runtimeViews?.get(profile.id)) : profile;
+    return service.decorate(view, projection);
+  }), total };
 }
 module.exports = { queryProfiles };

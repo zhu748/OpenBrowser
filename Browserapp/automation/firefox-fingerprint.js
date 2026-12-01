@@ -7,7 +7,8 @@ const { evaluateFingerprintDelivery } = require('./request-header-rewriter');
 const { buildDocumentDeliveryProbe, LIVE_PROBE_EXPRESSION } = require('./fingerprint/delivery-probe');
 const { resolveFingerprintGeolocation } = require('./fingerprint/geolocation-policy');
 const { evaluateBidi } = require('../network/bidi-connection');
-const { startupNavigationUrl } = require('../engine/startup-session');
+const { startupNavigationUrl, runStartupNavigations } = require('../engine/startup-session');
+const { waitForLaunchProbe } = require('../engine/launch-preparation');
 const { assertUrlAccessPolicySupported } = require('./url-access-policy');
 
 // Context events and startup navigation share the same in-flight native setup.
@@ -227,17 +228,35 @@ async function initializeFirefoxFingerprint(connection, fingerprint, profile, op
   };
 }
 
-async function navigateFirefoxContext(connection, context, url, { wait = 'complete', timeout = 15000, onNavigationError } = {}) {
+async function navigateFirefoxContext(connection, context, url, { wait = 'complete', timeout = 15000, onNavigationError, signal } = {}) {
+  signal?.throwIfAborted();
   const policy = contextEmulation.get(connection);
   if (!policy) throw new Error('Firefox fingerprint initialization is required before navigation');
   if (!context) throw new Error('Firefox did not create a browsing context');
   const destination = new URL(url);
-  await policy.ensureContext(context, 'navigation');
-  await policy.prepareNavigation(destination);
+  await waitForLaunchProbe(policy.ensureContext(context, 'navigation'), signal);
+  signal?.throwIfAborted();
+  await waitForLaunchProbe(policy.prepareNavigation(destination), signal);
+  signal?.throwIfAborted();
+  const navigate = (destinationUrl, state, budget) => {
+    signal?.throwIfAborted();
+    return waitForLaunchProbe(connection.command('browsingContext.navigate', { context, url: destinationUrl, wait: state }, budget), signal);
+  };
   let result;
   try {
-    result = await connection.command('browsingContext.navigate', { context, url: destination.href, wait }, timeout);
+    result = await navigate(destination.href, wait, timeout);
   } catch (error) {
+    signal?.throwIfAborted();
+    if (onNavigationError && destination.href !== 'about:blank'
+        && (error.code === 'timeout' || error.message === 'BiDi timeout: browsingContext.navigate')) {
+      const recovered = await navigate('about:blank', 'interactive', 4000);
+      signal?.throwIfAborted();
+      if (recovered?.url !== 'about:blank') throw error;
+      await waitForLaunchProbe(policy.verifyDocument(context, true), signal);
+      signal?.throwIfAborted();
+      onNavigationError('启动页面等待 DOMContentLoaded 超时');
+      return;
+    }
     const failure = error.code === 'unknown error' &&
       /\b(NS_ERROR_(?:NET_[A-Z0-9_]+|UNKNOWN_HOST|UNKNOWN_PROXY_HOST|PROXY_CONNECTION_REFUSED|CONNECTION_REFUSED|OFFLINE))\b/.exec(error.message);
     if (!failure || !onNavigationError) throw error;
@@ -247,17 +266,25 @@ async function navigateFirefoxContext(connection, context, url, { wait = 'comple
   const loaded = result?.url ? new URL(result.url) : destination;
   // Firefox's privileged about: pages intentionally run without a preload.
   const blank = loaded.protocol === 'about:' && /^(?:blank|srcdoc)$/i.test(loaded.pathname);
-  if (blank || loaded.protocol !== 'about:') await policy.verifyDocument(context, blank);
+  signal?.throwIfAborted();
+  if (blank || loaded.protocol !== 'about:') await waitForLaunchProbe(policy.verifyDocument(context, blank), signal);
+  signal?.throwIfAborted();
   return result;
 }
 
-async function navigateFirefoxStartup(connection, context, urls, { onNavigationError } = {}) {
+async function navigateFirefoxStartup(connection, context, urls, { onNavigationError, signal } = {}) {
   if (!contextEmulation.has(connection)) throw new Error('Firefox fingerprint initialization is required before navigation');
   urls = [...new Set(urls.map(startupNavigationUrl).filter(Boolean))];
-  for (let index = 0; index < urls.length; index += 1) {
-    const target = index === 0 ? context : (await connection.command('browsingContext.create', { type: 'tab' })).context;
-    await navigateFirefoxContext(connection, target, urls[index], { wait: 'interactive', onNavigationError });
-  }
+  await runStartupNavigations(urls, async (url, index, navigationSignal) => {
+    const target = index === 0 ? context : (await waitForLaunchProbe(
+      connection.command('browsingContext.create', { type: 'tab' }), navigationSignal)).context;
+    // Explicitly navigate the new tab to a local document so its preload and
+    // native settings are verified before starting the site's request.
+    if (index > 0 && url !== 'about:blank') {
+      await navigateFirefoxContext(connection, target, 'about:blank', { wait: 'interactive', signal: navigationSignal });
+    }
+    await navigateFirefoxContext(connection, target, url, { wait: 'interactive', onNavigationError, signal: navigationSignal });
+  }, signal);
 }
 
 module.exports = { buildFirefoxFingerprint, initializeFirefoxFingerprint, navigateFirefoxContext, navigateFirefoxStartup };

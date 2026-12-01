@@ -47,7 +47,7 @@ async function main() {
     await fsp.rm(root, { recursive: true, force: true });
   }
 
-  assert.strictEqual(typeof BrowserEngine.prototype.waitForPort, 'function');
+  assert.strictEqual(typeof BrowserEngine.prototype.waitForDevToolsEndpoint, 'function');
   console.log('browser-startup-diagnostic-selftest: ok');
 }
 

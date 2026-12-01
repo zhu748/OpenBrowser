@@ -342,6 +342,33 @@ async function tableChecks() {
   reads.at(-1).reject(Error('closed view'));
   await closing;
   assert.deepEqual(errors, ['current failure']);
+
+  const versionedReads = [], visible = [], busy = [];
+  let version = 0;
+  const versioned = createTableLoader({
+    params: () => query, wait: () => {}, version: () => version, paginate: () => true,
+    read: (_params, isCurrent) => new Promise(resolve => versionedReads.push({ resolve, isCurrent })),
+    apply: (data, options) => visible.push({ data, options }), busy: value => busy.push(value), failed: assert.fail,
+  });
+  // The old background read owns the queue while a foreground filter is loading.
+  const oldBackground = versioned.refresh();
+  await tick();
+  const manual = versioned.load();
+  await tick();
+  version++;
+  assert.equal(versioned.refresh(), oldBackground);
+  assert.equal(versionedReads[1].isCurrent(), false);
+  versionedReads[1].resolve({ total: 1, rows: [{ id: 'obsolete-foreground' }] });
+  await manual;
+  assert.deepEqual(visible, []);
+  assert.equal(busy.at(-1), true, 'keep the foreground spinner until the committed version arrives');
+  versionedReads[0].resolve({ total: 1, rows: [{ id: 'obsolete-background' }] });
+  await tick();
+  versionedReads[2].resolve({ total: 1, rows: [{ id: 'committed' }] });
+  await oldBackground;
+  assert.deepEqual(visible.map(value => value.data.rows[0].id), ['committed']);
+  assert.equal(visible[0].options.background, false, 'keep foreground selection semantics after rejecting stale IPC');
+  assert.equal(busy.at(-1), false);
 }
 
 async function projectTableScopeChecks() {
@@ -1351,6 +1378,24 @@ async function profileBatchChecks() {
   const routes = require('../../rebuild/routes/profiles');
   const purge = routes.find(([name]) => name === 'profiles:purge')[1];
   const stop = routes.find(([name]) => name === 'profiles:stop')[1];
+  const { createProfileLifecycleBridge } = await import('../../rebuild/workbench-profile-lifecycle.mjs');
+  const requested = [];
+  const engine = { restart: async id => {
+    assert.equal(id, 'restart-window');
+    return { running: true, alreadyRunning: true };
+  } };
+  const api = await rendererFixture('rebuild/renderer-bridge.js', {
+    './runtime-core.esm-bundler-CBj16o9G.js': {},
+    './workbench-profile-lifecycle.js': { createProfileLifecycleBridge },
+    './workbench-table.js': {},
+  }, { rebuild: { request: async (method, payload) => {
+    requested.push(method);
+    const handler = routes.find(([name]) => name === method)[1];
+    return captureIpcResult(() => handler({ engine }, payload, method));
+  } } }, 'globalThis.electronAPI');
+  const [restarted] = await api.send('browser:batchRelaunch', ['restart-window']);
+  assert.deepEqual(requested, ['profiles:restart'], 'the renderer must not hold a separate reopen request');
+  assert.equal(restarted.ok, true);
   await assert.rejects(stop({ engine: { stop: async () => ({ cleanupBlocked: true, running: false }) } }, { id: 'fixture' }),
     { code: 'BROWSER_EXIT_UNCONFIRMED' });
   const ids = Array.from({ length: 501 }, (_, index) => 'fixture-' + index);
@@ -1366,6 +1411,71 @@ async function profileBatchChecks() {
   assert.deepEqual(batches.map(batch => batch.length), [200, 200]);
   await assert.rejects(purge(service, { ids: [...ids, 'bad/id'] }), /Invalid profile id/);
   assert.equal(batches.length, 2, 'validation must precede every mutation');
+}
+
+async function profileWriteRefreshChecks() {
+  const { BrowserEngine } = require('../../engine');
+  const { TrackedProfileMap } = require('../../engine/profile-revisions');
+  const { sanitizeProfile } = require('../../engine/profile-sanitizer');
+  const { LocalService } = require('../../rebuild/local-service');
+  const table = await import('../../rebuild/workbench-table.mjs');
+  const ids = ['open-left', 'open-right', 'idle'];
+  const engine = Object.assign(Object.create(BrowserEngine.prototype), {
+    profiles: new TrackedProfileMap(ids.map(id => [id, sanitizeProfile({ id, name: id })])),
+    running: new Map(ids.slice(0, 2).map(id => [id, {}])),
+    networkInfo: new Map(), extensions: new Map(), listeners: new Set(),
+    assignments: new Map(ids.map(id => [id, new Set()])), persist: async () => {},
+    publicRunning(id) { return { id, running: this.running.has(id), launchStatus: { savedRevision: this.profiles.revisionOf(id) } }; },
+    status() { assert.fail('launch receipt refresh must not request the full profile status'); },
+  });
+  const service = Object.assign(Object.create(LocalService.prototype), { engine, data: { groups: [] }, load: async () => {} });
+  const reads = [], changes = [], projectChanges = [], refreshed = [];
+  const firstReply = Promise.withResolvers();
+  const api = await rendererFixture('rebuild/renderer-bridge.js', {
+    './runtime-core.esm-bundler-CBj16o9G.js': { mt: () => null },
+    './workbench-profile-lifecycle.js': { createProfileLifecycleBridge: () => ({ handle() {}, snapshotCursor: () => 0,
+      refreshReceipts: rows => refreshed.push(rows.map(row => row.id)) }) },
+    './workbench-table.js': table,
+  }, { rebuild: { onEvent: event => engine.on(event), request: async (method, payload) => {
+    assert.equal(method, 'profiles:lifecycle-rows');
+    reads.push(JSON.parse(JSON.stringify(payload)));
+    const result = await captureIpcResult(() => service.request(method, payload));
+    if (reads.length === 1) await firstReply.promise;
+    return result;
+  } } }, 'globalThis.electronAPI');
+  api.on('browser:launch-process-message', () => {});
+  api.on('local:profiles-change', event => changes.push(event.action));
+  api.on('local:projects-change', event => projectChanges.push(event.action));
+  const write = (id, name) => engine.commitProfileCommands([{ kind: 'patch', id, baseRev: engine.profiles.revisionOf(id), patch: { name } }]);
+
+  await write('idle', 'Idle edit');
+  await tick();
+  assert.deepEqual(reads, [], 'edits to closed windows do not request launch receipts');
+  await Promise.all([write('open-left', 'Saved left'), write('open-right', 'Saved right')]);
+  await tick();
+  assert.deepEqual(reads, [{ ids: ['open-left', 'open-right'] }], 'overlapping edits combine the affected IDs');
+
+  const failing = Promise.withResolvers();
+  engine.persist = () => failing.promise;
+  const pending = write('open-left', 'Uncommitted left');
+  const rejected = assert.rejects(pending, { code: 'EIO' });
+  const currentName = async () => (await service.request('profiles:query', { dirIds: ['open-left'] })).rows[0].windowName;
+  assert.equal(await currentName(), 'Uncommitted left');
+  const prior = table.listCacheVersion('browser-list');
+  failing.reject(Object.assign(Error('fixture storage error'), { code: 'EIO' }));
+  await rejected;
+  assert.equal(await currentName(), 'Saved left');
+  assert.equal(changes.at(-1), 'profile-write-rollback');
+  assert.equal(projectChanges.at(-1), 'profile-write-rollback');
+  assert.ok(table.listCacheVersion('browser-list') > prior, 'a read during the write is invalidated after rollback');
+  assert.equal(reads.length, 1, 'another refresh waits for the in-flight request');
+  firstReply.resolve();
+  await tick();
+  assert.deepEqual(reads[1], { ids: ['open-left'] });
+  assert.deepEqual(refreshed.at(-1), ['open-left']);
+  engine.emit({ type: 'status', action: 'profiles-update' });
+  await tick();
+  assert.deepEqual(reads[2], {}, 'legacy events without affected IDs request a full refresh');
 }
 
 async function profilePreviewValidationChecks() {
@@ -1544,6 +1654,7 @@ async function main() {
   await localPreferenceChecks();
   await navigationChecks();
   await profileBatchChecks();
+  await profileWriteRefreshChecks();
   await profilePreviewValidationChecks();
   const result = await captureIpcResult(() => {
     throw Object.assign(Error('partial delete'), { code: 'EIO', completed: 200, remainingIds: ['a'], privateField: 'fixture' });

@@ -38,6 +38,24 @@ function windowBackground(colorMode) {
   return colorMode === 'dark' ? '#0c111b' : '#ffffff';
 }
 
+function mainWindowBounds(workArea) {
+  const minWidth = 960;
+  const minHeight = 680;
+  if (!workArea?.width || !workArea.height) return { width: 1280, height: 860, minWidth, minHeight };
+
+  // Use the display's work area in logical pixels, with a small margin and a cap for ultrawide displays.
+  const width = Math.min(workArea.width, 1920, Math.max(minWidth, workArea.width - 24));
+  const height = Math.min(workArea.height, 1280, Math.max(minHeight, workArea.height - 24));
+  return {
+    x: workArea.x + Math.floor((workArea.width - width) / 2),
+    y: workArea.y + Math.floor((workArea.height - height) / 2),
+    width,
+    height,
+    minWidth: Math.min(width, minWidth),
+    minHeight: Math.min(height, minHeight),
+  };
+}
+
 // Keep themeId in the IPC callback contract; native chrome follows color mode only.
 function applyWindowChrome(win, _themeId, colorMode, platform = process.platform) {
   if (!win || win.isDestroyed()) return;
@@ -50,4 +68,4 @@ function applyWindowChrome(win, _themeId, colorMode, platform = process.platform
   }
 }
 
-module.exports = { applyDockIcon, applyWindowChrome, trayIconImage, windowBackground, windowIconPath };
+module.exports = { applyDockIcon, applyWindowChrome, mainWindowBounds, trayIconImage, windowBackground, windowIconPath };

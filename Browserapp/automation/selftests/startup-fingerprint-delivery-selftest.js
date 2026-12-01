@@ -344,25 +344,28 @@ async function check(name, fn) {
   await check("5.2: 连续失败次数上限控制 - 达到 3 次连续失败后立即阻断并标记已达上限", async () => {
     const engine = Object.create(BrowserEngine.prototype);
     engine.deliveryVerificationFailures = new Map();
+    engine.running = new Map();
+    engine.stopping = new Map();
+    engine.starting = new Map();
+    engine.emit = () => {};
+    engine.cleanupRunningItem = async (id, item) => {
+      item.cleanedUp = true;
+      engine.running.delete(id);
+      return { id, running: false };
+    };
 
     const profile = { id: "p_consecutive", platform: "Win32", privacy: {} };
     const item = { port: 9222, profile };
     const badProbe = { platform: "MacIntel" };
 
-    // Attempt 1 fails
-    const r1 = await engine.verifyStartupFingerprintDelivery(item, profile, null, { mockProbe: badProbe });
-    assert.strictEqual(r1.ok, false);
-    assert.strictEqual(engine.deliveryVerificationFailures.get("p_consecutive"), 1);
-
-    // Attempt 2 fails
-    const r2 = await engine.verifyStartupFingerprintDelivery(item, profile, null, { mockProbe: badProbe });
-    assert.strictEqual(r2.ok, false);
-    assert.strictEqual(engine.deliveryVerificationFailures.get("p_consecutive"), 2);
-
-    // Attempt 3 fails
-    const r3 = await engine.verifyStartupFingerprintDelivery(item, profile, null, { mockProbe: badProbe });
-    assert.strictEqual(r3.ok, false);
-    assert.strictEqual(engine.deliveryVerificationFailures.get("p_consecutive"), 3);
+    for (const [index, reason] of ['start-failed', 'browser-exit', 'start-failed'].entries()) {
+      const startup = { ...item, lifecycleGeneration: index + 1, startupPending: true };
+      engine.running.set(profile.id, startup);
+      const outcome = await engine.verifyStartupFingerprintDelivery(startup, profile, null, { mockProbe: badProbe });
+      assert.strictEqual(outcome.ok, false);
+      await engine.handleBrowserGone(profile.id, startup, reason);
+      assert.strictEqual(engine.deliveryVerificationFailures.get(profile.id), index + 1);
+    }
 
     // Attempt 4 hits ceiling and immediately blocks without probe
     const r4 = await engine.verifyStartupFingerprintDelivery(item, profile, null, { mockProbe: { platform: "Win32", userAgent: "Mozilla/5.0 (Windows NT 10.0) Chrome/148.0.0.0" } });
@@ -372,13 +375,27 @@ async function check(name, fn) {
     assert.ok(r4.message.includes("连续指纹交付校验失败已达上限"));
 
     // Resetting failures clears ceiling
-    engine.resetFingerprintVerificationFailures("p_consecutive");
+    await engine.stop(profile.id);
     assert.strictEqual(engine.deliveryVerificationFailures.has("p_consecutive"), false);
 
     // After reset, valid probe succeeds
     const r5 = await engine.verifyStartupFingerprintDelivery(item, profile, null, { mockProbe: { platform: "Win32", userAgent: "Mozilla/5.0 (Windows NT 10.0) Chrome/148.0.0.0" } });
     assert.strictEqual(r5.ok, true);
     assert.strictEqual(r5.blocked, false);
+  });
+
+  await check("5.2a: 浏览器在探针读取期间退出不会计为指纹不一致", async () => {
+    const engine = Object.create(BrowserEngine.prototype);
+    engine.deliveryVerificationFailures = new Map();
+    const profile = { id: 'p_probe_exit', platform: 'Win32', privacy: {} };
+    const item = { port: 9222, profile };
+    await assert.rejects(engine.verifyStartupFingerprintDelivery(item, profile, null, {
+      async probe() {
+        item.childExitState = { exited: true };
+        throw new Error('fixture connection closed');
+      },
+    }), /浏览器在指纹交付校验期间退出/);
+    assert.strictEqual(engine.deliveryVerificationFailures.has(profile.id), false);
   });
 
   await check("5.3: 启动屏障源码完整性 - 交付失败时 emit 事件且不导航到目标站点", async () => {

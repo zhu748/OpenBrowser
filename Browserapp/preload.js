@@ -4,7 +4,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('ops', Object.freeze({
-  getInfo: () => ipcRenderer.invoke('system:info'),
+  getInfo: (options) => options === undefined ? ipcRenderer.invoke('system:info') : ipcRenderer.invoke('system:info', options),
   readClipboardText: () => ipcRenderer.invoke('system:read-clipboard'),
   checkAppUpdate: () => ipcRenderer.invoke('app:update-check'),
   downloadAppUpdate: () => ipcRenderer.invoke('app:update-download'),

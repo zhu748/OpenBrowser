@@ -82,6 +82,10 @@ function realm() {
     const fp = buildFingerprint(launched);
     const owner = {}, applied = new Set(['page']);
     const context = realm(), commands = [], scripts = new Map();
+    const signal = new AbortController().signal;
+    const listen = signal.addEventListener.bind(signal);
+    let abortListeners = 0;
+    signal.addEventListener = (...args) => { abortListeners++; listen(...args); };
     let nextId = 0;
     const engine = { networkInfo: new Map(), profiles: new Map([[launched.id, launched]]) };
     cdp.tabs = async () => [{ id: 'page', url: 'https://example.test/', webSocketDebuggerUrl: 'ws://127.0.0.1/page' }];
@@ -93,17 +97,22 @@ function realm() {
       return {};
     };
     cdp.connect = async (url) => ({ command: (method, params) => cdp.call(url, method, params), close() {} });
-    const run = () => applyRuntimeSettings.call(engine, 1234, launched, fp, { appliedTargetIds: applied, appliedFingerprintHash: fingerprintConfigHash(fp), trackOn: owner });
+    const run = () => applyRuntimeSettings.call(engine, 1234, launched, fp, {
+      phase: 'watch-ensure', signal, appliedTargetIds: applied, appliedFingerprintHash: fingerprintConfigHash(fp), trackOn: owner,
+    });
     try {
       assert.equal(await run(), fp);
       assert.ok(commands.some((x) => x.method === 'Network.setBlockedURLs' && x.params.urls.includes('*.mp4')));
       assert.equal(scripts.size, 1);
       const firstFetch = vm.runInContext('fetch', context);
       commands.length = 0;
+      abortListeners = 0;
       await run();
       assert.equal(commands.length, 0, 'steady policy requires no protocol calls');
+      assert.equal(abortListeners, 0, 'unchanged policy requires no cancellation listeners');
       engine.profiles.set(launched.id, profile({ portScanProtect: true, portScanAllow: '8081' }, { blockVideo: false, blockUrls: '' }));
       await run();
+      assert.ok(abortListeners > 0, 'live policy changes still await cancellable commands');
       assert.deepEqual(commands.find((x) => x.method === 'Network.setBlockedURLs').params.urls, []);
       assert.equal(scripts.size, 1);
       assert.equal(vm.runInContext('fetch', context), firstFetch);
@@ -133,6 +142,51 @@ function realm() {
     assert.equal(calls.filter((x) => x === 'Network.setBlockedURLs').length, 2);
     assert.equal(calls.filter((x) => x === 'Page.addScriptToEvaluateOnNewDocument').length, 2);
     assert.equal(calls.filter((x) => x === 'Page.removeScriptToEvaluateOnNewDocument').length, 1);
+  });
+  await test('reverting settings repairs a video or live-port policy whose acknowledgement was lost', async () => {
+    const owner = {}, urls = [], calls = [];
+    let failVideo = true, failEvaluate = true;
+    const run = (settings) => applyTargetRuntimePolicy({ owner, targetId: 'worker-retry', targetType: 'worker', profile: settings,
+      async invoke(method, params) {
+        calls.push(method);
+        if (method === 'Network.setBlockedURLs') {
+          urls.splice(0, urls.length, ...params.urls);
+          if (failVideo) { failVideo = false; throw Error('video acknowledgement lost'); }
+        }
+        if (method === 'Runtime.evaluate' && failEvaluate) { failEvaluate = false; throw Error('live acknowledgement lost'); }
+        return {};
+      },
+    });
+    const disabled = profile({ portScanProtect: false }, { blockVideo: false });
+    await run(disabled);
+    await assert.rejects(run(profile({ portScanProtect: false }, { blockVideo: true })), /video acknowledgement lost/);
+    assert.ok(urls.length);
+    await run(disabled);
+    assert.deepEqual(urls, []);
+    await assert.rejects(run(profile({ portScanProtect: true }, { blockVideo: false })), /live acknowledgement lost/);
+    await run(disabled);
+    assert.equal(calls.filter(method => method === 'Runtime.evaluate').length, 2);
+    const requested = calls.length;
+    await run(disabled);
+    assert.equal(calls.length, requested, 'a confirmed unchanged policy does no protocol work');
+  });
+  await test('an unconfirmed port-policy registration is never repeated on the same target', async () => {
+    for (const timeout of [true, false]) {
+      const owner = {};
+      let registered = 0;
+      const options = { owner, targetId: 'uncertain', profile: profile({ portScanProtect: true }), waiting: true,
+        async invoke(method) {
+          if (method === 'Page.addScriptToEvaluateOnNewDocument') {
+            registered++;
+            if (timeout) throw Error('CDP timeout: ' + method);
+          }
+          return {};
+        },
+      };
+      await assert.rejects(applyTargetRuntimePolicy(options), { code: 'FINGERPRINT_REGISTRATION_UNCONFIRMED' });
+      await assert.rejects(applyTargetRuntimePolicy(options), { code: 'FINGERPRINT_REGISTRATION_UNCONFIRMED' });
+      assert.equal(registered, 1);
+    }
   });
   await test('iframe and all worker sessions receive policies without page registrations in workers', async () => {
     const oldTabs = cdp.tabs;

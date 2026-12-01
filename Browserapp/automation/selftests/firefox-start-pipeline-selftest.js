@@ -107,6 +107,7 @@ function makeStubFirefox(tmp) {
   const commands = [];
   let reportedVersion = '141.0';
   let rejectPreload = false;
+  let stalledPreload;
   let rejectFilter = false;
   const remote = (value) => {
     if (value === null) return { type: 'null' };
@@ -120,6 +121,10 @@ function makeStubFirefox(tmp) {
     send(text) {
       const command = JSON.parse(text);
       commands.push(command);
+      if (stalledPreload && command.method === 'script.addPreloadScript') {
+        stalledPreload.resolve(this);
+        return;
+      }
       if (command.method === 'browser.close') {
         setImmediate(() => engine.running.get('env-900')?.child.kill('SIGTERM'));
       }
@@ -260,7 +265,7 @@ function makeStubFirefox(tmp) {
       const registered = commands.findIndex((command) => command.method === 'script.addPreloadScript');
       const navigated = commands.findIndex((command) => command.method === 'browsingContext.navigate');
       assert.ok(installed >= 0 && registered > installed && navigated > registered);
-      assert.equal(commands.filter((command) => command.method === 'browsingContext.navigate').length, 2);
+      assert.equal(commands.filter(command => command.method === 'browsingContext.navigate' && command.params.url !== 'about:blank').length, 2);
     });
 
     await check('progress events were emitted', () => {
@@ -281,6 +286,22 @@ function makeStubFirefox(tmp) {
     });
     await check('status event emitted after stop', () => {
       assert.ok(events.some((e) => e.type === 'status' && e.id === 'env-900' && e.running === false));
+    });
+    await check('stopping during a pending preload closes BiDi and releases startup without navigation', async () => {
+      stalledPreload = Promise.withResolvers();
+      const before = commands.length;
+      const starting = engine.start({ ...engine.profiles.get(profile.id) });
+      const rejected = assert.rejects(starting, { code: 'BROWSER_START_CANCELLED' });
+      try {
+        const socket = await Promise.race([stalledPreload.promise, starting.then(() => assert.fail('preload did not stall'))]);
+        const stopping = engine.stop(profile.id);
+        assert.equal(socket.readyState, 3, 'stop must close the in-flight socket before its timeout');
+        const [, result] = await Promise.all([rejected, stopping]);
+        assert.equal(result.running, false);
+        assert.equal(engine.running.has(profile.id), false);
+        assert.equal(engine.starting.has(profile.id), false);
+        assert.ok(!commands.slice(before).some(command => command.method === 'browsingContext.navigate'));
+      } finally { stalledPreload = undefined; }
     });
     await check('a missing required upstream proxy blocks launch', async () => {
       const before = proxyResources.length;

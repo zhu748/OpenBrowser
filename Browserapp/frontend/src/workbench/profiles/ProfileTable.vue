@@ -23,7 +23,7 @@ defineExpose({ tableRef });
     skeleton :table-sort="sort" :table-request="loadRows" :table-operation="rowOptions" :operation-handler="runOperation"
     selection-mode="multiple" :show-actions="false" :virtual-scroller-options="{ itemSize: 60 }" class="window-table" removable-sort>
     <template #filter-after>
-      <div class="w-full flex items-start gap-2">
+      <div class="w-full flex flex-wrap items-start gap-2">
         <div v-if="canQuickCreate" class="quick-create-entry flex shrink-0 items-stretch">
           <Button class="!h-6.5 quick-create-entry__main" size="xxs" outlined severity="primary" icon="base/rx_ic_browser_flash" :label="$t('快速创建')" @click.stop="quickCreate" />
           <Button v-tooltip.top="{ value: $t('配置快速创建偏好') }" class="!h-6.5 quick-create-entry__gear" size="xxs" outlined
@@ -66,8 +66,10 @@ defineExpose({ tableRef });
       </div>
     </template>
     <template #profileName="{ data }">
-      <EditableName v-if="data.id" :data="data" :readonly="!check('Profiles_edit')" @refresh="refreshRow" />
-      <Skeleton v-else width="160px" height="24px" border-radius="4px" />
+      <div class="profile-table-name">
+        <EditableName v-if="data.id" :data="data" :readonly="!check('Profiles_edit')" @refresh="refreshRow" />
+        <Skeleton v-else width="100%" height="24px" border-radius="4px" />
+      </div>
     </template>
     <template #open="{ data, index }">
       <OpenButton v-if="data.id" :btn-id="'OPEN_' + index" :data="data" :open-message="openState" :driver-obj="guideDriver" :driver-next="advanceGuide"
@@ -90,9 +92,11 @@ defineExpose({ tableRef });
       <Skeleton v-else width="24px" height="24px" border-radius="4px" />
     </template>
     <template #project="{ data }">
-      <ProjectCell v-if="data.id" :disabled="!check('Profiles_move_project')" :labels="data.labelInfo" :project-id="data.projectId"
-        :project-name="data.projectName" @update="updateLabels($event, data)" />
-      <Skeleton v-else width="100px" height="20px" border-radius="4px" />
+      <div class="profile-table-project">
+        <ProjectCell v-if="data.id" :disabled="!check('Profiles_move_project')" :labels="data.labelInfo" :project-id="data.projectId"
+          :project-name="data.projectName" :title="data.projectName" @update="updateLabels($event, data)" />
+        <Skeleton v-else width="100%" height="20px" border-radius="4px" />
+      </div>
     </template>
     <template #tags="{ data }">
       <Tags v-if="data.id" :labels="data.labelInfo" :project-id="data.projectId" :gen-tag="check('Profiles_Label_add')"
@@ -139,3 +143,40 @@ defineExpose({ tableRef });
   </Dialog>
   <Tags ref="tagsRef" :labels="[]" :show-create-tag="false" @update="updateLabels($event, tableRef?.selectionData)" />
 </template>
+
+<style scoped>
+.window-table :deep(.p-datatable-thead th),
+.window-table :deep(.p-datatable-tbody tr[data-row-id] td) {
+  padding-inline: 8px;
+}
+
+.window-table :deep(.p-datatable-thead th:first-of-type),
+.window-table :deep(.p-datatable-tbody tr[data-row-id] td:first-of-type) {
+  padding-inline-start: 16px;
+}
+
+.profile-table-name,
+.profile-table-project {
+  contain: inline-size;
+}
+
+.profile-table-name :deep(.profile-name-content),
+.profile-table-name :deep(.window-name-input) {
+  width: 100%;
+  min-width: 0;
+}
+
+.profile-table-project :deep(.rx-tag) {
+  max-width: 100%;
+}
+
+.profile-table-project :deep(.rx-tag svg) {
+  flex-shrink: 0;
+}
+
+.profile-table-project :deep(.rx-tag-label) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+</style>

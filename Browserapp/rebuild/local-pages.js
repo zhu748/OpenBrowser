@@ -761,7 +761,8 @@ export const Transfers = {
     }
 
     function onProfileChange(event) {
-      if (event?.type !== "profiles" && !(event?.type === "status" && event.action === "profiles-update")) return;
+      if (event?.type !== "profiles" && !(event?.type === "status" &&
+          ["profiles-update", "profile-write-rollback"].includes(event.action))) return;
       // Import emits the same profile notification as another client. Fold any
       // notifications received during its chooser/commit into one post-receipt
       // read, even if a different client's update arrived and this import cancels.

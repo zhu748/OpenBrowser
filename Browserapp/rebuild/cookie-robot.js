@@ -502,7 +502,7 @@ class CookieRobot {
       latest.profile.advanced?.syncCookiesOnClose === false
     )
       return;
-    await this.engine.applyProfileCommands(
+    await this.engine.commitProfileCommands(
       [
         {
           kind: "modify",
@@ -511,7 +511,6 @@ class CookieRobot {
           profile: { ...latest.profile, cookies: JSON.stringify(cookies) },
         },
       ],
-      { delta: true },
     );
   }
   async page(task, first) {

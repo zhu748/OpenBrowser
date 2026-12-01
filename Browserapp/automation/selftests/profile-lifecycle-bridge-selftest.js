@@ -18,6 +18,7 @@ async function verifyLaunchReceipts(createBridge) {
   const bridge = createBridge({ emit: (_channel, value) => emitted.push(value) });
   engine.on(event => bridge.handle(event));
   const service = { engine };
+  engine.status = () => { throw Error('lifecycle reads should never materialize the full profile list'); };
   const snapshot = () => routes.get('profiles:lifecycle-rows')(service);
   const mockOwner = { browser: { name: 'Fixture Browser', path: '/mock/browser' }, extensions: [] };
   const initialRevision = engine.profiles.revisionOf(id);
@@ -33,7 +34,7 @@ async function verifyLaunchReceipts(createBridge) {
     engine.emitStartProgress(id, 'ready', 100, '', 1);
     return engine.publicRunning(id);
   };
-  engine.applyProfileCommands = async () => { throw new Error('Mock metadata write failed'); };
+  engine.commitProfileCommands = async () => { throw new Error('Mock metadata write failed'); };
   const operation = bridge.beginStart(id);
   const result = await routes.get('profiles:start')(service, { id });
   bridge.finishStart(operation, result);
@@ -95,10 +96,45 @@ async function verifyLaunchReceipts(createBridge) {
   engine.lifecycleGenerations.set(hardId, 1);
   engine.emit({ type: 'profile-start-progress', id: hardId, phase: 'error', lifecycleGeneration: 1,
     errorCode: 'FIXTURE_UNSUPPORTED', message: 'Fixture option is unsupported' });
-  const rejected = bridge.messages(snapshot()).find(row => row.dirId === hardId);
+  engine.profiles.set('idle-profile', { id: 'idle-profile' });
+  engine.profiles.keys = () => assert.fail('lifecycle snapshots must not scan idle profiles');
+  const reloadedRows = snapshot();
+  assert.deepEqual(new Set(reloadedRows.map(row => row.id)), new Set([id, hardId]));
+  const rejected = bridge.messages(reloadedRows).find(row => row.dirId === hardId);
   assert.equal(rejected.code, 1);
   assert.equal(rejected.errorCode, 'FIXTURE_UNSUPPORTED');
   assert.equal(rejected.errorMessage, 'Fixture option is unsupported');
+}
+
+async function verifyLaunchBookkeeping() {
+  const { BrowserEngine } = require('../../engine');
+  const { TrackedProfileMap } = require('../../engine/profile-revisions');
+  const { sanitizeProfile } = require('../../engine/profile-sanitizer');
+  const routes = new Map(require('../../rebuild/routes/profiles').map(([name, handler]) => [name, handler]));
+  const id = 'open-bookkeeping';
+  const saved = sanitizeProfile({ id, name: 'Fixture', cookies: '[{"name":"fixture","value":"retained"}]',
+    createdAt: '2025-01-01T00:00:00.000Z', updatedAt: '2025-01-01T00:00:00.000Z' });
+  const assignments = new Set(['existing-extension']);
+  let writes = 0;
+  const engine = Object.assign(Object.create(BrowserEngine.prototype), {
+    profiles: new TrackedProfileMap([[id, saved]]), networkInfo: new Map(), assignments: new Map([[id, assignments]]),
+    persist: async () => { writes++; }, emit() {},
+    status() { assert.fail('bookkeeping must not build a status snapshot'); },
+    listExtensions() { assert.fail('bookkeeping must not re-evaluate existing extension assignments'); },
+    start: async () => ({ running: true }),
+  });
+  const launch = () => routes.get('profiles:start')({ engine }, { id });
+  assert.deepEqual(await launch(), { running: true });
+  assert.equal(writes, 1);
+  const updated = engine.profiles.get(id);
+  assert.ok(Date.parse(updated.lastOpenedAt));
+  assert.equal(updated.updatedAt, saved.updatedAt);
+  assert.equal(updated.cookies, saved.cookies);
+  assert.equal(engine.assignments.get(id), assignments);
+
+  engine.start = async () => ({ running: false });
+  assert.deepEqual(await launch(), { running: false });
+  assert.equal(writes, 1, 'an unconfirmed window does not update last-opened time');
 }
 
 async function main() {
@@ -151,6 +187,7 @@ async function main() {
   assert.equal(events.at(-1).value.errorCode, 'PROFILE_WINDOW_NOT_CONFIRMED',
     'an empty result is not proof that a window opened');
   await verifyLaunchReceipts(createProfileLifecycleBridge);
+  await verifyLaunchBookkeeping();
   console.log('PROFILE_LIFECYCLE_BRIDGE_SELFTEST OK (lifecycle, blocked/unverified receipts, refresh, saved revisions and reuse)');
 }
 main().catch(error => { console.error(error);process.exitCode = 1; });

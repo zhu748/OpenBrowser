@@ -32,6 +32,9 @@ assert.ok(performance.now() - start < 2000, 'comment scanning must stay bounded'
 
 const fontStyle = '@font-face{src:local("Other")}';
 const rewriteHtml = (html) => sanitizeHtml(html, allowed, 'Blocked');
+const unicodeScript = '<title>İstanbul</title><ScRiPt>const template="<style>' + fontStyle + '</style>";</sCrIpT>';
+assert.equal(rewriteHtml(unicodeScript + '<STYLE>' + fontStyle + '</STYLE>'),
+  unicodeScript + '<STYLE>' + sanitize(fontStyle) + '</STYLE>', 'Unicode case folding must preserve source offsets');
 for (const html of [
   '<script>const template="<style>' + fontStyle + '</style>";</script>',
   '<!-- <style>' + fontStyle + '</style> -->',
@@ -115,6 +118,34 @@ async function main() {
   writer.destroy(); release({ body: fontStyle }); await destroyed;
   assert.equal(writer.inFlightRequests.size, 0);
   assert.equal(writer.operations.size, 0);
+  const passthrough = new CssFontResponseRewriter();
+  const firstContinue = Promise.withResolvers();
+  let continuations = 0;
+  const redirect = event('redirect', { responseStatusCode: 301 });
+  const transport = { command(method) {
+    assert.equal(method, 'Fetch.continueRequest');
+    if (++continuations === 1) return firstContinue.promise;
+    return {};
+  } };
+  const continued = passthrough.handleEvent(redirect, transport);
+  assert.equal(passthrough.handleEvent(redirect, transport), continued);
+  assert.equal(passthrough.inFlightRequests.size, 1, 'acknowledgement still belongs to the session');
+  firstContinue.reject(Error('CDP timeout: Fetch.continueRequest'));
+  await continued;
+  assert.equal(continuations, 2);
+  assert.equal(passthrough.inFlightRequests.size, 0);
+  const fallbackMethods = [];
+  await passthrough.handleEvent(redirect, { command(method, params) {
+    fallbackMethods.push(method);
+    if (method === 'Fetch.continueRequest') throw Error('Continue refused');
+    assert.equal(params.errorReason, 'Aborted');
+    return {};
+  } });
+  assert.deepEqual(fallbackMethods, ['Fetch.continueRequest', 'Fetch.continueRequest', 'Fetch.failRequest']);
+  const hanging = passthrough.handleEvent(redirect, { command: () => new Promise(() => {}) });
+  passthrough.cleanupSession('redirect');
+  await hanging;
+  assert.equal(passthrough.operations.size, 0, 'detach settles a hung continuation');
   let fulfilled;
   const latin = new CssFontResponseRewriter();
   await latin.handleEvent(event('latin', { responseHeaders: [{ name: 'Content-Type', value: 'text/css; charset=windows-1252' }] }), {

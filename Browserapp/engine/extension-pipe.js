@@ -125,22 +125,31 @@ async function reconcileOnConnection(connection, desired, managedPaths = []) {
     }
     throw error;
   }
-  const wanted = new Map(desired.map((item) => [extensionPathKey(item.path), item]));
+  const wanted = new Set(desired.map((item) => extensionPathKey(item.path)));
   const managed = new Set(managedPaths.map((item) => extensionPathKey(item)));
-  for (const extension of current.extensions || []) {
+  let extensions = current.extensions || [];
+  let removed = false;
+  for (const extension of extensions) {
     const currentPath = extensionPathKey(extension.path);
-    if (managed.has(currentPath) && !wanted.has(currentPath)) await connection.command('Extensions.uninstall', { id: extension.id });
+    if (!managed.has(currentPath) || wanted.has(currentPath)) continue;
+    await connection.command('Extensions.uninstall', { id: extension.id });
+    removed = true;
   }
-  const refreshed = await connection.command('Extensions.getExtensions');
-  const present = new Map((refreshed.extensions || []).map((item) => [extensionPathKey(item.path), item]));
+  if (removed) extensions = (await connection.command('Extensions.getExtensions')).extensions || [];
+  const present = new Map(extensions.map((item) => [extensionPathKey(item.path), item]));
   const installed = [];
   const warnings = [];
+  let changed = false;
   for (const extension of desired) {
     const existing = present.get(extensionPathKey(extension.path));
     if (existing?.enabled) { installed.push({ ...extension, chromeExtensionId: existing.id }); continue; }
-    if (existing) await connection.command('Extensions.uninstall', { id: existing.id });
+    if (existing) {
+      await connection.command('Extensions.uninstall', { id: existing.id });
+      changed = true;
+    }
     try {
       const result = await connection.command('Extensions.loadUnpacked', { path: extension.path, enableInIncognito: false }, 30000);
+      changed = true;
       installed.push({ ...extension, chromeExtensionId: result.id });
     } catch (error) {
       const denied = /loading of unpacked extensions is disabled by the administrator/i.test(error.message);
@@ -151,21 +160,27 @@ async function reconcileOnConnection(connection, desired, managedPaths = []) {
       warnings.push(`内核策略禁止加载内置扩展「${extension.name || extension.id}」`);
     }
   }
-  return { installed, warnings, extensions: (await connection.command('Extensions.getExtensions')).extensions || [] };
+  if (changed) extensions = (await connection.command('Extensions.getExtensions')).extensions || [];
+  return { installed, warnings, extensions };
 }
 
-async function portConnection(port, options) {
-  const socket = await cdp.browserSocket(port, options);
+function browserConnection(webSocketUrl) {
+  let closed = false;
   return {
-    command(method, params = {}, timeout = 15000) {
-      return cdp.call(socket, method, params, timeout);
+    webSocketUrl,
+    get closed() { return closed; },
+    command(method, params = {}, timeout = 15000, { signal } = {}) {
+      if (closed) return Promise.reject(new Error('CDP browser connection is closed'));
+      return cdp.call(webSocketUrl, method, params, signal ? { timeout, signal } : timeout);
     },
     // Lifecycle cleanup calls cdpConnection?.close?.(); without this method the
     // pooled socket only ever went away via the 30s idle reaper.
     close() {
-      cdp.closePooledSocket(socket);
+      if (closed) return;
+      closed = true;
+      cdp.closePooledSocket(webSocketUrl);
     },
   };
 }
 
-module.exports = { PipeConnection, closeInstaller, reconcileOnConnection, portConnection, isExtensionsCdpUnavailable };
+module.exports = { PipeConnection, closeInstaller, reconcileOnConnection, browserConnection, isExtensionsCdpUnavailable };

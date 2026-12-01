@@ -120,30 +120,35 @@ const emit = (channel, value) => {
   }
 };
 const profileLifecycle = createProfileLifecycleBridge({ emit, notify: message => globalThis.__localUiError?.(message) });
-let receiptRefresh = null, receiptRefreshNeeded = false;
-function refreshLaunchReceipts() {
-  receiptRefreshNeeded = true;
-  if (receiptRefresh) return;
+let receiptRefresh = null, refreshAllReceipts = false;
+const pendingReceiptIds = new Set();
+function refreshLaunchReceipts(ids) {
+  if (!Array.isArray(ids)) refreshAllReceipts = true;
+  else if (!refreshAllReceipts) for (const id of ids) pendingReceiptIds.add(id);
+  if (receiptRefresh || (!refreshAllReceipts && !pendingReceiptIds.size)) return;
   receiptRefresh = Promise.resolve().then(async () => {
-    while (receiptRefreshNeeded) {
-      receiptRefreshNeeded = false;
+    while (refreshAllReceipts || pendingReceiptIds.size) {
+      const payload = refreshAllReceipts || pendingReceiptIds.size > 5000 ? {} : { ids: [...pendingReceiptIds] };
+      refreshAllReceipts = false;
+      pendingReceiptIds.clear();
       const cursor = profileLifecycle.snapshotCursor();
-      try { profileLifecycle.refreshReceipts(await request("profiles:lifecycle-rows"), cursor); }
+      try { profileLifecycle.refreshReceipts(await request("profiles:lifecycle-rows", payload), cursor); }
       catch (error) { console.error("[OpenBrowser] could not refresh launch status:", error); }
     }
   }).finally(() => {
     receiptRefresh = null;
-    if (receiptRefreshNeeded) refreshLaunchReceipts();
+    if (refreshAllReceipts || pendingReceiptIds.size) refreshLaunchReceipts([]);
   });
 }
 globalThis.rebuild?.onEvent?.((event) => {
   profileLifecycle.handle(event);
   if (event.type === "profile-start-page-warning") globalThis.__localUiError?.(event.message);
-  if (event.type === "status" && event.action === "profiles-update" && listeners.get("browser:launch-process-message")?.size)
-    refreshLaunchReceipts();
+  const profileWrite = event.type === "status" && ["profiles-update", "profile-write-rollback"].includes(event.action);
+  if (profileWrite && listeners.get("browser:launch-process-message")?.size)
+    refreshLaunchReceipts(event.launchReceiptIds);
   if (
     event.type === "profiles" ||
-    (event.type === "status" && event.action === "profiles-update") ||
+    profileWrite ||
     (/^profile-(start|stop|sync)-progress$/.test(event.type) && event.lifecycle && !event.lifecycle.pending)
   ) {
     invalidateProfileTableCache();
@@ -164,8 +169,7 @@ const batch = async (ids, restart = false) =>
     ids.map(async (id) => {
       const operation = profileLifecycle.beginStart(id);
       try {
-        if (restart) await request("profiles:stop", { id });
-        const result = await request("profiles:start", { id });
+        const result = await request(restart ? "profiles:restart" : "profiles:start", { id });
         if (result?.running !== true) throw Object.assign(new Error(typeof globalThis.$t === "function"
           ? globalThis.$t("未确认窗口已打开") : "未确认窗口已打开"), { code: "PROFILE_WINDOW_NOT_CONFIRMED" });
         profileLifecycle.finishStart(operation, result);
@@ -594,7 +598,7 @@ const sends = {
   "app:isMainWindow": () => !new URL(location.href).searchParams.has("dialog"),
   "app:showCurrentWebviewWindow": () => request("ui:dialog:show"),
   "app:resizeWindow": (p) => request("ui:dialog:resize", p),
-  "app:getAppVersion": async () => (await globalThis.ops.getInfo()).appVersion,
+  "app:getAppVersion": async () => globalThis.$appVersion ?? (await globalThis.ops.getInfo({ workbenchStartup: true })).appVersion,
   "app:getSoftConfig": () => request("settings:get"),
   "app:saveSoftConfig": (p) => request("settings:set", p),
   "app:getCoreList": async () => {

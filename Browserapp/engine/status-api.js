@@ -2,11 +2,10 @@
 
 const crypto = require('node:crypto');
 
-function buildStatusRow(engine, profile, revisionState = engine, previousStamps = revisionState._statusStamps) {
+function publicProfileView(profile, runtime = this.publicRunning(profile.id)) {
   const { id } = profile;
-  const runtime = engine.publicRunning(id);
-  const view = { ...profile, ...runtime, network: engine.networkInfo.get(id) || null,
-    assignedExtensions: [...(engine.assignments.get(id) || [])], rev: engine.profiles.revisionOf?.(id) || 0 };
+  const view = { ...profile, ...runtime, network: this.networkInfo.get(id) || null,
+    assignedExtensions: [...(this.assignments.get(id) || [])], rev: this.profiles.revisionOf?.(id) || 0 };
   if ('cookies' in view) view.cookies = '';
   if (view.platform && typeof view.platform === 'object') {
     view.platform = { ...view.platform };
@@ -16,6 +15,13 @@ function buildStatusRow(engine, profile, revisionState = engine, previousStamps 
       view.platform.accounts = view.platform.accounts.map(account => ({ ...account, password: '', totpSecret: '' }));
     }
   }
+  return view;
+}
+
+function buildStatusRow(engine, profile, revisionState = engine, previousStamps = revisionState._statusStamps) {
+  const { id } = profile;
+  const runtime = engine.publicRunning(id);
+  const view = publicProfileView.call(engine, profile, runtime);
   const signature = JSON.stringify([view.rev, runtime, view.network, view.assignedExtensions]);
   const previous = previousStamps?.get(id);
   let stamp = previous;
@@ -68,6 +74,8 @@ function changesAfterCursor(history, cursor) {
 }
 
 module.exports = {
+  publicProfileView,
+
   // Public status view. Cookie jars (up to 500 KB per profile) and platform
   // account secrets do not belong in a poll payload that the renderer requests
   // every ~120 ms: the editor reads them from local state, and the cloud-backup

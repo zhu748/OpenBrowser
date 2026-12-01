@@ -117,6 +117,17 @@ async function checkLegacySyncPreservesUnreadableRows() {
 async function main() {
   console.log('Running SQLite Modernization & Reliability Test Suite...');
   await checkLegacySyncPreservesUnreadableRows();
+  await withEngineFixture('ob-sqlite-paged-startup-', async boot => {
+    const engine = await boot();
+    const store = engine.sqliteStore;
+    store.saveProfiles(Array.from({ length: 410 }, (_, i) => ({
+      id: 'paged-' + String(i).padStart(3, '0'), name: 'Fixture ' + i, number: i < 150 ? null : 2,
+    })).reverse());
+    const ordered = store.db.prepare('SELECT id FROM profiles ORDER BY number, id').all().map(row => row.id);
+    const rows = [];
+    assert.equal(await store.loadStartupProfiles(profile => profile, profile => rows.push(profile.id)), ordered.length);
+    assert.deepEqual(rows, ordered, 'startup pagination preserves duplicate and null sort keys across batches');
+  });
   await withEngineFixture('ob-sqlite-invalid-profile-', async boot => {
     const original = await boot();
     original.sqliteStore.saveProfile({ id: 'invalid-profile' });

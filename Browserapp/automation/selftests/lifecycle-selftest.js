@@ -4,6 +4,7 @@ const assert = require('assert');
 const fs = require('fs/promises');
 const os = require('os');
 const path = require('path');
+const { EventEmitter } = require('node:events');
 const { BrowserEngine } = require('../../engine');
 const {
   acquireProfileLock,
@@ -243,6 +244,42 @@ async function testStartupResourceCleanup() {
   } finally {
     await fs.rm(root, { recursive: true, force: true }).catch(() => {});
   }
+}
+
+async function testCloseFollowsChildExit() {
+  for (const [stage, method, timeout] of [
+    ['startup', 'Browser.close', 2500], ['chromium', 'Browser.close', 5000], ['firefox', 'browser.close', 5000],
+  ]) {
+    const engine = makeEngine();
+    const child = Object.assign(new EventEmitter(), { exitCode: null });
+    const call = [];
+    const response = Promise.withResolvers();
+    const connection = {
+      command(name, params, budget) {
+        call.push(name, params, budget, child.listenerCount('exit'));
+        child.exitCode = 0;
+        child.emit('exit', 0);
+        return response.promise;
+      },
+    };
+    if (stage === 'startup') {
+      const result = await engine.cleanupStartupResources({ child, connection });
+      assert.equal(result.exited, true);
+    } else {
+      engine.cleanupRunningItem = async (_id, _item, options) => { assert.equal(options.kill, false); };
+      const result = await engine._stop('close-fixture', { child, engine: stage, cdpConnection: connection, bidiConnection: connection });
+      assert.equal(result.graceful, true);
+    }
+    assert.deepEqual(call, [method, {}, timeout, 1], 'the exit listener is registered before sending the bounded close request');
+    assert.equal(child.listenerCount('exit'), 0);
+    response.reject(new Error('transport closed before acknowledgement'));
+  }
+
+  const engine = makeEngine();
+  engine.waitForChildExit = () => assert.fail('do not wait for a graceful exit without an owned connection');
+  engine.cleanupRunningItem = async (_id, _item, options) => { assert.equal(options.kill, true); };
+  const result = await engine._stop('close-fixture', { child: { exitCode: null }, port: 23456 });
+  assert.equal(result.graceful, false);
 }
 
 async function testCleanupFailsClosedWhenChildSurvives() {
@@ -485,6 +522,49 @@ async function testQueuedRestartWaitsForRetention(cancelQueued) {
   });
 }
 
+async function testRestartIntent() {
+  for (const outcome of ['close', 'stop-all', 'restart', 'failed-close']) {
+    const engine = makeEngine();
+    const id = `restart-${outcome}`;
+    const original = { id, name: 'Before close' };
+    const item = { lifecycleGeneration: 1 };
+    engine.profiles.set(id, original);
+    engine.running.set(id, item);
+    engine.profileForEdit = id => ({ profile: engine.profiles.get(id) });
+    const entered = Promise.withResolvers(), release = Promise.withResolvers();
+    let closes = 0, launches = 0;
+    engine._stop = async (_id, current) => {
+      assert.equal(current, item);
+      closes++;
+      current.stopping = true;
+      entered.resolve();
+      await release.promise;
+      if (outcome === 'failed-close') return { running: true, cleanupBlocked: true };
+      engine.profiles.set(id, { ...original, name: 'Saved during close' });
+      engine.running.delete(id);
+      return { id, running: false };
+    };
+    engine.start = async profile => {
+      launches++;
+      assert.equal(profile.name, 'Saved during close');
+      return { running: true };
+    };
+
+    const restart = engine.restart(id);
+    const expectedError = outcome === 'failed-close' ? 'BROWSER_EXIT_UNCONFIRMED' : 'BROWSER_START_CANCELLED';
+    const receipt = outcome === 'restart' ? restart : assert.rejects(restart, { code: expectedError });
+    await entered.promise;
+    assert.equal(launches, 0);
+    const next = outcome === 'close' ? engine.stop(id) : outcome === 'stop-all' ? engine.stopAll()
+      : outcome === 'restart' ? engine.restart(id) : null;
+    release.resolve();
+    await Promise.all([receipt, next]);
+    assert.equal(closes, 1);
+    assert.equal(launches, outcome === 'restart' ? 1 : 0);
+    assert.equal(engine.restarting.size, 0);
+  }
+}
+
 async function testRestartCannotBypassFailedRetention() {
   await withRestartFixture(async ({ engine, id, item, candidate, root, profileLock, firefoxData, chromiumData }) => {
     const retain = engine.enforceDataRetention.bind(engine);
@@ -595,14 +675,77 @@ async function testCookieSnapshotCadence() {
   item.stopping = false;
   await engine.captureRunningCookies(item);
   assert.strictEqual(reads, 2, 'periodic reads honor the snapshot interval');
+
+  const newSnapshot = '[{"name":"set-cookie","value":"updated"}]';
+  const refreshed = Promise.withResolvers();
+  engine.exportProfileCookies = async () => {
+    reads++;
+    refreshed.resolve();
+    return newSnapshot;
+  };
+  engine.scheduleCookieChangeCapture(item);
+  const scheduled = item.cookieChangeTimer;
+  assert.ok(scheduled);
+  engine.scheduleCookieChangeCapture(item);
+  assert.equal(item.cookieChangeTimer, scheduled, 'a burst shares one pending snapshot');
+  const deadline = setTimeout(() => refreshed.reject(new Error('cookie refresh did not run')), 1500);
+  try { await refreshed.promise; }
+  finally { clearTimeout(deadline); }
+  await item.cookieCapture;
+  assert.equal(reads, 3, 'a cookie response can refresh before the periodic deadline');
+  assert.equal(item.cookieSnapshot, newSnapshot);
+  engine.scheduleCookieChangeCapture(item);
+  assert.ok(item.cookieChangeTimer);
+  engine.clearRunningWatch(item);
+  assert.equal(item.cookieChangeTimer, null, 'teardown clears a deferred snapshot');
+}
+
+async function testClosingCookieDeadline() {
+  const engine = makeEngine();
+  engine.networkInfo = new Map();
+  engine.assignments = new Map();
+  engine.persist = async () => {};
+  const profile = { id: 'cookie-close-deadline', cookies: '[]' };
+  const cached = '[{"name":"cached","value":"last-complete"}]';
+  const item = { profile, cdpConnection: {}, child: { exitCode: null }, cookieSnapshot: cached };
+  engine.profiles.set(profile.id, profile);
+  engine.running.set(profile.id, item);
+  const prior = Promise.withResolvers(), final = Promise.withResolvers();
+  const timeouts = [];
+  engine.exportProfileCookies = async (_connection, _engine, timeout) => {
+    timeouts.push(timeout);
+    return timeouts.length === 1 ? prior.promise : final.promise;
+  };
+  void engine.captureRunningCookies(item);
+  item.stopping = true;
+  const finished = engine.saveClosingCookies(profile.id, item);
+  const releasePrior = setTimeout(() => prior.resolve(''), 50);
+  const watchdog = Promise.withResolvers();
+  const limit = setTimeout(() => watchdog.reject(new Error('closing waited indefinitely for Cookie reads')), 3000);
+  try {
+    assert.equal(await Promise.race([finished, watchdog.promise]), true);
+    assert.equal(engine.profiles.get(profile.id).cookies, cached);
+    assert.equal(timeouts.length, 2);
+    assert.ok(timeouts[1] > 0 && timeouts[1] < 1500, 'the fresh capture only receives the remaining budget');
+    assert.ok(item.cookieCapture, 'close completed before the stalled final read settled');
+    assert.equal(await engine.saveClosingCookies(profile.id, item), false, 'an updated saved profile never waits for an obsolete Cookie snapshot');
+    assert.equal(timeouts.length, 2);
+  } finally {
+    clearTimeout(releasePrior);
+    clearTimeout(limit);
+    prior.resolve('');
+    final.resolve('');
+  }
 }
 
 async function main() {
   await testCookieSnapshotCadence();
+  await testClosingCookieDeadline();
   await testStateRecovery();
   await testProfileLockRecovery();
   await testBrowserPidPreventsRecovery();
   await testStartupResourceCleanup();
+  await testCloseFollowsChildExit();
   await testCleanupFailsClosedWhenChildSurvives();
   await testStopAllDrainsLateRestart();
   await testStopCancelsInFlightStart();
@@ -610,6 +753,7 @@ async function main() {
   await testLateExitWhileReplacementStarts();
   await testQueuedRestartWaitsForRetention(false);
   await testQueuedRestartWaitsForRetention(true);
+  await testRestartIntent();
   await testRestartCannotBypassFailedRetention();
   await testStopAllBoundsHungEnvironment();
   await testAppQuitCleanupContract();
@@ -634,6 +778,11 @@ async function main() {
     engine.running.set(raw.id, { cleanedUp: false, stopping: false });
     return engine.publicRunning(raw.id);
   };
+  engine.profiles.set(profile.id, { ...profile, trashed: true });
+  await assert.rejects(engine.start(profile), { code: 'PROFILE_INACTIVE' });
+  assert.equal(startCount, 0, 'a stale form cannot open a profile in the recycle bin');
+  assert.equal(engine.starting.size, 0);
+  engine.profiles.set(profile.id, profile);
   const starts = await Promise.all(Array.from({ length: 20 }, () => engine.start(profile)));
   assert.strictEqual(startCount, 1, 'concurrent starts must share one promise');
   assert.ok(starts.every((value) => value.running === true), 'all start callers receive a running result');

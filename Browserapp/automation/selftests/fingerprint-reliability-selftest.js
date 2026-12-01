@@ -9,7 +9,7 @@ const path = require('node:path');
 const os = require('node:os');
 const cdp = require('../../cdp');
 const startPage = require('../../engine/start-page');
-const { readDeferredSessionUrls, saveDeferredSession, preserveLegacySession, navigateStartupDocument, openVerifiedStartupTabs, startupNavigationUrl } = require('../../engine/startup-session');
+const { readDeferredSessionUrls, saveDeferredSession, captureDeferredSessionUrls, observeSessionTab, preserveLegacySession, navigateStartupDocument, openVerifiedStartupTabs, startupNavigationUrl, runStartupNavigations } = require('../../engine/startup-session');
 const { buildFingerprint, buildInjectionScript, applyFingerprintToTab } = require('../fingerprint');
 const { sanitizeProfile } = require('../../engine/profile-sanitizer');
 const { completeLaunchArguments } = require('../../engine/launch-arguments');
@@ -222,9 +222,23 @@ function documentScope() {
       const item = { root, engine: 'firefox', fingerprint: {}, bidiConnection: { command: async () => ({ contexts: [{ url: 'https://one.test/' }, { url: 'https://one.test/' }, { url: 'https://internal.test/' }] }) } };
       await saveDeferredSession(item, (url) => url.includes('internal.test'));
       assert.deepEqual(await readDeferredSessionUrls(root), ['https://one.test/']);
+      item.startupPending = true;
+      item.sessionUrls = ['https://partial.test/'];
+      item.bidiConnection.command = async () => ({ contexts: [{ url: 'about:blank' }] });
+      await saveDeferredSession(item);
+      assert.deepEqual(await readDeferredSessionUrls(root), ['https://one.test/']);
+      item.startupPending = false;
+      item.sessionUrls = undefined;
       item.bidiConnection.command = async () => { throw new Error('browser closed'); };
       await saveDeferredSession(item);
       assert.deepEqual(await readDeferredSessionUrls(root), ['https://one.test/']);
+      item.sessionUrls = ['https://last-tab.test/'];
+      item.bidiConnection.command = async () => ({ contexts: [] });
+      await saveDeferredSession(item);
+      assert.deepEqual(await readDeferredSessionUrls(root), ['https://last-tab.test/']);
+      item.sessionUrls = undefined;
+      await saveDeferredSession(item);
+      assert.deepEqual(await readDeferredSessionUrls(root), ['https://last-tab.test/']);
       await fs.promises.mkdir(path.join(root, 'Default/Sessions'), { recursive: true });
       const legacy = path.join(root, 'Default/Sessions/Tabs_1');
       await fs.promises.writeFile(legacy, 'original session');
@@ -234,34 +248,158 @@ function documentScope() {
       assert.equal(await fs.promises.readFile(path.join(backup, 'Default/Sessions/Tabs_1'), 'utf8'), 'original session');
       assert.equal(startupNavigationUrl('example.com'), 'https://example.com/');
       assert.equal(startupNavigationUrl('javascript:alert(1)'), null);
+      assert.equal(startupNavigationUrl('localhost:3000'), 'http://localhost:3000/');
+      assert.equal(startupNavigationUrl('example.test:8443/path'), 'https://example.test:8443/path');
+      assert.equal(startupNavigationUrl('[::1]:3000'), 'http://[::1]:3000/');
     } finally { await fs.promises.rm(root, { recursive: true, force: true }); }
   });
-  await test('additional startup URLs wait for their target injection', async () => {
+  await test('session capture retries unpublished Chromium tab URLs without losing the last complete set', async () => {
+    const oldTabs = cdp.tabs;
+    const item = { root: '/fixture', port: 1234, fingerprint: {}, sessionUrls: ['https://prior.test/'] };
+    let calls = 0;
+    try {
+      cdp.tabs = async () => [{ url: ++calls === 1 ? '' : 'https://next.test/' }, { url: 'about:blank' }];
+      assert.equal(await captureDeferredSessionUrls(item), true);
+      assert.equal(calls, 2);
+      assert.deepEqual(item.sessionUrls, ['https://next.test/', 'about:blank']);
+      cdp.tabs = async () => [{ url: '' }, { url: 'https://partial.test/' }];
+      assert.equal(await captureDeferredSessionUrls(item), false);
+      assert.deepEqual(item.sessionUrls, ['https://next.test/', 'about:blank']);
+    } finally { cdp.tabs = oldTabs; }
+  });
+  await test('an older tab list and a reused port after browser exit cannot erase a newer navigation', async () => {
+    const previousTabs = cdp.tabs;
+    const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'fp-session-exit-'));
+    const item = { root, port: 1234, fingerprint: {}, child: { exitCode: null } };
+    const initial = [{ id: 'first', url: 'https://prior.test/' }, { id: 'second', url: 'https://other.test/' },
+      { id: 'discarded', url: 'https://replace.test/' }];
+    const stale = Promise.withResolvers();
+    let calls = 0;
+    try {
+      cdp.tabs = async () => (++calls === 1 ? initial : stale.promise);
+      assert.equal(await captureDeferredSessionUrls(item), true);
+      const pending = captureDeferredSessionUrls(item);
+      observeSessionTab(item, { targetId: 'first', type: 'page', url: 'https://recent.test/' });
+      observeSessionTab(item, { targetId: 'discarded', type: 'page', url: 'data:text/plain,' + 'x'.repeat(10000) });
+      observeSessionTab(item, { targetId: 'worker', type: 'worker', url: 'https://ignore.test/' });
+      assert.equal(item.sessionTabUrlsByTarget.get('discarded'), '', 'unsupported URLs should not occupy the session cache');
+      stale.resolve(initial);
+      assert.equal(await pending, false);
+
+      item.workerFingerprintConnection = { closed: true };
+      assert.equal(await captureDeferredSessionUrls(item), false, 'the owned socket can close before the browser child exits');
+      assert.equal(calls, 2);
+      item.workerFingerprintConnection.closed = false;
+
+      cdp.tabs = async () => {
+        calls++;
+        item.child.exitCode = 0;
+        return [{ id: 'foreign', url: 'https://different.test/' }];
+      };
+      assert.equal(await captureDeferredSessionUrls(item), false, 'discard a reply if the browser exited during the read');
+      await saveDeferredSession(item);
+      assert.equal(calls, 3, 'an exited browser must not send another request to its old port');
+      assert.deepEqual(await readDeferredSessionUrls(root), ['https://recent.test/', 'https://other.test/']);
+    } finally {
+      cdp.tabs = previousTabs;
+      await fs.promises.rm(root, { recursive: true, force: true });
+    }
+  });
+  await test('additional startup URLs wait for injection events and reuse standard debug endpoints', async () => {
     const previousTabs = cdp.tabs;
     const previousConnect = cdp.connect;
     const calls = [];
-    const item = { port: 1234, fpAppliedTargets: new Set() };
+    const first = { id: 'first', webSocketDebuggerUrl: 'ws://127.0.0.1:1234/devtools/page/first' };
+    const item = { port: 1234, fpAppliedTargets: new Set([first.id]) };
     item.workerFingerprintConnection = { command: async () => {
-      setTimeout(() => item.fpAppliedTargets.add('extra'), 30);
+      setImmediate(() => {
+        item.fpAppliedTargets.add('extra');
+        item.startupTabReadiness.ready('extra');
+      });
       return { targetId: 'extra' };
     } };
-    cdp.tabs = async () => [{ id: 'extra', webSocketDebuggerUrl: 'ws://127.0.0.1:1234/extra' }];
-    cdp.connect = async () => ({ close() {}, async command(method, params) {
-      assert.ok(item.fpAppliedTargets.has('extra'));
+    cdp.tabs = async () => assert.fail('a standard debug endpoint needs no tab discovery');
+    cdp.connect = async (socket) => ({ close() {}, async command(method, params) {
+      if (socket !== first.webSocketDebuggerUrl) {
+        assert.equal(socket, 'ws://127.0.0.1:1234/devtools/page/extra');
+        assert.ok(item.fpAppliedTargets.has('extra'));
+      }
       if (method === 'Page.navigate') { calls.push(params.url); return { frameId: 'extra' }; }
     } });
     try {
-      await openVerifiedStartupTabs({ keepDefaultTab: async (_port, url) => { calls.push(url); } }, item, ['https://one.test', 'https://two.test']);
+      await openVerifiedStartupTabs({ keepDefaultTab: async () => first }, item, ['https://one.test', 'https://two.test']);
       assert.deepEqual(calls, ['https://one.test/', 'https://two.test/']);
+      assert.equal(item.startupTabReadiness, undefined);
     } finally { cdp.tabs = previousTabs; cdp.connect = previousConnect; }
+  });
+  await test('startup retires destroyed or disconnected targets without waiting for the readiness timeout', async () => {
+    const previousConnect = cdp.connect;
+    const first = { id: 'first', webSocketDebuggerUrl: 'ws://127.0.0.1:1234/devtools/page/first' };
+    for (const invalidation of ['destroyed-before-ack', 'destroyed-after-ack', 'disconnect', 'cancel']) {
+      const item = { fpAppliedTargets: new Set([first.id]) };
+      const navigation = [];
+      const timeout = AbortSignal.timeout(1000);
+      const controller = new AbortController();
+      const cancellation = new Error('fixture startup cancelled');
+      item.workerFingerprintConnection = { async command() {
+        if (invalidation === 'destroyed-before-ack') item.startupTabReadiness.destroyed('extra');
+        else setImmediate(() => {
+          if (invalidation === 'disconnect') item.startupTabReadiness.disconnect();
+          else if (invalidation === 'cancel') controller.abort(cancellation);
+          else item.startupTabReadiness.destroyed('extra');
+        });
+        return { targetId: 'extra' };
+      } };
+      cdp.connect = async () => ({ close() {}, async command(method, params) {
+        if (method === 'Page.navigate') { navigation.push(params.url); return { frameId: 'first' }; }
+        return {};
+      } });
+      try {
+        const expected = invalidation === 'cancel' ? cancellation : /新标签页指纹未就绪/;
+        await assert.rejects(openVerifiedStartupTabs({ keepDefaultTab: async () => first }, item,
+          ['https://one.test', 'https://two.test'], { signal: AbortSignal.any([timeout, controller.signal]) }), expected);
+        assert.ok(!navigation.includes('https://two.test/'));
+        assert.equal(item.startupTabReadiness, undefined);
+      } finally { cdp.connect = previousConnect; }
+    }
+  });
+  await test('losing injection ownership during page setup blocks the outbound navigation', async () => {
+    const previousConnect = cdp.connect;
+    const first = { id: 'first', webSocketDebuggerUrl: 'ws://127.0.0.1:1234/devtools/page/first' };
+    const item = { fpAppliedTargets: new Set([first.id]) };
+    let sent = 0;
+    cdp.connect = async () => ({ close() {}, async command(method) {
+      if (method === 'Page.setLifecycleEventsEnabled') item.fpAppliedTargets.delete(first.id);
+      if (method === 'Page.navigate') { sent++; return { frameId: 'first' }; }
+      return {};
+    } });
+    try {
+      await assert.rejects(openVerifiedStartupTabs({ keepDefaultTab: async () => first }, item, ['https://one.test']), /指纹校验已失效/);
+      assert.equal(sent, 0);
+    } finally { cdp.connect = previousConnect; }
+  });
+  await test('startup schedules a queued URL as soon as any slot frees up', async () => {
+    const gates = Array.from({ length: 4 }, () => Promise.withResolvers());
+    const admitted = [];
+    const loading = runStartupNavigations(['first', 'second', 'third', 'fourth'], (url, index) => {
+      admitted.push(url);
+      return gates[index].promise;
+    });
+    assert.deepEqual(admitted, ['first', 'second', 'third']);
+    gates[1].resolve();
+    await Promise.resolve();
+    assert.deepEqual(admitted, ['first', 'second', 'third', 'fourth']);
+    for (const gate of gates) gate.resolve();
+    await loading;
   });
   await test('startup navigation verifies the new main-frame loader even if lifecycle events arrive before the command reply', async () => {
     const previousConnect = cdp.connect;
     const tab = { webSocketDebuggerUrl: 'ws://127.0.0.1:1234/startup' };
-    let observe, closed = 0, emitEarly = false;
+    let observe, closed = 0, emitEarly = false, stopCalls = 0;
     const sent = Promise.withResolvers();
     const lifecycle = (frameId, loaderId) => ({ method: 'Page.lifecycleEvent', params: { name: 'DOMContentLoaded', frameId, loaderId } });
     cdp.connect = async (_url, { onEvent }) => ({ close() { closed += 1; }, async command(method) {
+      if (method === 'Page.stopLoading') stopCalls++;
       if (method !== 'Page.navigate') return {};
       observe = onEvent;
       observe(lifecycle('main', 'previous'));
@@ -283,14 +421,66 @@ function documentScope() {
       emitEarly = false;
       await assert.rejects(navigateStartupDocument(tab, 'https://one.test/', { timeout: 10 }), /DOMContentLoaded/);
       assert.equal(closed, 3);
+      const warnings = [];
+      await navigateStartupDocument(tab, 'https://one.test/', { timeout: 10, onNavigationError: warning => warnings.push(warning) });
+      assert.equal(stopCalls, 1);
+      assert.match(warnings[0], /DOMContentLoaded/);
     } finally { cdp.connect = previousConnect; }
+  });
+  await test('cancelling startup closes an unacknowledged navigation WebSocket handshake', async () => {
+    const originalWebSocket = global.WebSocket;
+    let opened = 0, closed = 0;
+    global.WebSocket = class extends EventTarget {
+      constructor() { super(); opened++; }
+      close() { closed++; }
+    };
+    try {
+      const controller = new AbortController();
+      const reason = new Error('fixture navigation cancelled');
+      const navigation = navigateStartupDocument({ webSocketDebuggerUrl: 'ws://127.0.0.1:1234/page' }, 'https://example.test/', { signal: controller.signal });
+      const rejected = assert.rejects(navigation, error => error === reason);
+      assert.equal(opened, 1);
+      controller.abort(reason);
+      await rejected;
+      assert.equal(closed, 1);
+    } finally { global.WebSocket = originalWebSocket; }
+  });
+  await test('cancelling startup aborts active navigation and never opens queued URLs', async () => {
+    const previous = { tabs: cdp.tabs, connect: cdp.connect };
+    const tabs = [{ id: 'first', webSocketDebuggerUrl: 'ws://127.0.0.1:1234/first' }];
+    const abort = new AbortController();
+    const error = Error('cancelled by caller');
+    const sent = [], allSent = Promise.withResolvers();
+    let closed = 0;
+    const item = { port: 1234, fpAppliedTargets: new Set(['first']), workerFingerprintConnection: { async command() {
+      const targetId = 'target-' + tabs.length;
+      tabs.push({ id: targetId, webSocketDebuggerUrl: 'ws://127.0.0.1:1234/' + targetId });
+      item.fpAppliedTargets.add(targetId);
+      return { targetId };
+    } } };
+    cdp.tabs = async () => tabs;
+    cdp.connect = async () => ({ close() { closed++; }, async command(method, params) {
+      if (method !== 'Page.navigate') return {};
+      sent.push(params.url);
+      if (sent.length === 3) allSent.resolve();
+      return { frameId: 'main', loaderId: 'not-ready' };
+    } });
+    try {
+      const loading = openVerifiedStartupTabs({ keepDefaultTab: async () => tabs[0] }, item,
+        ['https://one.test', 'https://two.test', 'https://three.test', 'https://queued.test'], { signal: abort.signal });
+      await allSent.promise;
+      abort.abort(error);
+      await assert.rejects(loading, error);
+      assert.equal(sent.length, 3);
+      assert.equal(closed, 3);
+    } finally { Object.assign(cdp, previous); }
   });
   await test('startup website errors warn after verified navigation while CDP failures still reject', async () => {
     const previous = { tabs: cdp.tabs, connect: cdp.connect, activateTab: cdp.activateTab };
     const { keepDefaultTab } = require('../../engine/start-page');
     const first = { id: 'first', url: 'about:blank', webSocketDebuggerUrl: 'ws://127.0.0.1:1234/first' };
     const extra = { id: 'extra', url: 'about:blank', webSocketDebuggerUrl: 'ws://127.0.0.1:1234/extra' };
-    const item = { port: 1234, profile: { id: 'navigation-test' }, fpAppliedTargets: new Set(['extra']) };
+    const item = { port: 1234, profile: { id: 'navigation-test' }, fpAppliedTargets: new Set(['first', 'extra']) };
     let tabs = [first];
     item.workerFingerprintConnection = { command: async () => { tabs = [first, extra]; return { targetId: extra.id }; } };
     const events = [], navResults = ['net::ERR_EMPTY_RESPONSE', 'net::ERR_CONNECTION_REFUSED'];
@@ -341,7 +531,8 @@ function documentScope() {
     assert.equal(preload.params.sandbox, undefined);
     assert.equal(calls.filter((call) => call.method === 'browsingContext.navigate').length, 0);
     await navigateFirefoxStartup(connection, initialized.context, ['https://one.test', 'https://two.test']);
-    assert.equal(calls.filter((call) => call.method === 'browsingContext.navigate').length, 2);
+    assert.equal(calls.filter(call => call.method === 'browsingContext.navigate' && call.params.url !== 'about:blank').length, 2);
+    assert.ok(calls.some(call => call.method === 'browsingContext.navigate' && call.params.context === 'second' && call.params.url === 'about:blank'));
     assert.ok(calls.findIndex((call) => call.method === 'script.evaluate') < calls.findIndex((call) => call.method === 'browsingContext.navigate'));
     await assert.rejects(initializeFirefoxFingerprint({ command: async (method) => {
       if (method === 'browsingContext.getTree') return { contexts: [{ context: 'initial' }] };

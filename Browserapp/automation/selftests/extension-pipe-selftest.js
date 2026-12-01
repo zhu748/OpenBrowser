@@ -3,7 +3,8 @@
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const path = require('node:path');
-const { PipeConnection, closeInstaller, reconcileOnConnection } = require('../../engine/extension-pipe');
+const cdp = require('../../cdp');
+const { PipeConnection, closeInstaller, browserConnection, reconcileOnConnection } = require('../../engine/extension-pipe');
 const { extensionPathKey } = require('../extension-identity');
 
 function childProcess() {
@@ -57,6 +58,22 @@ async function main() {
     assert.equal(stuck.killed, 1); assert.equal(cleared, true); assert.equal(stuck.listenerCount('exit'), 0);
   } finally { global.setTimeout = set; global.clearTimeout = clear; }
 
+  const originalCdp = { call: cdp.call, closePooledSocket: cdp.closePooledSocket };
+  const endpoint = 'ws://127.0.0.1:12345/devtools/browser/fixture';
+  const traffic = [];
+  try {
+    cdp.call = async (...args) => { traffic.push(args); return {}; };
+    cdp.closePooledSocket = socket => { traffic.push(['close', socket]); };
+    const owned = browserConnection(endpoint);
+    assert.equal(owned.webSocketUrl, endpoint);
+    await owned.command('Browser.close', {}, 2500);
+    owned.close();
+    owned.close();
+    assert.equal(owned.closed, true);
+    await assert.rejects(owned.command('Target.getTargets'), /connection is closed/);
+    assert.deepEqual(traffic, [[endpoint, 'Browser.close', {}, 2500], ['close', endpoint]]);
+  } finally { Object.assign(cdp, originalCdp); }
+
   assert.equal(extensionPathKey('C:\\Tools\\Extension', 'win32'), extensionPathKey('c:\\tools\\extension', 'win32'));
   assert.notEqual(extensionPathKey('/tmp/Extension', 'linux'), extensionPathKey('/tmp/extension', 'linux'));
   const wantedPath = path.resolve('Extension'), oldPath = path.resolve('extension');
@@ -87,11 +104,16 @@ async function main() {
   const result = await reconcileOnConnection(connection, desired, [wantedPath, oldPath]);
   if (process.platform === 'win32') {
     assert.equal(result.installed[0].chromeExtensionId, 'old');
-    assert.equal(commands.includes('Extensions.uninstall'), false);
+    assert.deepEqual(commands, ['Extensions.getExtensions']);
   } else {
     assert.equal(result.installed[0].chromeExtensionId, 'new');
-    assert.equal(commands.filter((method) => method === 'Extensions.uninstall').length, 1);
+    assert.deepEqual(commands, ['Extensions.getExtensions', 'Extensions.uninstall', 'Extensions.getExtensions',
+      'Extensions.loadUnpacked', 'Extensions.getExtensions']);
   }
+  commands.length = 0;
+  const unchanged = await reconcileOnConnection(connection, desired, [wantedPath, oldPath]);
+  assert.deepEqual(unchanged, result);
+  assert.deepEqual(commands, ['Extensions.getExtensions'], 'already-correct installations share one extension list');
   console.log('EXTENSION_PIPE_SELFTEST OK (frames, serialization, EOF, write failure, exit race, timeout, platform path identity)');
 }
 main().catch((error) => { console.error(error); process.exitCode = 1; });

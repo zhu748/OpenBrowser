@@ -3,7 +3,7 @@ const translate = (text, values = {}) => typeof globalThis.$t === 'function'
   ? globalThis.$t(text, values) : text.replace(/\{(\w+)\}/g, (_match, key) => String(values[key] ?? ''));
 const startMessage = phase => phase === 'proxy' ? '检测 IP…'
   : phase === 'kernel' ? '检测内核…'
-  : ['configure', 'spawn', 'cdp', 'inject', 'verify'].includes(phase) ? '启动窗口' : '启动中...';
+  : ['configure', 'spawn', 'cdp', 'bidi', 'inject', 'verify', 'navigate'].includes(phase) ? '启动窗口' : '启动中...';
 const isReady = lifecycle => lifecycle?.operation === 'start' && !lifecycle.pending && !lifecycle.error;
 const positiveRevision = value => Number.isSafeInteger(value) && value > 0 ? value : null;
 const listWarnings = (...lists) => [...new Set(lists.flatMap(value => Array.isArray(value) ? value : [])

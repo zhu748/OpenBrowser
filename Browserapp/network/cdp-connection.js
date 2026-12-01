@@ -60,8 +60,7 @@ class PersistentConnection {
       const pending = this.pending.get(value.id);
       if (!pending) return;
       if (performance.now() >= pending.deadline) { this.expireCommand(value.id); return; }
-      this.pending.delete(value.id);
-      clearTimeout(pending.timer);
+      this.takePending(value.id);
       if (value.error) pending.reject(new Error(value.error.message || 'CDP command failed'));
       else pending.resolve(value.result || {});
       return;
@@ -72,6 +71,8 @@ class PersistentConnection {
   }
 
   command(method, params = {}, options = {}) {
+    const { signal, trackTimeouts = true } = options;
+    if (signal?.aborted) return Promise.reject(signal.reason);
     if (this.closed || !this.socket) return Promise.reject(new Error('CDP persistent connection is closed'));
     const id = this.nextId++;
     const parsed = Number(options.timeout);
@@ -82,35 +83,43 @@ class PersistentConnection {
     let payload;
     try { payload = JSON.stringify(message); }
     catch (error) { return Promise.reject(error); }
+    if (signal?.aborted) return Promise.reject(signal.reason);
     if (performance.now() >= deadline) return Promise.reject(new Error(`CDP timeout: ${method}`));
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => this.expireCommand(id), Math.max(0, Math.ceil(deadline - performance.now())));
+      const abort = () => this.takePending(id)?.reject(signal.reason);
       this.pending.set(id, {
-        resolve: (value) => { this.consecutiveTimeouts = 0; resolve(value); }, reject, timer, method, deadline,
+        resolve: (value) => { if (trackTimeouts) this.consecutiveTimeouts = 0; resolve(value); },
+        reject, timer, method, deadline, signal, abort, trackTimeouts,
       });
+      signal?.addEventListener('abort', abort, { once: true });
       try { this.socket.send(payload); }
       catch (error) { this.terminate(error, true); }
     });
   }
 
-  expireCommand(id) {
+  takePending(id) {
     const pending = this.pending.get(id);
     if (!pending) return;
     this.pending.delete(id);
     clearTimeout(pending.timer);
-    this.consecutiveTimeouts = (this.consecutiveTimeouts || 0) + 1;
+    pending.signal?.removeEventListener('abort', pending.abort);
+    return pending;
+  }
+
+  expireCommand(id) {
+    const pending = this.takePending(id);
+    if (!pending) return;
     const error = new Error(`CDP timeout: ${pending.method}`);
     pending.reject(error);
     // Timer and late-response expiry share the same retirement policy.
+    if (!pending.trackTimeouts) return; // Liveness callers handle their own timeout policy.
+    this.consecutiveTimeouts = (this.consecutiveTimeouts || 0) + 1;
     if (this.consecutiveTimeouts >= 3) this.terminate(error, true);
   }
 
   failAll(error) {
-    for (const pending of this.pending.values()) {
-      clearTimeout(pending.timer);
-      pending.reject(error);
-    }
-    this.pending.clear();
+    for (const id of this.pending.keys()) this.takePending(id).reject(error);
   }
 
   /** Settle both handshake and commands before closing the physical socket. */

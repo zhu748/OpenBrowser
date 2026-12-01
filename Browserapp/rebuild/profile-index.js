@@ -20,11 +20,14 @@ function buildProjectLookup(groups) {
   return groupById;
 }
 
-function buildProfileIndex({ snapshot, profiles, version, groups, labels }) {
+function buildProfileLookups(groups, labels) {
+  return { groupById: buildProjectLookup(groups), labelById: new Map((labels || []).map(row => [row.id, row])) };
+}
+
+function buildProfileIndex({ snapshot, profiles, version, groups, labels, fromSavedProfiles = false }) {
   const index = {
-    snapshot, profiles, version, groups, labels,
-    groupById: buildProjectLookup(groups),
-    labelById: new Map((labels || []).map(row => [row.id, row])),
+    snapshot, profiles, version, groups, labels, fromSavedProfiles,
+    ...buildProfileLookups(groups, labels),
     activeByProject: new Map(),
     deletedByProject: new Map(),
     proxyProfiles: new Map(),
@@ -89,4 +92,4 @@ function decorateProfile(profile, index) {
   };
 }
 
-module.exports = { buildProfileIndex, buildProjectLookup, decorateProfile, projectNameFor };
+module.exports = { buildProfileIndex, buildProfileLookups, buildProjectLookup, decorateProfile, projectNameFor };

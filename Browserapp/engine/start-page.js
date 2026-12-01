@@ -15,6 +15,7 @@ const { toFileUrl } = require('../automation/protocol/cross-platform');
 const fs = require('fs');
 const fsp = require('fs/promises');
 const path = require('path');
+const { setTimeout: delay } = require('node:timers/promises');
 const { profileWriteGuard } = require('./profile-write-guard');
 const { readKernelVersion } = require('./launch-profile');
 const { hostScreenSummary } = require('./launch-display');
@@ -35,28 +36,38 @@ function profileExitRoute(profile) {
 
 module.exports = {
   profileExitRoute,
-  async suppressStartupExtensionPages(connection, installed, durationMs = 7000) {
+  async suppressStartupExtensionPages(connection, installed, { durationMs = 7000, signal } = {}) {
     const popupPaths = new Map();
     for (const extension of installed || []) {
+      signal?.throwIfAborted();
       const chromeId = String(extension.chromeExtensionId || '').toLowerCase();
       if (!chromeId) continue;
       let popup = '';
       try {
-        const manifest = JSON.parse(await fsp.readFile(path.join(extension.path, 'manifest.json'), 'utf8'));
+        const manifest = JSON.parse(await fsp.readFile(path.join(extension.path, 'manifest.json'), { encoding: 'utf8', signal }));
         popup = String(manifest.action?.default_popup || manifest.browser_action?.default_popup || '').replace(/^\/+/, '').toLowerCase();
-      } catch (_) {}
+      } catch (_) { signal?.throwIfAborted(); }
       popupPaths.set(chromeId, popup);
     }
     if (!popupPaths.size) return { closed: 0 };
 
-    const blockedOpeners = new Set(); const closedTargets = new Set(); const started = Date.now();
-    while (Date.now() - started < durationMs) {
+    const blockedOpeners = new Set();
+    const deadline = performance.now() + durationMs;
+    const command = (method, params = {}) => {
+      signal?.throwIfAborted();
+      const timeout = Math.min(3000, Math.floor(deadline - performance.now()));
+      if (timeout > 0) return connection.command(method, params, timeout, { signal });
+    };
+    let closed = 0;
+    while (performance.now() < deadline) {
       let values;
-      try { values = (await connection.command('Target.getTargets', {}, 3000)).targetInfos || []; }
-      catch (_) { break; }
+      try { values = (await command('Target.getTargets'))?.targetInfos || []; }
+      catch (_) { signal?.throwIfAborted(); break; }
 
       for (const target of values) {
-        if (target.type !== 'page' || closedTargets.has(target.targetId)) continue;
+        signal?.throwIfAborted();
+        if (performance.now() >= deadline) break;
+        if (target.type !== 'page' || blockedOpeners.has(target.targetId)) continue;
         let shouldClose = blockedOpeners.has(String(target.openerId || ''));
         if (!shouldClose) {
           try {
@@ -72,13 +83,17 @@ module.exports = {
           } catch (_) {}
         }
         if (!shouldClose) continue;
-        blockedOpeners.add(target.targetId); closedTargets.add(target.targetId);
-        await connection.command('Target.closeTarget', { targetId: target.targetId }, 3000).catch(() => {});
+        blockedOpeners.add(target.targetId);
+        try {
+          if ((await command('Target.closeTarget', { targetId: target.targetId }))?.success) closed++;
+        } catch (_) { signal?.throwIfAborted(); }
       }
-      await new Promise((resolve) => { const timer = setTimeout(resolve, 120); timer.unref?.(); });
+      const pause = Math.min(120, deadline - performance.now());
+      if (pause > 0) await delay(pause, undefined, { ref: false, signal });
     }
-    if (closedTargets.size) this.emit({ type: 'startup-extension-pages-suppressed', count: closedTargets.size });
-    return { closed: closedTargets.size };
+    signal?.throwIfAborted();
+    if (closed) this.emit({ type: 'startup-extension-pages-suppressed', count: closed });
+    return { closed };
   },
   isStartPageUrl(url) {
     if (this.startPageServer?.isStartPageUrl?.(url)) return true;
@@ -205,21 +220,25 @@ module.exports = {
     }
     return next;
   },
-  async applyEnvWindowTitle(port, profile) {
-    if (!port) return;
+  async refreshVerifiedStartPage(observedTabs, profile, { signal } = {}) {
+    const tabs = observedTabs.filter(tab => tab.webSocketDebuggerUrl && this.isStartPageUrl(tab.url));
+    if (!tabs.length) return;
     const title = this.envWindowTitle(profile);
-    const tabs = await cdp.tabs(port).catch(() => []);
     for (const tab of tabs) {
-      if (!tab.webSocketDebuggerUrl) continue;
-      const url = String(tab.url || '');
-      // Only apply to our own internal start page; never overwrite user pages or about:blank document.title
-      if (!this.isStartPageUrl(url)) continue;
+      signal?.throwIfAborted();
+      // A target can navigate after the snapshot. Touch only the verified URL.
       await cdp.call(tab.webSocketDebuggerUrl, 'Runtime.evaluate', {
-        expression: `(() => { try { document.title = ${JSON.stringify(title)}; } catch (_) {} })()`,
-      }).catch(() => {});
+        expression: `(() => {
+          if (location.href !== ${JSON.stringify(tab.url)}) return;
+          document.title = ${JSON.stringify(title)};
+          if (typeof window.__openbrowserCollectFingerprint === 'function') window.__openbrowserCollectFingerprint('post-inject');
+        })()`,
+      }, { timeout: 3000, signal }).catch(() => {});
     }
   },
   async keepDefaultTab(port, startUrl, options = {}) {
+    const { signal } = options;
+    signal?.throwIfAborted();
     // Tabs whose URLs the engine opened as real start tabs (CLI positional args
     // for advanced.startUrls 2..N). keepDefaultTab closes every non-kept page;
     // without this list it tore down the extra start tabs seconds after the
@@ -249,34 +268,45 @@ module.exports = {
       } catch (_) {}
       return false;
     };
-    const values = await cdp.tabs(port);
+    const values = await cdp.tabs(port, { signal });
+    signal?.throwIfAborted();
     if (!values.length) {
       if (options.strict) throw new Error('启动标签页不可用');
       return;
     }
     const expected = String(startUrl || '').trim();
-    let keep = values.find((tab) => this.isStartPageUrl(tab.url)) || values[0];
+    const candidates = options.verifiedTargets ? values.filter(tab => options.verifiedTargets.has(tab.id)) : values;
+    let keep = candidates.find(tab => this.isStartPageUrl(tab.url)) || candidates[0];
+    if (!keep) throw new Error('没有完成指纹校验的启动标签页');
     const preferredId = keep?.id;
-    if (expected) {
+    if (expected && !options.prepareOnly) {
       try {
         await navigateStartupDocument(keep, expected, options);
       } catch (error) {
+        signal?.throwIfAborted();
         if (options.strict) throw error;
       }
     }
-    const after = await cdp.tabs(port).catch(() => values);
+    signal?.throwIfAborted();
+    const after = options.prepareOnly ? values : await cdp.tabs(port, { signal }).catch(() => values);
     // Prefer: current start-page URL → same target we navigated → first tab.
-    keep = after.find((tab) => this.isStartPageUrl(tab.url))
-      || after.find((tab) => preferredId && tab.id === preferredId)
-      || after.find((tab) => isKeptUrl(tab.url)) // keep the first extra start tab too
-      || after[0]
-      || keep;
+    if (!options.prepareOnly) {
+      keep = after.find((tab) => this.isStartPageUrl(tab.url))
+        || after.find((tab) => preferredId && tab.id === preferredId)
+        || after.find((tab) => isKeptUrl(tab.url))
+        || after[0]
+        || keep;
+    }
     for (const tab of after) {
+      signal?.throwIfAborted();
       if (tab.id === keep.id) continue;
       if (isKeptUrl(tab.url)) continue; // a start-URL tab the engine opened on purpose
-      await cdp.closeTab(port, tab.id).catch(() => {});
+      await cdp.closeTab(port, tab.id, { signal }).catch(() => {});
     }
-    await cdp.activateTab(port, keep.id).catch(() => {});
+    signal?.throwIfAborted();
+    await cdp.activateTab(port, keep.id, { signal }).catch(() => {});
+    signal?.throwIfAborted();
+    return keep;
   },
   /**
    * OpenBrowser 原生启动页 URL：http://127.0.0.1:50326/?pid=...&id=...&name=...

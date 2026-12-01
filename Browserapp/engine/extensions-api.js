@@ -11,6 +11,18 @@ const { assertProfileId, isPathInsideOrEqual } = require('../automation/isolatio
 const { assertProfileNotMaintained } = require('./profile-maintenance');
 const { serializeExtensionMutation, persistExtensionChanges } = require('./map-publication');
 const { assertExtensionTreeSafe } = require('./index');
+const localizedManifestField = /^__MSG_([^_].*?)__$/i;
+
+function publishInstalledExtension(engine, metadata) {
+  return serializeExtensionMutation(engine, async () => {
+    const previous = engine.extensions.get(metadata.id)
+      || [...engine.extensions.values()].find(extension => extension.path === metadata.path);
+    const next = { ...previous, ...metadata, id: previous?.id ?? metadata.id,
+      builtIn: Boolean(previous?.builtIn || metadata.builtIn) };
+    await persistExtensionChanges(engine, [[next.id, next]]);
+    return next;
+  });
+}
 
 module.exports = {
   async readExtension(directory, builtIn = false) {
@@ -22,15 +34,17 @@ module.exports = {
       throw new Error('The selected folder does not contain a valid Chrome extension manifest');
     }
     let messages = {};
-    const locale = String(manifest.default_locale || 'en').replace(/[^a-zA-Z0-9_-]/g, '');
-    for (const candidate of new Set([locale, 'en', 'en_US', 'zh_CN'])) {
-      try {
-        messages = JSON.parse(await fsp.readFile(path.join(extensionPath, '_locales', candidate, 'messages.json'), 'utf8'));
-        if (Object.keys(messages).length) break;
-      } catch (_) { /* Optional locale: try the next fallback. */ }
+    if (localizedManifestField.test(manifest.name) || localizedManifestField.test(manifest.description || '')) {
+      const locale = String(manifest.default_locale || 'en').replace(/[^a-zA-Z0-9_-]/g, '');
+      for (const candidate of new Set([locale, 'en', 'en_US', 'zh_CN'])) {
+        try {
+          messages = JSON.parse(await fsp.readFile(path.join(extensionPath, '_locales', candidate, 'messages.json'), 'utf8')) || {};
+          if (Object.keys(messages).length) break;
+        } catch (_) { /* Optional locale: try the next fallback. */ }
+      }
     }
     const localized = (text) => {
-      const match = String(text || '').match(/^__MSG_([^_].*?)__$/i);
+      const match = String(text || '').match(localizedManifestField);
       return match && messages[match[1]]?.message ? String(messages[match[1]].message) : String(text || '');
     };
     const iconSource = this.extensionIconSource(manifest);
@@ -70,24 +84,13 @@ module.exports = {
   },
 
   async addExtension(directory) {
-    const value = await this.readExtension(directory, false);
-    return serializeExtensionMutation(this, async () => {
-      const previous = this.extensions.get(value.id);
-      const next = { ...previous, ...value, builtIn: Boolean(previous?.builtIn || value.builtIn) };
-      await persistExtensionChanges(this, [[next.id, next]]);
-      return next;
-    });
+    return publishInstalledExtension(this, await this.readExtension(directory, false));
   },
 
   async addStoreExtension(url, fetchPackage) {
     const value = await addChromeStoreExtension(url, this.app.getPath('userData'),
       (directory, builtIn) => this.readExtension(directory, builtIn), fetchPackage);
-    return serializeExtensionMutation(this, async () => {
-      const previous = this.extensions.get(value.id);
-      const next = { ...previous, ...value, builtIn: Boolean(previous?.builtIn || value.builtIn) };
-      await persistExtensionChanges(this, [[next.id, next]]);
-      return next;
-    });
+    return publishInstalledExtension(this, value);
   },
   listExtensions() {
     // Invert the sparse assignment relation once. Preserve profile insertion

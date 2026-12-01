@@ -25,8 +25,8 @@ export function useSyncWindowSelection(props) {
   const master = ref(props.mainControlWindowDirId);
   const starting = ref(false);
   const syncing = computed(() => props.showType === 'syncing');
-  const eligible = computed(() => (selection.value || []).filter(row => row.$canUseSyncControl &&
-    windows.value.some(current => current.dirId === row.dirId && current.$canUseSyncControl)));
+  const syncableIds = computed(() => new Set(windows.value.filter(row => row.$canUseSyncControl).map(row => row.dirId)));
+  const eligible = computed(() => (selection.value || []).filter(row => row.$canUseSyncControl && syncableIds.value.has(row.dirId)));
   const startDisabled = computed(() => starting.value || eligible.value.length < 2 ||
     !eligible.value.some(row => row.dirId === master.value));
   const columns = [

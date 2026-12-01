@@ -207,7 +207,8 @@ class ProfileStoreSqlite {
 
       CREATE INDEX IF NOT EXISTS idx_profiles_trashed ON profiles(trashed);
       CREATE INDEX IF NOT EXISTS idx_profiles_group_id ON profiles(group_id);
-      CREATE INDEX IF NOT EXISTS idx_profiles_number ON profiles(number);
+      CREATE INDEX IF NOT EXISTS idx_profiles_number_id ON profiles(number, id);
+      DROP INDEX IF EXISTS idx_profiles_number;
       CREATE INDEX IF NOT EXISTS idx_profiles_name ON profiles(name);
       CREATE INDEX IF NOT EXISTS idx_groups_sort ON groups(sort);
 
@@ -266,6 +267,14 @@ class ProfileStoreSqlite {
       getProfile: this.db.prepare('SELECT id, data FROM profiles WHERE id = ?'),
       hasProfile: this.db.prepare('SELECT 1 FROM profiles WHERE id = ?'),
       getAllProfiles: this.db.prepare('SELECT id, data, created_at, updated_at FROM profiles ORDER BY number ASC, id ASC'),
+      getStartupProfiles: this.db.prepare(`SELECT id, number, data, created_at, updated_at
+        FROM profiles ORDER BY number, id LIMIT ?`),
+      getStartupProfilesAfter: this.db.prepare(`SELECT id, number, data, created_at, updated_at
+        FROM profiles WHERE (number, id) > (?, ?) ORDER BY number, id LIMIT ?`),
+      getStartupNullNumberProfilesAfter: this.db.prepare(`SELECT id, number, data, created_at, updated_at
+        FROM profiles WHERE number IS NULL AND id > ? ORDER BY id LIMIT ?`),
+      getStartupNumberedProfiles: this.db.prepare(`SELECT id, number, data, created_at, updated_at
+        FROM profiles WHERE number IS NOT NULL ORDER BY number, id LIMIT ?`),
       getProfileIds: this.db.prepare('SELECT id FROM profiles'),
       getProfileCount: this.db.prepare('SELECT count(*) as count FROM profiles'),
       deleteProfile: this.db.prepare('DELETE FROM profiles WHERE id = ?'),
@@ -290,6 +299,7 @@ class ProfileStoreSqlite {
         JOIN profiles ON profiles.id = failure.id
         WHERE failure.context = 'startup-profile-validation'
       `),
+      listStartupValidationFailureIds: this.db.prepare("SELECT id FROM profile_decode_failures WHERE context = 'startup-profile-validation'"),
       clearStartupValidationFailure: this.db.prepare(`
         DELETE FROM profile_decode_failures WHERE id = ? AND context = 'startup-profile-validation'
       `),
@@ -360,6 +370,10 @@ class ProfileStoreSqlite {
       `),
       getAllMeta: this.db.prepare('SELECT key, value FROM meta'),
     };
+    // Preserve every SQLite integer exactly when binding it as the next page's cursor.
+    for (const key of ['getStartupProfiles', 'getStartupProfilesAfter', 'getStartupNullNumberProfilesAfter', 'getStartupNumberedProfiles']) {
+      this._statements[key].setReadBigInts(true);
+    }
   }
 
   async _performMigration({ saved, path: sourcePath }) {
@@ -676,7 +690,7 @@ class ProfileStoreSqlite {
     const timeSliceMs = 8;
     let loaded = 0;
     let deadline = performance.now() + timeSliceMs;
-    for (const profile of this._scanProfileRows({ withTimestamps: true, normalizeProfile })) {
+    for (const profile of this._scanProfileRows({ withTimestamps: true, normalizeProfile, rows: this._startupProfileRows() })) {
       if (profile) {
         publishProfile(profile);
         loaded++;
@@ -689,13 +703,30 @@ class ProfileStoreSqlite {
     return loaded;
   }
 
-  *_scanProfileRows({ withTimestamps = false, normalizeProfile } = {}) {
-    const rows = this._statements.getAllProfiles.all();
+  *_startupProfileRows() {
+    const batchSize = 128;
+    const queries = this._statements;
+    let rows = queries.getStartupProfiles.all(batchSize);
+    while (rows.length) {
+      yield* rows;
+      const last = rows.at(-1);
+      if (last.number !== null) {
+        if (rows.length < batchSize) return;
+        rows = queries.getStartupProfilesAfter.all(last.number, last.id, batchSize);
+      } else {
+        // SQLite sorts NULL first, but range comparisons never match a NULL key.
+        rows = queries.getStartupNullNumberProfilesAfter.all(last.id, batchSize);
+        if (!rows.length) rows = queries.getStartupNumberedProfiles.all(batchSize);
+      }
+    }
+  }
+
+  *_scanProfileRows({ withTimestamps = false, normalizeProfile, rows = this._statements.getAllProfiles.all() } = {}) {
     // Compare the next save against the decoded state as read from disk.
     this._rowHashes = new Map();
     const legacySaltRows = [];
-    const knownFailures = normalizeProfile && this._statements.countStartupValidationFailures.get().count
-      ? new Set(this._statements.listDecodeFailures.all().filter(failure => failure.context === 'startup-profile-validation').map(failure => failure.id))
+    const knownFailures = normalizeProfile
+      ? new Set(this._statements.listStartupValidationFailureIds.all().map(failure => failure.id))
       : null;
     for (const row of rows) {
       const decoded = this._decodeProfileRow(row, 'getAllProfiles');

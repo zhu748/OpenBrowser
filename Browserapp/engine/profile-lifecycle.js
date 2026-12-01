@@ -6,6 +6,10 @@ const kinds = { 'profile-start-progress': 'start', 'profile-stop-progress': 'sto
 const launchWarnings = new Set(['kernel-fallback', 'profile-start-page-warning', 'profile-metadata-error', 'profile-extension-warning']);
 const comparedSnapshots = new WeakMap();
 
+function startCancelledError(id) {
+  return Object.assign(new Error(`Browser start was cancelled for profile ${id}`), { code: 'BROWSER_START_CANCELLED' });
+}
+
 function recordProfileLifecycle(engine, event) {
   const operation = Object.hasOwn(kinds, event?.type) ? kinds[event.type] : null;
   if (!operation || !event.id) return true;
@@ -128,4 +132,4 @@ function observeProfileStop(engine, id, task, item) {
 }
 
 module.exports = { recordProfileLifecycle, profileLifecycle, recordProfileLaunchWarning,
-  captureProfileLaunchRevision, profileLaunchStatus, beginProfileStop, observeProfileStop };
+  captureProfileLaunchRevision, profileLaunchStatus, beginProfileStop, observeProfileStop, startCancelledError };

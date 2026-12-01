@@ -14,17 +14,23 @@ const { fpLog, summarizeFp, logPath: fingerprintLogPath } = require('../automati
 const { buildDocumentDeliveryProbe, LIVE_PROBE_EXPRESSION } = require('../automation/fingerprint/delivery-probe');
 const { sanitizeUrlForLog } = require('../automation/log-sanitizer');
 const { compileUrlAccessPolicy } = require('../automation/url-access-policy');
-const { runtimePolicyProfile, applyTargetRuntimePolicy, pruneRuntimePolicyPages } = require('./runtime-policy');
+const { runtimePolicyProfile, compileTargetRuntimePolicy, applyTargetRuntimePolicy, pruneRuntimePolicyPages } = require('./runtime-policy');
 const { evaluateFingerprintDelivery } = require('../automation/request-header-rewriter');
 const { fingerprintConfigHash, isEphemeralDocumentUrl } = require('./fingerprint-injection');
 const { pageFingerprintConnection, pageFingerprintRegistration, confirmPageFingerprintConnection,
-  closePageFingerprintConnections } = require('./fingerprint-transport');
+  closePageFingerprintConnection, closePageFingerprintConnections } = require('./fingerprint-transport');
 const { isActiveFingerprintSession } = require('./fingerprint-session');
+const { waitForLaunchProbe } = require('./launch-preparation');
 
 module.exports = {
   async applyRuntimeSettings(port, profile, fingerprint = null, options = {}) {
+    const { signal } = options;
+    signal?.throwIfAborted();
+    const readTabs = () => cdp.tabs(port, { signal });
+    const log = (event, details) => waitForLaunchProbe(fpLog(event, details), signal);
     const phase = String(options.phase || 'applyRuntimeSettings');
-    const observedTabs = options.observedTabs ?? await cdp.tabs(port);
+    const observedTabs = options.observedTabs ?? await readTabs();
+    signal?.throwIfAborted();
     const watch = phase === 'watch-ensure';
     const trackOn = options.trackOn;
     const pending = new Set();
@@ -42,6 +48,7 @@ module.exports = {
       return false;
     }
     function assertFallbackOwner(targetId) {
+      signal?.throwIfAborted();
       if (hasAttachedOwner(targetId)) {
         throw Object.assign(new Error('Fingerprint fallback has been superseded by auto-attach'), { code: 'FINGERPRINT_FALLBACK_RETIRED' });
       }
@@ -57,9 +64,7 @@ module.exports = {
     };
     const fp = fingerprint || buildFingerprint(enriched, { timezone: resolveProfileTimezone(profile, network) || null });
     const policyProfile = runtimePolicyProfile(profile, this.profiles?.get?.(profile.id));
-    // Lazy hash: the watch loop reaches the all-applied early exit below every
-    // ~2.4s per profile with no config change; serializing the whole
-    // fingerprint object for a SHA-1 each pass is wasted steady-state work.
+    // Share the digest across comparison and the delivery bookkeeping for this pass.
     let fpHashCached = null;
     const fpHash = () => (fpHashCached ?? (fpHashCached = fingerprintConfigHash(fp)));
     // Track which CDP page targets already received inject (new tabs must not skip FP)
@@ -95,9 +100,15 @@ module.exports = {
     const policyOwner = options.trackOn || applied;
     const openFallback = async (tab) => {
       assertFallbackOwner(tab.id);
-      const connection = await pageFingerprintConnection(this, policyOwner, tab);
+      const connection = await waitForLaunchProbe(pageFingerprintConnection(this, policyOwner, tab, { signal }), signal);
       assertFallbackOwner(tab.id);
       return connection;
+    };
+    const invokePage = async (targetId, connection, method, params, timeout) => {
+      assertFallbackOwner(targetId);
+      const result = await connection.command(method, params, { timeout, signal });
+      assertFallbackOwner(targetId);
+      return result;
     };
     closePageFingerprintConnections(policyOwner, liveTargetIds());
     const sessions = options.trackOn?.fingerprintTargetSessions || new Map();
@@ -106,13 +117,14 @@ module.exports = {
       && !trackOn.stopping && !trackOn.cleanedUp && trackOn.workerFingerprintConnection === flatConnection
       && trackOn.fingerprintTargetSessions?.get(sessionId)?.targetId === targetId);
     function assertFlatTarget(targetId, sessionId) {
+      signal?.throwIfAborted();
       if (!ownsFlatTarget(targetId, sessionId)) {
         throw Object.assign(new Error('Fingerprint target session was closed'), { code: 'FINGERPRINT_TARGET_CLOSED' });
       }
     }
     async function invokeFlat(targetId, sessionId, method, params, timeout) {
       assertFlatTarget(targetId, sessionId);
-      const result = await flatConnection.command(method, params, { sessionId, timeout });
+      const result = await flatConnection.command(method, params, { sessionId, timeout, signal });
       assertFlatTarget(targetId, sessionId);
       return result;
     }
@@ -129,22 +141,38 @@ module.exports = {
     for (const id of sessionTargets.keys()) policyIds.add(id);
     pruneRuntimePolicyPages(policyOwner, policyIds);
     const policyTargets = new Map(tabs.map((tab) => [tab.id, { targetType: 'page', tab }]));
-    for (const [id, target] of sessionTargets) policyTargets.set(id, { targetType: target.type, sessionId: target.sessionId });
+    for (const [id, target] of sessionTargets) {
+      policyTargets.set(id, { targetType: target.type, sessionId: target.sessionId, tab: policyTargets.get(id)?.tab });
+    }
+    const settings = compileTargetRuntimePolicy(policyProfile);
+    let closedTabs;
     for (const [targetId, target] of policyTargets) {
+      signal?.throwIfAborted();
       if (!target.sessionId && hasAttachedOwner(targetId)) continue;
       try {
-        await applyTargetRuntimePolicy({ owner: policyOwner, targetId, profile: policyProfile, targetType: target.targetType,
+        const update = applyTargetRuntimePolicy({ owner: policyOwner, targetId, settings, targetType: target.targetType,
           registrationOwner: target.sessionId ? flatConnection : pageFingerprintRegistration(policyOwner, target.tab),
           registrationScope: target.sessionId || '',
           invoke: target.sessionId
             ? (method, params) => invokeFlat(targetId, target.sessionId, method, params, 5000)
-            : async (method, params) => (await openFallback(target.tab)).command(method, params),
+            : async (method, params) => invokePage(targetId, await openFallback(target.tab), method, params),
         });
+        // Settled policy has no command in flight and needs no abort listener.
+        if (update) await waitForLaunchProbe(update, signal);
       } catch (error) {
-        if (!target.sessionId && (error?.code === 'FINGERPRINT_FALLBACK_RETIRED' || hasAttachedOwner(targetId))) continue;
-        if (target.sessionId && !ownsFlatTarget(targetId, target.sessionId)) continue;
-        const current = target.tab ? await cdp.tabs(port).catch(() => null) : null;
-        if (current && !current.some((tab) => tab.id === targetId)) continue;
+        signal?.throwIfAborted();
+        const changedOwner = () => target.sessionId ? !ownsFlatTarget(targetId, target.sessionId) : hasAttachedOwner(targetId);
+        if (error?.code === 'FINGERPRINT_FALLBACK_RETIRED' || changedOwner()) continue;
+        const current = target.tab ? await readTabs().catch(() => null) : null;
+        signal?.throwIfAborted();
+        if (changedOwner()) continue;
+        if (current && !current.some((tab) => tab.id === targetId)) {
+          // Do not open or verify a target again from the older tab listing.
+          (closedTabs ||= new Set()).add(targetId);
+          applied.delete(targetId);
+          closePageFingerprintConnection(policyOwner, targetId);
+          continue;
+        }
         throw error;
       }
     }
@@ -154,11 +182,12 @@ module.exports = {
     // so a pass only covers tabs that are unmarked or that carry a different config. Recovery of
     // a single suspect tab goes through applyFingerprintToTab directly instead.
     const force = configChanged;
+    signal?.throwIfAborted();
     // Steady state: the watch loop calls this every ~2.4s per running profile. When every
     // live tab already carries the inject there is nothing to do, and logging begin/skip/end
     // each time would burn disk and append tab URLs to the diagnostic log forever.
     // Prune closed targets, keep the tracked state fresh, and return quietly.
-    if (!force && !options.verifyApplied && tabs.every((tab) => applied.has(tab.id))) {
+    if (!force && !options.verifyApplied && tabs.every((tab) => closedTabs?.has(tab.id) || applied.has(tab.id))) {
       pruneAppliedTargets();
       if (options.trackOn) {
         options.trackOn.fpAppliedTargets = applied;
@@ -168,7 +197,7 @@ module.exports = {
       return fp;
     }
 
-    await fpLog('inject.begin', {
+    await log('inject.begin', {
       phase,
       profileId: profile.id,
       port,
@@ -179,20 +208,21 @@ module.exports = {
     });
 
     let verifiedTabs = 0;
+    let controlledProbe;
     for (const tab of tabs) {
+      signal?.throwIfAborted();
+      if (closedTabs?.has(tab.id)) continue;
       const flat = sessionTargets.get(tab.id);
       if (!flat && hasAttachedOwner(tab.id)) continue;
       if (!force && !options.verifyApplied && applied.has(tab.id)) {
-        await fpLog('inject.skip-tab', { phase, profileId: profile.id, tabId: tab.id, url: tab.url, reason: 'already-applied' });
+        await log('inject.skip-tab', { phase, profileId: profile.id, tabId: tab.id, url: tab.url, reason: 'already-applied' });
         continue;
       }
       try {
         const connection = flat ? flatConnection : await openFallback(tab);
-        const invoke = (method, params, timeout = 8000) => {
-          if (flat) return invokeFlat(tab.id, flat.sessionId, method, params, timeout);
-          assertFallbackOwner(tab.id);
-          return connection.command(method, params, { timeout });
-        };
+        const invoke = (method, params, timeout = 8000) => flat
+          ? invokeFlat(tab.id, flat.sessionId, method, params, timeout)
+          : invokePage(tab.id, connection, method, params, timeout);
         const fontBlobBridge = fp?.fontBlobBridge || options?.trackOn?.fontBlobBridge || options?.trackOn?.fingerprint?.fontBlobBridge;
         if (fontBlobBridge?.channelName && tab.webSocketDebuggerUrl) {
           if (options?.trackOn) { options.trackOn.fontBlobBridge = fontBlobBridge; options.trackOn.fingerprint = fp; }
@@ -204,18 +234,18 @@ module.exports = {
             });
           } catch (_) {}
         }
-        if (force || !applied.has(tab.id)) await applyFingerprintToTab(invoke, null, fp, enriched, {
+        if (force || !applied.has(tab.id)) await waitForLaunchProbe(applyFingerprintToTab(invoke, null, fp, enriched, {
           applyKey: `target:${tab.id}`,
           registrationOwner: connection,
           registrationScope: flat?.sessionId || '',
           livePatchDocument: isEphemeralDocumentUrl(tab.url),
-        });
+        }), signal);
         // Website code can legitimately replace the function used by the
         // installation check. Verify live values there, and require the
         // installation check on documents owned by the browser or workspace.
         const controlled = isEphemeralDocumentUrl(tab.url) || this.isStartPageUrl?.(tab.url);
         const probe = await invoke('Runtime.evaluate', {
-          expression: controlled ? buildDocumentDeliveryProbe(fp) : LIVE_PROBE_EXPRESSION,
+          expression: controlled ? (controlledProbe ??= buildDocumentDeliveryProbe(fp)) : LIVE_PROBE_EXPRESSION,
           returnByValue: true, awaitPromise: true,
         }, 8000);
         const live = probe?.result?.value ?? probe?.value ?? null;
@@ -232,7 +262,7 @@ module.exports = {
             ...(options.trackOn.fingerprintWarnings || []), ...verified.warnings,
           ])];
         }
-        await fpLog('inject.tab-ok', {
+        await log('inject.tab-ok', {
           phase, profileId: profile.id, tabId: tab.id,
           url: sanitizeUrlForLog(tab.url).slice(0, 240), intended: summarizeFp(fp), live,
         });
@@ -247,13 +277,14 @@ module.exports = {
         applied.add(tab.id);
         verifiedTabs += 1;
       } catch (error) {
+        signal?.throwIfAborted();
         const replaced = () => flat ? hasVerifiedReplacement(tab.id, flat.sessionId)
           : (error?.code === 'FINGERPRINT_FALLBACK_RETIRED' || hasAttachedOwner(tab.id));
         if (replaced()) {
-          await fpLog('inject.defer-tab', { phase, profileId: profile.id, tabId: tab.id, reason: 'auto-attach-owner' });
+          await log('inject.defer-tab', { phase, profileId: profile.id, tabId: tab.id, reason: 'auto-attach-owner' });
           continue;
         }
-        await fpLog('inject.tab-fail', {
+        await log('inject.tab-fail', {
           phase,
           profileId: profile.id,
           tabId: tab.id,
@@ -262,7 +293,8 @@ module.exports = {
         });
         // A closed target is harmless only when a fresh snapshot confirms its removal.
         // Timeouts, script exceptions and missing probes on live tabs remain failures.
-        const liveTabs = await cdp.tabs(port).catch(() => null);
+        const liveTabs = await readTabs().catch(() => null);
+        signal?.throwIfAborted();
         if (replaced()) continue;
         applied.delete(tab.id);
         if (liveTabs && !liveTabs.some((entry) => entry.id === tab.id)) continue;
@@ -270,6 +302,7 @@ module.exports = {
       }
       // Only verified targets enter the applied set.
     }
+    signal?.throwIfAborted();
     if (startup && !verifiedTabs) throw new Error('No startup page remained available for fingerprint verification');
     // Drop closed targets so Set does not grow forever
     pruneAppliedTargets();
@@ -278,7 +311,8 @@ module.exports = {
       options.trackOn.fpAppliedHash = fpHash();
       options.trackOn.fingerprint = fp;
     }
-    await fpLog('inject.end', { phase, profileId: profile.id, applied: applied.size, port });
+    await log('inject.end', { phase, profileId: profile.id, applied: applied.size, port });
+    signal?.throwIfAborted();
     return fp;
   },
 };

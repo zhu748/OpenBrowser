@@ -180,7 +180,7 @@ export function useBrowserTable(props, columns, attrs, root, dataTable) {
     params: getParams,
     read: (query, current) => props.tableRequest(query, current),
     paginate: () => isProfileTable(props.cacheKey) || props.cacheKey === 'project-list',
-    version: () => props.cacheKey === 'project-list' ? listCacheVersion(props.cacheKey) : undefined,
+    version: () => listCacheVersion(props.cacheKey),
     busy: value => { loading.value = value; },
     failed(error) {
       loaded.value = true;

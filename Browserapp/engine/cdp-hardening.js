@@ -41,14 +41,14 @@ if (!cdp.__scriptSanitized) {
   cdp.__scriptSanitized = true;
   const origCdpCall = cdp.call;
   if (typeof origCdpCall === 'function') {
-    cdp.call = function (webSocketUrl, method, params = {}, timeout) {
+    cdp.call = function (webSocketUrl, method, params = {}, options) {
       if (method === 'Page.addScriptToEvaluateOnNewDocument' && params && typeof params.source === 'string') {
         params.source = sanitizeInjectionScript(params.source);
       }
       if (method === 'Runtime.evaluate' && params && typeof params.expression === 'string') {
         params.expression = sanitizeInjectionScript(params.expression);
       }
-      return origCdpCall.call(this, webSocketUrl, method, params, timeout);
+      return origCdpCall.call(this, webSocketUrl, method, params, options);
     };
   }
   if (cdp.PersistentConnection && cdp.PersistentConnection.prototype) {

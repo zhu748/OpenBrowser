@@ -185,6 +185,7 @@ class CssFontResponseRewriter {
   }
 
   rewriteStylesheet(body) {
+    if (!body.includes('@')) return body;
     const key = crypto.createHash('sha256').update(this.policyCacheKey).update('\0').update(body).digest('hex');
     const cached = stylesheetTransforms.get(key);
     if (cached) return cached.source ?? body;
@@ -277,14 +278,8 @@ class CssFontResponseRewriter {
     }
 
     state.promise = (async () => {
-      let settled = false;
-      let safetyTimer = null;
-      const clearSafety = () => {
-        if (safetyTimer) {
-          clearTimeout(safetyTimer);
-          safetyTimer = null;
-        }
-      };
+      const retired = Promise.withResolvers();
+      state.cleanup = retired.resolve;
       const forget = () => {
         if (this.operations.get(key) !== state) return;
         this.inFlightRequests.delete(key);
@@ -294,44 +289,39 @@ class CssFontResponseRewriter {
           if (!tracked.size) this.inFlightBySession.delete(sessionId);
         }
       };
-      const release = () => {
-        settled = true;
-        clearSafety();
-        forget();
-      };
-      state.cleanup = release;
-      // Fail-open backstop. Every awaited CDP call already carries its own timeout, so the only
-      // way this handler can strand a paused response is a send() that never settles at all.
-      // The backstop is therefore armed per send and sized to that send's own budget: one absolute
-      // deadline shorter than the longest legitimate path (8s body fetch + 8s fulfil) would
-      // release requests that were merely slow, which the page sees as a half-rewritten document
-      // and a tab that stops responding — exactly the symptom this guard exists to prevent.
+      const active = () => !state.cancelled && !this.destroyed;
       const guardedSend = async (method, params = {}, options = {}) => {
-        if (state.cancelled || this.destroyed) return null;
+        if (!active()) return null;
         const budget = Number(options.timeout) || 6000;
-        clearSafety();
-        safetyTimer = setTimeout(() => {
-          if (settled || state.cancelled || this.destroyed) return;
-          settled = true;
-          state.cancelled = true;
-          forget();
-          if (this.operations.get(key) === state) this.operations.delete(key);
-          this._log('stuck-failopen', { method, url: request?.url, budget });
-          this._sendCommand(connection, 'Fetch.continueRequest', { requestId }, { sessionId, timeout: 4000 }).catch(() => {});
-        }, budget + 2000);
-        if (typeof safetyTimer.unref === 'function') safetyTimer.unref();
+        let timer;
+        const deadline = new Promise((_resolve, reject) => {
+          timer = setTimeout(() => reject(new Error('Font response command timed out: ' + method)), budget + 2000);
+          timer.unref?.();
+        });
         try {
-          return await this._sendCommand(connection, method, params, options);
+          return await Promise.race([this._sendCommand(connection, method, params, options), deadline, retired.promise]);
         } finally {
-          clearSafety();
+          clearTimeout(timer);
         }
       };
       const doContinue = async () => {
-        if (settled || state.cancelled || this.destroyed) return;
-        release();
         try {
           await guardedSend('Fetch.continueRequest', { requestId }, { sessionId, timeout: 6000 });
-        } catch (_) {}
+        } catch (error) {
+          if (!active() || /invalid interception|no resource with given identifier/i.test(error?.message)) return;
+          // A lost acknowledgement can leave the target paused. Keep ownership
+          // through one bounded retry so detach can still retire the request.
+          try {
+            await guardedSend('Fetch.continueRequest', { requestId }, { sessionId, timeout: 4000 });
+          } catch (retryError) {
+            if (active() && !/invalid interception|no resource with given identifier/i.test(retryError?.message)) {
+              this._log('continue-error', { error: retryError?.message || String(retryError), url: request?.url });
+              // A responsive kernel can still abort the resource if both
+              // continuations failed. Retire the command on detach as usual.
+              await guardedSend('Fetch.failRequest', { requestId, errorReason: 'Aborted' }, { sessionId, timeout: 4000 }).catch(() => {});
+            }
+          }
+        }
       };
 
       try {
@@ -378,7 +368,7 @@ class CssFontResponseRewriter {
           { requestId },
           { sessionId, timeout: 8000 }
         );
-        if (settled || state.cancelled || this.destroyed) return;
+        if (!active()) return;
 
         const bodyData = bodyMessage?.result || bodyMessage;
         if (!bodyData || bodyData.body == null) {
@@ -417,7 +407,7 @@ class CssFontResponseRewriter {
           rewritten = this.rewriteStylesheet(bodyText);
         }
 
-        // If nothing was modified, continue original request to preserve network streaming
+        // Leave the original bytes and headers intact when no rewrite was needed.
         if (rewritten === bodyText) {
           return await doContinue();
         }
@@ -445,7 +435,6 @@ class CssFontResponseRewriter {
         // Settle only after the CDP call actually succeeds. Marking the request settled first
         // made the catch-path fallback a no-op, so a rejected fulfill left the resource paused
         // forever and the tab stopped responding.
-        let fulfilled = false;
         try {
           await guardedSend(
             'Fetch.fulfillRequest',
@@ -458,19 +447,13 @@ class CssFontResponseRewriter {
             },
             { sessionId, timeout: 8000 }
           );
-          fulfilled = true;
         } catch (fulfillError) {
+          if (!active()) return;
           this._log('fulfill-error', { error: fulfillError.message, url: request?.url });
-        }
-        release();
-        if (!fulfilled) {
-          // Hand the untouched response back instead of stranding it.
-          try {
-            await guardedSend('Fetch.continueRequest', { requestId }, { sessionId, timeout: 6000 });
-          } catch (_) {}
-          return;
+          return await doContinue();
         }
 
+        if (!active()) return;
         this._log('rewritten', {
           url: request?.url,
           resourceType,
@@ -482,7 +465,6 @@ class CssFontResponseRewriter {
         this._log('handle-error', { error: err.message, url: request?.url });
         await doContinue();
       } finally {
-        clearSafety();
         forget();
         if (this.operations.get(key) === state) this.operations.delete(key);
       }
@@ -503,6 +485,7 @@ class CssFontResponseRewriter {
     for (const key of [...tracked]) {
       const state = this.operations.get(key);
       if (state) { state.cancelled = true; state.cleanup?.(); this.operations.delete(key); }
+      this.inFlightRequests.delete(key);
     }
     this.inFlightBySession.delete(sessionId);
   }

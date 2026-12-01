@@ -54,25 +54,26 @@ function readTag(html, start) {
   return null;
 }
 
-function rawEnd(html, lower, name, from) {
+function rawEnd(html, name, from) {
   if (name !== 'script') {
-    let pos = from;
-    while ((pos = lower.indexOf('</' + name, pos)) !== -1) {
-      if (boundary(html[pos + name.length + 2])) return pos;
-      pos += name.length + 2;
-    }
-    return -1;
+    const closing = new RegExp('</' + name + '(?=[\\t\\n\\f\\r />])', 'gi');
+    closing.lastIndex = from;
+    return closing.exec(html)?.index ?? -1;
   }
   // HTML's legacy script escaping can contain a literal </script> while
   // double-escaped. Keep that text opaque too, rather than parsing JS strings.
+  const tokens = /<!--|-->|<script(?=[\t\n\f\r />])|<\/script(?=[\t\n\f\r />])/gi;
+  tokens.lastIndex = from;
   let escaped = false, double = false;
-  for (let i = from; i < html.length; i++) {
-    if (!escaped && html.startsWith('<!--', i)) { escaped = true; i += 3; }
-    else if (escaped && html.startsWith('-->', i)) { escaped = double = false; i += 2; }
-    else if (escaped && !double && lower.startsWith('<script', i) && boundary(html[i + 7])) { double = true; i += 6; }
-    else if (lower.startsWith('</script', i) && boundary(html[i + 8])) {
-      if (double) { double = false; i += 7; }
-      else return i;
+  for (let token; (token = tokens.exec(html));) {
+    if (token[0] === '<!--') {
+      if (escaped) tokens.lastIndex = token.index + 1; // An overlapping --> may end the escape.
+      else escaped = true;
+    } else if (token[0] === '-->') escaped = double = false;
+    else if (token[0][1] !== '/') double = escaped;
+    else {
+      if (!double) return token.index;
+      double = false;
     }
   }
   return -1;
@@ -81,7 +82,7 @@ function rawEnd(html, lower, name, from) {
 /** Visit real HTML style/link/meta elements while preserving raw text and
  * comments byte-for-byte. Edits apply to original ranges, never serialized DOM. */
 function rewriteHtmlStyles(html, rewriteCss, rewritePolicy) {
-  const lower = html.toLowerCase();
+  if (!/<(?:style|link)(?=[\t\n\f\r />])/i.test(html)) return { html, replacements: [] };
   const edits = [], replacements = [], policies = [];
   const cssType = (tag) => !tag.attrs.has('type') || /^\s*(?:text\/css\s*(?:;.*)?)?$/i.test(tag.attrs.get('type').value);
   for (let i = 0; i < html.length;) {
@@ -104,7 +105,7 @@ function rewriteHtmlStyles(html, rewriteCss, rewritePolicy) {
     if (tag.closing) continue;
     if (tag.name === 'plaintext') break;
     if (RAW.has(tag.name) || tag.name === 'style') {
-      const end = rawEnd(html, lower, tag.name, tag.end);
+      const end = rawEnd(html, tag.name, tag.end);
       // A style element ending at EOF is still parsed by the browser.
       const contentEnd = end < 0 ? html.length : end;
       if (tag.name === 'style' && cssType(tag)) {

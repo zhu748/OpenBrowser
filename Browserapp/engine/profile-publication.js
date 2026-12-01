@@ -6,6 +6,14 @@
 const pending = new WeakMap();
 const { publishMapChanges } = require('./map-publication');
 
+function emitProfileWriteStatus(engine, action, ids) {
+  const launchReceiptIds = [];
+  for (const id of ids) {
+    if (engine.running?.has(id)) launchReceiptIds.push(id);
+  }
+  engine.emit?.({ type: 'status', action, launchReceiptIds });
+}
+
 async function persistProfileSync(engine, staged) {
   let entries = pending.get(engine);
   if (!entries) { entries = new Map(); pending.set(engine, entries); }
@@ -26,9 +34,11 @@ async function persistProfileSync(engine, staged) {
     await engine.persist();
     assignments.commit();
   } catch (error) {
+    const restored = [];
     for (const entry of changes) {
       entry.failed = true;
       if (engine.profiles.get(entry.id) !== entry.profile) continue;
+      restored.push(entry.id);
       let original = entry;
       while (original.predecessor?.failed) original = original.predecessor;
       if (original.before) engine.profiles.set(entry.id, original.before);
@@ -41,11 +51,12 @@ async function persistProfileSync(engine, staged) {
     }
     assignments.rollback();
     engine.invalidateStatusCache?.();
-    engine.emit?.({ type: 'status', action: 'profile-write-rollback' });
+    try { emitProfileWriteStatus(engine, 'profile-write-rollback', restored); }
+    catch (_) { /* preserve the original write error */ }
     throw error;
   } finally {
     for (const entry of changes) if (entries.get(entry.id) === entry) entries.delete(entry.id);
   }
 }
 
-module.exports = { persistProfileSync };
+module.exports = { persistProfileSync, emitProfileWriteStatus };

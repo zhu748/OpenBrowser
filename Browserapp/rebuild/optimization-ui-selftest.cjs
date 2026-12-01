@@ -7,8 +7,9 @@ async function main() {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "ob-ui-optimization-"));
   let app;
   try {
+    const args = process.platform === "linux" ? ["--no-sandbox", "--ozone-platform=headless", "--disable-gpu", "--ozone-override-screen-size=1366,768"] : [];
     app = await electron.launch({ executablePath: require("electron"),
-      args: [...(process.platform === "linux" ? ["--no-sandbox", "--ozone-platform=headless", "--disable-gpu"] : []), path.resolve(__dirname, "..")],
+      args: [...args, path.resolve(__dirname, "..")],
       env: { ...process.env, OPENBROWSER_USER_DATA: root, OPENBROWSER_API_PORT: "0", OPENBROWSER_MASTER_KEY_FILE: path.join(root, "master.key") }, timeout: 30000 });
     let page = await app.firstWindow();
     await page.waitForFunction(() => !!globalThis.__router, null, { timeout: 30000 });
@@ -38,12 +39,34 @@ async function main() {
     await waitUntil(async () => !(await load.isDisabled()));
     assert.equal(await page.getByRole("alert").filter({ hasText: "obsolete Chrome failure" }).count(), 0);
     // The real bridge now transfers only a page, with a preserved total count.
-    await page.evaluate(async () => {
-      for (let i = 0; i < 15; i++) await globalThis.__localRequest("profiles:create", { windowName: "UI page " + i, os: "Linux" });
-    });
+    const longName = "UI layout " + "long-profile-name".repeat(5);
+    const projectName = "Layout project " + "long-project-name".repeat(5);
+    await page.evaluate(async ({ longName, projectName }) => {
+      const project = await globalThis.__localRequest("groups:save", { projectName });
+      await globalThis.__localRequest("profiles:create", { windowName: longName, projectId: project.id, os: "Linux" });
+      for (let i = 1; i < 15; i++) await globalThis.__localRequest("profiles:create", { windowName: "UI page " + i, os: "Linux" });
+    }, { longName, projectName });
     const result = await page.evaluate(() => globalThis.__localApi.window.userGetWindowInfoListList({ page_index: 2, page_size: 5 }));
     assert.equal(result.data.total, 15); assert.equal(result.data.rows.length, 5);
     const editId = result.data.rows[0].id;
+    const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+    await page.evaluate(() => globalThis.__router.push("/browser"));
+    const scroller = page.locator(".window-table .p-virtualscroller");
+    await scroller.locator("tr[data-row-id]").first().waitFor();
+    await scroller.getByText(longName, { exact: true }).waitFor();
+    await scroller.getByText(projectName, { exact: true }).waitFor();
+    assert.equal(await scroller.getByRole("columnheader").count(), 9);
+    for (const width of [1256, 1342, 1896]) {
+      await page.setViewportSize({ width, height: 720 });
+      const overflow = await scroller.evaluate(element => element.scrollWidth - element.clientWidth);
+      assert.equal(overflow, 0, `default profile columns fit at ${width}px with long names`);
+    }
+    await page.setViewportSize({ width: 1024, height: 720 });
+    assert(await scroller.evaluate(element => {
+      element.scrollLeft = element.scrollWidth;
+      return element.scrollLeft > 0;
+    }), "narrow windows can still scroll to reach every column");
+    await page.setViewportSize(viewport);
     await app.evaluate(({ ipcMain }) => {
       const request = ipcMain._invokeHandlers.get("rebuild:request");
       ipcMain.removeHandler("rebuild:request");
@@ -83,7 +106,7 @@ async function main() {
     await page.waitForFunction(() => ![...document.querySelectorAll("button")].find(button => button.textContent.trim() === "保存设置")?.disabled);
     assert.equal(await model.inputValue(), "newer-draft");
     assert.equal(await page.getByText("设置已保存", { exact: true }).count(), 0, "a late acknowledgement cannot mark a newer draft saved");
-    console.log("OPTIMIZATION_UI_SELFTEST OK (real Electron preload/IPC, obsolete kernel response/error isolation, bounded profile page, edit-save exception recovery, Agent settings load/save draft races)");
+    console.log("OPTIMIZATION_UI_SELFTEST OK (real Electron preload/IPC, obsolete kernel responses, bounded profile page, profile column fit, edit-save recovery, Agent settings draft races)");
   } finally { await app?.close(); await fs.rm(root, { recursive: true, force: true, maxRetries: 3 }); }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

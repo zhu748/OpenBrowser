@@ -4,12 +4,17 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const vm = require('node:vm');
 const Module = require('node:module');
 const { EventEmitter } = require('node:events');
 const cdp = require('../../cdp');
 const runtime = require('../../engine/runtime-settings');
 const injection = require('../../engine/fingerprint-injection');
 const lifecycle = require('../../engine/lifecycle-cleanup');
+const startPage = require('../../engine/start-page');
+const { waitForLaunchProbe } = require('../../engine/launch-preparation');
+const { reconcileOnConnection } = require('../../engine/extension-pipe');
+const { importProfileCookies } = require('../../engine/profile-store-api');
 const { sanitizeProfile } = require('../../engine/profile-sanitizer');
 const { buildFingerprint } = require('../fingerprint');
 const { RequestHeaderRewriter, evaluateFingerprintDelivery, normalizePlatformFamily, detectUaPlatform, normalizeTimezone } = require('../request-header-rewriter');
@@ -47,14 +52,18 @@ async function workerHarness(type, behavior = {}) {
   const targetInfo = { targetId: 'target', type, url: 'https://example.test/worker.js' };
   const event = { method: 'Target.attachedToTarget', params: { sessionId: 'worker-session', targetInfo, waitingForDebugger: true } };
   const connection = {
-    close() {},
+    close() { behavior.close?.(); },
     async command(method, params, options = {}) {
       commands.push({ method, params, options });
       if (method === 'Target.getTargets') {
+        if (behavior.getTargets) return behavior.getTargets();
         if (behavior.discoveryFailure) throw new Error('target discovery failed');
         return { targetInfos: [targetInfo] };
       }
-      if (method === 'Target.setAutoAttach' && !options.sessionId) queueMicrotask(() => onEvent(event, connection));
+      if (method === 'Target.setAutoAttach' && !options.sessionId) {
+        if (behavior.onAutoAttach) behavior.onAutoAttach();
+        else queueMicrotask(() => onEvent(event, connection));
+      }
       if (method === 'Fetch.enable' && behavior.fetch) return behavior.fetch(item);
       if (method === 'Runtime.evaluate' && behavior.evaluate) return behavior.evaluate(params);
       if (method === 'Target.closeTarget') return { success: behavior.canClose !== false };
@@ -62,9 +71,9 @@ async function workerHarness(type, behavior = {}) {
     },
   };
   cdp.browserSocket = async () => 'ws://127.0.0.1:12345/devtools/browser/test';
-  cdp.targets = async () => { throw new Error('target fallback failed'); };
+  cdp.targets = async () => { behavior.onFallback?.(); throw new Error('target fallback failed'); };
   cdp.connect = async (_url, options) => { onEvent = options.onEvent; return connection; };
-  const startup = injection.startWorkerFingerprintInjection.call(engine, item, fp);
+  const startup = injection.startWorkerFingerprintInjection.call(engine, item, fp, { signal: behavior.signal });
   startup.catch(() => {});
   return { item, engine, commands, startup, dispatch: (event) => onEvent(event, connection), duplicate: () => onEvent(event, connection), cleanup() { Object.assign(cdp, saved); item.workerFingerprintConnection?.close(); } };
 }
@@ -76,13 +85,34 @@ async function startupHarness(fault) {
   const child = Object.assign(new EventEmitter(), { pid: 999999, exitCode: null, stdout: new EventEmitter(), stderr: new EventEmitter() });
   child.stdout.setEncoding = child.stderr.setEncoding = () => {};
   child.kill = () => { child.killed = true; };
-  const connection = { close() {},
-    async command(method) {
-      assert.equal(method, 'Browser.getVersion');
-      return { product: fault === 'runtime-version' ? 'Chrome/150.0.0.0' : 'Chrome/149.0.0.0' };
+  let spawns = 0, persistCalls = 0;
+  const abortController = new AbortController();
+  const cancelled = Object.assign(new Error('fixture startup cancelled'), { code: 'BROWSER_START_CANCELLED' });
+  const cancelledCommand = {
+    'cancel-version': 'Browser.getVersion', 'cancel-cookie': 'Storage.setCookies', 'cancel-extension': 'Extensions.loadUnpacked',
+  }[fault];
+  const commandReply = deferred();
+  const commands = [];
+  let fallbackReply;
+  let closed = false;
+  const connection = {
+    close() { closed = true; },
+    async command(method, _params, _timeout, { signal } = {}) {
+      commands.push(method);
+      if (method === cancelledCommand) {
+        setImmediate(() => abortController.abort(cancelled));
+        // Make a missed cancellation fail the test instead of hanging it.
+        fallbackReply = setTimeout(() => commandReply.resolve({ id: 'late' }), 1000);
+        assert.equal(signal, abortController.signal);
+        return waitForLaunchProbe(commandReply.promise, signal);
+      }
+      if (method === 'Browser.getVersion') {
+        return { product: fault === 'runtime-version' ? 'Chrome/150.0.0.0' : 'Chrome/149.0.0.0' };
+      }
+      assert.equal(method, 'Extensions.getExtensions');
+      return { extensions: [] };
     },
   };
-  let spawns = 0, persistCalls = 0;
   const actualRequire = Module.createRequire(require.resolve('../../engine/start'));
   let spawnConfig, deliveredFingerprint;
   const replacements = {
@@ -90,7 +120,7 @@ async function startupHarness(fault) {
     '../automation/browser-kernel': { ensureKernelReadyForLaunch: async () => {} },
     '../automation/env-icon': { normalizeEnvNumber: () => '1', prepareMarkerExtension: async () => null },
     '../automation/isolation': { validateProfileRootSecure: async () => ({ ok: true }), acquireProfileLock: async () => ({}), updateProfileLock: async () => ({}) },
-    './extension-pipe': { portConnection: async () => connection, reconcileOnConnection: async () => ({ installed: [], extensions: [] }) },
+    './extension-pipe': { browserConnection: () => connection, reconcileOnConnection },
     './resource-gate': { assertResourceGateForLaunch: async () => {} },
     './startup-session': { openVerifiedStartupTabs: async (engine) => { engine.navigations += 1; } },
   };
@@ -100,33 +130,65 @@ async function startupHarness(fault) {
   compiled.require = (name) => replacements[name] || actualRequire(name);
   compiled._compile(fs.readFileSync(filename, 'utf8'), filename);
   const p = sanitizeProfile({ ...profile, advanced: { showInfoPage: false } });
+  if (fault === 'cancel-cookie') p.cookies = '[{"name":"fixture","value":"1","url":"https://example.test"}]';
   if (!fault) p.privacy.customArgs = '--time-zone-for-testing=Asia/Tokyo --time-zone-for-testing=Europe/Paris';
   if (fault === 'config') { p.os = 'Linux'; p.userAgent = fp.userAgent; }
   if (fault === 'url-config') p.advanced.allowUrls = '*';
   const engine = {
     profiles: new Map(), running: new Map(), extensions: new Map(), networkInfo: new Map(),
+    starting: new Map([[p.id, { abortController }]]), events: [],
     app: { getPath: () => root }, navigations: 0, watches: 0, attempts: 0,
     sanitizeProfile, resolveStoredProxyProfile: (value) => value, prepareProfileProxyForStart: async (value) => value,
-    assertStartGenerationActive() {}, assertProxyConcurrencyAvailable() {}, emit() {}, emitStartProgress() {},
+    assertStartGenerationActive() {}, assertProxyConcurrencyAvailable() {}, emit(event) { this.events.push(event); }, emitStartProgress() {},
     profileRoot: () => root, applyResolvedLocale: (value) => value,
     ensureExitNetworkForLocale: async () => null, persist: async () => {
       persistCalls += 1;if (fault === 'seed' && persistCalls === 2) throw new Error('fixture seed disk failure');
-    }, assignedExtensions: () => [],
+    }, assignedExtensions: () => fault === 'cancel-extension' ? [{ id: 'fixture-extension', path: root }] : [],
     kernelStatus: () => ({ installed: true }), chooseBrowser: () => ({ name: 'fixture', path: '/fixture/chromium', version: '149.0.0.0' }),
     prepareProfileFilesForStart: async () => {}, resolveStartupUrls: () => ['https://example.test/'], proxyConfig: () => null,
-    waitForPort: async () => 12345, startNativeProfileMarker: () => null, suppressStartupExtensionPages: async () => {},
-    applyRuntimeSettings: async (_port, _profile, candidate) => {
+    waitForDevToolsEndpoint: async () => ({ port: 12345, webSocketUrl: 'ws://127.0.0.1:12345/devtools/browser/fixture' }),
+    startNativeProfileMarker: () => null, suppressStartupExtensionPages: async () => {},
+    importProfileCookies,
+    applyRuntimeSettings: async (_port, _profile, candidate, { signal }) => {
+      assert.equal(signal, abortController.signal);
       engine.attempts += 1;
+      if (fault === 'cancel-pre') {
+        abortController.abort(cancelled);
+        signal.throwIfAborted();
+      }
       if (fault === 'inject') throw new Error('fixture inject failed');
+      if (fault === 'registration') throw Object.assign(new Error('fixture registration unconfirmed'), { code: 'FINGERPRINT_REGISTRATION_UNCONFIRMED' });
       deliveredFingerprint = candidate;
       return candidate;
     },
     startWorkerFingerprintInjection: async () => {},
-    verifyStartupFingerprintDelivery: async () => { if (fault === 'probe') throw new Error('fixture probe failed'); return fault === 'verify' ? { ok: false, mismatches: [{ message: 'fixture mismatch' }] } : { ok: true }; },
-    ensureStartPageFingerprint: async () => {}, applyEnvWindowTitle: async () => {},
-    cleanupStartupResources: async () => { engine.startupCleanups = (engine.startupCleanups || 0) + 1; return {}; },
+    verifyStartupFingerprintDelivery: async (_item, _profile, _fp, { signal }) => {
+      assert.equal(signal, abortController.signal);
+      if (fault === 'cancel-probe') {
+        abortController.abort(cancelled);
+        signal.throwIfAborted();
+      }
+      if (fault === 'probe') throw new Error('fixture probe failed');
+      return fault === 'verify' ? { ok: false, mismatches: [{ message: 'fixture mismatch' }] } : { ok: true };
+    },
+    ensureStartPageFingerprint: async (_item, _profile, _fp, { signal }) => {
+      assert.equal(signal, abortController.signal);
+      if (fault === 'cancel-post') {
+        abortController.abort(cancelled);
+        signal.throwIfAborted();
+      }
+    },
+    cleanupStartupResources: async resources => {
+      engine.startupCleanups = (engine.startupCleanups || 0) + 1;
+      resources.connection?.close();
+      return {};
+    },
     publicRunning: () => ({ running: engine.running.has(p.id) }), startRunningWatch: () => { engine.watches += 1; },
-    async handleBrowserGone(id, item, _reason, options) { assert.equal(options.kill, true); item.stopping = true; child.kill(); engine.running.delete(id); },
+    async handleBrowserGone(id, item, _reason, options) {
+      assert.equal(options.kill, true);
+      engine.cleanupOptions = options;
+      item.stopping = true; child.kill(); engine.running.delete(id);
+    },
   };
   try {
     if (fault === 'seed') {
@@ -140,11 +202,32 @@ async function startupHarness(fault) {
       await assert.rejects(compiled.exports._start.call(engine, p), fault === 'config' ? /指纹配置不一致/ : /无效网站规则/);
       assert.equal(spawns, 0); assert.equal(engine.navigations, 0); assert.equal(engine.running.size, 0);
       assert.equal(engine.startupCleanups || 0, fault === 'config' ? 1 : 0);
+    } else if (cancelledCommand) {
+      await assert.rejects(compiled.exports._start.call(engine, p), error => error === cancelled);
+      assert.equal(engine.startupCleanups, 1);
+      assert.equal(closed, true);
+      assert.equal(engine.running.size, 0);
+      assert.equal(engine.navigations, 0);
+      assert.equal(engine.attempts, 0);
+      commandReply.resolve({ id: 'late' });
+      await turn();
+      const expected = ['Browser.getVersion'];
+      if (fault === 'cancel-cookie') expected.push('Storage.setCookies');
+      if (fault === 'cancel-extension') expected.push('Extensions.getExtensions', cancelledCommand);
+      assert.deepEqual(commands, expected);
+      assert.deepEqual(engine.events.filter(event => event.type === 'sync-error' || event.type === 'profile-extension-warning'), []);
     } else if (fault) {
       await assert.rejects(compiled.exports._start.call(engine, p), /fixture/);
-      assert.equal(engine.navigations, 0); assert.equal(child.killed, true);
+      assert.equal(engine.navigations, fault === 'cancel-post' ? 1 : 0); assert.equal(child.killed, true);
       assert.equal(engine.running.size, 0); assert.equal(engine.watches, 0);
       if (fault === 'inject') assert.equal(engine.attempts, 3);
+      if (fault === 'registration') assert.equal(engine.attempts, 1);
+      if (fault.startsWith('cancel-')) {
+        assert.equal(engine.cleanupOptions?.expected, true);
+        assert.ok(engine.events.some(event => event.errorCode === 'BROWSER_START_CANCELLED'));
+        assert.ok(!engine.events.some(event => event.type === 'fingerprint-verification-failed'));
+        assert.ok(!engine.events.some(event => event.type === 'fingerprint-injection-failed'));
+      }
     } else {
       assert.equal((await compiled.exports._start.call(engine, p)).running, true);
       assert.equal(engine.navigations, 1); assert.equal(engine.watches, 1);
@@ -153,7 +236,10 @@ async function startupHarness(fault) {
       assert.equal(deliveredFingerprint.timezone, 'Europe/Paris');
       assert.equal(deliveredFingerprint.dynamicConfig.timezone, 'Europe/Paris');
     }
-  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  } finally {
+    clearTimeout(fallbackReply);
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 }
 
 (async () => {
@@ -336,6 +422,45 @@ async function startupHarness(fault) {
       assert.equal(lookups, 0);
       assert.deepEqual([...applied], ['existing', 'just-attached']);
     } finally { cdp.tabs = savedTabs; }
+  });
+  await test('a confirmed closed page is verified zero times while the remaining page still passes', async () => {
+    const saved = { tabs: cdp.tabs, connect: cdp.connect };
+    const gone = { id: 'closing-tab', url: 'about:blank', webSocketDebuggerUrl: 'ws://localhost/closing' };
+    const live = { id: 'remaining-tab', url: 'about:blank', webSocketDebuggerUrl: 'ws://localhost/remaining' };
+    const launched = { ...profile, advanced: { ...profile.advanced, blockVideo: true } };
+    for (const owner of ['page-socket', 'browser-session']) {
+      for (const stillListed of [false, true]) {
+        let closedCalls = 0, liveProbes = 0, lookups = 0;
+        const trackOn = {};
+        const goneConnection = { async command() { closedCalls++; throw new Error('Target closed'); }, close() {} };
+        const liveConnection = { async command(method) {
+          if (method === 'Runtime.evaluate') { liveProbes++; return { result: { value: liveFor() } }; }
+          return {};
+        }, close() {} };
+        if (owner === 'browser-session') {
+          trackOn.workerFingerprintConnection = goneConnection;
+          trackOn.fingerprintTargetSessions = new Map([['old-session', { targetId: gone.id, type: 'page' }]]);
+        }
+        cdp.connect = async url => url === gone.webSocketDebuggerUrl ? goneConnection : liveConnection;
+        cdp.tabs = async () => { lookups++; return stillListed ? [gone, live] : [live]; };
+        const applied = new Set([gone.id, live.id]);
+        try {
+          const checked = runtime.applyRuntimeSettings.call({ networkInfo: new Map() }, 12345, launched, fp, {
+            phase: 'post-startpage', verifyApplied: true, observedTabs: [gone, live], trackOn, appliedTargetIds: applied,
+          });
+          if (stillListed) {
+            await assert.rejects(checked, /Target closed/);
+            assert.equal(liveProbes, 0);
+          } else {
+            await checked;
+            assert.equal(liveProbes, 1);
+            assert.deepEqual([...applied], [live.id]);
+          }
+          assert.equal(closedCalls, 1);
+          assert.equal(lookups, 1);
+        } finally { Object.assign(cdp, saved); }
+      }
+    }
   });
   await test('the runtime watcher defers to a flat owner that finishes attaching while a direct connection opens', async () => {
     const saved = { tabs: cdp.tabs, connect: cdp.connect };
@@ -567,11 +692,16 @@ async function startupHarness(fault) {
     } finally { global.setTimeout = savedTimeout; }
   });
   await test('clearing a running watcher prevents in-flight probes from scheduling another tick', async () => {
-    const saved = { timeout: global.setTimeout, clearTimeout: global.clearTimeout, tabs: cdp.tabs };
-    const timers = [], probe = deferred();
+    const saved = { timeout: global.setTimeout, clearTimeout: global.clearTimeout, tabs: cdp.tabs, json: cdp.json };
+    const timers = [];
+    let probeSignal, versionLookups = 0;
     global.setTimeout = (fn) => { timers.push(fn); return timers.length; };
     global.clearTimeout = () => {};
-    cdp.tabs = () => probe.promise;
+    cdp.tabs = (_port, { signal }) => {
+      probeSignal = signal;
+      return new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+    };
+    cdp.json = async () => { versionLookups++; return {}; };
     const item = { profile, engine: 'chromium', port: 12345, sessionUrls: ['about:blank'] };
     const engine = { running: new Map([[profile.id, item]]), emit() {} };
     try {
@@ -581,11 +711,28 @@ async function startupHarness(fault) {
       assert.equal(timers.length, 1, 'a polling watcher is still active');
       lifecycle.clearRunningWatch.call(engine, item);
       lifecycle.startRunningWatch.call(engine, item);
-      probe.resolve([{ id: 'old', url: 'http://127.0.0.1/old' }]);
+      assert.equal(probeSignal.aborted, true);
       await previous;
       assert.equal(timers.length, 2);
+      assert.equal(versionLookups, 0);
       assert.deepEqual(item.sessionUrls, ['about:blank']);
-    } finally { global.setTimeout = saved.timeout; global.clearTimeout = saved.clearTimeout; cdp.tabs = saved.tabs; }
+    } finally { global.setTimeout = saved.timeout; global.clearTimeout = saved.clearTimeout; cdp.tabs = saved.tabs; cdp.json = saved.json; }
+  });
+  await test('Chromium watcher skips all debug requests once the browser PID is gone', async () => {
+    const saved = { timeout: global.setTimeout, kill: process.kill, tabs: cdp.tabs, json: cdp.json };
+    let tick, requests = 0;
+    global.setTimeout = fn => { tick = fn; return 1; };
+    process.kill = () => { throw Object.assign(new Error('fixture exited'), { code: 'ESRCH' }); };
+    cdp.tabs = cdp.json = async () => { requests++; return []; };
+    const item = { profile, engine: 'chromium', port: 12345, pid: 999999 };
+    const reasons = [];
+    const engine = { running: new Map([[profile.id, item]]), async handleBrowserGone(_id, _item, reason) { reasons.push(reason); } };
+    try {
+      lifecycle.startRunningWatch.call(engine, item);
+      await tick();
+      assert.equal(requests, 0);
+      assert.deepEqual(reasons, ['process-exit']);
+    } finally { global.setTimeout = saved.timeout; process.kill = saved.kill; cdp.tabs = saved.tabs; cdp.json = saved.json; }
   });
   await test('Chromium watcher requires consecutive confirmed empty lists before closing', async () => {
     const saved = { timeout: global.setTimeout, json: cdp.json, tabs: cdp.tabs };
@@ -615,6 +762,63 @@ async function startupHarness(fault) {
       await tick();
       assert.equal(stops, 1);
     } finally { global.setTimeout = saved.timeout; cdp.json = saved.json; cdp.tabs = saved.tabs; }
+  });
+  await test('Chromium watcher reads only the owned browser and ignores hidden or non-page targets', async () => {
+    const saved = { timeout: global.setTimeout, tabs: cdp.tabs, browserSocket: cdp.browserSocket };
+    let tick, httpReads = 0;
+    const observed = [], commands = [];
+    global.setTimeout = fn => { tick = fn; return 1; };
+    cdp.tabs = cdp.browserSocket = async () => { httpReads++; throw new Error('unrelated HTTP listener'); };
+    const endpoint = 'ws://127.0.0.1:12345/devtools/browser/owned';
+    const item = { profile, fingerprint: fp, engine: 'chromium', port: 12345,
+      cdpConnection: { webSocketUrl: endpoint, async command() { assert.fail('a healthy worker connection should be reused'); } },
+      workerFingerprintConnection: { webSocketUrl: endpoint, async command(method, params, { timeout, signal, trackTimeouts }) {
+        assert.equal(signal, item.watchController.signal);
+        assert.equal(trackTimeouts, false);
+        commands.push([method, params, timeout]);
+        return { targetInfos: [
+          { type: 'page', targetId: 'owned', url: 'https://example.test/' },
+          { type: 'page', targetId: 'hidden', subtype: 'prerender' },
+          { type: 'worker', targetId: 'worker' },
+        ] };
+      } },
+    };
+    const engine = { running: new Map([[profile.id, item]]), emit() {},
+      async applyRuntimeSettings(_port, _profile, _fp, { observedTabs }) { observed.push(...observedTabs); } };
+    try {
+      lifecycle.startRunningWatch.call(engine, item);
+      await tick();
+      assert.deepEqual(commands, [['Target.getTargets', { filter: [{ type: 'page' }] }, 2500]]);
+      assert.deepEqual(observed.map(tab => [tab.id, tab.webSocketDebuggerUrl]), [['owned', 'ws://127.0.0.1:12345/devtools/page/owned']]);
+      assert.equal(httpReads, 0);
+      assert.equal(item.watchDeadTicks, 0);
+    } finally { global.setTimeout = saved.timeout; cdp.tabs = saved.tabs; cdp.browserSocket = saved.browserSocket; }
+  });
+  await test('Chromium watcher discards an HTTP list if the listener changed before or during the read', async () => {
+    const saved = { timeout: global.setTimeout, tabs: cdp.tabs, browserSocket: cdp.browserSocket };
+    let tick;
+    global.setTimeout = fn => { tick = fn; return 1; };
+    const owned = 'ws://127.0.0.1:12345/devtools/browser/owned';
+    const foreign = 'ws://127.0.0.1:12345/devtools/browser/foreign';
+    try {
+      for (const endpoints of [[foreign], [owned, foreign], [owned, owned]]) {
+        const result = { lists: 0, endpoints: 0, runtime: 0 };
+        const item = { profile, fingerprint: fp, engine: 'chromium', port: 12345, cdpConnection: {
+          webSocketUrl: owned, async command() { throw new Error('GetTargets unsupported'); },
+        } };
+        cdp.tabs = async (_port, { signal }) => { signal.throwIfAborted(); result.lists++; return [{ id: 'page', url: 'about:blank' }]; };
+        cdp.browserSocket = async (_port, { signal }) => { signal.throwIfAborted(); return endpoints[result.endpoints++]; };
+        const engine = { running: new Map([[profile.id, item]]), async applyRuntimeSettings() { result.runtime++; }, emit() {} };
+        lifecycle.startRunningWatch.call(engine, item);
+        await tick();
+        const valid = endpoints.every(endpoint => endpoint === owned);
+        assert.equal(result.runtime, valid ? 1 : 0);
+        assert.equal(result.lists, endpoints[0] === owned ? 1 : 0);
+        assert.equal(result.endpoints, endpoints.length);
+        assert.equal(item.watchDeadTicks, valid ? 0 : 1);
+        assert.equal(item.sessionTabUrlsByTarget?.has('page') || false, valid);
+      }
+    } finally { global.setTimeout = saved.timeout; cdp.tabs = saved.tabs; cdp.browserSocket = saved.browserSocket; }
   });
   await test('an obsolete watcher failure cannot report or stop a restarted profile', async () => {
     const saved = { timeout: global.setTimeout, tabs: cdp.tabs };
@@ -650,9 +854,191 @@ async function startupHarness(fault) {
     const failed = new BidiConnection('ws://127.0.0.1:12345', { socketFactory() { throw new Error('factory failed'); } });
     await assert.rejects(failed.open(), /factory failed/); assert.equal(failed.closed, true);
   });
+  for (const step of ['target discovery', 'initial target barrier']) {
+    await test(`cancelling Chromium ${step} closes its setup connection`, async () => {
+      const controller = new AbortController();
+      const reason = Object.assign(new Error('fixture close'), { code: 'BROWSER_START_CANCELLED' });
+      const reached = deferred(), reply = Promise.withResolvers();
+      let closed = false, fallbacks = 0;
+      const behavior = {
+        signal: controller.signal,
+        close() { closed = true; if (step === 'target discovery') reply.reject(Error('socket closed')); },
+        onFallback() { fallbacks++; },
+      };
+      if (step === 'target discovery') behavior.getTargets = () => { reached.resolve(); return reply.promise; };
+      else behavior.onAutoAttach = reached.resolve;
+      const fixture = await workerHarness('page', behavior);
+      try {
+        const rejected = assert.rejects(fixture.startup, error => error === reason);
+        await Promise.race([reached.promise, fixture.startup.then(() => assert.fail('setup completed without an initial target'))]);
+        controller.abort(reason);
+        assert.equal(closed, true);
+        await Promise.race([rejected, turn().then(() => assert.fail('setup could not be cancelled immediately'))]);
+        assert.equal(fallbacks, 0);
+        assert.equal(fixture.item.workerFingerprintConnection, null);
+        assert.equal(fixture.item.fingerprintSessionStates.size, 0);
+        assert.ok(!fixture.engine.stopped, 'explicit cancellation does not signal unexpected disconnect');
+      } finally { fixture.cleanup(); }
+    });
+  }
+  await test('cancelling Chromium verification releases the probe waiter and ignores a late mismatch', async () => {
+    const saved = { tabs: cdp.tabs, call: cdp.call };
+    const controller = new AbortController();
+    const reason = Object.assign(new Error('fixture close'), { code: 'BROWSER_START_CANCELLED' });
+    const dispatched = deferred(), lateReply = deferred();
+    const tab = { id: 'initial', url: 'about:blank', webSocketDebuggerUrl: 'ws://127.0.0.1:12345/devtools/page/initial' };
+    const previousTime = Date.now();
+    const engine = {
+      deliveryVerificationFailures: new Map([[profile.id, 1]]),
+      deliveryVerificationFailureTimestamps: new Map([[profile.id, previousTime]]),
+    };
+    cdp.tabs = async (_port, options) => { assert.equal(options.signal, controller.signal); return [tab]; };
+    cdp.call = (_url, _method, _params, { signal }) => {
+      assert.equal(signal, controller.signal);
+      dispatched.resolve();
+      return waitForLaunchProbe(lateReply.promise, signal);
+    };
+    try {
+      const item = { port: 12345, fpAppliedTargets: new Set([tab.id]) };
+      const verification = injection.verifyStartupFingerprintDelivery.call(engine, item, profile, fp, { signal: controller.signal });
+      const rejected = assert.rejects(verification, error => error === reason);
+      await Promise.race([dispatched.promise, verification.then(() => assert.fail('probe did not dispatch'))]);
+      controller.abort(reason);
+      await Promise.race([rejected, turn().then(() => assert.fail('probe must cancel while the reply is pending'))]);
+      lateReply.resolve({ result: { value: { platform: 'incorrect' } } });
+      await turn();
+      assert.equal(engine.deliveryVerificationFailures.get(profile.id), 1);
+      assert.equal(engine.deliveryVerificationFailureTimestamps.get(profile.id), previousTime);
+    } finally {
+      lateReply.resolve({});
+      Object.assign(cdp, saved);
+    }
+  });
+  for (const phase of ['pre-startpage', 'post-startpage']) {
+    await test(`cancelling Chromium ${phase} retires the pending page operation`, async () => {
+      const saved = { tabs: cdp.tabs, connect: cdp.connect };
+      const controller = new AbortController();
+      const reason = Object.assign(new Error('fixture close'), { code: 'BROWSER_START_CANCELLED' });
+      const dispatched = deferred(), lateReply = deferred(), commands = [];
+      const tab = { id: 'initial', url: 'about:blank', webSocketDebuggerUrl: 'ws://127.0.0.1:12345/devtools/page/initial' };
+      let reads = 0;
+      const post = phase === 'post-startpage';
+      const stalledMethod = post ? 'Runtime.evaluate' : 'Page.enable';
+      const connection = { async command(method, _params, { signal }) {
+        assert.equal(signal, controller.signal);
+        commands.push(method);
+        if (method !== stalledMethod) return {};
+        dispatched.resolve();
+        return waitForLaunchProbe(lateReply.promise, signal);
+      } };
+      const applied = new Set(post ? [tab.id] : []);
+      const item = { port: 12345, fpAppliedTargets: applied };
+      if (post) {
+        item.workerFingerprintConnection = connection;
+        item.fingerprintTargetSessions = new Map([['session', { targetId: tab.id, type: 'page' }]]);
+      }
+      cdp.tabs = async (_port, { signal }) => { assert.equal(signal, controller.signal); reads++; return [tab]; };
+      cdp.connect = async (_url, { signal }) => { assert.equal(signal, controller.signal); return connection; };
+      try {
+        const applying = runtime.applyRuntimeSettings.call({ networkInfo: new Map() }, item.port, profile, fp,
+          { trackOn: item, appliedTargetIds: applied, phase, verifyApplied: post, signal: controller.signal });
+        const rejected = assert.rejects(applying, error => error === reason);
+        await Promise.race([dispatched.promise, applying.then(() => assert.fail('no page command was sent'))]);
+        assert.equal(commands.at(-1), stalledMethod);
+        const before = [...commands];
+        controller.abort(reason);
+        await Promise.race([rejected, turn().then(() => assert.fail('page setup did not cancel promptly'))]);
+        lateReply.resolve({ result: { value: liveFor() } });
+        await turn();
+        assert.deepEqual(commands, before);
+        assert.equal(reads, 1, 'cancelled commands do not start a new target discovery');
+        assert.equal(applied.has(tab.id), post, 'cancelled operations do not change verification markers');
+      } finally {
+        lateReply.resolve({});
+        Object.assign(cdp, saved);
+      }
+    });
+  }
+  await test('post-navigation verification shares one tab listing and refreshes only the same local document', async () => {
+    const saved = { tabs: cdp.tabs, call: cdp.call };
+    const internal = 'http://127.0.0.1:50326/?pid=fixture';
+    const external = 'https://example.test/';
+    const tabs = [
+      { url: internal, webSocketDebuggerUrl: 'ws://localhost/local' },
+      { url: internal, webSocketDebuggerUrl: 'ws://localhost/navigated' },
+      { url: external, webSocketDebuggerUrl: 'ws://localhost/external' },
+    ];
+    const pending = new Map([
+      ['ws://localhost/local', { href: internal, document: { title: 'local' }, phases: [] }],
+      ['ws://localhost/navigated', { href: external, document: { title: 'external' }, phases: [] }],
+    ]);
+    let reads = 0, verified = false;
+    const calls = [];
+    const engine = { ...startPage, async applyRuntimeSettings(_port, _profile, _fp, options) {
+      assert.equal(options.observedTabs, tabs);
+      assert.equal(options.verifyApplied, true);
+      verified = true;
+    } };
+    cdp.tabs = async () => { reads++; return tabs; };
+    cdp.call = async (socket, method, params) => {
+      assert.equal(verified, true);
+      calls.push([socket, method]);
+      const page = pending.get(socket);
+      vm.runInNewContext(params.expression, { document: page.document, location: { href: page.href },
+        window: { __openbrowserCollectFingerprint: phase => page.phases.push(phase) } });
+    };
+    try {
+      await injection.ensureStartPageFingerprint.call(engine, { port: 12345 }, profile, fp);
+      assert.equal(verified, true);
+      assert.equal(reads, 1);
+      assert.deepEqual(calls, [...pending.keys()].map(socket => [socket, 'Runtime.evaluate']));
+      assert.equal(pending.get('ws://localhost/local').document.title, engine.envWindowTitle(profile));
+      assert.deepEqual(pending.get('ws://localhost/local').phases, ['post-inject']);
+      assert.equal(pending.get('ws://localhost/navigated').document.title, 'external');
+      assert.deepEqual(pending.get('ws://localhost/navigated').phases, []);
+    } finally { Object.assign(cdp, saved); }
+  });
+  await test('clearing a running item cancels an outstanding extension page scan and prevents late close commands', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'startup-extension-stop-'));
+    fs.writeFileSync(path.join(root, 'manifest.json'), JSON.stringify({ action: { default_popup: 'popup.html' } }));
+    const installed = [{ path: root, chromeExtensionId: 'fixture' }];
+    const item = { startupExtensionGuardController: new AbortController() };
+    const { signal } = item.startupExtensionGuardController;
+    const commands = [], events = [];
+    const sent = deferred(), late = deferred();
+    const connection = {
+      command(method, _params, timeout, options) {
+        assert.equal(options.signal, signal);
+        assert.ok(timeout > 0 && timeout <= 1000);
+        commands.push(method);
+        sent.resolve();
+        return waitForLaunchProbe(late.promise, signal);
+      },
+    };
+    try {
+      const scanning = startPage.suppressStartupExtensionPages.call({ emit: event => events.push(event) }, connection, installed,
+        { durationMs: 1000, signal });
+      const cancelled = assert.rejects(scanning, error => error === signal.reason);
+      await sent.promise;
+      lifecycle.clearRunningWatch.call({}, item);
+      await cancelled;
+      late.resolve({ targetInfos: [{ targetId: 'late', type: 'page', url: 'chrome-extension://fixture/open.html' }] });
+      await turn();
+      assert.deepEqual(commands, ['Target.getTargets']);
+      assert.deepEqual(events, []);
+      assert.equal(item.startupExtensionGuardController, null);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
   for (const fault of ['inject', 'verify', 'probe']) {
     await test(`Chromium ${fault} failure rejects startup and kills its process without navigation`, () => startupHarness(fault));
   }
+  await test('cancelling Chromium during the probe uses normal cleanup and emits a cancellation receipt', () => startupHarness('cancel-probe'));
+  for (const stage of ['version', 'cookie', 'extension']) {
+    await test(`Chromium cancellation interrupts an unacknowledged startup ${stage} command`, () => startupHarness(`cancel-${stage}`));
+  }
+  await test('Chromium cancelled during pre-injection closes without navigation', () => startupHarness('cancel-pre'));
+  await test('Chromium cancelled after navigation closes without reporting injection failure', () => startupHarness('cancel-post'));
+  await test('Chromium closes an unconfirmed registration without retrying the same target', () => startupHarness('registration'));
   await test('seed persistence failure stops Chromium before process spawn and releases launch resources', () => startupHarness('seed'));
   await test('verified Chromium startup navigates and starts its watcher', () => startupHarness(null));
   await test('a stale Chromium kernel record blocks injection and navigation', () => startupHarness('runtime-version'));

@@ -10,7 +10,7 @@
  */
 
 const cdp = require('../cdp');
-const { setTimeout: delay } = require('node:timers/promises');
+const { setTimeout: delay, setImmediate: nextTurn } = require('node:timers/promises');
 const { createCssFontResponseRewriter } = require('../automation/css-font-response-rewrite');
 const { ImageSizeFilter } = require('../automation/image-size-filter');
 const { applyFingerprintToTab, buildFingerprint, buildWorkerInjectionScript, forgetFingerprintOwner, forgetFingerprintTarget } = require('../automation/fingerprint');
@@ -28,7 +28,8 @@ const { ServiceWorkerScriptGate } = require('../automation/service-worker-script
 const { OpenerlessPageGate } = require('../automation/openerless-page-gate');
 const { closePageFingerprintConnection } = require('./fingerprint-transport');
 const { FingerprintSession, isActiveFingerprintSession } = require('./fingerprint-session');
-const { navigateStartupDocument } = require('./startup-session');
+const { navigateStartupDocument, observeSessionTab, rememberSessionTabs } = require('./startup-session');
+const { waitForLaunchProbe } = require('./launch-preparation');
 const { applyNetworkConditions, applyNavigationNetworkConditions } = require('./network-conditions');
 const { hostScreenSummary } = require('./launch-display');
 const { readKernelVersion } = require('./launch-profile');
@@ -57,7 +58,8 @@ function isEphemeralDocumentUrl(url) {
 }
 
 module.exports = {
-  async startWorkerFingerprintInjection(item, fingerprint) {
+  async startWorkerFingerprintInjection(item, fingerprint, { signal } = {}) {
+    signal?.throwIfAborted();
     // Every worker handler captures this connection's own fingerprint. Concurrent
     // profile launches must never share a process-global "latest" identity.
     const source = buildWorkerInjectionScript(fingerprint);
@@ -70,7 +72,8 @@ module.exports = {
     // the browser-level Fetch arm below and every page worker branch see the flag.
     const kernelMajor = Number(String(item.kernelVersion || fingerprint?.kernelVersion || '').split('.')[0]) || 0;
     item.workerScriptPrefixDelivery = kernelMajor >= 143;
-    const browserWs = await cdp.browserSocket(item.port);
+    const browserWs = item.cdpConnection?.webSocketUrl ?? await cdp.browserSocket(item.port, { signal });
+    signal?.throwIfAborted();
     // Response rewriting runs below the parser, before static HTML/CSS is turned into a
     // stylesheet. It complements the document gate, which only sees dynamic DOM/CSSOM writes.
     const fontResponseRewriter = createCssFontResponseRewriter({
@@ -79,7 +82,7 @@ module.exports = {
       fingerprint,
       blockedFont: deriveFontPlaceholder(fingerprint),
       logger: (details) => {
-        if (details?.type === 'handle-error' || details?.type === 'enable-error' || details?.type === 'fulfill-error') {
+        if (['handle-error', 'enable-error', 'fulfill-error', 'continue-error'].includes(details?.type)) {
           const errMsg = String(details?.error || '');
           if (/Can only get response body|No resource with given identifier/i.test(errMsg)) {
             return;
@@ -188,7 +191,15 @@ module.exports = {
     const ownsConnection = (connection) => item.workerFingerprintConnection === connection;
     const isActive = (connection) => ownsConnection(connection)
       && !connection.closed && !item.stopping && !item.cleanedUp;
+    const pendingDetachChecks = new Map();
+    const cancelDetachCheck = targetId => {
+      const controller = pendingDetachChecks.get(targetId);
+      pendingDetachChecks.delete(targetId);
+      controller?.abort();
+    };
     const cancelAll = (connection) => {
+      for (const controller of pendingDetachChecks.values()) controller.abort();
+      pendingDetachChecks.clear();
       for (const state of sessionStates.values()) state.cancel('closed');
       sessionStates.clear();
       workerSessionToTargetId.clear();
@@ -213,40 +224,76 @@ module.exports = {
       imageSizeFilter.cleanupSession(sessionId);
       return state;
     };
-    const targetStillExists = async (connection, targetId) => {
+    const readTargetIds = async (connection, signal) => {
       try {
-        const snapshot = await connection.command('Target.getTargets', {}, { timeout: 3000 });
+        const snapshot = await connection.command('Target.getTargets', {}, { timeout: 3000, signal });
         if (!Array.isArray(snapshot?.targetInfos)) return null;
-        return snapshot.targetInfos.some((target) => (target.targetId || target.id) === targetId);
+        return new Set(snapshot.targetInfos.map(target => target.targetId || target.id));
       } catch (_) { return null; }
     };
-    const pendingDetachChecks = new Set();
+    let queuedDetachRead;
+    const readDetachedTargets = (connection, signal) => {
+      signal.throwIfAborted();
+      if (!queuedDetachRead || queuedDetachRead.controller.signal.aborted) {
+        const controller = new AbortController();
+        const batch = { controller, consumers: 0 };
+        queuedDetachRead = batch;
+        // Detach and destroy often arrive together. Share only a snapshot that
+        // hasn't been sent yet, so new targets never consume an older read.
+        batch.promise = nextTurn(undefined, { signal: controller.signal }).then(() => {
+          if (queuedDetachRead === batch) queuedDetachRead = null;
+          return !controller.signal.aborted && isActive(connection) ? readTargetIds(connection, controller.signal) : null;
+        }, () => null);
+      }
+      const batch = queuedDetachRead;
+      batch.consumers++;
+      return waitForLaunchProbe(batch.promise, signal).finally(() => {
+        if (--batch.consumers !== 0) return;
+        if (queuedDetachRead === batch) queuedDetachRead = null;
+        batch.controller.abort();
+      });
+    };
     const confirmLostReadySession = async (state, connection) => {
       if (!isActive(connection) || replacementFor(state)) return;
-      const check = { targetId: state.targetId, destroyed: false };
-      pendingDetachChecks.add(check);
-      const obsolete = () => check.destroyed || !isActive(connection) || replacementFor(state);
+      const { targetId } = state;
+      cancelDetachCheck(targetId);
+      const controller = new AbortController();
+      pendingDetachChecks.set(targetId, controller);
+      const lifecycleSignal = item.watchController?.signal ?? signal;
+      const checkSignal = lifecycleSignal ? AbortSignal.any([controller.signal, lifecycleSignal]) : controller.signal;
+      const obsolete = () => checkSignal.aborted || !isActive(connection) || replacementFor(state);
+      const stillExists = async () => (await readDetachedTargets(connection, checkSignal))?.has(targetId);
       try {
-        const exists = await targetStillExists(connection, state.targetId);
+        const exists = await stillExists();
         if (obsolete() || exists === false) return;
         // Renderer teardown can send the detach before the browser removes
         // the target from discovery, even across consecutive snapshots.
-        const confirmed = await targetStillExists(connection, state.targetId);
+        const confirmed = await stillExists();
         if (obsolete() || confirmed === false) return;
         if (workerTypes.has(state.targetType)) {
-          await delay(250);
+          await delay(250, undefined, { signal: checkSignal });
           if (obsolete()) return;
-          const remaining = await targetStillExists(connection, state.targetId);
+          const remaining = await stillExists();
           if (obsolete() || remaining === false) return;
         }
-        await this.handleBrowserGone(item.profile.id, item, 'fingerprint-session-detached', {
-          expected: false, error: 'A live target lost its verified fingerprint session', kill: true, waitForExit: true,
-        });
-      } finally { pendingDetachChecks.delete(check); }
+      } catch (error) {
+        if (checkSignal.aborted) return;
+        throw error;
+      } finally {
+        if (pendingDetachChecks.get(targetId) === controller) pendingDetachChecks.delete(targetId);
+      }
+      if (obsolete()) return;
+      await this.handleBrowserGone(item.profile.id, item, 'fingerprint-session-detached', {
+        expected: false, error: 'A live target lost its verified fingerprint session', kill: true, waitForExit: true,
+      });
     };
 
     const onAttached = (event, connection) => {
       if (!isActive(connection)) return;
+      if (event?.method === 'Target.targetCreated' || event?.method === 'Target.targetInfoChanged') {
+        observeSessionTab(item, event.params?.targetInfo);
+        return;
+      }
       if (event?.method?.startsWith('Runtime.executionContext')) {
         sessionStates.get(event.sessionId)?.openerlessPageGate?.observeContext(event);
       }
@@ -322,7 +369,7 @@ module.exports = {
       }
       if (!item.stopping && event?.method === 'Network.responseReceivedExtraInfo'
           && Object.keys(event.params?.headers || {}).some(name => name.toLowerCase() === 'set-cookie')) {
-        void this.captureRunningCookies?.(item);
+        this.scheduleCookieChangeCapture?.(item);
       }
       // Failed loads may never produce a response-stage pause.
       if (event?.method === 'Network.loadingFailed') workerScriptPrefixer.cleanupFailedRequest(event);
@@ -401,9 +448,10 @@ module.exports = {
       if (event?.method === 'Target.targetDestroyed') {
         const destroyedId = event.params?.targetId;
         if (!destroyedId) return;
+        item.startupTabReadiness?.destroyed(destroyedId);
         if (!item.stopping) void this.captureRunningCookies?.(item);
         destroyedDuringDiscovery?.add(destroyedId);
-        for (const check of pendingDetachChecks) if (check.targetId === destroyedId) check.destroyed = true;
+        cancelDetachCheck(destroyedId);
         forgetTargetRuntimePolicy(item, destroyedId);
         forgetFingerprintTarget(connection, `target:${destroyedId}`);
         closePageFingerprintConnection(item, destroyedId);
@@ -642,6 +690,7 @@ module.exports = {
           await resumeTarget();
           state.assertActive();
           state.ready = Boolean(targetId && (pageLikeTypes.has(targetInfo.type) || workerTypes.has(targetInfo.type)) && !internalUrl.test(String(targetInfo.url || '')));
+          if (state.ready) cancelDetachCheck(targetId);
           if (state.ready && workerTypes.has(targetInfo.type)) item.attachedWorkerTargets?.add(targetId);
           if (state.ready) {
             policySessions.set(sessionId, { targetId, type: targetInfo.type });
@@ -649,6 +698,7 @@ module.exports = {
           if (pageLikeTypes.has(targetInfo.type) && targetId) {
             if (!item.fpAppliedTargets) item.fpAppliedTargets = new Set();
             item.fpAppliedTargets.add(targetId);
+            item.startupTabReadiness?.ready(targetId);
           }
           if (isInitial && !completedInitialTargets.has(targetId)) {
             completedInitialTargets.add(targetId);
@@ -663,7 +713,7 @@ module.exports = {
           if (state.reason === 'destroyed') return;
           if (state.reason === 'detached') {
             if (replacementFor(state)) return;
-            const exists = await targetStillExists(connection, targetId);
+            const exists = (await readTargetIds(connection))?.has(targetId);
             if (!isActive(connection) || replacementFor(state)) return;
             if (exists === false) {
               pendingInitialTargets.delete(targetId);
@@ -696,16 +746,22 @@ module.exports = {
       return setup;
     };
 
+    const dispose = (connection) => {
+      if (connection) {
+        if (ownsConnection(connection)) item.startupTabReadiness?.disconnect();
+        cancelAll(connection);
+        forgetFingerprintOwner(connection);
+      }
+      policySessions.clear();
+      try { requestHeaderRewriter.destroy(); } catch (_) {}
+      try { fontResponseRewriter.destroy?.(); } catch (_) {}
+      imageSizeFilter.destroy();
+      try { workerScriptPrefixer.destroy(); } catch (_) {}
+    };
     const connection = await cdp.connect(browserWs, {
       onEvent: onAttached,
       onDisconnect: (error, disconnected) => {
-        cancelAll(disconnected);
-        forgetFingerprintOwner(disconnected);
-        policySessions.clear();
-        try { requestHeaderRewriter.destroy(); } catch (_) {}
-        try { fontResponseRewriter.destroy?.(); } catch (_) {}
-        imageSizeFilter.destroy();
-        try { workerScriptPrefixer.destroy(); } catch (_) {}
+        dispose(disconnected);
         if (!barrierSettled) {
           settleBarrier(new Error(`CDP connection closed before initial target barrier resolved: ${error?.message || error}`));
         }
@@ -723,17 +779,16 @@ module.exports = {
         }));
       },
       timeout: 8000,
+      signal,
+    }).catch(error => {
+      dispose();
+      signal?.throwIfAborted();
+      throw error;
     });
 
     const origClose = connection.close.bind(connection);
     connection.close = () => {
-      cancelAll(connection);
-      forgetFingerprintOwner(connection);
-      policySessions.clear();
-      try { requestHeaderRewriter.destroy(); } catch (_) {}
-      try { fontResponseRewriter.destroy?.(); } catch (_) {}
-      imageSizeFilter.destroy();
-      try { workerScriptPrefixer.destroy(); } catch (_) {}
+      dispose(connection);
       if (!barrierSettled) {
         settleBarrier(new Error('CDP connection closed before initial target barrier resolved'));
       }
@@ -741,12 +796,11 @@ module.exports = {
     };
     item.workerFingerprintConnection = connection;
 
-    if (item.cleanedUp || item.stopping) {
-      connection.close();
-      throw new Error('Browser item is already stopping or cleaned up');
-    }
-
+    const cancelSetup = () => connection.close();
     try {
+      signal?.throwIfAborted();
+      if (item.cleanedUp || item.stopping) throw new Error('Browser item is already stopping or cleaned up');
+      signal?.addEventListener('abort', cancelSetup, { once: true });
       await connection.command('Target.setDiscoverTargets', { discover: true });
 
       // Identify existing targets before setAutoAttach to establish the initial target barrier
@@ -756,10 +810,12 @@ module.exports = {
         if (!Array.isArray(targetsRes?.targetInfos)) throw new Error('Invalid target discovery result');
         discoveredTargets = targetsRes.targetInfos;
       } catch (_) {
-        const fallbackTargets = await cdp.targets(item.port);
+        signal?.throwIfAborted();
+        const fallbackTargets = await cdp.targets(item.port, { signal });
         if (!Array.isArray(fallbackTargets)) throw new Error('Cannot enumerate initial fingerprint targets');
         discoveredTargets = fallbackTargets;
       }
+      signal?.throwIfAborted();
 
       for (const t of discoveredTargets) {
         const tid = t.targetId || t.id;
@@ -811,6 +867,7 @@ module.exports = {
 
       // Synchronize on the initial target barrier before returning to prevent navigation race
       await barrierPromise;
+      signal?.throwIfAborted();
       if (!isActive(connection)) throw new Error('Fingerprint connection closed during startup');
     } catch (error) {
       settleBarrier(error);
@@ -818,7 +875,10 @@ module.exports = {
       if (item.workerFingerprintConnection === connection) {
         item.workerFingerprintConnection = null;
       }
+      signal?.throwIfAborted();
       throw error;
+    } finally {
+      signal?.removeEventListener('abort', cancelSetup);
     }
     return connection;
   },
@@ -927,6 +987,8 @@ module.exports = {
   },
   /** Verify the live startup document before opening any configured URL. */
   async verifyStartupFingerprintDelivery(item, profile, fingerprint = null, options = {}) {
+    const { signal } = options;
+    signal?.throwIfAborted();
     const profileId = profile?.id || item?.profile?.id || 'unknown';
     const maxConsecutiveFailures = options.maxConsecutiveFailures || 3;
     const windowMs = options.failureWindowMs || (5 * 60 * 1000);
@@ -945,6 +1007,7 @@ module.exports = {
         priorFailures,
         maxConsecutiveFailures,
       });
+      signal?.throwIfAborted();
       return {
         ok: false,
         blocked: true,
@@ -973,8 +1036,9 @@ module.exports = {
 
     if (typeof options.probe === 'function') {
       try {
-        liveProbe = await options.probe();
+        liveProbe = await waitForLaunchProbe(options.probe(), signal);
       } catch (err) {
+        signal?.throwIfAborted();
         probeWarning = "探针执行异常: " + (err?.message || String(err));
         liveProbe = { probeError: probeWarning };
       }
@@ -982,7 +1046,8 @@ module.exports = {
       liveProbe = options.mockProbe;
     } else {
       try {
-        const tabs = await cdp.tabs(port).catch(() => []);
+        const tabs = await cdp.tabs(port, { signal }).catch(() => []);
+        signal?.throwIfAborted();
         // Probe initial blank tab or current start page tab
         const probeTab = tabs.find((t) => isEphemeralDocumentUrl(t.url) && item.fpAppliedTargets?.has(t.id))
           || tabs.find((t) => isEphemeralDocumentUrl(t.url))
@@ -994,9 +1059,10 @@ module.exports = {
           const injectFp = fingerprintForNativeKernelInject(targetFp);
           const expression = buildDocumentDeliveryProbe(injectFp);
           const readProbe = async () => {
+            signal?.throwIfAborted();
             const response = await cdp.call(probeTab.webSocketDebuggerUrl, 'Runtime.evaluate', {
               expression, returnByValue: true, awaitPromise: true,
-            }, timeout);
+            }, { timeout, signal });
             const exception = response?.exceptionDetails || response?.result?.exceptionDetails;
             return exception ? { probeError: exception.text || 'Probe script failed' }
               : (response?.result?.value ?? response?.value ?? null);
@@ -1012,17 +1078,19 @@ module.exports = {
               // The initial blank realm can change as CDP takes ownership.
               // Let the persistent registration run in a fresh local document.
               await fpLog('verify.delivery-retry-blank-document', { profileId, targetId: probeTab.id });
-              await navigateStartupDocument(probeTab, 'about:blank', { timeout });
+              await navigateStartupDocument(probeTab, 'about:blank', { timeout, signal });
               liveProbe = await readProbe();
             }
           }
         }
       } catch (err) {
+        signal?.throwIfAborted();
         probeWarning = "CDP 探针执行异常: " + (err?.message || String(err));
         liveProbe = { probeError: probeWarning };
       }
     }
 
+    signal?.throwIfAborted();
     const evalResult = evaluateFingerprintDelivery(profile, targetFp, liveProbe, { strict: true });
     if (probeWarning && !evalResult.warnings.includes(probeWarning)) {
       evalResult.warnings.push(probeWarning);
@@ -1047,6 +1115,10 @@ module.exports = {
         deviceMemory: liveProbe.deviceMemory,
       } : null,
     });
+    signal?.throwIfAborted();
+    if (item?.stopping || item?.cleanedUp || item?.childExitState?.exited || item?.childExitState?.error) {
+      throw new Error('浏览器在指纹交付校验期间退出');
+    }
 
     if (!evalResult.ok) {
       const newFailureCount = priorFailures + 1;
@@ -1086,21 +1158,22 @@ module.exports = {
     };
   },
   /** Verify every startup tab again without stacking a second live injection. */
-  async ensureStartPageFingerprint(item, profile, injectFp) {
+  async ensureStartPageFingerprint(item, profile, injectFp, { signal } = {}) {
+    signal?.throwIfAborted();
     if (!item?.port) throw new Error('Missing CDP port for post-navigation verification');
+    const sessionRevision = item.sessionTabRevision;
+    const observedTabs = await cdp.tabs(item.port, { signal });
+    signal?.throwIfAborted();
     await this.applyRuntimeSettings(item.port, profile, injectFp, {
       appliedTargetIds: item.fpAppliedTargets instanceof Set ? item.fpAppliedTargets : new Set(),
       appliedFingerprintHash: item.fpAppliedHash,
-      trackOn: item, phase: 'post-startpage', verifyApplied: true,
+      trackOn: item, phase: 'post-startpage', verifyApplied: true, signal, observedTabs,
     });
     // Refresh the local information table after verified delivery.
-    const tabs = await cdp.tabs(item.port);
-    for (const tab of tabs) {
-      if (!this.isStartPageUrl(tab.url) || !tab.webSocketDebuggerUrl) continue;
-      await cdp.call(tab.webSocketDebuggerUrl, 'Runtime.evaluate', {
-        expression: `if (typeof window.__openbrowserCollectFingerprint === 'function') window.__openbrowserCollectFingerprint('post-inject')`,
-      }, 3000).catch(() => {});
-    }
+    signal?.throwIfAborted();
+    rememberSessionTabs(item, observedTabs, sessionRevision);
+    await this.refreshVerifiedStartPage(observedTabs, profile, { signal });
+    signal?.throwIfAborted();
     return injectFp;
   },
   fingerprintPatchFromNetwork(network = {}, profile = {}) {
