@@ -28,7 +28,7 @@ export interface KernelOps {
   kernelSetCustom: (path: string) => Promise<unknown>;
   kernelListVersions: (family: Family, refresh: boolean) => Promise<VersionList>;
   kernelInstallVersion: (family: Family, version: string) => Promise<unknown>;
-  kernelCheck: (family: Family, version: string) => Promise<{ version?: string }>;
+  kernelCheck: (family: Family, version: string) => Promise<{ version?: string; reportedVersion?: string | null }>;
   kernelPin: (family: Family, version: string) => Promise<unknown>;
   kernelDelete: (family: Family, version: string) => Promise<unknown>;
 }

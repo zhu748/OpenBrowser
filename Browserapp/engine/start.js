@@ -12,7 +12,7 @@ const { openWorkbench } = require('../automation/profile-defaults');
  * to preserve its module.exports surface.
  */
 
-const { ensureKernelReadyForLaunch } = require('../automation/browser-kernel');
+const { ensureKernelReadyForLaunch, SOURCE_CFT } = require('../automation/browser-kernel');
 const { buildBaseLaunchArguments, completeLaunchArguments, SECURITY_SWITCH_DENYLIST } = require('./launch-arguments');
 const { normalizeEnvNumber, prepareMacDockWrapper, prepareMarkerExtension } = require('../automation/env-icon');
 const { buildFingerprint, assertFingerprintConsistency } = require('../automation/fingerprint');
@@ -44,7 +44,7 @@ const APP_ROOT = path.join(__dirname, '..');
 const { startAuthenticatedProxy, needsProxyBridge, chromeProxyEndpoint } = require('../proxy-forwarder');
 
 const { mergeLaunchProfileUpdate, ensureLegacyFingerprintSeed, prepareLaunchFingerprintSeed, readKernelVersion } = require('./launch-profile');
-const { assertBrowserKernelMajor } = require('../automation/kernel-versions');
+const { assertBrowserKernelMajor, assertChromeForTestingVersion } = require('../automation/kernel-versions');
 const { applyDefaultSearchEngine, reportPreferencesReadError, clearProfileLaunchData, clearLaunchDataTargets } = require('./launch-preferences');
 const { isValidIanaTimezone, extractTimezoneFromArgs, hostScreenSummary, windowPositionArg } = require('./launch-display');
 
@@ -418,7 +418,11 @@ module.exports = {
     const browserVersion = await startupConnection.command('Browser.getVersion', {}, 4000);
     signal?.throwIfAborted();
     this.assertStartGenerationActive(profile.id, lifecycleGeneration);
-    assertBrowserKernelMajor(browser.version, browserVersion?.product);
+    if (browser.source === SOURCE_CFT) {
+      assertChromeForTestingVersion(browser.version, browserVersion?.product);
+    } else {
+      assertBrowserKernelMajor(browser.version, browserVersion?.product);
+    }
     if (profile.cookies && profile.advanced.saveCookies && !profile.advanced.clearCookiesOnStart) {
       try {
         await this.importProfileCookies(startupConnection, profile.cookies);

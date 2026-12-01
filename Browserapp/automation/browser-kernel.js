@@ -32,12 +32,14 @@ const fsp = require('fs/promises');
 const path = require('path');
 const os = require('os');
 const http = require('http');
+const { randomUUID } = require('node:crypto');
 const { execFile, spawn } = require('child_process');
 const { promisify } = require('util');
 const execFileAsync = promisify(execFile);
 const { isSystemBrowserExecutable } = require('./isolation');
 const { ensureManifest, readManifest, verifyManifest, verifyManifestSeal, MANIFEST_FILENAME } = require('./asset-integrity');
 const {
+  assertChromeForTestingVersion,
   CHROMIUM_CATALOG_URL,
   CHROMIUM_CATALOG_MAX_BYTES,
   CHROMIUM_CATALOG_TTL_MS,
@@ -492,10 +494,14 @@ function requestJson(url, timeout = 5000) {
   });
 }
 
-async function waitForDevToolsPort(root, timeout = 12000) {
+async function waitForDevToolsPort(root, child, state, timeout = 12000) {
   const file = path.join(root, 'DevToolsActivePort');
   const started = Date.now();
   while (Date.now() - started < timeout) {
+    if (state.spawnError) throw state.spawnError;
+    if (child.exitCode !== null || child.signalCode !== null) {
+      throw new Error('浏览器在提供 CDP 调试端口之前退出');
+    }
     try {
       const value = await fsp.readFile(file, 'utf8');
       const port = Number(value.split(/\r?\n/)[0]);
@@ -514,7 +520,7 @@ function startupOutput(child) {
 }
 
 async function stopProbeProcess(child) {
-  if (!child || child.exitCode !== null) return;
+  if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
   // POSIX: the probe spawns detached in its own process group; killing only
   // the direct child orphaned renderer/gpu children, which kept the probe
   // user-data dir busy and made the trailing fsp.rm(probeRoot, {force:true})
@@ -530,7 +536,7 @@ async function stopProbeProcess(child) {
     const timer = setTimeout(resolve, 3000);
     child.once('exit', () => { clearTimeout(timer); resolve(); });
   });
-  if (child.exitCode === null) {
+  if (child.exitCode === null && child.signalCode === null) {
     if (process.platform !== 'win32') {
       try { process.kill(-child.pid, 'SIGKILL'); } catch (_) { try { child.kill('SIGKILL'); } catch (_) {} }
     } else {
@@ -545,12 +551,14 @@ class BrowserKernelManager {
     this.kernelsRoot = path.join(userDataPath, 'kernels');
     this.metaFile = path.join(this.kernelsRoot, 'kernel-meta.json');
     this.onProgress = options.onProgress || (() => {});
+    this.isKernelTreeInUse = options.isKernelTreeInUse || (() => false);
     this.installPromise = null;
     // Single-flight guards for per-version installs. The integrated installer
     // already had this shape (this.installPromise); the per-version methods
     // lacked it, so two concurrent installs of the same version wrote the same
     // archive/partial file and raced on the same install tree.
     this.versionInstalls = new Map();
+    this.catalogRequests = new Map();
     // Result of the most recent install-tree check; surfaced through status().
     this.integritySummary = null;
     // Process-local cache for listInstalledKernels(). Keyed on the mtimeMs of
@@ -563,9 +571,7 @@ class BrowserKernelManager {
     this.resourceRoots = Array.isArray(options.resourceRoots)
       ? options.resourceRoots.filter(Boolean)
       : (options.resourceRoot ? [options.resourceRoot] : []);
-    // Active per-version download (registered from downloadFile) so the UI can
-    // cancel it; mirrors Roxy's "已取消内核下载" flow.
-    this.activeDownload = null;
+    this.activeDownloads = new Set();
     this.meta = {
       version: null,
       platform: donutPlatformKey(),
@@ -905,6 +911,7 @@ class BrowserKernelManager {
 
   status() {
     const installed = this.resolveInstalled();
+    const activeDownload = this.activeDownload;
     // Channel label only claims openbrowser-148 default when that kernel is present.
     const openBrowserDefault = isOpenBrowser148SupportedHost()
       && Boolean(installed && installed.source === SOURCE_OPENBROWSER);
@@ -927,8 +934,8 @@ class BrowserKernelManager {
       integrity: this.integritySummary,
       autoDownload: true,
       autoUpdateKernel: this.meta.autoUpdateKernel !== false,
-      downloading: this.activeDownload
-        ? { engine: this.activeDownload.engine, version: this.activeDownload.version, phase: this.activeDownload.phase }
+      downloading: activeDownload
+        ? { engine: activeDownload.engine, version: activeDownload.version, phase: activeDownload.phase }
         : null,
       channel: openBrowserDefault
         ? {
@@ -1105,22 +1112,20 @@ class BrowserKernelManager {
   async saveCatalogCache(file, payload) {
     try {
       await fsp.mkdir(this.kernelsRoot, { recursive: true });
-      await fsp.writeFile(file, JSON.stringify(payload, null, 2) + '\n', 'utf8');
+      await writeFileAtomic(file, JSON.stringify(payload, null, 2) + '\n');
     } catch (_) { /* cache write is best-effort */ }
   }
 
-  decorateChromiumInstalled(versions) {
-    return (versions || []).map((item) => ({
-      ...item,
-      installed: fs.existsSync(path.join(this.kernelsRoot, 'chromium-versions', String(item.version || ''))),
-    }));
+  installedVersionSet(engine) {
+    return new Set(this.listInstalledKernels().filter(item => item.engine === engine).map(item => item.version));
   }
 
-  decorateFirefoxInstalled(versions) {
-    return (versions || []).map((item) => ({
-      ...item,
-      installed: fs.existsSync(path.join(this.kernelsRoot, 'firefox', String(item.version || ''))),
-    }));
+  refreshKernelCatalog(engine, fetchCatalog) {
+    const existing = this.catalogRequests.get(engine);
+    if (existing) return existing;
+    const pending = Promise.resolve().then(fetchCatalog).finally(() => this.catalogRequests.delete(engine));
+    this.catalogRequests.set(engine, pending);
+    return pending;
   }
 
   /** One Chrome for Testing build per major for this platform (cached 24h). */
@@ -1130,22 +1135,26 @@ class BrowserKernelManager {
     let payload = refresh ? null : await this.loadCatalogCache(file, plat, CHROMIUM_CATALOG_TTL_MS);
     // Older caches only contain the recent group. Refresh them from the full feed.
     if (!Array.isArray(payload?.historicalVersions)) {
-      this.onProgress({ phase: 'meta', message: '查询 Chrome for Testing 版本目录…' });
-      const feed = await fetchJson(CHROMIUM_CATALOG_URL, 0, CHROMIUM_CATALOG_MAX_BYTES);
-      const versions = filterChromiumCatalog(feed, plat, Infinity);
-      if (!versions.length) throw new Error(`当前平台无可用 Chrome for Testing 版本：${plat}`);
-      payload = {
-        platform: plat,
-        fetchedAt: new Date().toISOString(),
-        versions: versions.slice(0, CHROMIUM_CATALOG_MAJOR_LIMIT),
-        historicalVersions: versions.slice(CHROMIUM_CATALOG_MAJOR_LIMIT),
-      };
-      await this.saveCatalogCache(file, payload);
+      payload = await this.refreshKernelCatalog('chromium', async () => {
+        const feed = await fetchJson(CHROMIUM_CATALOG_URL, 0, CHROMIUM_CATALOG_MAX_BYTES);
+        const versions = filterChromiumCatalog(feed, plat, Infinity);
+        if (!versions.length) throw new Error(`当前平台无可用 Chrome for Testing 版本：${plat}`);
+        const fresh = {
+          platform: plat,
+          fetchedAt: new Date().toISOString(),
+          versions: versions.slice(0, CHROMIUM_CATALOG_MAJOR_LIMIT),
+          historicalVersions: versions.slice(CHROMIUM_CATALOG_MAJOR_LIMIT),
+        };
+        await this.saveCatalogCache(file, fresh);
+        return fresh;
+      });
     }
+    const installed = this.installedVersionSet('chromium');
+    const decorate = rows => rows.map(item => ({ ...item, installed: installed.has(item.version) }));
     return {
       ...payload,
-      versions: this.decorateChromiumInstalled(payload.versions),
-      historicalVersions: this.decorateChromiumInstalled(payload.historicalVersions),
+      versions: decorate(payload.versions),
+      historicalVersions: decorate(payload.historicalVersions),
     };
   }
 
@@ -1153,20 +1162,21 @@ class BrowserKernelManager {
   async listFirefoxVersions({ refresh = false } = {}) {
     const plat = firefoxPlatformDir();
     if (!plat) throw new Error(`当前平台无可用 Firefox 包：${process.platform}/${process.arch}`);
-    if (!refresh) {
-      const cached = await this.loadCatalogCache(this.firefoxCatalogPath(), plat, FIREFOX_CATALOG_TTL_MS);
-      if (cached) return { ...cached, versions: this.decorateFirefoxInstalled(cached.versions) };
-    }
-    this.onProgress({ phase: 'meta', message: '查询 Firefox 版本目录…' });
-    const [releases, current] = await Promise.all([
-      fetchJson(FIREFOX_RELEASES_URL),
-      fetchJson(FIREFOX_VERSIONS_URL),
-    ]);
-    const versions = filterFirefoxCatalog(releases, current);
-    if (!versions.length) throw new Error('Firefox 版本目录为空');
-    const payload = { platform: plat, fetchedAt: new Date().toISOString(), versions };
-    await this.saveCatalogCache(this.firefoxCatalogPath(), payload);
-    return { ...payload, versions: this.decorateFirefoxInstalled(versions) };
+    const file = this.firefoxCatalogPath();
+    const cached = refresh ? null : await this.loadCatalogCache(file, plat, FIREFOX_CATALOG_TTL_MS);
+    const payload = cached || await this.refreshKernelCatalog('firefox', async () => {
+      const [releases, current] = await Promise.all([
+        fetchJson(FIREFOX_RELEASES_URL),
+        fetchJson(FIREFOX_VERSIONS_URL),
+      ]);
+      const versions = filterFirefoxCatalog(releases, current);
+      if (!versions.length) throw new Error('Firefox 版本目录为空');
+      const fresh = { platform: plat, fetchedAt: new Date().toISOString(), versions };
+      await this.saveCatalogCache(file, fresh);
+      return fresh;
+    });
+    const installed = this.installedVersionSet('firefox');
+    return { ...payload, versions: payload.versions.map(item => ({ ...item, installed: installed.has(item.version) })) };
   }
 
   /**
@@ -1192,6 +1202,63 @@ class BrowserKernelManager {
     return created;
   }
 
+  get activeDownload() {
+    return [...this.activeDownloads].at(-1);
+  }
+
+  async downloadVersionedKernel({ engine, version, url, archivePath, expectedSha256, message }) {
+    const active = { engine, version, phase: 'download', downloader: null };
+    this.activeDownloads.add(active);
+    const emit = progress => this.onProgress({ ...progress, phase: 'download', engine, version });
+    try {
+      return await downloadFile(url, archivePath, emit, {
+        expectedSha256,
+        register: downloader => {
+          active.downloader = downloader;
+          emit({ message, url });
+        },
+      });
+    } finally {
+      this.activeDownloads.delete(active);
+    }
+  }
+
+  async stageVersionedKernel(work, engine, version, prepare) {
+    const parent = path.dirname(work);
+    await fsp.mkdir(parent, { recursive: true });
+    const staging = await fsp.mkdtemp(path.join(parent, '.install-'));
+    // The integrity manifest is sealed with the basename of its directory.
+    const next = path.join(staging, path.basename(work));
+    const previous = path.join(staging, 'previous');
+    let preservePrevious = false;
+    try {
+      await fsp.mkdir(next);
+      const prepared = await prepare(next);
+      // A launch or pin can become active while the new tree is being validated.
+      if (this.isKernelInUse(engine, version, work)) throw new Error('当前内核正在使用中，无法重新安装');
+      const relativeBinary = path.relative(next, prepared.path);
+      const hadPrevious = fs.existsSync(work);
+      // Keep selection and the two renames in one main-process turn so a
+      // profile cannot choose a kernel while its directory is between names.
+      if (hadPrevious) fs.renameSync(work, previous);
+      try { fs.renameSync(next, work); }
+      catch (error) {
+        if (hadPrevious) {
+          try { fs.renameSync(previous, work); }
+          catch (restoreError) {
+            preservePrevious = true;
+            throw new AggregateError([error, restoreError], '内核安装失败且无法恢复旧内核：' + previous);
+          }
+        }
+        throw error;
+      }
+      this.installedListCache = null;
+      return { ...prepared, path: path.join(work, relativeBinary) };
+    } finally {
+      if (!preservePrevious) await fsp.rm(staging, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+
   /** Download a specific Chrome for Testing version into kernels/chromium-versions/<version>. */
   installChromiumVersion(version, releaseUrl) {
     const wanted = String(version || '').trim();
@@ -1209,7 +1276,7 @@ class BrowserKernelManager {
     // exe (force:true swallowed it → corrupt mixed tree after extraction) and
     // on POSIX let running processes keep executing deleted files, diverging
     // from the kernel.json/digest baseline.
-    if (this.isKernelInUse('chromium', wanted)) {
+    if (this.isKernelInUse('chromium', wanted, work)) {
       throw new Error('当前内核正在使用中，无法重新安装');
     }
 
@@ -1226,51 +1293,32 @@ class BrowserKernelManager {
 
     const archivePath = path.join(this.kernelsRoot, `chromium-${wanted}-${plat}.zip`);
     const pinned = await pinnedArchiveSha256(this.kernelsRoot, url);
-    this.activeDownload = { engine: 'chromium', version: wanted, phase: 'download', downloader: null };
-    this.onProgress({ phase: 'download', message: `下载 Chrome for Testing ${wanted}${pinned ? '（校验摘要）' : ''}…`, version: wanted, url });
-    let download;
-    try {
-      download = await downloadFile(url, archivePath, (p) => {
-        if (this.activeDownload) this.activeDownload.phase = 'download';
-        this.onProgress({ phase: 'download', ...p, version: wanted });
-      }, {
-        expectedSha256: pinned || '',
-        register: (d) => { if (this.activeDownload) this.activeDownload.downloader = d; },
-      });
-    } finally {
-      this.activeDownload = null;
-    }
+    const download = await this.downloadVersionedKernel({
+      engine: 'chromium', version: wanted, url, archivePath, expectedSha256: pinned,
+      message: `下载 Chrome for Testing ${wanted}${pinned ? '（校验摘要）' : ''}…`,
+    });
 
-    this.onProgress({ phase: 'extract', message: `解压 Chrome for Testing ${wanted}…`, version: wanted });
-    await fsp.rm(work, { recursive: true, force: true });
-    await fsp.mkdir(work, { recursive: true });
-    await extractZip(archivePath, work);
+    const { path: binary } = await this.stageVersionedKernel(work, 'chromium', wanted, async (staged) => {
+      this.onProgress({ phase: 'extract', message: `解压 Chrome for Testing ${wanted}…`, version: wanted });
+      await extractZip(archivePath, staged);
+      let executable = path.join(staged, chromeForTestingBinaryRelative(plat));
+      if (!fs.existsSync(executable)) {
+        executable = findExecutableSync(staged, process.platform === 'win32' ? ['chrome.exe', 'chrome'] : ['Google Chrome for Testing', 'chrome', 'chromium']);
+      }
+      executable = safeInstalledBinary(executable, staged);
+      if (!executable) throw new Error('解压后未找到 Chrome for Testing 可执行文件');
+      if (process.platform !== 'win32') await fsp.chmod(executable, 0o755);
 
-    let binary = path.join(work, chromeForTestingBinaryRelative(plat));
-    if (!fs.existsSync(binary)) {
-      binary = findExecutableSync(work, process.platform === 'win32' ? ['chrome.exe', 'chrome'] : ['Google Chrome for Testing', 'chrome', 'chromium']);
-    }
-    binary = safeInstalledBinary(binary, work);
-    if (!binary) throw new Error('解压后未找到 Chrome for Testing 可执行文件');
-    if (process.platform !== 'win32') {
-      try { await fsp.chmod(binary, 0o755); } catch (_) {}
-    }
-
-    this.onProgress({ phase: 'validate', message: `验证 Chrome for Testing ${wanted} 兼容性…`, version: wanted, binary });
-    await this.probeBrowserBinary(binary);
-
-    // writeFileAtomic: a torn kernel.json drops the tree out of
-    // listInstalledKernels (JSON.parse fails) and strands hundreds of MB.
-    await writeFileAtomic(path.join(work, 'kernel.json'), JSON.stringify({
-      engine: 'chromium',
-      source: SOURCE_CFT,
-      version: wanted,
-      platform: plat,
-      downloadUrl: url,
-      installedAt: new Date().toISOString(),
-    }, null, 2) + '\n');
-
-    await this.baselineTree(work);
+      this.onProgress({ phase: 'validate', message: `验证 Chrome for Testing ${wanted} 兼容性…`, version: wanted });
+      const { version: reported } = await this.probeBrowserBinary(executable, { reportProgress: false });
+      assertChromeForTestingVersion(wanted, reported);
+      await writeFileAtomic(path.join(staged, 'kernel.json'), JSON.stringify({
+        engine: 'chromium', source: SOURCE_CFT, version: wanted, platform: plat,
+        downloadUrl: url, installedAt: new Date().toISOString(),
+      }, null, 2) + '\n');
+      await this.baselineTree(staged);
+      return { path: executable };
+    });
     if (isVersionedArchiveUrl(url, wanted) && download.sha256) {
       await pinArchiveSha256(this.kernelsRoot, url, download.sha256);
     }
@@ -1300,7 +1348,8 @@ class BrowserKernelManager {
     if (!platformDir) throw new Error(`当前平台无可用 Firefox 包：${process.platform}/${process.arch}`);
     await fsp.mkdir(this.kernelsRoot, { recursive: true });
     // Same in-use invariant as the Chromium per-version install above.
-    if (this.isKernelInUse('firefox', wanted)) {
+    const work = path.join(this.kernelsRoot, 'firefox', wanted);
+    if (this.isKernelInUse('firefox', wanted, work)) {
       throw new Error('当前内核正在使用中，无法重新安装');
     }
 
@@ -1313,7 +1362,6 @@ class BrowserKernelManager {
     if (!artifact) throw new Error(`Firefox ${wanted} 在 ${platformDir} 平台没有可用安装包`);
 
     const url = firefoxCdnUrl(wanted, artifact.relPath);
-    const work = path.join(this.kernelsRoot, 'firefox', wanted);
     const ext = artifact.kind === 'tar.xz' ? 'tar.xz' : artifact.kind === 'dmg' ? 'dmg' : artifact.kind === 'msi' ? 'msi' : 'exe';
     const archivePath = path.join(this.kernelsRoot, `firefox-${wanted}-${platformDir}.${ext}`);
 
@@ -1321,66 +1369,43 @@ class BrowserKernelManager {
     // only matters when the feed digest is somehow missing.
     const pinned = await pinnedArchiveSha256(this.kernelsRoot, url);
     const expectedSha256 = artifact.sha256 || pinned || '';
-    this.activeDownload = { engine: 'firefox', version: wanted, phase: 'download', downloader: null };
-    this.onProgress({ phase: 'download', message: `下载 Firefox ${wanted}（校验摘要）…`, version: wanted, url });
-    let download;
-    try {
-      download = await downloadFile(url, archivePath, (p) => {
-        if (this.activeDownload) this.activeDownload.phase = 'download';
-        this.onProgress({ phase: 'download', ...p, version: wanted });
-      }, {
-        expectedSha256,
-        register: (d) => { if (this.activeDownload) this.activeDownload.downloader = d; },
-      });
-    } finally {
-      this.activeDownload = null;
-    }
-
-    this.onProgress({ phase: 'extract', message: `解压 Firefox ${wanted}…`, version: wanted });
-    await fsp.rm(work, { recursive: true, force: true });
-    await fsp.mkdir(work, { recursive: true });
-    if (artifact.kind === 'tar.xz') {
-      await extractTarXz(archivePath, work);
-    } else if (artifact.kind === 'dmg') {
-      await extractDmg(archivePath, work);
-    } else if (artifact.kind === 'msi') {
-      await extractMsi(archivePath, work);
-      await this.ensureWindowsFirefoxTree(work);
-    } else {
-      // Windows full installer: no archive form exists — run it silently into work.
-      await this.runFirefoxSetupExe(archivePath, work);
-    }
-    await assertSafeExtractedTree(work).catch((error) => {
-      throw new Error('Firefox 安装树校验失败：' + (error.message || error));
+    const download = await this.downloadVersionedKernel({
+      engine: 'firefox', version: wanted, url, archivePath, expectedSha256,
+      message: `下载 Firefox ${wanted}（校验摘要）…`,
     });
 
-    let binary = safeInstalledBinary(path.join(work, firefoxBinaryRelative(platformDir)), work);
-    if (!binary || !fs.existsSync(binary)) {
-      binary = safeInstalledBinary(findExecutableSync(work, ['firefox.exe', 'firefox']), work);
-    }
-    if (!binary) throw new Error('解压后未找到 Firefox 可执行文件');
-    if (process.platform !== 'win32') {
-      try { await fsp.chmod(binary, 0o755); } catch (_) {}
-    }
+    const { path: binary, reportedVersion } = await this.stageVersionedKernel(work, 'firefox', wanted, async (staged) => {
+      this.onProgress({ phase: 'extract', message: `解压 Firefox ${wanted}…`, version: wanted });
+      if (artifact.kind === 'tar.xz') {
+        await extractTarXz(archivePath, staged);
+      } else if (artifact.kind === 'dmg') {
+        await extractDmg(archivePath, staged);
+      } else if (artifact.kind === 'msi') {
+        await extractMsi(archivePath, staged);
+        await this.ensureWindowsFirefoxTree(staged);
+      } else {
+        await this.runFirefoxSetupExe(archivePath, staged);
+      }
+      await assertSafeExtractedTree(staged).catch((error) => {
+        throw new Error('Firefox 安装树校验失败：' + (error.message || error));
+      });
 
-    this.onProgress({ phase: 'validate', message: `验证 Firefox ${wanted} 兼容性…`, version: wanted, binary });
-    const probe = await this.probeFirefoxBinary(binary);
-    const reportedVersion = probe.version || null;
+      const executable = safeInstalledBinary(path.join(staged, firefoxBinaryRelative(platformDir)), staged)
+        || safeInstalledBinary(findExecutableSync(staged, ['firefox.exe', 'firefox']), staged);
+      if (!executable) throw new Error('解压后未找到 Firefox 可执行文件');
+      if (process.platform !== 'win32') await fsp.chmod(executable, 0o755);
 
-    // writeFileAtomic: same torn-write invariant as the Chromium kernel.json.
-    // The checksummed archive's requested release is the selectable identity;
-    // some builds (e.g. via application.ini) report a version without the channel.
-    await writeFileAtomic(path.join(work, 'kernel.json'), JSON.stringify({
-      engine: 'firefox',
-      source: SOURCE_MOZILLA,
-      version: wanted,
-      reportedVersion,
-      platform: platformDir,
-      downloadUrl: url,
-      installedAt: new Date().toISOString(),
-    }, null, 2) + '\n');
-
-    await this.baselineTree(work);
+      this.onProgress({ phase: 'validate', message: `验证 Firefox ${wanted} 兼容性…`, version: wanted });
+      const probe = await this.probeFirefoxBinary(executable);
+      const reported = probe.version || null;
+      // Keep the catalog identity for ESR builds whose executable omits the suffix.
+      await writeFileAtomic(path.join(staged, 'kernel.json'), JSON.stringify({
+        engine: 'firefox', source: SOURCE_MOZILLA, version: wanted, reportedVersion: reported,
+        platform: platformDir, downloadUrl: url, installedAt: new Date().toISOString(),
+      }, null, 2) + '\n');
+      await this.baselineTree(staged);
+      return { path: executable, reportedVersion: reported };
+    });
     if (isVersionedArchiveUrl(url, wanted) && download.sha256) {
       await pinArchiveSha256(this.kernelsRoot, url, download.sha256);
     }
@@ -1608,8 +1633,9 @@ class BrowserKernelManager {
     return { canceled: true, engine: active.engine, version: active.version };
   }
 
-  /** True when the given installed kernel is the one currently resolved for launch. */
-  isKernelInUse(engine, version) {
+  /** Protect the default kernel and any kernel already chosen by a profile. */
+  isKernelInUse(engine, version, tree) {
+    if (tree && this.isKernelTreeInUse(tree)) return true;
     const resolved = this.resolveInstalled();
     if (!resolved) return false;
     return resolved.engine === engine && String(resolved.version) === String(version);
@@ -1629,7 +1655,7 @@ class BrowserKernelManager {
     if (hit.source && hit.source !== SOURCE_CFT && hit.source !== SOURCE_MOZILLA) {
       throw new Error('内置内核不支持在此删除；点击「下载 Chrome Stable」可切换内核');
     }
-    if (this.isKernelInUse(wantedEngine, wantedVersion)) {
+    if (this.isKernelInUse(wantedEngine, wantedVersion, hit.tree)) {
       throw new Error('当前内核正在使用中，无法删除');
     }
     const treeRoot = path.resolve(hit.tree);
@@ -1637,18 +1663,22 @@ class BrowserKernelManager {
     if (!roots.some((root) => treeRoot === root || treeRoot.startsWith(root + path.sep))) {
       throw new Error('内核目录异常，拒绝删除');
     }
-    await fsp.rm(treeRoot, { recursive: true, force: true });
+    const retired = path.join(path.dirname(treeRoot), `.delete-${randomUUID()}`);
+    // Detach synchronously while the in-use check is still current. Removing
+    // unpacked files one by one leaves a half-deleted kernel visible to launch.
+    fs.renameSync(treeRoot, retired);
+    this.installedListCache = null;
     if (this.meta.pin && this.meta.pin.engine === wantedEngine && this.meta.pin.version === wantedVersion) {
       this.meta.pin = null;
     }
     this.meta.updatedAt = new Date().toISOString();
-    await this.saveMeta();
-    this.installedListCache = null;
+    try { await this.saveMeta(); }
+    finally { await fsp.rm(retired, { recursive: true, force: true }); }
     this.onProgress({ phase: 'deleted', message: `已删除 ${hit.name}`, engine: wantedEngine, version: wantedVersion });
     return { deleted: true, name: hit.name };
   }
 
-  /** Run the binary's --version probe on demand (Roxy: 检测内核). */
+  /** Run an on-demand probe and return the version reported by the binary. */
   async checkKernel({ engine, version } = {}) {
     const wantedEngine = engine === 'firefox' ? 'firefox' : 'chromium';
     const list = this.listInstalledKernels();
@@ -1661,8 +1691,10 @@ class BrowserKernelManager {
       const probe = await this.probeFirefoxBinary(hit.path);
       return { name: hit.name, version: hit.version, reportedVersion: probe.version || hit.reportedVersion || null, path: hit.path, ok: true };
     }
-    await this.probeBrowserBinary(hit.path);
-    return { name: hit.name, version: hit.version, path: hit.path, ok: true };
+    // The manual check already has its own phase and completion is returned by IPC.
+    const probe = await this.probeBrowserBinary(hit.path, { reportProgress: false });
+    if (hit.source === SOURCE_CFT) assertChromeForTestingVersion(hit.version, probe.version);
+    return { name: hit.name, version: hit.version, reportedVersion: probe.version, path: hit.path, ok: true };
   }
 
   async readInstalledVersion(browser) {
@@ -2064,7 +2096,7 @@ class BrowserKernelManager {
     return this.resolveInstalled();
   }
 
-  async probeBrowserBinary(binaryPath) {
+  async probeBrowserBinary(binaryPath, { reportProgress = true } = {}) {
     const resolved = path.resolve(String(binaryPath || ''));
     if (isSystemBrowserExecutable(resolved)) throw new Error('不能选择本机已安装的 Chrome、Edge 或 Chromium 作为指纹浏览器内核');
     let stat;
@@ -2095,7 +2127,9 @@ class BrowserKernelManager {
     const probeRoot = await fsp.mkdtemp(path.join(this.kernelsRoot, '.probe-'));
     let child;
     try {
-      this.onProgress({ phase: 'validate', message: '验证自定义 Chromium 内核兼容性…', binary: resolved });
+      if (reportProgress) {
+        this.onProgress({ phase: 'validate', message: '验证 Chromium 内核兼容性…', binary: resolved });
+      }
       await ensureKernelReadyForLaunch({ path: resolved }, versionOutput);
       child = spawn(resolved, [
         `--user-data-dir=${probeRoot}`,
@@ -2117,15 +2151,11 @@ class BrowserKernelManager {
       // uncaughtException and the probe degrades into a 12s port wait.
       const probeState = { spawnError: null };
       child.once('error', (error) => { probeState.spawnError = error; });
-      const probeAbort = new Promise((_, reject) => {
-        const poll = setInterval(() => { if (probeState.spawnError) { clearInterval(poll); reject(probeState.spawnError); } }, 100);
-        setTimeout(() => clearInterval(poll), 30000).unref?.();
-      });
       child._startupStdout = '';
       child._startupStderr = '';
       child.stdout?.on('data', (chunk) => { child._startupStdout = String(child._startupStdout + chunk).slice(-16 * 1024); });
       child.stderr?.on('data', (chunk) => { child._startupStderr = String(child._startupStderr + chunk).slice(-16 * 1024); });
-      const port = await Promise.race([waitForDevToolsPort(probeRoot), probeAbort]);
+      const port = await waitForDevToolsPort(probeRoot, child, probeState);
       const details = await requestJson(`http://127.0.0.1:${port}/json/version`);
       if (!/\b(chrome|chromium|wayfern)\b/i.test(String(details.Browser || ''))) {
         throw new Error('CDP 返回的浏览器不是 Chromium 兼容内核');
@@ -2134,9 +2164,8 @@ class BrowserKernelManager {
       return { path: resolved, version, browser: String(details.Browser), protocolVersion: String(details['Protocol-Version'] || '') };
     } catch (error) {
       const output = startupOutput(child);
-      const status = child && child.exitCode !== null && child.exitCode !== undefined
-        ? ` exitCode=${child.exitCode}${child.signalCode ? ` signal=${child.signalCode}` : ''}`
-        : '';
+      const status = child?.signalCode ? ` signal=${child.signalCode}`
+        : child?.exitCode != null ? ` exitCode=${child.exitCode}` : '';
       throw new Error('内核兼容性验证失败：' + (error.message || error) + status + (output ? ` browserOutput=${output}` : ''));
     } finally {
       await stopProbeProcess(child).catch(() => {});

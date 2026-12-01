@@ -322,8 +322,25 @@ function assertBrowserKernelMajor(selectedVersion, reportedVersion) {
   }
 }
 
+function assertChromeForTestingVersion(selectedVersion, reportedVersion) {
+  const selected = String(selectedVersion || '').trim();
+  // Older inventory records can contain only a major version.
+  if (!/^\d+(?:\.\d+){3}$/.test(selected)) {
+    assertBrowserKernelMajor(selected, reportedVersion);
+    return;
+  }
+  const reported = String(reportedVersion || '').trim().match(/^(?:[^/]+\/)?(\d+(?:\.\d+){3})$/)?.[1];
+  if (reported !== selected) {
+    const message = reported
+      ? `Chrome for Testing 实际版本为 ${reported}，所选版本为 ${selected}。请重新安装或选择内核。`
+      : `无法从正在运行的 Chrome for Testing 读取完整版本号（所选版本 ${selected}）。请重新检测内核。`;
+    throw Object.assign(new Error(message), { code: 'KERNEL_VERSION_MISMATCH' });
+  }
+}
+
 module.exports = {
   assertBrowserKernelMajor,
+  assertChromeForTestingVersion,
   CHROMIUM_CATALOG_URL,
   CHROMIUM_CATALOG_MAX_BYTES,
   CHROMIUM_CATALOG_TTL_MS,

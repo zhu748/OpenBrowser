@@ -55,6 +55,8 @@ const repo = path.resolve(__dirname, "../..");
     const install = page.getByRole("button", { name: "安装所选版本", exact: true });
     await find.click();
     await showHistorical.waitFor({ timeout: 60000 });
+    assert.equal(await page.getByRole("button", { name: "取消下载", exact: true }).count(), 0,
+      "fetching a catalog must not leave a download progress card open");
     const recent = await versionSelect.locator("option").evaluateAll(options => options.map(option => option.value));
     assert.equal(recent.length, 15);
     await showHistorical.click();
@@ -72,15 +74,16 @@ const repo = path.resolve(__dirname, "../..");
     await showHistorical.click();
     await versionSelect.selectOption(result.chromiumVersion);
     await install.click();
-    await waitUntil(
+    const installedChrome = await waitUntil(
       () => page.evaluate(async (version) => {
         const rows = await globalThis.__localRequest("kernels:list");
-        return rows.some(row => row.engine === "chromium" && row.version === version);
+        return rows.find(row => row.engine === "chromium" && row.version === version);
       }, result.chromiumVersion),
       { timeout: 300000 },
     );
-    const checked = await page.evaluate(version => globalThis.ops.kernelCheck("chromium", version), result.chromiumVersion);
-    assert.equal(checked.version, result.chromiumVersion);
+    const chromeRow = page.getByRole('listitem').filter({ has: page.getByText(`Chrome ${result.chromiumVersion}`, { exact: true }) });
+    await chromeRow.getByRole('button', { name: '检测', exact: true }).click();
+    await page.getByText(`内核检测通过，实测版本 ${result.chromiumVersion}`, { exact: true }).waitFor({ timeout: 30000 });
     result.checks.push("展开 Chrome 历史版本并从官方目录下载、安装和检测旧内核");
 
     const chromiumProfile = await page.evaluate(async (version) => {
@@ -108,7 +111,7 @@ const repo = path.resolve(__dirname, "../..");
       await page.evaluate(id => globalThis.__localRequest("profiles:start", { id }), chromiumProfile.id);
       const running = await waitUntil(() => page.evaluate(id => globalThis.ops.profileStatus()
         .then(rows => rows.find(row => row.id === id && row.running)), chromiumProfile.id));
-      assert.equal(running.executable, checked.path);
+      assert.equal(running.executable, installedChrome.path);
       assert.equal(running.userAgent, chromiumProfile.userAgent);
     } finally {
       await page.evaluate(id => globalThis.__localRequest("profiles:stop", { id }), chromiumProfile.id);

@@ -1,8 +1,9 @@
 (function attachEnvironmentAudit(root, factory) {
-  const api = factory();
+  const values = typeof module === 'object' && module.exports ? require('./shared/profile-values') : root.OpenBrowserProfileValues;
+  const api = factory(values.resolveFingerprintSurfaceModes);
   if (typeof module === 'object' && module.exports) module.exports = api;
   if (root) root.EnvironmentAudit = api;
-})(typeof globalThis !== 'undefined' ? globalThis : this, function createEnvironmentAudit() {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function createEnvironmentAudit(resolveFingerprintSurfaceModes) {
   'use strict';
 
   function text(value) { return String(value ?? '').trim(); }
@@ -47,7 +48,9 @@
       ? '已设置自定义 UA（启动时同步 Client Hints / sec-ch-ua / userAgentData）'
       : '留空则按环境 ID 自动生成 UA + Client Hints'));
     checks.push(item('os', '操作系统', !text(value.os) || /^windows$/i.test(text(value.os)) ? 'pass' : 'warn', /^windows$/i.test(text(value.os)) || !text(value.os) ? 'Windows 真实主机' : `${text(value.os)} 仅是测试标签，不会把 Windows 变成真实设备`));
-    checks.push(item('graphics', '图形接口', 'info', `Canvas ${privacy.canvas === 'blocked' ? '禁止读取' : '真实'}；WebGL ${privacy.webgl === 'blocked' ? '禁用' : '真实'}；WebGPU ${privacy.webgpu === 'blocked' ? '禁用' : '真实'}`));
+    const { canvas, webgl, webgpu } = resolveFingerprintSurfaceModes(privacy);
+    const graphicsMode = { real: '真实直通', noise: '随机混淆', blocked: '禁用', webgl: '基于WebGL匹配' };
+    checks.push(item('graphics', '图形接口', 'info', `Canvas ${canvas === 'blocked' ? '禁止读取' : graphicsMode[canvas]}；WebGL ${graphicsMode[webgl]}；WebGPU ${graphicsMode[webgpu]}`));
     checks.push(item('media', '媒体设备', privacy.media === 'blocked' ? 'pass' : 'info', privacy.media === 'blocked' ? '摄像头和麦克风权限已禁止' : '由网站按标准权限流程询问'));
     checks.push(item('fingerprint', '指纹覆盖边界', 'info', 'Canvas、WebGL、Audio 和 ClientRects 仅提供 JS 层可选噪声或禁用；WebGPU、字体、真实 GPU、Worker、TLS 与网络指纹未被完整伪造，本报告不承诺规避高级平台关联检测'));
 

@@ -12,6 +12,10 @@ const local = build({
 assert.equal(isDirect('Direct'), true);
 assert.equal(local.checks.find((item) => item.id === 'profile').state, 'pass');
 assert.equal(local.checks.find((item) => item.id === 'fingerprint').state, 'info');
+const graphics = privacy => build({ privacy }).checks.find((item) => item.id === 'graphics').detail;
+assert.match(graphics({}), /Canvas 随机混淆/);
+assert.match(graphics({ canvas: 'noise', fingerprint: { canvas: 'real' } }), /Canvas 真实直通/);
+assert.match(graphics({ canvas: 'blocked' }), /Canvas 禁止读取/);
 
 const unverifiedProxy = build({
   id: 'env-002',

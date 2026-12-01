@@ -1,5 +1,6 @@
 'use strict';
 const MAX_IMAGE_BYTES=8*1024*1024;
+const ENDED_INTERCEPTION = /^(?:Invalid InterceptionId|Target closed|Session closed|Session with given id not found|No session with given id)\.?$/i;
 class ImageSizeFilter{
  constructor({limit=0,onError}={}){if(!Number.isSafeInteger(limit)||limit<0||limit>MAX_IMAGE_BYTES)throw RangeError('Image threshold must be 0–8 MiB');this.limit=limit;this.enabled=limit>0;this.onError=onError;this.operations=new Map();this.tail=Promise.resolve();this.destroyed=false;}
  matches(event){return this.enabled&&event?.method==='Fetch.requestPaused'&&event.params?.resourceType==='Image'&&event.params.responseStatusCode!==undefined;}
@@ -29,8 +30,13 @@ class ImageSizeFilter{
     const responseHeaders=headers.filter(header=>!['content-encoding','content-length','transfer-encoding'].includes(header.name.toLowerCase()));responseHeaders.push({name:'Content-Length',value:String(size)});
     await command('Fetch.fulfillRequest',{requestId,responseCode:status,responseHeaders,body:Buffer.concat(chunks,size).toString('base64')});settled=true;
    }catch(error){
-    if(state.closed||this.destroyed)return;
-    if(!settled)try{await block();error.released=true;}catch(release){throw new AggregateError([error,release],'Image filter failed and could not release request');}
+    // Removing an image or navigating away can end the pause while its
+    // response stream is still readable. There is no request left to block.
+    if(state.closed||this.destroyed||ENDED_INTERCEPTION.test(error?.message))return;
+    if(!settled)try{await block();error.released=true;}catch(release){
+     if(state.closed||this.destroyed||ENDED_INTERCEPTION.test(release?.message))return;
+     throw new AggregateError([error,release],'Image filter failed and could not release request');
+    }
     throw error;
    }finally{
     if(stream&&!state.closed&&!this.destroyed)try{await command('IO.close',{handle:stream});}catch(error){this.onError?.(error);}

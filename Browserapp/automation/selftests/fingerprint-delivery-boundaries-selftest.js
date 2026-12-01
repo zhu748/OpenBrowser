@@ -18,6 +18,7 @@ const { importProfileCookies } = require('../../engine/profile-store-api');
 const { sanitizeProfile } = require('../../engine/profile-sanitizer');
 const { buildFingerprint } = require('../fingerprint');
 const { RequestHeaderRewriter, evaluateFingerprintDelivery, normalizePlatformFamily, detectUaPlatform, normalizeTimezone } = require('../request-header-rewriter');
+const { ImageSizeFilter } = require('../image-size-filter');
 const { LIVE_PROBE_EXPRESSION } = require('../fingerprint-debug-log');
 const { BidiConnection } = require('../../network/bidi-connection');
 
@@ -268,6 +269,31 @@ async function startupHarness(fault) {
     assert.deepEqual(commands.map((call) => call.method), ['Fetch.continueRequest', 'Fetch.failRequest']);
     assert.equal(commands[1].params.errorReason, 'BlockedByClient');
     assert.equal(rewriter.operations.size, 0);
+  });
+  await test('image filtering releases the stream when a page cancels a response', async () => {
+    for (const [fulfillError, releaseError, fatal] of [
+      ['Invalid InterceptionId.', null, false],
+      ['Failed to fulfill', 'Invalid InterceptionId.', false],
+      ['Failed to fulfill', 'CDP timeout: Fetch.failRequest', true],
+    ]) {
+      const filter = new ImageSizeFilter({ limit: 1024 });
+      const calls = [];
+      const operation = filter.handlePaused({ sessionId: 'page', params: {
+        requestId: 'image', resourceType: 'Image', responseStatusCode: 200,
+      } }, { async command(method) {
+        calls.push(method);
+        if (method === 'Fetch.takeResponseBodyAsStream') return { stream: 'image-stream' };
+        if (method === 'IO.read') return { data: 'image bytes', eof: true };
+        if (method === 'Fetch.fulfillRequest') throw new Error(fulfillError);
+        if (method === 'Fetch.failRequest') throw new Error(releaseError || 'Retried an expired interception');
+        return {};
+      } });
+      if (fatal) await assert.rejects(operation, /Image filter failed and could not release request/);
+      else await operation;
+      assert.equal(calls.at(-1), 'IO.close');
+      assert.equal(calls.includes('Fetch.failRequest'), Boolean(releaseError));
+      assert.equal(filter.operations.size, 0);
+    }
   });
   await test('hung continuations are bounded and failed blocking escalates to the host', async () => {
     const commands = []; let fatal = 0;

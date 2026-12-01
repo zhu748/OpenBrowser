@@ -83,22 +83,29 @@ module.exports = {
   // Proxy strings keep their credentials — the renderer merges them back into
   // local state (mergeEngineExitState) and localStorage already strips them.
   status() {
-    if (this._statusCache && this._statusProfiles === this.profiles && this._statusProfileVersion === this.profiles.version) {
-      if (!this._dirtyStatusRows?.size) return this._statusCache;
+    const profiles = this.profiles;
+    const version = profiles.version;
+    const sameProfiles = this._statusCache && this._statusProfiles === profiles;
+    const sameVersion = sameProfiles && this._statusProfileVersion === version;
+    const update = sameProfiles && !sameVersion ? profiles.updatedIdsSince?.(this._statusProfileVersion) : null;
+    if (sameVersion || update) {
+      const dirty = this._dirtyStatusRows;
+      if (!dirty?.size && !update?.size) return this._statusCache;
+      const ids = update || dirty;
+      if (update && dirty) for (const id of dirty) ids.add(id);
       const snapshot = this._statusCache.slice();
-      for (const id of this._dirtyStatusRows) {
+      for (const id of ids) {
         const position = this._statusPositions.get(id);
         if (position === undefined) continue;
-        const row = buildStatusRow(this, this.profiles.get(id));
+        const row = buildStatusRow(this, profiles.get(id));
         if (row.statusRev !== snapshot[position].statusRev) this._statusChangesSinceCursor?.add(id);
         snapshot[position] = row;
       }
-      this._dirtyStatusRows.clear();
+      dirty?.clear();
+      this._statusProfileVersion = version;
       this._statusCache = snapshot;
       return snapshot;
     }
-    const profiles = this.profiles;
-    const version = profiles.version;
     const snapshot = [], positions = new Map();
     const revisions = {
       _statusStamps: new Map(),

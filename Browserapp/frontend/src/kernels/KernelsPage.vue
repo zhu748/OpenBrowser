@@ -161,6 +161,7 @@ function toggleHistorical() {
 }
 
 async function load() {
+  inventoryChanged = false;
   const result = await actions.list();
   if (!active) return;
   rows.value = result;
@@ -212,7 +213,6 @@ async function run(kind: NonNullable<typeof busy.value>, operation: () => Promis
 
 function refreshAfterEvent() {
   if (!inventoryChanged || busy.value) return;
-  inventoryChanged = false;
   void run('read', load);
 }
 
@@ -251,11 +251,14 @@ function check(row: KernelRow) {
   const key = rowKey(row);
   return run('change', async () => {
     checkingId.value = key;
+    delete verifiedKeys.value[key];
     try {
       const result = await actions.check(row.engine, row.version);
       if (active) {
         verifiedKeys.value = { ...verifiedKeys.value, [key]: true };
-        status.value = `${result.version ?? row.version} 内核检测通过`;
+        status.value = result.reportedVersion
+          ? `内核检测通过，实测版本 ${result.reportedVersion}`
+          : `${result.version ?? row.version} 内核检测通过`;
       }
     } finally {
       if (active) checkingId.value = null;
@@ -271,9 +274,17 @@ function remove(row: KernelRow) {
 }
 
 function handleKernelEvent(event: DesktopEvent) {
-  if (!active || !['kernel-progress', 'kernel-status', 'kernel-ready'].includes(event.type ?? '')) return;
+  if (!active || !['kernel-progress', 'kernel-status', 'kernel-ready', 'kernel-error'].includes(event.type ?? '')) return;
+  if (event.type === 'kernel-error') {
+    resetProgress();
+    if (event.message) error.value = event.message;
+    return;
+  }
 
   const phase = event.phase ?? '';
+  // Compatibility probes for a selected file can also emit “validate”. The
+  // current row/form shows its own busy state until that request completes.
+  if (phase === 'validate' && !progress.value.active && busy.value !== 'download') return;
   const activePhases = ['bootstrap', 'meta', 'download', 'extract', 'validate'];
   const terminalPhases = ['installed', 'done', 'deleted', 'canceled'];
 
@@ -295,8 +306,9 @@ function handleKernelEvent(event: DesktopEvent) {
     resetProgress();
   }
 
-  if (event.message) status.value = event.message;
+  if (event.message && phase !== 'check') status.value = event.message;
   if (event.type === 'kernel-ready' || ['installed', 'done', 'deleted'].includes(phase)) {
+    verifiedKeys.value = {};
     inventoryChanged = true;
     refreshAfterEvent();
   }

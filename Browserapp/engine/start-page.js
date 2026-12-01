@@ -370,6 +370,7 @@ module.exports = {
         extensionCount,
         time: Math.floor(Date.now() / 1000),
         expectedFingerprint: fpForStart ? {
+          kernelVersion: fpForStart.kernelVersion || '',
           language: (fpForStart.languages && fpForStart.languages[0]) || profile.language || '',
           userAgent: fpForStart.userAgent || uaFromFp,
           platform: fpForStart.platform || '',

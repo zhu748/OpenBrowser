@@ -42,6 +42,7 @@ const { killProcessTree } = require('./automation/protocol/cross-platform');
 const isolation = require('./automation/isolation');
 const { lockPath, isProfileLockOwner, releaseProfileLock, isPidAlive, auditIsolation, isSystemBrowserExecutable, validateDataRootIsolationSecure, assertProfileId, assertSafeProfileChild } = isolation;
 const { BrowserKernelManager } = require('./automation/browser-kernel');
+const { isPathInsideRoot } = require('./automation/kernel/archive');
 const STOP_ALL_ITEM_TIMEOUT_MS = process.platform === 'win32' ? 22000 : 12000;
 
 const {
@@ -184,6 +185,7 @@ class BrowserEngine {
     } catch (_) {}
     this.kernelManager = new BrowserKernelManager(app.getPath('userData'), {
       onProgress: (p) => this.emit({ type: 'kernel-progress', ...p }),
+      isKernelTreeInUse: (tree) => this.isKernelTreeInUse(tree),
       resourceRoots,
     });
     this.preferIndependentKernel = options.preferIndependentKernel !== false;
@@ -493,6 +495,17 @@ class BrowserEngine {
 
   profileRoot(id) { return path.join(this.profileDataRootPath, assertProfileId(id)); }
 
+  isKernelTreeInUse(tree) {
+    for (const task of this.starting.values()) {
+      if (task.kernelPath && isPathInsideRoot(task.kernelPath, tree)) return true;
+    }
+    for (const item of this.running.values()) {
+      const binary = item.browser?.path || item.launchBinary;
+      if (binary && isPathInsideRoot(binary, tree)) return true;
+    }
+    return false;
+  }
+
   browserSelection(preferredEngine = null, preferredVersion = null) {
     const list = this.candidates();
     const wantEngine = preferredEngine === 'firefox' || preferredEngine === 'chromium' ? preferredEngine : null;
@@ -545,6 +558,8 @@ class BrowserEngine {
       if (isSystemBrowserExecutable(selection.browser.path) && !this.allowSystemBrowserFallback) {
         throw new Error('已阻止使用本机浏览器。请安装或选择独立 Chromium 内核。');
       }
+      const task = lifecycleGeneration == null ? null : this.starting?.get(profile?.id);
+      if (task?.lifecycleGeneration === lifecycleGeneration) task.kernelPath = selection.browser.path;
       if (selection.mode === 'system-manual') {
         this.emit({ type: 'kernel-fallback', message: '用户已手动选择本机浏览器回退。', browser: selection.browser.path,
           ...(lifecycleGeneration != null ? { id: profile?.id, lifecycleGeneration } : {}) });

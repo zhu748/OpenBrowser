@@ -615,7 +615,9 @@ async function main() {
   const autoResponse = await httpJson(startPage.port, 'GET', '/api/network?pid=direct&refresh=auto', undefined, startHeaders(directToken));
   assert.strictEqual(autoResponse.body.data.ip, directNetwork.ip);
   assert.deepEqual(directRefreshModes, [true, true, false]);
-  const startHtml = buildStartPageHtml({ pid: 'direct' });
+  const startHtml = buildStartPageHtml({ pid: 'direct', expectedFingerprint: { kernelVersion: '160.0.8157.0', canvas: 'real' } });
+  assert.match(startHtml, /id="fp-selected-kernel">160\.0\.8157\.0</);
+  assert.match(startHtml, /id="fp-canvas-mode">真实（不加 Canvas 噪声）</);
   assert.ok(startHtml.includes("'/api/network?pid='+encodeURIComponent(pid)+'&refresh='+(options.silent?'auto':'1')"));
   assert.ok(startHtml.includes("'X-OpenBrowser-Start-Token':sessionToken"));
   assert.ok(startHtml.includes("query.delete('token')"));

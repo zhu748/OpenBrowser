@@ -42,8 +42,10 @@ async function main() {
   assert.equal(changed.rows.length, 1);
   assert.deepEqual(changed.rows[0].assignedExtensions, ['extension']);
   assert.equal(engine.statusDelta(changed.watermark).rows.length, 0);
+  const untouched = engine.status()[1];
   engine.profiles.set('env-1', { id: 'env-1', name: 'changed' });
   assert.equal(engine.statusDelta(changed.watermark).rows[0].name, 'changed', 'Map edits invalidate cached status without a second hook');
+  assert.equal(engine.status()[1], untouched, 'editing one profile preserves unchanged rows');
   engine.profiles.delete('env-2');
   assert.equal(engine.status().length, 1);
   assert.deepEqual(engine.statusDelta(changed.watermark, { includeWatermark: false }).removed, ['env-2']);
@@ -51,6 +53,27 @@ async function main() {
   const oldToken = engine.status()[0].statusRev;
   engine._statusStamps.clear(); engine._statusInstance = null; engine.invalidateStatusCache();
   assert.notEqual(engine.status()[0].statusRev, oldToken, 'a new engine incarnation cannot share an old watermark');
+
+  const fleet = Object.assign(Object.create(BrowserEngine.prototype), {
+    profiles: new TrackedProfileMap(Array.from({ length: 1000 }, (_, i) => [`row-${i}`, { id: `row-${i}` }])),
+    networkInfo: new Map(), assignments: new Map(),
+  });
+  const projected = [];
+  fleet.publicRunning = id => { projected.push(id); return { running: false }; };
+  const fleetOptions = { includeWatermark: false, includeCursor: true };
+  const baseline = fleet.statusDelta(null, fleetOptions);
+  projected.length = 0;
+  fleet.profiles.set('row-4', { id: 'row-4', name: 'first edit' });
+  fleet.profiles.set('row-4', { id: 'row-4', name: 'last edit' });
+  fleet.invalidateStatusCache('row-7');
+  const fleetUpdate = fleet.statusDelta(baseline.cursor, fleetOptions);
+  assert.deepEqual(projected, ['row-4', 'row-7'], 'profile edits and runtime invalidations share one partial refresh');
+  assert.deepEqual(fleetUpdate.rows.map(row => [row.id, row.name]), [['row-4', 'last edit']]);
+  projected.length = 0;
+  for (let i = 0; i < 140; i++) fleet.profiles.set('row-4', { id: 'row-4', name: String(i) });
+  const afterHistory = fleet.statusDelta(fleetUpdate.cursor, fleetOptions);
+  assert.equal(projected.length, 1000, 'fall back to a full computation when history expires');
+  assert.deepEqual(afterHistory.rows.map(row => [row.id, row.name]), [['row-4', '139']]);
 
   let reads = 0;
   const rows = Array.from({ length: 10000 }, (_, id) => ({ get id() { reads += 1; return String(id); } }));

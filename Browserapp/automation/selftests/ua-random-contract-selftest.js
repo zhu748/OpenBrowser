@@ -22,6 +22,21 @@ async function main() {
   assert.equal(resolveUaPatchVersion('157.0', 'Firefox/156.0.74', 'firefox'), '157.0.74');
   assert.equal(resolveUaPatchVersion('156.0.8078.74', 'Firefox/156.0.74'), null);
   const kernelVersion = '156.0.8078.79';
+  const legacy = sanitizeProfile({ id: 'ua-auto-fixture', name: 'Automatic UA', os: 'Windows', osVersion: '11',
+    fingerprintVersion: CURRENT_FINGERPRINT_VERSION, userAgent: '',
+    privacy: { fingerprint: { uaGenerated: true, uaVersionRandomized: true,
+      clientHints: { chromeMajor: 158, ua_full_version: '158.0.8117.0', architecture: 'x86', platform_version: '15.0.0' } } },
+  });
+  const actualBuild = '160.0.8157.0';
+  const automatic = buildFingerprint({ ...legacy, kernelVersion: actualBuild });
+  assert.match(automatic.userAgent, /Chrome\/160\.0\.0\.0 /);
+  assert.equal(automatic.userAgentMetadata.fullVersion, actualBuild);
+  assert.ok(automatic.userAgentMetadata.fullVersionList.filter(row => /^(Chromium|Google Chrome)$/.test(row.brand))
+    .every(row => row.version === actualBuild));
+  assert.equal(automatic.userAgentMetadata.architecture, 'x86');
+  assert.equal(automatic.userAgentMetadata.platformVersion, '15.0.0');
+  assert.equal(legacy.privacy.fingerprint.clientHints.ua_full_version, '158.0.8117.0', 'automatic runtime does not rewrite saved hints');
+  assertFingerprintConsistency(automatic);
   for (const [os, pool] of Object.entries(publishedVersions)) {
     for (let major = 113; major <= 160; major++) {
       const versions = pool[major];

@@ -29,6 +29,16 @@ function check(name, fn) {
 }
 
 // ---------- Chromium catalog ----------
+check('Chrome for Testing verifies the complete running build', () => {
+  const wanted = '160.0.8157.0';
+  assert.doesNotThrow(() => kv.assertChromeForTestingVersion(wanted, 'Chrome/160.0.8157.0'));
+  assert.doesNotThrow(() => kv.assertChromeForTestingVersion(wanted, wanted));
+  assert.doesNotThrow(() => kv.assertChromeForTestingVersion('160', wanted));
+  for (const reported of ['Chrome/158.0.8110.0', 'Chrome/160.0.8176.2', '']) {
+    assert.throws(() => kv.assertChromeForTestingVersion(wanted, reported), { code: 'KERNEL_VERSION_MISMATCH' });
+  }
+});
+
 const cftFeed = {
   versions: [
     { version: '159.0.8149.0', downloads: { chrome: [{ platform: 'linux64', url: 'https://storage.googleapis.com/chrome-for-testing-public/159.0.8149.0/linux64/chrome-linux64.zip' }] } },

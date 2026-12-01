@@ -28,6 +28,8 @@ const {
   SOURCE_CHROME_STABLE,
 } = require('../browser-kernel');
 const { BrowserEngine, systemBrowserCandidatesForPlatform } = require('../../engine');
+const { Downloader } = require('../downloader');
+const { ensureManifest } = require('../asset-integrity');
 
 function cftBinary(root) {
   const platform = process.platform === 'darwin'
@@ -41,11 +43,99 @@ function cftBinary(root) {
   return path.join(root, 'kernels', 'chrome-for-testing', platform, process.platform === 'win32' ? 'chrome.exe' : 'chrome');
 }
 
+async function checkVersionedInstall(root) {
+  const engine = new BrowserEngine({ getPath: () => path.join(root, 'versioned') });
+  const manager = engine.kernelManager;
+  manager.resolveInstalled = () => null;
+  const version = '160.0.8157.0';
+  const parent = path.join(manager.kernelsRoot, 'chromium-versions');
+  const target = path.join(parent, version);
+  const executable = process.platform === 'win32' ? 'chrome.exe' : 'chrome';
+  const binary = path.join(target, executable);
+  await fsp.mkdir(target, { recursive: true });
+  await fsp.writeFile(binary, 'previous');
+  const prepare = async staged => {
+    const file = path.join(staged, executable);
+    await fsp.writeFile(file, 'replacement');
+    assert.equal((await manager.baselineTree(staged)).status, 'baselined');
+    assert.equal(await fsp.readFile(binary, 'utf8'), 'previous');
+    return { path: file };
+  };
+  const stage = callback => manager.stageVersionedKernel(target, 'chromium', version, callback);
+  await assert.rejects(stage(async staged => {
+    await prepare(staged);
+    throw Error('fixture validation failed');
+  }), /fixture validation failed/);
+  await assert.rejects(stage(async staged => {
+    const result = await prepare(staged);
+    await fsp.rm(staged, { recursive: true });
+    return result;
+  }), { code: 'ENOENT' });
+  assert.equal(await fsp.readFile(binary, 'utf8'), 'previous', 'failed install keeps the old binary');
+  const profile = { id: 'opening', engineVersion: version };
+  engine.candidates = () => [{ engine: 'chromium', independent: true, path: binary, version }];
+  await assert.rejects(stage(async staged => {
+    const result = await prepare(staged);
+    engine.starting.set(profile.id, { lifecycleGeneration: 1 });
+    engine.chooseBrowser(profile, 'chromium', 1);
+    return result;
+  }), /正在使用中/);
+  await assert.rejects(manager.deleteKernel({ engine: 'chromium', version }), /正在使用中/);
+  assert.equal(await fsp.readFile(binary, 'utf8'), 'previous');
+  engine.starting.clear();
+  engine.running.set(profile.id, { browser: { path: binary } });
+  await assert.rejects(manager.deleteKernel({ engine: 'chromium', version }), /正在使用中/);
+  engine.running.clear();
+  assert.deepEqual(await stage(prepare), { path: binary });
+  assert.equal(await fsp.readFile(binary, 'utf8'), 'replacement');
+  assert.equal((await ensureManifest(target)).status, 'ok', 'the staged manifest remains valid in the final directory');
+  assert.deepEqual(await fsp.readdir(parent), [version]);
+  await manager.deleteKernel({ engine: 'chromium', version });
+  assert.deepEqual(await fsp.readdir(parent), []);
+  console.log('  PASS  versioned kernel staging preserves old installs and protects starting/running profiles');
+}
+
+async function checkConcurrentKernelRequests(root) {
+  const progress = [];
+  const manager = new BrowserKernelManager(root, { onProgress: event => progress.push(event) });
+  let fetches = 0;
+  const refresh = () => manager.refreshKernelCatalog('chromium', async () => ++fetches);
+  assert.deepEqual(await Promise.all([refresh(), refresh(), refresh()]), [1, 1, 1]);
+  await assert.rejects(manager.refreshKernelCatalog('chromium', async () => { throw Error('failed'); }), /failed/);
+  assert.equal(await refresh(), 2, 'a rejected catalog refresh can be retried');
+
+  const transfers = [];
+  const start = Downloader.prototype.start;
+  Downloader.prototype.start = function () {
+    return new Promise(resolve => transfers.push({ downloader: this, resolve }));
+  };
+  try {
+    const download = (engine, version) => manager.downloadVersionedKernel({ engine, version,
+      url: 'https://storage.googleapis.com/test/chrome.zip', archivePath: path.join(root, version + '.zip') });
+    const first = download('chromium', '160');
+    const second = download('firefox', '161');
+    transfers[0].resolve({});
+    await first;
+    assert.deepEqual(manager.status().downloading, { engine: 'firefox', version: '161', phase: 'download' });
+    assert.deepEqual(manager.cancelKernelDownload(), { canceled: true, engine: 'firefox', version: '161' });
+    assert.equal(transfers[0].downloader.canceled, false);
+    assert.equal(transfers[1].downloader.canceled, true);
+    transfers[1].resolve({});
+    await second;
+    assert.equal(manager.status().downloading, null);
+    assert.deepEqual(progress.map(({ phase, engine }) => [phase, engine]),
+      [['download', 'chromium'], ['download', 'firefox'], ['canceled', 'firefox']]);
+  } finally { Downloader.prototype.start = start; }
+  console.log('  PASS  catalog requests share one refresh and downloads retain their own cancellation handles');
+}
+
 async function main() {
   const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'openbrowser-kernel-'));
   // Windows 下 SQLite WAL 的 -shm/-wal 被打开的连接锁定，清理前必须显式关闭全部引擎
   const openEngines = [];
   try {
+    await checkVersionedInstall(root);
+    await checkConcurrentKernelRequests(path.join(root, 'network'));
     const binary = cftBinary(root);
     await fsp.mkdir(path.dirname(binary), { recursive: true });
     await fsp.writeFile(binary, '', 'utf8');

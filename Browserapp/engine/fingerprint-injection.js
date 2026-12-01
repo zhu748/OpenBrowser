@@ -34,6 +34,7 @@ const { applyNetworkConditions, applyNavigationNetworkConditions } = require('./
 const { hostScreenSummary } = require('./launch-display');
 const { readKernelVersion } = require('./launch-profile');
 const { profileWriteGuard } = require('./profile-write-guard');
+const SUBTARGET_DETACH_GRACE_MS = 250;
 
 // Stable identity of the document-start config. Two inject payloads built from the same
 // fingerprint serialise identically, so this is what decides whether a live tab still matches
@@ -134,6 +135,7 @@ module.exports = {
     // pending document as delivered.
     item.fingerprintSessionStates = sessionStates;
     const internalUrl = /^(chrome|chrome-untrusted|chrome-extension|chrome-search|edge|edge-untrusted|edge-extension|devtools):/i;
+    const browserUiUrl = /^(?:chrome(?:-untrusted|-search)?|edge(?:-untrusted)?):/i;
     const report = (error, targetInfo = {}) => {
       item.workerFingerprintError = error.message;
       this.emit({
@@ -224,12 +226,21 @@ module.exports = {
       imageSizeFilter.cleanupSession(sessionId);
       return state;
     };
-    const readTargetIds = async (connection, signal) => {
+    const readTargets = async (connection, signal) => {
       try {
-        const snapshot = await connection.command('Target.getTargets', {}, { timeout: 3000, signal });
+        // A failed confirmation read must not retire the shared CDP transport.
+        const snapshot = await connection.command('Target.getTargets', {}, { timeout: 3000, signal, trackTimeouts: false });
         if (!Array.isArray(snapshot?.targetInfos)) return null;
-        return new Set(snapshot.targetInfos.map(target => target.targetId || target.id));
+        return new Map(snapshot.targetInfos.map(target => [target.targetId || target.id, target]));
       } catch (_) { return null; }
+    };
+    const targetNeedsSession = (snapshot, state) => {
+      if (!snapshot) return true;
+      const target = snapshot.get(state.targetId);
+      if (!target) return false;
+      // New-tab UI frames can attach with an empty URL and still be listed
+      // briefly after detach. Use the current browser-reported URL.
+      return !(state.targetType === 'iframe' && target.type === 'iframe' && browserUiUrl.test(target.url));
     };
     let queuedDetachRead;
     const readDetachedTargets = (connection, signal) => {
@@ -242,7 +253,7 @@ module.exports = {
         // hasn't been sent yet, so new targets never consume an older read.
         batch.promise = nextTurn(undefined, { signal: controller.signal }).then(() => {
           if (queuedDetachRead === batch) queuedDetachRead = null;
-          return !controller.signal.aborted && isActive(connection) ? readTargetIds(connection, controller.signal) : null;
+          return !controller.signal.aborted && isActive(connection) ? readTargets(connection, controller.signal) : null;
         }, () => null);
       }
       const batch = queuedDetachRead;
@@ -253,8 +264,8 @@ module.exports = {
         batch.controller.abort();
       });
     };
-    const confirmLostReadySession = async (state, connection) => {
-      if (!isActive(connection) || replacementFor(state)) return;
+    const confirmDetachedTargetNeedsSession = async (state, connection) => {
+      if (!isActive(connection) || replacementFor(state)) return false;
       const { targetId } = state;
       cancelDetachCheck(targetId);
       const controller = new AbortController();
@@ -262,27 +273,32 @@ module.exports = {
       const lifecycleSignal = item.watchController?.signal ?? signal;
       const checkSignal = lifecycleSignal ? AbortSignal.any([controller.signal, lifecycleSignal]) : controller.signal;
       const obsolete = () => checkSignal.aborted || !isActive(connection) || replacementFor(state);
-      const stillExists = async () => (await readDetachedTargets(connection, checkSignal))?.has(targetId);
+      const needsSession = async () => targetNeedsSession(await readDetachedTargets(connection, checkSignal), state);
       try {
-        const exists = await stillExists();
-        if (obsolete() || exists === false) return;
+        const needed = await needsSession();
+        if (obsolete() || !needed) return false;
         // Renderer teardown can send the detach before the browser removes
         // the target from discovery, even across consecutive snapshots.
-        const confirmed = await stillExists();
-        if (obsolete() || confirmed === false) return;
-        if (workerTypes.has(state.targetType)) {
-          await delay(250, undefined, { signal: checkSignal });
-          if (obsolete()) return;
-          const remaining = await stillExists();
-          if (obsolete() || remaining === false) return;
+        const confirmed = await needsSession();
+        if (obsolete() || !confirmed) return false;
+        if (state.targetType === 'iframe' || workerTypes.has(state.targetType)) {
+          // Cross-process descendants of the old document can still appear
+          // in discovery immediately after their sessions detach on navigation.
+          await delay(SUBTARGET_DETACH_GRACE_MS, undefined, { signal: checkSignal });
+          if (obsolete()) return false;
+          const remaining = await needsSession();
+          if (obsolete() || !remaining) return false;
         }
+        return true;
       } catch (error) {
-        if (checkSignal.aborted) return;
+        if (checkSignal.aborted) return false;
         throw error;
       } finally {
         if (pendingDetachChecks.get(targetId) === controller) pendingDetachChecks.delete(targetId);
       }
-      if (obsolete()) return;
+    };
+    const confirmLostReadySession = async (state, connection) => {
+      if (!await confirmDetachedTargetNeedsSession(state, connection) || !isActive(connection) || replacementFor(state)) return;
       await this.handleBrowserGone(item.profile.id, item, 'fingerprint-session-detached', {
         expected: false, error: 'A live target lost its verified fingerprint session', kill: true, waitForExit: true,
       });
@@ -712,10 +728,9 @@ module.exports = {
           if (state.reason === 'closed' || !isActive(connection)) return;
           if (state.reason === 'destroyed') return;
           if (state.reason === 'detached') {
-            if (replacementFor(state)) return;
-            const exists = (await readTargetIds(connection))?.has(targetId);
+            const needed = await confirmDetachedTargetNeedsSession(state, connection);
             if (!isActive(connection) || replacementFor(state)) return;
-            if (exists === false) {
+            if (!needed) {
               pendingInitialTargets.delete(targetId);
               if (!pendingInitialTargets.size) settleBarrier();
               return;

@@ -33,9 +33,9 @@ ok(managerSource.includes('async checkKernel('), 'manager checkKernel()');
 ok(managerSource.includes('cancelKernelDownload()'), 'manager cancelKernelDownload()');
 ok(managerSource.includes('async setAutoUpdateKernel('), 'manager setAutoUpdateKernel()');
 ok(managerSource.includes('autoUpdateKernel: true'), 'auto-update defaults on');
-ok(managerSource.includes('this.activeDownload = { engine:'), 'installs register the active download');
-ok(managerSource.includes('register: (d) =>'), 'downloadFile exposes the Downloader instance');
-ok(managerSource.includes('downloading: this.activeDownload'), 'status() reports the in-flight download');
+ok(managerSource.includes('this.activeDownloads.add(active)'), 'installs register the active download');
+ok(managerSource.includes('register: downloader =>'), 'downloadFile exposes the Downloader instance');
+ok(managerSource.includes('downloading: activeDownload'), 'status() reports the in-flight download');
 
 // 2b. Wayfern feed version bookkeeping. Observed upstream defect: the feed's
 // top-level version ran one patch ahead of the builds its URLs served

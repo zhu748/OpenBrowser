@@ -76,13 +76,13 @@ async function requestFingerprintPreview(payload) {
   return result.data;
 }
 
-async function refreshUserAgent(fields, { uaOnly = false } = {}) {
+async function refreshUserAgent(fields, { uaOnly = false, randomizeUaVersion = false } = {}) {
   const results = await refreshFingerprintDraft(fields, {
     read: readPreviewInputs,
     apply: uaOnly ? (groups, { userAgent }) => applyFields(groups, { userAgent }) : applyFields,
     find: findField,
     keepSeed: uaOnly,
-    randomizeUaVersion: uaOnly,
+    randomizeUaVersion,
     updateHardware: row => updateAutomaticHardware(fields, row),
     request: requestFingerprintPreview,
   });
@@ -574,9 +574,10 @@ async function initializeProfileInputs(profile = {}, notify = () => {}, gate) {
         _custom_ua: profile._custom_ua === true,
         rows: 3,
         iconClick: async () => {
-          (await run(() => refreshUserAgent(fieldGroups, { uaOnly: true }))) &&
+          (await run(() => refreshUserAgent(fieldGroups, { uaOnly: true, randomizeUaVersion: true }))) &&
             notify(0, $t('UA刷新成功'));
         },
+        followKernel: () => run(() => refreshUserAgent(fieldGroups, { uaOnly: true })),
         change: (e2) => {
           (Reflect.set(e2, '_custom_ua', true),
             invalidateFingerprintDraft(fieldGroups));
@@ -1071,6 +1072,7 @@ Name=Value 未写 domain 时，将按行从平台账号的网址自动填充`),
       label: 'Canvas',
       name: 'canvas',
       value: profile.canvas ?? true,
+      tooltip: $t('随机会改变部分 Canvas 读取结果。真实不添加 Canvas 噪声，字体设置仍会影响文字绘制。'),
       options: [
         { label: $t('随机'), value: true },
         { label: $t('真实'), value: false },

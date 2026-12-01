@@ -25,6 +25,13 @@ function resolvePersonaUa({ profile, privacy, fpIn, draw, fingerprintVersion }) 
     : (privacy.clientHints && typeof privacy.clientHints === 'object' ? privacy.clientHints
       : (profile.clientHints && typeof profile.clientHints === 'object' ? profile.clientHints : {}));
   const clientHintsIn = normalizeClientHints(rawClientHints);
+  if (!uaOverride) {
+    // Clearing the UA restores automatic version selection. Preserve device
+    // hints, but discard version fields left behind by an earlier UA.
+    for (const key of ['chromeMajor', 'ua_full_version', 'uaFullVersion', 'fullVersion', 'brands', 'fullVersionList']) {
+      delete clientHintsIn[key];
+    }
+  }
   const kernelMajor = Number(String(profile.kernelVersion || '').match(/^\d+/)?.[0]) || 0;
   // The UA major must track the actual browser kernel: an engine advertising
   // Chrome 128-137 while running a 148 kernel is a one-shot CSS/API
@@ -87,11 +94,11 @@ function resolvePersonaUa({ profile, privacy, fpIn, draw, fingerprintVersion }) 
     // Apply explicit clientHints overrides on top of seeded UA
     if (Object.keys(clientHintsIn).length) {
       uaProfile = buildUaProfile({
+        ...clientHintsIn,
         userAgent: uaProfile.userAgent,
         os: uaProfile.os,
         chromeMajor: uaProfile.chromeMajor,
-        ...clientHintsIn,
-        ua_full_version: clientHintsIn.ua_full_version || uaProfile.chromeFull,
+        ua_full_version: uaProfile.chromeFull,
       });
     }
   }

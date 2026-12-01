@@ -14,7 +14,7 @@ async function test(name, run) { await run();passed += 1;console.log('PASS ' + n
 
 async function harness(type, behavior = {}) {
   const saved = { connect: cdp.connect, browserSocket: cdp.browserSocket, targets: cdp.targets };
-  const target = { targetId: 'target', type, url: behavior.url || (type === 'page' ? 'about:blank' : 'https://example.test/worker.js') };
+  const target = { targetId: 'target', type, url: behavior.url ?? (type === 'page' ? 'about:blank' : 'https://example.test/worker.js') };
   const commands = [], events = [], evaluations = new Map();let onEvent, exists = behavior.initial !== false;
   const item = { port: 12345, profile, fingerprint: fp };
   const connection = { closed: false, close() { this.closed = true; }, async command(method, params = {}, options = {}) {
@@ -125,6 +125,31 @@ async function harness(type, behavior = {}) {
       assert.equal(h.engine.stopped, undefined);
     } finally { h.cleanup(); }
   });
+  for (const ready of [true, false]) {
+    await test(`cross-site iframe can leave discovery during parent navigation (${ready ? 'ready' : 'setting up'})`, async () => {
+      const enteredSetup = deferred(), finishSetup = deferred();
+      const behavior = { initial: false, url: 'https://example.test/frame', apply: () => {
+        enteredSetup.resolve();
+        return ready ? undefined : finishSetup.promise;
+      } };
+      const h = await harness('iframe', behavior);
+      try {
+        await h.startup;
+        const setup = h.attach('frame');
+        if (ready) await setup;
+        else await enteredSetup.promise;
+        let reads = 0;
+        // Chromium can list the frame across two fast snapshots as it leaves
+        // the active document, without ever sending Target.targetDestroyed.
+        behavior.targets = (target) => ({ targetInfos: ++reads < 3 ? [target] : [] });
+        await h.dispatch('Target.detachedFromTarget', { sessionId: 'frame', targetId: 'target' });
+        await setup;
+        assert.equal(h.engine.stopped, undefined);
+        assert.equal(h.commands.some((call) => call.method === 'Target.closeTarget'), false);
+        assert.equal(reads, 3);
+      } finally { finishSetup.resolve(); h.cleanup(); }
+    });
+  }
   await test('a closed connection cannot invalidate a replacement after a delayed target check', async () => {
     const behavior = {}, h = await harness('page', behavior);
     const confirmation = deferred(), secondRead = deferred();
@@ -263,6 +288,41 @@ async function harness(type, behavior = {}) {
         assert.equal(h.engine.stopped === true, !destroyed);
       } finally { h.cleanup(); }
     }
+  });
+  const newTabFrameUrl = 'chrome-untrusted://new-tab-page/one-google-bar';
+  await test('a Chrome new-tab iframe that attached without a URL can detach while still listed', async () => {
+    const behavior = { url: '' };
+    const h = await harness('iframe', behavior);
+    try {
+      await h.startup;
+      assert.equal(h.item.fingerprintSessionStates.get('old')?.ready, true);
+      behavior.targets = (target) => ({ targetInfos: [{ ...target, url: newTabFrameUrl }] });
+      await h.dispatch('Target.detachedFromTarget', { sessionId: 'old', targetId: 'target' });
+      assert.equal(h.engine.stopped, undefined);
+      assert.equal(h.item.fingerprintSessionStates.has('old'), false);
+    } finally { h.cleanup(); }
+  });
+  await test('an ordinary iframe that attaches without a URL still requires a live session', async () => {
+    const behavior = { url: '' };
+    const h = await harness('iframe', behavior);
+    try {
+      await h.startup;
+      behavior.targets = (target) => ({ targetInfos: [{ ...target, url: 'https://example.test/frame' }] });
+      await h.dispatch('Target.detachedFromTarget', { sessionId: 'old', targetId: 'target' });
+      assert.equal(h.engine.stopped, true);
+    } finally { h.cleanup(); }
+  });
+  await test('a Chrome new-tab iframe can detach while setup is still pending', async () => {
+    const gate = deferred();
+    const behavior = { url: '', apply: () => gate.promise };
+    const h = await harness('iframe', behavior);
+    try {
+      behavior.targets = (target) => ({ targetInfos: [{ ...target, url: newTabFrameUrl }] });
+      await h.dispatch('Target.detachedFromTarget', { sessionId: 'old', targetId: 'target' });
+      await h.startup;
+      assert.equal(h.commands.some((call) => call.method === 'Target.closeTarget'), false);
+      assert.equal(h.engine.stopped, undefined);
+    } finally { gate.resolve({}); h.cleanup(); }
   });
   await test('a cancelled native page setup cannot issue commands after its pending command resolves', async () => {
     const gate = deferred(), commands = [], item = { profile }, connection = { command: async (method) => {

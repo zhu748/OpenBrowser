@@ -21,6 +21,7 @@
  */
 
 const crypto = require('node:crypto');
+const STATUS_UPDATE_HISTORY = 128;
 
 /** Deterministic content hash over a profile row (the sqlite diffed-save
  * contract: plaintext JSON of the profile plus its dedicated columns, NUL
@@ -47,12 +48,32 @@ class TrackedProfileMap extends Map {
     this._pendingWrites = new Set();
     this._sequence = 0;
     this._version = 0;
+    this._updatedRows = new Array(STATUS_UPDATE_HISTORY);
     if (entries != null) {
       for (const [id, profile] of entries) this.set(id, profile);
     }
   }
 
   get version() { return this._version; }
+
+  // Null means the order or membership may have changed, or the reader is too
+  // far behind the bounded history. Those cases need a full snapshot.
+  updatedIdsSince(version) {
+    if (!Number.isInteger(version) || version < 0 || version > this._version
+        || this._version - version > STATUS_UPDATE_HISTORY) return null;
+    const ids = new Set();
+    for (let next = version + 1; next <= this._version; next++) {
+      const id = this._updatedRows[next % STATUS_UPDATE_HISTORY];
+      if (id === null) return null;
+      ids.add(id);
+    }
+    return ids;
+  }
+
+  _recordUpdate(id = null) {
+    this._version += 1;
+    this._updatedRows[this._version % STATUS_UPDATE_HISTORY] = id;
+  }
 
   /** Current revision of a profile (0 when unknown/never written). */
   revisionOf(id) {
@@ -91,7 +112,7 @@ class TrackedProfileMap extends Map {
       if (hash && previous?.hash === hash) return super.set(key, profile);
       if (hash) this._revisions.set(key, { rev: ++this._sequence, hash });
     }
-    this._version += 1;
+    this._recordUpdate(super.has(key) ? key : null);
     this._pendingWrites.add(key);
     return super.set(key, profile);
   }
@@ -101,14 +122,14 @@ class TrackedProfileMap extends Map {
     this._revisions.delete(key);
     this._pendingWrites.delete(key);
     const removed = super.delete(key);
-    if (removed) this._version += 1;
+    if (removed) this._recordUpdate();
     return removed;
   }
 
   clear() {
     this._revisions.clear();
     this._pendingWrites.clear();
-    if (this.size) this._version += 1;
+    if (this.size) this._recordUpdate();
     super.clear();
   }
 }

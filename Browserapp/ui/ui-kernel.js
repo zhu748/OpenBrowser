@@ -296,7 +296,7 @@ async function checkKernel(kernel, button) {
     if (button) button.disabled = true;
     toast(t('system.kernel.checking', { name: kernel.name }));
     const result = await window.ops.kernelCheck(kernel.engine, kernel.version);
-    toast(t('system.kernel.checkOk', { name: kernel.name, version: result?.version || kernel.version }), { tone: 'success' });
+    toast(t('system.kernel.checkOk', { name: kernel.name, version: result?.reportedVersion || result?.version || kernel.version }), { tone: 'success' });
     log('Kernel', `check ${kernel.name} ok`);
   } catch (error) {
     toast(error?.message || String(error), { tone: 'error' });

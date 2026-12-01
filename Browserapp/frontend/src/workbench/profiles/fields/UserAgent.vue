@@ -47,6 +47,8 @@ async function shuffle() {
           </button>
         </IconField>
       </div>
+      <Button v-if="input.followKernel" severity="secondary" variant="outlined" :label="$t('跟随内核')" class="shrink-0"
+        :title="$t('恢复随内核版本更新的自动 UA，并保留其他指纹设置')" @click="input.followKernel()" />
       <Button severity="secondary" variant="outlined" icon="base/rx_ic_shuffle" :label="$t('随机')" class="shrink-0"
         :disabled="fixedByKernel" :title="fixedByKernel ? input.randomHelp : input.refreshHelp" @click="shuffle" />
     </div>

@@ -67,6 +67,9 @@ function buildStartPageHtml(data = {}) {
   const pid = data.pid || data.profileId || '';
   const network = startPageNetwork(data.network) || {};
   const title = [id, name].filter(Boolean).join(' ') || 'OpenBrowser 环境检测';
+  const expected = data.expectedFingerprint || {};
+  const canvasModes = { real: '真实（不加 Canvas 噪声）', noise: '随机（修改读取结果）', blocked: '禁止读取' };
+  const canvasMode = Object.hasOwn(canvasModes, expected.canvas) ? canvasModes[expected.canvas] : '未指定';
   const boot = {
     pid: String(pid || ''),
     title,
@@ -74,7 +77,7 @@ function buildStartPageHtml(data = {}) {
     timezone: data.timezone || network.timezone || '',
     networkRoute: data.networkRoute || network.route || (data.networkMode === 'direct' || network.protocol === 'direct' ? 'direct' : 'proxy'),
     proxyProtocol: data.proxyProtocol || network.protocol || '',
-    expected: data.expectedFingerprint || {},
+    expected,
   };
   const note = data.note || '';
   const groupName = data.group_name || data.group || '';
@@ -263,7 +266,7 @@ function buildStartPageHtml(data = {}) {
         <button class="btn ghost" id="btn-fp-check" type="button"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><path d="M15 3h6v6"/><path d="M10 14L21 3"/></svg>指纹检测</button>
       </div>
       <dl class="kv">
-        <div><dt>系统/内核:</dt><dd id="fp-os-kernel">读取中...</dd></div>
+        <div><dt>UA 声明:</dt><dd id="fp-os-kernel">读取中...</dd></div>
         <div><dt>语言:</dt><dd id="fp-language">读取中...</dd></div>
         <div><dt>User Agent:</dt><dd id="fp-ua">读取中...</dd></div>
       </dl>
@@ -335,12 +338,14 @@ function buildStartPageHtml(data = {}) {
         <div class="cell"><span class="key">CPU / 内存</span><span class="value" id="fp-hardware">读取中...</span></div>
         <div class="cell"><span class="key">WebGL Vendor</span><span class="value" id="fp-webgl-vendor">读取中...</span></div>
         <div class="cell"><span class="key">WebGL Renderer</span><span class="value" id="fp-webgl-renderer">读取中...</span></div>
-        <div class="cell"><span class="key">Canvas 指纹</span><span class="value" id="fp-canvas">读取中...</span></div>
+        <div class="cell"><span class="key">Canvas 配置</span><span class="value" id="fp-canvas-mode">${esc(canvasMode)}</span></div>
+        <div class="cell"><span class="key">Canvas 采样</span><span class="value" id="fp-canvas">读取中...</span></div>
         <div class="cell"><span class="key">AudioContext</span><span class="value" id="fp-audio">读取中...</span></div>
         <div class="cell"><span class="key">触控 / 插件</span><span class="value" id="fp-capabilities">读取中...</span></div>
         <div class="cell"><span class="key">DNT / Cookies</span><span class="value" id="fp-privacy">读取中...</span></div>
         <div class="cell wide"><span class="key">UA Client Hints</span><span class="value" id="fp-hints">读取中...</span></div>
         <div class="cell wide"><span class="key">User Agent</span><span class="value" id="fp-ua-full">读取中...</span></div>
+        <div class="cell"><span class="key">所选内核版本</span><span class="value" id="fp-selected-kernel">${esc(expected.kernelVersion || '未确认')}</span></div>
       </div>
     </section>
 
