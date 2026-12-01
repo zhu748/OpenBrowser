@@ -10,6 +10,7 @@ const { EventEmitter } = require('events');
 const { PassThrough } = require('stream');
 const {
   BrowserKernelManager,
+  cftPlatformKey,
   downloadFile,
   validateArchiveMemberName,
   safeInstalledBinary,
@@ -29,6 +30,8 @@ const {
 } = require('../browser-kernel');
 const { BrowserEngine, systemBrowserCandidatesForPlatform } = require('../../engine');
 const { Downloader } = require('../downloader');
+const { createKernelCatalog } = require('../kernel/catalog');
+const { CHROMIUM_CATALOG_URL, FIREFOX_RELEASES_URL, FIREFOX_VERSIONS_URL, firefoxPlatformDir } = require('../kernel-versions');
 const { ensureManifest } = require('../asset-integrity');
 
 function cftBinary(root) {
@@ -98,11 +101,45 @@ async function checkVersionedInstall(root) {
 async function checkConcurrentKernelRequests(root) {
   const progress = [];
   const manager = new BrowserKernelManager(root, { onProgress: event => progress.push(event) });
+  const platform = cftPlatformKey();
+  const version = '160.0.8157.0';
+  const firefoxVersion = '159.0.1';
   let fetches = 0;
-  const refresh = () => manager.refreshKernelCatalog('chromium', async () => ++fetches);
-  assert.deepEqual(await Promise.all([refresh(), refresh(), refresh()]), [1, 1, 1]);
-  await assert.rejects(manager.refreshKernelCatalog('chromium', async () => { throw Error('failed'); }), /failed/);
-  assert.equal(await refresh(), 2, 'a rejected catalog refresh can be retried');
+  let fail = false;
+  let installed = [];
+  const catalog = createKernelCatalog({
+    root: path.join(root, 'catalog'),
+    fetchJson: async (url) => {
+      if (url === FIREFOX_RELEASES_URL) return { releases: { stable: { category: 'stability', version: firefoxVersion } } };
+      if (url === FIREFOX_VERSIONS_URL) return { FIREFOX_ESR: '153.6.0esr' };
+      assert.equal(url, CHROMIUM_CATALOG_URL);
+      fetches += 1;
+      if (fail) throw Error('failed');
+      return { versions: [{ version, downloads: { chrome: [{ platform, url: 'https://storage.googleapis.com/test/chrome.zip' }] } }] };
+    },
+    listInstalledKernels: () => installed,
+  });
+  const refresh = () => catalog.listChromiumVersions({ refresh: true });
+  const responses = await Promise.all([refresh(), refresh(), refresh()]);
+  assert.deepEqual(responses, [responses[0], responses[0], responses[0]]);
+  assert.equal(fetches, 1);
+  assert.equal(responses[0].versions[0].installed, false);
+  installed = [{ engine: 'chromium', version }, { engine: 'firefox', version: firefoxVersion }];
+  assert.equal((await catalog.listChromiumVersions()).versions[0].installed, true);
+  assert.equal(fetches, 1, 'a valid catalog is reused from disk');
+  if (firefoxPlatformDir()) {
+    const firefox = await catalog.listFirefoxVersions();
+    assert.deepEqual(firefox.versions, [
+      { version: firefoxVersion, channel: 'release', installed: true },
+      { version: '153.6.0esr', channel: 'esr', installed: false },
+    ]);
+    assert.deepEqual(await catalog.listFirefoxVersions(), firefox);
+  }
+  fail = true;
+  await assert.rejects(refresh(), /failed/);
+  fail = false;
+  assert.equal((await refresh()).versions[0].version, version);
+  assert.equal(fetches, 3, 'a rejected catalog refresh can be retried');
 
   const transfers = [];
   const start = Downloader.prototype.start;

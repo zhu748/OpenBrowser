@@ -6,8 +6,10 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
+const { randomBytes } = require('node:crypto');
 const { renderWindowsInstaller, assertComponent } = require('./windows-installer');
 const { verifyFinalArtifact } = require('./verify-final-artifact');
+const { resolveUserDataRoot } = require('../main/user-data-path');
 
 function fixture(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-installer-'));
@@ -68,6 +70,65 @@ test('one exact manifest drives NSIS copy and deletion; unowned siblings survive
   for (const file of userFiles) assert(disk.has(file));
   assert(disk.has('$INSTDIR'));
   assert(!disk.has(target('empty')));
+});
+
+test('reapplying the installer plan preserves and reopens a window from the roaming data directory', async t => {
+  const { dir, render } = fixture(t);
+  const { BrowserEngine } = require('../engine');
+  const local = path.join(dir, 'AppData', 'Local');
+  const roaming = path.join(dir, 'AppData', 'Roaming');
+  const userData = resolveUserDataRoot({ appData: roaming, argv: [], env: {} });
+  const script = render();
+  assert.match(script, /^InstallDir "\$LOCALAPPDATA\\OpenBrowser"$/m);
+  const installDir = path.join(local, 'OpenBrowser');
+  const destination = name => path.join(installDir, ...name.split('\\').filter(Boolean));
+  const installFiles = () => {
+    for (const [, source, relative] of script.matchAll(/^  !insertmacro InstallFile "([^"]+)" "\$INSTDIR\\([^"]+)"$/gm)) {
+      const target = destination(relative);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.copyFileSync(source, target);
+    }
+    fs.writeFileSync(path.join(installDir, 'Uninstall.exe'), 'inert fixture');
+  };
+  const oldKey = process.env.OPENBROWSER_MASTER_KEY;
+  process.env.OPENBROWSER_MASTER_KEY = randomBytes(32).toString('hex');
+  let engine;
+  const boot = async () => {
+    fs.mkdirSync(userData, { recursive: true });
+    engine = new BrowserEngine({ getPath: () => userData });
+    await engine.init(null);
+  };
+  try {
+    installFiles();
+    await boot();
+    await engine.commitProfiles([{ id: 'fixture-window', name: 'Keep this window' }]);
+    await engine.flushPersistence();
+    engine.sqliteStore?.close();
+    engine = null;
+    const browserData = path.join(userData, 'browser-profiles-v2', 'fixture-window', 'session.txt');
+    fs.mkdirSync(path.dirname(browserData), { recursive: true });
+    fs.writeFileSync(browserData, 'fixture browser state');
+    assert(fs.existsSync(path.join(userData, 'openbrowser-data.db')));
+
+    const uninstall = script.split('Section "Uninstall"')[1];
+    assert.doesNotMatch(uninstall, /\$(?:APPDATA|LOCALAPPDATA)\b/i);
+    for (const [, relative] of uninstall.matchAll(/^  Delete "\$INSTDIR\\([^"]+)"$/gm)) {
+      fs.unlinkSync(destination(relative));
+    }
+    for (const [, relative = ''] of uninstall.matchAll(/^  RMDir "\$INSTDIR(?:\\([^"]+))?"$/gm)) {
+      const dir = destination(relative);
+      if (fs.existsSync(dir)) fs.rmdirSync(dir);
+    }
+    assert(!fs.existsSync(installDir));
+    installFiles();
+    await boot();
+    assert.equal(engine.profileForEdit('fixture-window').profile.name, 'Keep this window');
+    assert.equal(fs.readFileSync(browserData, 'utf8'), 'fixture browser state');
+  } finally {
+    engine?.sqliteStore?.close();
+    if (oldKey === undefined) delete process.env.OPENBROWSER_MASTER_KEY;
+    else process.env.OPENBROWSER_MASTER_KEY = oldKey;
+  }
 });
 
 test('reject ambiguous names, interpreter syntax, collisions and reparse entries before emitting code', t => {

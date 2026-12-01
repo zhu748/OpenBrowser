@@ -19,6 +19,9 @@ const output = values["out-dir"] ? path.resolve(values["out-dir"]) : path.join(a
 const parent = path.dirname(output);
 const iconDirectory = "frontend/src/workbench/icons";
 const entries = readEntries();
+const compilerInputs = new Set(Object.values(entries)
+  .filter(entry => typeof entry !== "string").map(entry => path.normalize(entry.source)));
+const sourcePrefix = path.join("frontend", "src") + path.sep;
 
 function readEntries() {
   const manifest = fs.readFileSync(path.join(__dirname, "workbench-entries.json"), "utf8");
@@ -157,10 +160,8 @@ function recoverBuilds(stage) {
   if (legacyPid !== undefined) fs.rmSync(lock, { force: true });
 }
 
-// Binary/asset inputs are copied verbatim by assemble() — their content never
-// influences compilation — so stat identity (size + mtime) is sufficient for
-// them and skips re-reading ~60MB of workbench assets on every
-// `npm start` --if-needed. Source files still hash by content.
+// Copied media uses stat identity. Compiler inputs (including SVG modules)
+// and standalone Vue sources use content hashes.
 const STAT_IDENTITY = /\.(?:png|jpe?g|gif|webp|ico|svg|woff2?|ttf|otf|eot|mp4|webm|wasm)$/i;
 
 function hashFiles(root, names, { statOnly = false } = {}) {
@@ -173,7 +174,8 @@ function hashFiles(root, names, { statOnly = false } = {}) {
         if (relative === "frontend" && name === "dist") continue;
         add(path.join(relative, name));
       }
-    } else if (statOnly || STAT_IDENTITY.test(relative)) {
+    } else if (statOnly || (STAT_IDENTITY.test(relative) &&
+        !relative.startsWith(sourcePrefix) && !compilerInputs.has(relative))) {
       hash.update(`${relative}\0s${stat.size}\0${stat.mtimeMs}\0`);
     } else {
       hash.update(`${relative}\0${stat.size}\0`).update(fs.readFileSync(file));

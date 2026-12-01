@@ -16,7 +16,7 @@ const {
 } = require('./download-naming');
 const fs = require('fs/promises');
 const path = require('path');
-const os = require('os');
+const { resolveUserDataRoot } = require('../main/user-data-path');
 const nodeCrypto = require('crypto');
 const {
   parseProcessContent,
@@ -104,15 +104,7 @@ function randomBetween(min, max) {
 
 function defaultRpaLogPath(userDataPath = null) {
   if (process.env.OPENBROWSER_RPA_LOG) return String(process.env.OPENBROWSER_RPA_LOG);
-  if (userDataPath) return path.join(userDataPath, 'logs', 'rpa-automation.log');
-  if (process.platform === 'darwin') {
-    return path.join(os.homedir(), 'Library', 'Application Support', 'openbrowser', 'logs', 'rpa-automation.log');
-  }
-  if (process.platform === 'win32') {
-    const base = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
-    return path.join(base, 'openbrowser', 'logs', 'rpa-automation.log');
-  }
-  return path.join(os.homedir(), '.config', 'openbrowser', 'logs', 'rpa-automation.log');
+  return path.join(userDataPath || resolveUserDataRoot(), 'logs', 'rpa-automation.log');
 }
 
 function compactError(error) {

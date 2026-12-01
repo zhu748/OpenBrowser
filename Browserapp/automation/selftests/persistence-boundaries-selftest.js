@@ -79,6 +79,32 @@ async function main() {
       } finally { await first; await trailing; fs.rename = rename; }
     });
 
+    await check('RPA retries replacement and preserves the last saved file if retries fail', async () => {
+      const target = path.join(root, 'rpa-retry.json');
+      const rpa = new RpaStore(target);
+      const rename = fs.rename;
+      let remaining = 1, attempts = 0;
+      fs.rename = async (source, destination) => {
+        if (destination === target) {
+          attempts += 1;
+          if (remaining-- > 0) throw Object.assign(new Error('busy fixture'), { code: 'EBUSY' });
+        }
+        return rename(source, destination);
+      };
+      try {
+        rpa.data.config.marker = 'saved';
+        await rpa._writeAtomic();
+        assert.equal(attempts, 2);
+        remaining = 4;
+        rpa.data.config.marker = 'unsaved';
+        await assert.rejects(rpa._writeAtomic(), { code: 'EBUSY' });
+        assert.equal(attempts, 6);
+        const saved = JSON.parse(decryptCredential(await fs.readFile(target)));
+        assert.equal(saved.config.marker, 'saved');
+        assert.ok(!(await fs.readdir(root)).some(name => name.startsWith('rpa-retry.json.tmp-')));
+      } finally { fs.rename = rename; }
+    });
+
     for (const kind of ['proxy', 'rpa']) {
       await check(`${kind} closes directory handles after unsupported fsync`, async () => {
         const open = fs.open;

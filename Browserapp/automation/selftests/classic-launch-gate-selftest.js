@@ -19,7 +19,7 @@ const settingsSave = 'system:save-client-settings';
 const info = 'system:info';
 const key = suffix => 'system.launchgate.' + suffix;
 const files = {
-  renderer: read('renderer.js'), main: read('main.js'), preload: read('preload.js'),
+  renderer: read('renderer.js'), preload: read('preload.js'),
   catalog: read('automation/data/locale/i18n-data.js'), i18n: read('i18n.js'), html: read('index.html'),
 };
 
@@ -50,13 +50,10 @@ async function fixture(t) {
   await store.saveLocalSettings({ memoryLimit: 61, diskLimit: 37 });
   const handlers = new Map(), recorded = [], receipts = [], ready = Promise.withResolvers();
   const registerTrustedIpc = (name, fn) => handlers.set(name, fn);
-  const mainStart = files.main.indexOf("  registerTrustedIpc('system:info'");
-  const mainEnd = files.main.indexOf('  // The renderer', mainStart);
-  assert.ok(mainStart !== -1 && mainEnd > mainStart);
-  vm.runInNewContext(files.main.slice(mainStart, mainEnd), {
-    registerTrustedIpc, startupReady: ready.promise, app: { getVersion: () => '0.0.0-fixture' },
-    store, settingsStore: store, defaultProfileDataRoot: profileRoot, process: { versions: {}, platform: 'linux' },
-    engine: undefined, automation: undefined,
+  requireApp('main/workbench-ipc').registerStartupIpc({
+    registerTrustedIpc, ready: ready.promise, app: { getVersion: () => '0.0.0-fixture' },
+    settingsStore: store, defaultProfileDataRoot: profileRoot,
+    getEngine: () => undefined, getAutomation: () => undefined, syncSession: { snapshot: () => ({ active: false }) },
   });
   const prepare = () => exact('main/system-ipc.js', { '../automation/local-settings': store }).registerSystemIpc({
     registerTrustedIpc, isQuitting: () => false,

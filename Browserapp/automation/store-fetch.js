@@ -18,6 +18,11 @@ const DEFAULT_CONCURRENCY = 4;
 const DEFAULT_TIMEOUT_MS = 30000;
 const MAX_ENTRIES = 50;
 
+function validChromeStoreId(value) {
+  const id = String(value || '');
+  return /^[a-p]{32}$/i.test(id) ? id.toLowerCase() : null;
+}
+
 /** Concurrency override, clamped to something sane. */
 function resolveConcurrency(value) {
   const n = Number(value);
@@ -72,6 +77,7 @@ async function fetchStoreEntries(ids, fetcher, options = {}) {
 
 module.exports = {
   fetchStoreEntries,
+  validChromeStoreId,
   resolveConcurrency,
   DEFAULT_CONCURRENCY,
   DEFAULT_TIMEOUT_MS,

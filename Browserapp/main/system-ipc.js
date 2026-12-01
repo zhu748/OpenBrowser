@@ -1,10 +1,7 @@
 'use strict';
 
-// System / app-update / cloud IPC domain, registered through the host sender
-// guard. Extracted from main.js' whenReady block; the early-registration set
-// (system:info, sync:state, rebuild:request) intentionally stays in main.js —
-// those must be registered BEFORE createWindow(), while everything here runs
-// after window creation.
+// System, updater and cloud IPC registered after runtime initialization.
+// workbench-ipc.js registers the renderer's initial channels before window creation.
 
 const cloudSync = require('../automation/cloud-sync');
 const appUpdate = require('../automation/app-update');

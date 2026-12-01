@@ -13,6 +13,7 @@ const { writeFileAtomic, isVersionedArchiveUrl, buildVersionFromUrl, pinnedArchi
 const { Downloader } = require('./downloader');
 const { cftPlatformKey, chromeStableBinaryRelative, chromeForTestingBinaryRelative, findExecutable, findExecutableSync, resolveWayfernBinary, wayfernSeedDirNames, findWayfernKernelBinary, findBundledWayfernKernel, findBundledChromeForTesting, findBundledChromeStable, bundledKernelVersion } = require('./kernel/discovery');
 const { createKernelMetadataClient } = require('./kernel/metadata');
+const { createKernelCatalog } = require('./kernel/catalog');
 const {
   validateArchiveMemberName,
   assertSafeExtractedTree,
@@ -40,17 +41,8 @@ const { isSystemBrowserExecutable } = require('./isolation');
 const { ensureManifest, readManifest, verifyManifest, verifyManifestSeal, MANIFEST_FILENAME } = require('./asset-integrity');
 const {
   assertChromeForTestingVersion,
-  CHROMIUM_CATALOG_URL,
-  CHROMIUM_CATALOG_MAX_BYTES,
-  CHROMIUM_CATALOG_TTL_MS,
-  CHROMIUM_CATALOG_MAJOR_LIMIT,
-  FIREFOX_RELEASES_URL,
-  FIREFOX_VERSIONS_URL,
-  FIREFOX_CATALOG_TTL_MS,
   FIREFOX_LOCALE,
   chromiumUrlForVersion,
-  filterChromiumCatalog,
-  filterFirefoxCatalog,
   firefoxPlatformDir,
   parseSha256Sums,
   firefoxArtifactFor,
@@ -558,7 +550,11 @@ class BrowserKernelManager {
     // lacked it, so two concurrent installs of the same version wrote the same
     // archive/partial file and raced on the same install tree.
     this.versionInstalls = new Map();
-    this.catalogRequests = new Map();
+    this.catalog = createKernelCatalog({
+      root: this.kernelsRoot,
+      fetchJson,
+      listInstalledKernels: () => this.listInstalledKernels(),
+    });
     // Result of the most recent install-tree check; surfaced through status().
     this.integritySummary = null;
     // Process-local cache for listInstalledKernels(). Keyed on the mtimeMs of
@@ -1092,91 +1088,12 @@ class BrowserKernelManager {
   // record.
   // -------------------------------------------------------------------------
 
-  chromiumCatalogPath() { return path.join(this.kernelsRoot, 'chromium-versions.json'); }
-  firefoxCatalogPath() { return path.join(this.kernelsRoot, 'firefox-versions.json'); }
-
-  async loadCatalogCache(file, platformKey, ttlMs) {
-    try {
-      const raw = JSON.parse(await fsp.readFile(file, 'utf8'));
-      if (!raw || typeof raw !== 'object') return null;
-      if (String(raw.platform || '') !== String(platformKey)) return null;
-      const fetchedAt = Date.parse(raw.fetchedAt || '');
-      if (!Number.isFinite(fetchedAt) || Date.now() - fetchedAt > ttlMs) return null;
-      if (!Array.isArray(raw.versions) || !raw.versions.length) return null;
-      return raw;
-    } catch (_) {
-      return null;
-    }
+  listChromiumVersions(options) {
+    return this.catalog.listChromiumVersions(options);
   }
 
-  async saveCatalogCache(file, payload) {
-    try {
-      await fsp.mkdir(this.kernelsRoot, { recursive: true });
-      await writeFileAtomic(file, JSON.stringify(payload, null, 2) + '\n');
-    } catch (_) { /* cache write is best-effort */ }
-  }
-
-  installedVersionSet(engine) {
-    return new Set(this.listInstalledKernels().filter(item => item.engine === engine).map(item => item.version));
-  }
-
-  refreshKernelCatalog(engine, fetchCatalog) {
-    const existing = this.catalogRequests.get(engine);
-    if (existing) return existing;
-    const pending = Promise.resolve().then(fetchCatalog).finally(() => this.catalogRequests.delete(engine));
-    this.catalogRequests.set(engine, pending);
-    return pending;
-  }
-
-  /** One Chrome for Testing build per major for this platform (cached 24h). */
-  async listChromiumVersions({ refresh = false } = {}) {
-    const plat = cftPlatformKey();
-    const file = this.chromiumCatalogPath();
-    let payload = refresh ? null : await this.loadCatalogCache(file, plat, CHROMIUM_CATALOG_TTL_MS);
-    // Older caches only contain the recent group. Refresh them from the full feed.
-    if (!Array.isArray(payload?.historicalVersions)) {
-      payload = await this.refreshKernelCatalog('chromium', async () => {
-        const feed = await fetchJson(CHROMIUM_CATALOG_URL, 0, CHROMIUM_CATALOG_MAX_BYTES);
-        const versions = filterChromiumCatalog(feed, plat, Infinity);
-        if (!versions.length) throw new Error(`当前平台无可用 Chrome for Testing 版本：${plat}`);
-        const fresh = {
-          platform: plat,
-          fetchedAt: new Date().toISOString(),
-          versions: versions.slice(0, CHROMIUM_CATALOG_MAJOR_LIMIT),
-          historicalVersions: versions.slice(CHROMIUM_CATALOG_MAJOR_LIMIT),
-        };
-        await this.saveCatalogCache(file, fresh);
-        return fresh;
-      });
-    }
-    const installed = this.installedVersionSet('chromium');
-    const decorate = rows => rows.map(item => ({ ...item, installed: installed.has(item.version) }));
-    return {
-      ...payload,
-      versions: decorate(payload.versions),
-      historicalVersions: decorate(payload.historicalVersions),
-    };
-  }
-
-  /** Firefox versions for this platform: newest release per major + current ESR. */
-  async listFirefoxVersions({ refresh = false } = {}) {
-    const plat = firefoxPlatformDir();
-    if (!plat) throw new Error(`当前平台无可用 Firefox 包：${process.platform}/${process.arch}`);
-    const file = this.firefoxCatalogPath();
-    const cached = refresh ? null : await this.loadCatalogCache(file, plat, FIREFOX_CATALOG_TTL_MS);
-    const payload = cached || await this.refreshKernelCatalog('firefox', async () => {
-      const [releases, current] = await Promise.all([
-        fetchJson(FIREFOX_RELEASES_URL),
-        fetchJson(FIREFOX_VERSIONS_URL),
-      ]);
-      const versions = filterFirefoxCatalog(releases, current);
-      if (!versions.length) throw new Error('Firefox 版本目录为空');
-      const fresh = { platform: plat, fetchedAt: new Date().toISOString(), versions };
-      await this.saveCatalogCache(file, fresh);
-      return fresh;
-    });
-    const installed = this.installedVersionSet('firefox');
-    return { ...payload, versions: payload.versions.map(item => ({ ...item, installed: installed.has(item.version) })) };
+  listFirefoxVersions(options) {
+    return this.catalog.listFirefoxVersions(options);
   }
 
   /**

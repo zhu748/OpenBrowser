@@ -7,6 +7,13 @@ const { resolveWebSocketDebuggerUrl } = require('./devtools');
 const { booleanValue, firstDefined, firstArray, firstString, mergeFingerprintOverrides, normalizeProfileInput, readProxyAssociation } = require('./input');
 const { ok, fail, redactProfileForApi, proxySummary } = require('./responses');
 const { isNoCredentialProxy } = require('../../shared/proxy-redact');
+const { maxProfileNumber } = require('../../shared/profile-values');
+
+function newProfileId(profiles) {
+  let id;
+  do { id = 'ob-' + Date.now().toString(36) + '-' + crypto.randomBytes(5).toString('hex'); } while (profiles?.has(id));
+  return id;
+}
 
 /** HTTP-independent handlers with explicit domain dependencies. */
 class ProfileRoutes {
@@ -47,15 +54,13 @@ class ProfileRoutes {
       'proxy', 'user_proxy_config', 'network_mode', 'networkMode',
     ].some((key) => Object.prototype.hasOwnProperty.call(body || {}, key));
     if (association.present) body = { ...body, ...association.patch };
-    const existingIds = new Set(this.engine.profiles ? [...this.engine.profiles.keys()] : []);
-    let id = firstString(body, ['user_id', 'userId', 'profile_id', 'profileId', 'id']).trim();
-    if (!id) {
-      do { id = 'ob-' + Date.now().toString(36) + '-' + crypto.randomBytes(5).toString('hex'); } while (existingIds.has(id));
-    }
+    const profiles = this.engine.profiles;
+    const id = firstString(body, ['user_id', 'userId', 'profile_id', 'profileId', 'id']).trim() || newProfileId(profiles);
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) return fail('invalid profile id', 400);
-    if (existingIds.has(id)) return fail('profile already exists', 409);
-    const numbers = this.engine.profiles ? [...this.engine.profiles.values()].map((item) => Number(item.number)).filter((n) => Number.isInteger(n) && n > 0) : [];
-    const number = Number.isInteger(Number(body.number)) && Number(body.number) > 0 ? Number(body.number) : ((numbers.reduce((maximum, value) => Math.max(maximum, value), 0) || 0) + 1);
+    if (profiles?.has(id)) return fail('profile already exists', 409);
+    const requestedNumber = Number(body.number);
+    const number = Number.isInteger(requestedNumber) && requestedNumber > 0
+      ? requestedNumber : maxProfileNumber(profiles?.values() ?? []) + 1;
     const rawProxy = String(body.proxy || '').trim();
     const userProxy = body.user_proxy_config && typeof body.user_proxy_config === 'object' ? body.user_proxy_config : {};
     const proxyType = String(userProxy.proxy_type || 'http').toLowerCase();
@@ -86,10 +91,7 @@ class ProfileRoutes {
       const created = this.normalizeProxyAssociationState(sanitized, association.present
         ? association
         : (hasManualProxyConfiguration ? { present: true, value: '' } : association));
-      // existingIds was snapshotted before the awaits above, so two concurrent
-      // creates carrying the same client id could both pass the 409 check and
-      // the later profile write would win silently. Re-check membership
-      // synchronously here (single-threaded between the check and the write).
+      // Check again at publication to keep explicit IDs create-only.
       if (this.engine.profiles?.has(id)) return fail('profile already exists', 409);
       return await this.engine.commitProfiles([created], {
         prepareReply: ([saved]) => ok({ user_id: id, profile_id: id, id,
@@ -184,17 +186,17 @@ class ProfileRoutes {
     try {
       // API patches were built from authoritative fields above. Publication
       // must still share the engine's maintenance/deletion and proxy rules.
-      await this.engine.syncProfiles([{ ...next, credentialsAction: 'replace', proxyAuthAction: 'clear' }]);
+      return await this.engine.commitProfiles([{ ...next, credentialsAction: 'replace', proxyAuthAction: 'clear' }], {
+        prepareReply: ([profile]) => ok({
+          profile_id: id,
+          ...proxySummary(profile, this.proxyStore, association.present ? association.value : undefined),
+          profile: redactProfileForApi(profile),
+        }),
+      });
     } catch (error) {
       if (['PROFILE_MAINTENANCE', 'PROFILE_DELETING', 'PROFILE_STALE_REV'].includes(error.code)) return fail(error.message, 409);
       throw error;
     }
-    const profile = this.engine.profiles.get(id);
-    return ok({
-      profile_id: id,
-      ...proxySummary(profile, this.proxyStore, association.present ? association.value : undefined),
-      profile: redactProfileForApi(profile),
-    });
   }
 
   async routeProfileDuplicate({ input }) {
@@ -204,9 +206,8 @@ class ProfileRoutes {
     if (!sourceId) return fail('source profile id required', 400);
     const source = this.engine.profiles.get(sourceId);
     if (!source) return fail('source profile not found', 404);
-    const numbers = [...this.engine.profiles.values()].map((item) => Number(item.number)).filter((n) => Number.isInteger(n) && n > 0);
-    const number = (numbers.reduce((maximum, value) => Math.max(maximum, value), 0) || 0) + 1;
-    const id = 'ob-' + Date.now().toString(36) + '-' + crypto.randomBytes(5).toString('hex');
+    const number = maxProfileNumber(this.engine.profiles.values()) + 1;
+    const id = newProfileId(this.engine.profiles);
     const base = this.engine.sanitizeProfile(source);
     const requestedStartUrl = duplicateInput.startUrl !== undefined
       ? String(duplicateInput.startUrl || '').trim()
@@ -247,8 +248,9 @@ class ProfileRoutes {
         mediaLabels: undefined,
       },
     });
-    await this.engine.syncProfiles([next]);
-    return ok({ profile_id: id, profile: redactProfileForApi(this.engine.profiles.get(id) || next) });
+    return this.engine.commitProfiles([next], {
+      prepareReply: ([profile]) => ok({ profile_id: id, profile: redactProfileForApi(profile) }),
+    });
   }
 
   async routeProfileDelete({ input }) {

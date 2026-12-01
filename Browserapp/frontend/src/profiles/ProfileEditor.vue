@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { message, request } from '../desktop';
-import { editProfile, readProfile } from './api';
+import { createProfile, createProfiles, editProfile, readProfile } from './api';
 import { changedSettings, preferenceFields, readSettings, systems } from './settings';
 import { customProxy, directProxy, libraryProxy, listProxies, proxyAddress, proxyChoice, proxyFields, type ProxySummary } from '../proxies/api';
 
@@ -114,9 +114,9 @@ function save() {
         await request('templates:save', { ...(templateId ? { id: Number(templateId) } : {}), templateName: name.value.trim(), content: JSON.stringify(payload) });
       } else if (batch) {
         if (!Number.isInteger(count.value) || count.value < 1 || count.value > 100) throw new Error('批量数量须为 1–100');
-        await request('profiles:create-batch', { ...payload, createCount: count.value, windowNamePrefix: fields.windowName });
+        await createProfiles(payload, count.value, fields.windowName);
       } else {
-        await request('profiles:create', payload);
+        await createProfile(payload);
       }
     }
     if (alive) done();

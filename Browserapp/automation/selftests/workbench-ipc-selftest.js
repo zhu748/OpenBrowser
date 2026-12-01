@@ -1640,7 +1640,67 @@ async function profilePreviewValidationChecks() {
   assert.equal(closedProgress, 2);
 }
 
+async function standalonePaginationChecks() {
+  const file = path.resolve(__dirname, '../../frontend/src/read-paged-list.ts');
+  const { code } = require('esbuild').transformSync(await fs.readFile(file, 'utf8'), { loader: 'ts', format: 'esm' });
+  const { createPagedReader } = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
+  const loading = [], errors = [], pages = [], applied = [];
+  const reader = createPagedReader(value => loading.push(value), error => errors.push(error));
+  const apply = (result, page) => applied.push({ rows: result.rows, page });
+  const late = Promise.withResolvers();
+  const old = reader.load(1, 25, () => late.promise, apply);
+  await reader.load(4, 25, async page => {
+    pages.push(page);
+    return { rows: page === 2 ? ['second'] : [], total: 30 };
+  }, apply);
+  late.resolve({ rows: ['old'], total: 1 });
+  await old;
+  assert.deepEqual(pages, [4, 2]);
+  assert.deepEqual(applied, [{ rows: ['second'], page: 2 }]);
+  assert.deepEqual(loading, [true, true, false]);
+  const closing = Promise.withResolvers();
+  const read = reader.load(1, 25, () => closing.promise, apply);
+  reader.dispose();
+  closing.reject(Error('late failure'));
+  await read;
+  assert.deepEqual(errors, []);
+  assert.equal(applied.length, 1);
+}
+
+async function standaloneProfileRequestChecks() {
+  const { build } = require('esbuild');
+  const { outputFiles } = await build({
+    entryPoints: [path.resolve(__dirname, '../../frontend/src/profiles/api.ts')],
+    bundle: true, write: false, format: 'cjs',
+  });
+  const module = { exports: {} };
+  const calls = [];
+  vm.runInNewContext(outputFiles[0].text, { module, window: { rebuild: { request: (method, payload) => {
+    calls.push([method, structuredClone(payload)]);
+    return captureIpcResult(() => {
+      if (method === 'profiles:update') {
+        throw Object.assign(Error('stale'), { code: 'PROFILE_STALE_REV', stale: [{ id: payload.id, baseRev: payload.rev, rev: 8 }] });
+      }
+      return method === 'profiles:purge-trash' ? { deleted: 0 } : { successCount: 2 };
+    });
+  } } } });
+  const { editProfile, createProfiles, runProfileAction } = module.exports;
+  await assert.rejects(editProfile('window', 7, { id: 'other', rev: 99 }), error =>
+    error.code === 'PROFILE_STALE_REV' && error.stale[0].rev === 8);
+  assert.equal((await createProfiles({ createCount: 70, windowNamePrefix: 'ignored' }, 2, 'Test')).successCount, 2);
+  assert.equal((await runProfileAction('purge', { id: 'window', trashedAt: '2026-10-01', rev: 8 })).deleted, 0);
+  await runProfileAction('purge', { id: 'old' });
+  assert.deepEqual(calls, [
+    ['profiles:update', { id: 'window', rev: 7 }],
+    ['profiles:create-batch', { createCount: 2, windowNamePrefix: 'Test' }],
+    ['profiles:purge-trash', { ids: ['window'], trashedAtById: { window: '2026-10-01' }, revisions: { window: 8 } }],
+    ['profiles:purge-trash', { ids: ['old'], trashedAtById: { old: null } }],
+  ]);
+}
+
 async function main() {
+  await standalonePaginationChecks();
+  await standaloneProfileRequestChecks();
   await tableChecks();
   await accountPageChecks();
   await projectListPageChecks();

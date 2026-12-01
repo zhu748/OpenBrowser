@@ -173,14 +173,41 @@ async function testOopifSessionAttachment() {
 }
 
 async function testFullscreenAndGeometrySync() {
+  const { createSyncActions, registerSyncIpc } = require('../../main/sync-ipc');
+  const handlers = new Map();
+  const layouts = [];
+  const transitions = [];
+  const actionEngine = { runningWithCdp: ids => ids.map((id, port) => ({ id, item: { id, port: port + 1 } })) };
+  const actions = createSyncActions({
+    engine: actionEngine, tile: (...args) => layouts.push(args),
+    browser: {
+      async setWindowState(port, state, options) {
+        transitions.push({ port, state, options });
+        return { degraded: port === 2 };
+      },
+      async insertText(port, text) { return { targetId: port + ':' + text }; },
+    },
+  });
+  registerSyncIpc({ registerTrustedIpc: (key, handler) => handlers.set(key, handler), engine: actionEngine, actions });
+  const ids = ['first', 'second'];
+  const windowAction = handlers.get('sync:window');
+  assert.deepEqual(await windowAction({}, { ids, action: 'fullscreen' }), { success: true, count: 2, degraded: 1 });
+  assert.deepEqual(transitions, [1, 2].map(port => ({
+    port, state: 'fullscreen', options: { verify: true, fallbackState: 'maximized' },
+  })));
+  await windowAction({}, { ids, action: 'cascade' });
+  assert.deepEqual(layouts, [[ids, true]]);
+  assert.deepEqual(await handlers.get('sync:text-batch')({}, { ids, texts: ['one', 'two'] }), {
+    success: true,
+    profiles: [{ id: 'first', targetId: '1:one', textLength: 3 }, { id: 'second', targetId: '2:two', textLength: 3 }],
+    failures: [],
+  });
   const mainSource = fs.readFileSync(path.join(__dirname, '..', '..', 'main.js'), 'utf8');
   const liveSyncSource = fs.readFileSync(path.join(__dirname, '..', '..', 'live-sync-v5.js'), 'utf8');
   const rendererSource = fs.readFileSync(path.join(__dirname, '..', '..', 'renderer.js'), 'utf8');
   // The window-button wiring moved from renderer.js into ui/ui-proxy-wiring.js
   // (renderer decomposition part 2); the assertion follows the module.
   const proxyWiringSource = fs.readFileSync(path.join(__dirname, '..', '..', 'ui/ui-proxy-wiring.js'), 'utf8');
-  assert.ok(mainSource.includes("['minimized', 'normal', 'maximized', 'fullscreen']"), 'sync:window must allow fullscreen');
-  assert.ok(mainSource.includes("fallbackState: 'maximized'"), 'fullscreen window actions must retain a compatibility fallback');
   assert.ok(mainSource.includes("pauseGeometrySync?.(3500"), 'manual tile/cascade must invalidate in-flight geometry sync');
   assert.ok(baseInjection.includes("send('surface'"), 'page focus changes must protect browser-owned surfaces');
   assert.ok(baseInjection.includes("addEventListener('blur'"));

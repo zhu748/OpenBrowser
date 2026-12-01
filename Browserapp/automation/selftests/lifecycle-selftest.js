@@ -931,6 +931,7 @@ async function testQuitFlushFailureStillCleansUp() {
   const warnings = [];
   const failedWrite = (label) => async () => { calls.push(label); throw new Error(label + ' failed'); };
   const context = {
+    startup: { cancel() {} }, stopAutomationForQuit: () => context.automation.stop(),
     quitCleanupPromise: null, quitting: false, quitCleanupSettled: false, fatalFailure: false,
     localUiSync: undefined, localUiService: undefined,
     destroyTray: () => {},
@@ -942,8 +943,7 @@ async function testQuitFlushFailureStillCleansUp() {
       flushSettingsWriter: failedWrite('settings'),
     },
     automation: {
-      rpaStore: { flush: () => { calls.push('rpa'); throw new Error('rpa failed'); } },
-      stop: async () => { calls.push('automation-stop'); },
+      stop: failedWrite('automation-stop'),
     },
     liveSync: { stop: () => { calls.push('sync-stop'); } },
     cloudOps: { runQuitCloudBackup: async () => { calls.push('backup'); } },
@@ -953,7 +953,7 @@ async function testQuitFlushFailureStillCleansUp() {
     console: { warn: (...args) => warnings.push(args.join(' ')) },
   };
   await require('vm').runInNewContext(source.slice(start, end) + '\nbeginQuitCleanup();', context);
-  assert.deepStrictEqual(calls, ['engine', 'settings', 'rpa', 'sync-stop', 'automation-stop', 'shortcut-stop', 'exit']);
+  assert.deepStrictEqual(calls, ['engine', 'settings', 'sync-stop', 'automation-stop', 'shortcut-stop', 'exit']);
   assert.strictEqual(warnings.length, 3, 'every failed flush must be reported');
   assert.strictEqual(context.quitCleanupSettled, true);
   for (const scenario of ['automation-failure', 'unconfirmed-stop', 'healthy']) {
@@ -962,7 +962,6 @@ async function testQuitFlushFailureStillCleansUp() {
     context.quitCleanupPromise = null;
     context.engine.flushPersistence = async () => {};
     context.settingsStore.flushSettingsWriter = async () => {};
-    context.automation.rpaStore.flush = async () => {};
     context.automation.stop = scenario === 'automation-failure' ? failedWrite('automation-stop') : async () => {};
     context.drainBrowsersForQuit = async () => ({ stopped: scenario !== 'unconfirmed-stop', remaining: [], errors: [] });
     await require('vm').runInNewContext(source.slice(start, end) + '\nbeginQuitCleanup();', context);

@@ -67,6 +67,7 @@ function offlineStartEngine(tmp, emitted = []) {
   return Object.assign(engine, {
     emit: (message) => emitted.push(message), persist: async () => {},
     prepareProfileProxyForStart: async (item) => item, ensureExitNetworkForLocale: async () => {},
+    ensureKernelBootstrap: async () => {},
     kernelStatus: () => ({ installed: true }), chooseBrowser: () => ({ path: path.join(tmp, 'unused'), version: '128.0' }),
     drainProfileHelpers: async () => ({ known: true, pids: [] }),
     resolveStartupUrls: () => { throw Error('Failed preparation must stop before browser startup'); },

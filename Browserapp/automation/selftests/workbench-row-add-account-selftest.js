@@ -114,9 +114,12 @@ async function fixture(t, sqlite) {
   let drawer, onEvent, dismissed = 0, falseReceipt = false;
   engine.on(event => onEvent?.(event));
   const bridgeCode = (await read('rebuild/renderer-bridge.js')).replace(/^import\s+[\s\S]*?;$/gm, '');
+  const { isProjectListChange } = await import('../../rebuild/workbench-table.mjs');
   const bridge = vm.createContext({
     createProfileLifecycleBridge: () => ({ handle: noop }),
     invalidateProfileTableCache: () => activity.push('invalidated'),
+    invalidateProjectListCache: noop,
+    isProjectListChange,
     currentScope: () => null,
     $t: key => key,
     rebuild: { onEvent: handler => { onEvent = handler; }, request: (method, payload) => captureIpcResult(() => {
@@ -288,7 +291,9 @@ test('cancel, persistence rejection, and an unconfirmed boolean never update the
     await attempt;
   } finally { backend.persist = persist; }
   assert.equal(f.errors.length, 1);
-  assert.deepEqual([f.dismissed(), f.resets(), f.cache.length, f.activity.length], [1, 0, 0, 0]);
+  assert.deepEqual([f.dismissed(), f.resets(), f.cache.length], [1, 0, 0]);
+  // The write rollback reprojects the roster from persisted state.
+  assert.deepEqual(f.activity.splice(0), ['invalidated', 'table refresh event']);
   assert.ok(JSON.stringify(f.row) === JSON.stringify(f.rowBefore));
   let durable = await f.reopen();
   assert.equal(durable.platform.accounts.length, 1);

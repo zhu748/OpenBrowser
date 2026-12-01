@@ -29,7 +29,6 @@ async function startAutomation(context = {}) {
     endSync,
     restartSync,
     getSyncState,
-    setSelection,
     tile,
     emit = () => {},
     port = Number(process.env.OPENBROWSER_API_PORT || 50325),
@@ -86,12 +85,10 @@ async function startAutomation(context = {}) {
   });
 
   const syncBridge = new WindowSyncBridge({
-    getLiveSync: () => liveSync,
     beginSync,
     endSync,
     restartSync,
     getSyncState,
-    setSelection,
     tile,
     // Read-only accessors are reached from the health endpoint, so they must
     // tolerate a stack mounted without the sync controller.
@@ -118,7 +115,7 @@ async function startAutomation(context = {}) {
   let info = null;
   if (localApi) {
     info = { ...localApi.info(), enabled: false };
-    if (context.apiEnabled !== false) {
+    if (context.apiEnabled !== false && context.canStartApi?.() !== false) {
       try { info = { ...await localApi.start(), enabled: true }; }
       catch (error) {
         await localApi.stop();

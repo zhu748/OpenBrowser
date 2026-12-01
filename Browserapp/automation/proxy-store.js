@@ -4,6 +4,7 @@ const fsp = require('fs/promises');
 const path = require('path');
 const crypto = require('crypto');
 const credentialCrypto = require('../credential-crypto');
+const { writeRawAtomically } = require('../engine/atomic-file');
 const {
   parseProxy,
   parseProxyInput,
@@ -310,27 +311,8 @@ class ProxyStore {
     }
   }
 
-  async _writeAtomic(targetPath, payload) {
-    const directory = path.dirname(targetPath);
-    await fsp.mkdir(directory, { recursive: true });
-    const temporary = `${targetPath}.tmp-${process.pid}-${uid()}`;
-    let handle = null;
-    try {
-      handle = await fsp.open(temporary, 'wx', 0o600);
-      await handle.writeFile(payload);
-      await handle.sync();
-      await handle.close();
-      handle = null;
-      await fsp.rename(temporary, targetPath);
-      try {
-        const directoryHandle = await fsp.open(directory, 'r');
-        try { await directoryHandle.sync(); }
-        finally { await directoryHandle.close(); }
-      } catch (_) {}
-    } finally {
-      if (handle) await handle.close().catch(() => {});
-      await fsp.rm(temporary, { force: true }).catch(() => {});
-    }
+  _writeAtomic(targetPath, payload) {
+    return writeRawAtomically(targetPath, payload, 0o600, { maxAttempts: 1 });
   }
 
   async _persistData(nextData, { allowCorruptReplace = false } = {}) {

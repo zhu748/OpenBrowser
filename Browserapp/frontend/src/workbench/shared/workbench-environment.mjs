@@ -50,6 +50,7 @@ function traceOperation(message, details) {
   trace(`${message}:start`, details);
   return data => trace(`${message}:end`, { duration: `${Math.round(performance.now() - start)}ms`, ...data });
 }
-export { menuCollapsed as xi, themeChannel as zt, isWindows as pi, isMac as ui, isMainWindow as di, finishLoading as ci,
+export { isWindows, isMac, finishLoading, menuCollapsed as xi, themeChannel as zt,
+  isWindows as pi, isMac as ui, isMainWindow as di, finishLoading as ci,
   compare as gi, supportsProxyExport as ti, supportsAgentMarkdown as ni, supportsAgent as ri, supportsLaunchOptions as ai,
   supportsLatestLaunch as oi, isSmallTouchScreen as fi, hostPlatform as br, unsupportedKernel as En, trace as gt, traceOperation as ht };

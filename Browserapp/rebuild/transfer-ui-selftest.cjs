@@ -17,7 +17,7 @@ const { writeRawAtomically, loadEngineStartupState } = require("../engine/state-
 const { TrackedProfileMap } = require("../engine/profile-revisions");
 const profileStore = require("../engine/profile-store-api");
 const status = require("../engine/status-api");
-const { captureIpcResult } = require("../shared/ipc-result");
+const { registerWorkbenchRequest } = require("../main/workbench-ipc");
 const { createLocalRouteRegistry, resolveLocalRoute } = require("./local-route-registry");
 
 const app = path.resolve(__dirname, "..");
@@ -104,13 +104,9 @@ async function fixture(t, { sqlite, count = 2 }) {
     },
   });
   await service.load();
-  const main = await read("main.js");
-  const start = main.indexOf("registerTrustedIpc('rebuild:request'");
-  const end = main.indexOf("\n  }\n  registerTrustedIpc('system:info'", start);
-  assert.ok(start > 0 && end > start);
   const handlers = new Map();
-  vm.runInNewContext(main.slice(start, end), { registerTrustedIpc: (method, fn) => handlers.set(method, fn),
-    captureIpcResult, startupReady: Promise.resolve(), localUiService: service });
+  registerWorkbenchRequest({ registerTrustedIpc: (method, fn) => handlers.set(method, fn),
+    ready: Promise.resolve(), getLocalService: () => service });
   const bridgeSource = (await read("rebuild/renderer-bridge.js")).replace(/^import\s+[\s\S]*?;$/gm, "");
   const pageSource = await read("rebuild/local-pages.js");
   const pageNames = ["ipc", "btn", "shell", "table", "Transfers"];

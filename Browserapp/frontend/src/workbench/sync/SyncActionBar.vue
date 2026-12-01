@@ -1,6 +1,6 @@
 <script setup>
 import { h } from 'vue';
-import { pi as isWindows } from './utils-BIWenCnY.js';
+import { isWindows } from './workbench-environment.js';
 import { t as translate } from './locales-BfKu2SD4.js';
 import { Z as Icon } from './basecomponent-ClhuVxJN.js';
 import { t as vRipple } from './ripple-DKjDc6yC.js';

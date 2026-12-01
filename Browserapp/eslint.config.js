@@ -424,6 +424,26 @@ module.exports = [
     },
   },
   {
+    // This serialized fragment shares the assembled scope of both renderers.
+    // Keep the native wrapper's parameter list while it forwards arguments.
+    files: ['automation/fingerprint/runtime/canvas-2d-fragment.js'],
+    languageOptions: { globals: {
+      canvasBytePixels: 'readonly',
+      canvasImageWidth: 'readonly',
+      canvasImageHeight: 'readonly',
+      canvasImageColorSpace: 'readonly',
+      applyCanvasNoise: 'readonly',
+      invokeNativeText: 'readonly',
+    } },
+    rules: {
+      'no-unused-vars': ['warn', {
+        argsIgnorePattern: '^_|^(?:text|args)$',
+        varsIgnorePattern: '^_',
+        caughtErrorsIgnorePattern: '^_',
+      }],
+    },
+  },
+  {
     files: ['engine/**/*.js', 'main/**/*.js', 'network/**/*.js', 'automation/kernel/**/*.js', 'automation/api/**/*.js',
       'automation/user-agent.js', 'automation/fingerprint/persona-ua.js'],
     rules: {

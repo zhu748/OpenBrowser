@@ -13,9 +13,9 @@ function chromiumPreferencesPath(root) {
   return assertSafeProfileChild(root, path.join(root, "Default", "Preferences"));
 }
 
-async function readChromiumLaunchPreferences(root, { allowMissing = true, filePath = null } = {}) {
+async function readChromiumLaunchPreferences(root, { allowMissing = true } = {}) {
   // Validation errors must never be handled as an absent Preferences file.
-  const file = filePath || await chromiumPreferencesPath(root);
+  const file = await chromiumPreferencesPath(root);
   let raw;
   try {
     raw = await fsp.readFile(file);
@@ -107,8 +107,7 @@ const SEARCH_ENGINE_TEMPLATES = {
 async function applyDefaultSearchEngine(root, engine) {
   if (!Object.hasOwn(SEARCH_ENGINE_TEMPLATES, engine)) return false;
   const template = SEARCH_ENGINE_TEMPLATES[engine];
-  const prefsPath = await chromiumPreferencesPath(root);
-  const prefs = await readChromiumLaunchPreferences(root, { filePath: prefsPath });
+  const prefs = await readChromiumLaunchPreferences(root);
   prefs.default_search_provider_data =
     prefs.default_search_provider_data &&
     typeof prefs.default_search_provider_data === "object"
@@ -128,6 +127,8 @@ async function applyDefaultSearchEngine(root, engine) {
     sync_guid: "openbrowser-" + String(engine),
     alternate_urls: [],
   };
+  // The read and replacement each require a current, validated path.
+  const prefsPath = await chromiumPreferencesPath(root);
   try {
     // Atomic write (temp + rename): a partial Preferences file would be read by
     // the kernel as a corrupt profile on the very next launch.

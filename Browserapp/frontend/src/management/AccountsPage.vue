@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { message, request } from '../desktop';
+import { createPagedReader } from '../read-paged-list';
 import ProfilePicker from './ProfilePicker.vue';
 
 const props = defineProps<{ create?: boolean; openAccounts: (create?: boolean) => unknown }>();
@@ -52,35 +53,21 @@ const exportOpen = ref(false);
 const includeCredentials = ref(false);
 const last = computed(() => Math.max(1, Math.ceil(total.value / size)));
 let mounted = true;
-let revision = 0;
 let viewRevision = 0;
 
-async function load(target = page.value) {
-  const ticket = ++revision;
-  loading.value = true;
-  try {
-    const queryValue = filter.value;
-    const queryKey = scope.value;
-    const fetchPage = (index: number) => request<{ rows: Account[]; total: number }>('accounts:list', {
-      queryKey, queryValue, page_index: index, page_size: size,
-    });
-    let result = await fetchPage(target);
-    if (ticket !== revision || !mounted) return;
-    const finalPage = Math.max(1, Math.ceil(result.total / size));
-    if (target > finalPage) {
-      target = finalPage;
-      result = await fetchPage(target);
-      if (ticket !== revision || !mounted) return;
-    }
+const reader = createPagedReader<Account>(value => { loading.value = value; }, failure => { error.value = message(failure); });
+function load(target = page.value) {
+  const queryValue = filter.value;
+  const queryKey = scope.value;
+  const fetchPage = (index: number) => request<{ rows: Account[]; total: number }>('accounts:list', {
+    queryKey, queryValue, page_index: index, page_size: size,
+  });
+  return reader.load(target, size, fetchPage, (result, currentPage) => {
     rows.value = result.rows;
     total.value = result.total;
-    page.value = target;
+    page.value = currentPage;
     ready.value = true;
-  } catch (failure) {
-    if (ticket === revision && mounted) error.value = message(failure);
-  } finally {
-    if (ticket === revision && mounted) loading.value = false;
-  }
+  });
 }
 
 function dismiss() {
@@ -226,7 +213,7 @@ watch(() => props.create, create => {
   if (!create) void load(1);
 });
 onMounted(() => { if (!props.create) void load(1); });
-onBeforeUnmount(() => { mounted = false; revision++; imported.value = null; batch.value = ''; dismiss(); });
+onBeforeUnmount(() => { mounted = false; reader.dispose(); imported.value = null; batch.value = ''; dismiss(); });
 </script>
 
 <template>

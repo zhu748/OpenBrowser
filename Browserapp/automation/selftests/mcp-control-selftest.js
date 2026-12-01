@@ -11,6 +11,7 @@ const { ProxyStore } = require('../proxy-store');
 const { RpaStore } = require('../rpa-store');
 const { RpaEngine } = require('../rpa-engine');
 const { WindowSyncBridge } = require('../window-sync-bridge');
+const { createSyncSession } = require('../../main/sync-session');
 const { AppCenter } = require('../app-center');
 const credentialCrypto = require('../../credential-crypto');
 
@@ -135,19 +136,28 @@ async function runIntegration(directory, resources) {
   const rpaStore = resources.rpaStore = new RpaStore(rpaFile);
   await rpaStore.load();
   const rpa = resources.rpa = new RpaEngine({ engine, store: rpaStore, emit: () => {} });
-  const syncState = { active: false, selected: [] };
   let syncTileCount = 0;
   let syncSettingsUpdateCount = 0;
+  const tile = async () => { syncTileCount += 1; return true; };
+  const updateSettings = patch => { syncSettingsUpdateCount += 1; return patch; };
+  const syncSession = createSyncSession({
+    getEngine: () => ({ runningWithCdp: ids => ids.map(id => ({ id })) }),
+    getController: () => ({ start() {}, stop() {}, updateSettings }),
+    sanitizeIds: ids => ids,
+    tile,
+    syncTabs: () => ({}),
+    color: () => {},
+    emit: () => {},
+    isQuitting: () => false,
+  });
   const syncBridge = new WindowSyncBridge({
-    getLiveSync: () => null,
-    beginSync: async (ids) => { syncState.active = Boolean(ids?.length); syncState.selected = ids || []; return syncState; },
-    endSync: () => { syncState.active = false; return syncState; },
-    restartSync: async () => syncState,
-    getSyncState: () => syncState,
-    setSelection: (ids) => { syncState.selected = ids; },
-    tile: async () => { syncTileCount += 1; return true; },
+    beginSync: syncSession.start,
+    endSync: syncSession.stop,
+    restartSync: syncSession.restart,
+    getSyncState: syncSession.snapshot,
+    tile,
     getSettings: () => ({}),
-    updateSettings: (patch) => { syncSettingsUpdateCount += 1; return patch; },
+    updateSettings,
   });
   const appCenter = new AppCenter({ engine });
   const api = resources.api = new LocalApiServer({
@@ -362,7 +372,8 @@ async function runIntegration(directory, resources) {
   const dedicatedSyncSettings = await request('POST', '/api/sync/settings', { keyboard: false });
   record('local-api sync settings use dedicated route', dedicatedSyncSettings.status === 200 && syncSettingsUpdateCount === 1);
   const syncStart = await request('POST', '/api/sync/start', { profileIds: ['mcp-fp', 'fp1'], operate: 'click,scroll' });
-  record('local-api sync start', syncStart.status === 200 && syncStart.body.code === 0 && syncTileCount === 1 && syncState.active === true);
+  record('local-api sync start', syncStart.status === 200 && syncStart.body.code === 0
+    && syncTileCount === 1 && syncSession.snapshot().active && syncSettingsUpdateCount === 2);
 
   const encodedPlanId = 'plan id/encoded';
   await rpaStore.upsertPlan({ id: encodedPlanId, plan_name: 'Encoded Plan', profile_ids: ['fp1'], steps: [{ type: 'wait', ms: 1 }] });

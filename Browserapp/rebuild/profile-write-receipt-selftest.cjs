@@ -286,14 +286,17 @@ async function runCreateCase(root, sqlite, operation, phase) {
   } finally { engine.sqliteStore?.close(); }
 }
 
-async function runApiCreateCase(root, sqlite) {
+async function runApiWriteCase(root, sqlite) {
   const engine = await openLocalEngine(root, sqlite);
   const routes = new ProfileRoutes({ engine });
   const { emit, persist } = engine;
-  let failNotification = false, statusCalls = 0;
+  let failNotification = false, statusCalls = 0, afterNotification;
   engine.status = () => { statusCalls++; throw Error("fixture status unavailable"); };
   engine.emit = function (event) {
-    if (failNotification && event.action === "profiles-update") throw Error("fixture notification unavailable");
+    if (event.action === "profiles-update") {
+      afterNotification?.();
+      if (failNotification) throw Error("fixture notification unavailable");
+    }
     return emit.call(this, event);
   };
   const secret = "synthetic-create-account-secret";
@@ -313,17 +316,46 @@ async function runApiCreateCase(root, sqlite) {
       assert.equal(engine.profiles.get(id).platform.accounts[0].password, secret);
       assert.ok(!JSON.stringify(result).includes(secret), "the public acknowledgement still redacts credentials");
     }
+    const id = "notification-fault";
+    const update = name => routes.routeProfileUpdate({ input: { id, name } });
+    const duplicate = () => routes.routeProfileDuplicate({ input: { id } });
+    const updated = await update("Updated");
+    assert.equal(updated.code, 0);
+    assert.equal(updated.data.profile.name, "Updated");
+    assert.ok(!JSON.stringify(updated).includes(secret));
+    const copied = await duplicate();
+    assert.equal(copied.code, 0);
+    assert.notEqual(copied.data.profile_id, id);
+    assert.deepEqual(engine.profiles.get(copied.data.profile_id).platform.accounts, []);
+
+    failNotification = false;
+    let laterWrite;
+    afterNotification = () => {
+      afterNotification = undefined;
+      laterWrite = engine.commitProfiles([{ ...engine.profiles.get(id), name: "Later" }]);
+    };
+    const first = await update("First");
+    await laterWrite;
+    assert.equal(first.data.profile.name, "First", "the HTTP receipt describes its own write");
+    assert.equal(engine.profiles.get(id).name, "Later");
+
+    const size = engine.profiles.size;
     engine.persist = async () => { throw Error("fixture disk write failed"); };
+    await assert.rejects(update("Failed"), /fixture disk write failed/);
+    await assert.rejects(duplicate(), /fixture disk write failed/);
+    assert.equal(engine.profiles.get(id).name, "Later");
+    assert.equal(engine.profiles.size, size);
     const failed = await create("write-fault");
     assert.equal(failed.code, 400, "a real write failure must remain a rejected request");
     assert.match(failed.msg, /fixture disk write failed/);
     assert.equal(engine.profiles.has("write-fault"), false);
     engine.persist = persist;
     assert.equal((await create("status-fault")).code, 409, "an explicit ID still rejects replay as before");
-    assert.equal(statusCalls, 0, "API creates do not read the fleet status");
+    assert.equal(statusCalls, 0, "API writes do not read the fleet status");
     const durable = sqlite ? engine.sqliteStore.getAllProfiles()
       : (await readEngineStateCandidate(engine.stateFile)).saved.profiles;
-    assert.deepEqual(new Set(durable.map(profile => profile.id)), new Set(["status-fault", "notification-fault"]));
+    assert.deepEqual(new Set(durable.map(profile => profile.id)), new Set(["status-fault", id, copied.data.profile_id]));
+    assert.equal(durable.find(profile => profile.id === id).name, "Later");
   } finally {
     engine.persist = persist;
     engine.sqliteStore?.close();
@@ -444,7 +476,7 @@ async function main() {
         ["update", runCase, ["healthy", "projection", "notification", "late-read", "catalog", "write", "overlap"]],
         ["create", runCreateCase, ["projection", "notification", "write", "overlap"]],
         ["create-batch", runCreateCase, ["projection", "notification", "write", "overlap", "invalid-list"]],
-        ["api-create", runApiCreateCase, ["receipt"]],
+        ["api-write", runApiWriteCase, ["receipt"]],
         ["form", runSettingsRoundTrip, ["round-trip"]],
       ]) {
         for (const phase of phases) {

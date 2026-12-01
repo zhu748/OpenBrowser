@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import { message, request, subscribe } from '../desktop';
-import { queryProfiles, type ProfileRow } from './api';
+import { message, subscribe } from '../desktop';
+import { createPagedReader } from '../read-paged-list';
+import { queryProfiles, runProfileAction, type ProfileAction, type ProfileRow } from './api';
 
 const props = defineProps<{
   trash: boolean; edit: (id: string) => void; create: () => void; projectId?: string; title?: string;
@@ -21,36 +22,24 @@ const confirmAction = ref<string | null>(null);
 const loadError = ref('');
 const actionError = ref('');
 const notice = ref('');
-let sequence = 0;
 let requestedPage = 1;
 let alive = true;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let unsubscribe: (() => void) | undefined;
 
-async function load(target = requestedPage) {
+const reader = createPagedReader<ProfileRow>(value => { loading.value = value; }, failure => { loadError.value = message(failure); });
+
+function load(target = requestedPage) {
   requestedPage = target;
-  const ticket = ++sequence;
   const term = search.value;
-  loading.value = true;
+  const project = props.projectId;
   loadError.value = '';
-  try {
-    let result = await queryProfiles(target, size, term, trash, props.projectId);
-    if (!alive || ticket !== sequence) return;
-    const last = Math.max(1, Math.ceil(result.total / size));
-    if (!result.rows.length && target > last) {
-      target = last;
-      result = await queryProfiles(target, size, term, trash, props.projectId);
-      if (!alive || ticket !== sequence) return;
-    }
-    page.value = requestedPage = target;
+  return reader.load(target, size, current => queryProfiles(current, size, term, trash, project), (result, current) => {
+    page.value = requestedPage = current;
     rows.value = result.rows;
     total.value = result.total;
     ready.value = true;
-  } catch (failure) {
-    if (alive && ticket === sequence) loadError.value = message(failure);
-  } finally {
-    if (alive && ticket === sequence) loading.value = false;
-  }
+  });
 }
 
 function searchNow() {
@@ -61,27 +50,20 @@ function searchNow() {
   void load(1);
 }
 
-type Action = 'start' | 'stop' | 'delete' | 'restore' | 'purge';
-const feedback: Record<Action, string> = {
+const feedback: Record<ProfileAction, string> = {
   start: '窗口已启动', stop: '窗口已停止', delete: '已移入回收站', restore: '窗口已恢复', purge: '窗口已永久删除',
 };
 
-async function act(action: Action, row: ProfileRow) {
+async function act(action: ProfileAction, row: ProfileRow) {
   if (!alive || activeAction.value) return;
   activeAction.value = row.id;
   actionError.value = '';
   notice.value = '';
   try {
-    const single = action === 'start' || action === 'stop';
-    const result = await request<{ warningMessages?: string[], deleted?: number }>(
-      action === 'purge' ? 'profiles:purge-trash' : `profiles:${action}`,
-      single ? { id: row.id } : { ids: [row.id], ...(action === 'purge' && {
-        trashedAtById: { [row.id]: row.trashedAt ?? null }, revisions: row.rev === undefined ? undefined : { [row.id]: row.rev },
-      }) },
-    );
+    const result = await runProfileAction(action, row);
     if (!alive) return;
     confirmAction.value = null;
-    notice.value = action === 'purge' && result.deleted === 0 ? '窗口的回收站状态已变更' : result.warningMessages?.join('，') || feedback[action];
+    notice.value = 'deleted' in result && result.deleted === 0 ? '窗口的回收站状态已变更' : result.warningMessages?.join('，') || feedback[action];
     await load();
   } catch (failure) {
     if (alive) actionError.value = message(failure);
@@ -101,7 +83,7 @@ onMounted(() => {
   });
   void load();
 });
-onBeforeUnmount(() => { alive = false; clearTimeout(timer); unsubscribe?.(); });
+onBeforeUnmount(() => { alive = false; reader.dispose(); clearTimeout(timer); unsubscribe?.(); });
 </script>
 
 <template>

@@ -10,10 +10,9 @@
  */
 
 const assert = require('assert');
-const fs = require('fs');
-const path = require('path');
+const { registerAppCenterIpc } = require('../../main/app-center-ipc');
 
-const { fetchStoreEntries, resolveConcurrency, MAX_ENTRIES } = require('../store-fetch');
+const { fetchStoreEntries, resolveConcurrency, DEFAULT_CONCURRENCY, MAX_ENTRIES } = require('../store-fetch');
 
 const results = [];
 function check(name, fn) {
@@ -107,29 +106,50 @@ function trackingFetcher(state, delayMs = 5) {
     assert.strictEqual(resolveConcurrency(5000), MAX_ENTRIES);
   });
 
-  check('a non-function fetcher is rejected', async () => {
-    let error = null;
-    try { await fetchStoreEntries(['a'], null); } catch (e) { error = e; }
-    assert.ok(error instanceof TypeError);
+  await checkAsync('a non-function fetcher is rejected', async () => {
+    await assert.rejects(fetchStoreEntries(['a'], null), TypeError);
   });
 
-  // ---- host wiring ----
-  {
-    const source = fs.readFileSync(path.join(__dirname, '..', '../main.js'), 'utf8');
-    check('both app-centre lookups go through the bounded queue', () => {
-      assert.ok(/require\('\.\/automation\/store-fetch'\)/.test(source), 'helper is not required');
-      assert.ok(/fetchStoreEntries\(ids, \(id, \{ signal \}\) => fetchChromeStoreIcon\(id, \{ signal \}\)\)/.test(source), 'icons are not queued');
-      assert.ok(/fetchStoreEntries\(ids, \(id, \{ signal \}\) => fetchChromeStoreMetadata\(id, \{ signal \}\)\)/.test(source), 'metadata is not queued');
-    });
-    check('the unbounded fan-out is gone', () => {
-      // Scoped to store lookups: sync:text's Promise.all(ids.map(async ...)) is a
-      // deliberate bounded-concurrency fan-out and must not trip this check.
-      assert.ok(!/Promise\.all\(ids\.map\([\s\S]{0,160}?fetchChromeStore/.test(source), 'a Promise.all over store ids is still present');
-      assert.ok(!/entries\.filter\(\(\[, (iconUrl|metadata)\]\)/.test(source), 'the old fan-out shape is still present');
-    });
-    check('the store id filter still applies', () => {
-      assert.ok(/map\(validChromeStoreId\)\.filter\(Boolean\)/.test(source), 'invalid store ids are no longer filtered');
-      assert.ok((source.match(/map\(validChromeStoreId\)\.filter\(Boolean\)/g) || []).length >= 2, 'expected both handlers to filter');
+  const handlers = new Map();
+  const requested = Array.from({ length: MAX_ENTRIES + 5 }, (_, index) =>
+    index.toString(16).padStart(32, '0').replace(/./g, digit => 'abcdefghijklmnop'[parseInt(digit, 16)]));
+  const states = {
+    icons: { inFlight: 0, maxInFlight: 0, order: [] },
+    metadata: { inFlight: 0, maxInFlight: 0, order: [] },
+  };
+  function lookup(kind) {
+    const fetchEntry = trackingFetcher(states[kind]);
+    return async (id, { signal }) => {
+      assert.ok(signal instanceof AbortSignal);
+      await fetchEntry(id);
+      if (id === requested[1]) throw new Error('fixture lookup failed');
+      return kind + ':' + id;
+    };
+  }
+  let appCenter;
+  registerAppCenterIpc({
+    registerTrustedIpc: (channel, handler) => handlers.set(channel, handler),
+    getAppCenter: () => appCenter,
+    fetchChromeStoreIcon: lookup('icons'),
+    fetchChromeStoreMetadata: lookup('metadata'),
+  });
+  check('app-centre list resolves the current store and defaults the filter', () => {
+    const list = handlers.get('automation:app-center');
+    assert.deepStrictEqual(list(null).counts, { builtin: 0, recommended: 0, local: 0, installed: 0 });
+    appCenter = { list: filter => filter };
+    assert.deepStrictEqual(list(null), {});
+    assert.deepStrictEqual(list(null, { search: 'test' }), { search: 'test' });
+  });
+  for (const kind of Object.keys(states)) {
+    await checkAsync(`app-centre ${kind} normalizes IDs and bounds partial results`, async () => {
+      const handle = handlers.get('automation:app-center-' + kind);
+      assert.deepStrictEqual(await handle(null, null), {});
+      const out = await handle(null, ['invalid', requested[0].toUpperCase(), ...requested]);
+      assert.deepStrictEqual(states[kind].order, requested.slice(0, MAX_ENTRIES));
+      assert.strictEqual(states[kind].maxInFlight, DEFAULT_CONCURRENCY);
+      assert.strictEqual(Object.keys(out).length, MAX_ENTRIES - 1);
+      assert.strictEqual(out[requested[0]], kind + ':' + requested[0]);
+      assert.ok(!Object.hasOwn(out, requested[1]));
     });
   }
 

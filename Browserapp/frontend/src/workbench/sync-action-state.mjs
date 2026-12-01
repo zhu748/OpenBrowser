@@ -3,7 +3,8 @@ import {
   St as ref, V as onMounted, R as onBeforeUnmount, at as useTemplateRef,
   d as computed, st as watch,
 } from './runtime-core.esm-bundler-CBj16o9G.js';
-import { ci as finishLoading, pi as isWindows, v as useConfig } from './utils-BIWenCnY.js';
+import { finishLoading, isWindows } from './workbench-environment.js';
+import { v as useConfig } from './utils-BIWenCnY.js';
 import { t as merge } from './merge-B7DGYZqS.js';
 import { n as useNotifications } from './usetoast-DphSlejX.js';
 import { r as defaultPreferences } from './main-types-DreniZN2.js';

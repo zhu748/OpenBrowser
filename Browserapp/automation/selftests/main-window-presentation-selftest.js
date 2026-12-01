@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
+const { execFileSync } = require('node:child_process');
 const { readFileSync } = require('node:fs');
 const fsp = require('node:fs/promises');
 const { createRequire } = require('node:module');
@@ -12,6 +13,13 @@ const { runInNewContext } = require('node:vm');
 const { parse } = require('acorn');
 const { mainWindowBounds } = require('../../main/desktop-chrome');
 const { createWindowCloseHandler } = require('../../main/window-close');
+const { createSyncSession } = require('../../main/sync-session');
+const { createDesktopStartup } = require('../../main/startup');
+const { registerStartupIpc, registerWorkbenchRequest } = require('../../main/workbench-ipc');
+const { unwrapIpcResult } = require('../../shared/ipc-result');
+const { WindowSyncBridge } = require('../window-sync-bridge');
+const { LocalApiServer } = require('../local-api-server');
+const { resolveUserDataRoot } = require('../../main/user-data-path');
 
 const filename = path.resolve(__dirname, '../../main.js');
 const source = readFileSync(filename, 'utf8');
@@ -37,26 +45,131 @@ test('main window leaves desktop space while fitting the profile table on common
   });
 });
 
-test('sync startup survives an unavailable window theme but checks that the session is still active', async () => {
+test('desktop and diagnostic readers share data-directory overrides', async (t) => {
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'openbrowser-logs-'));
+  t.after(() => fsp.rm(root, { recursive: true, force: true }));
+  const explicitRoot = path.join(root, 'cli');
+  assert.equal(resolveUserDataRoot({
+    appData: root, argv: ['--openbrowser-user-data=' + explicitRoot], env: { OPENBROWSER_USER_DATA: root },
+  }), explicitRoot);
+  assert.equal(resolveUserDataRoot({ env: {}, argv: [], platform: 'win32', home: 'C:\\Example' }),
+    'C:\\Example\\AppData\\Roaming\\openbrowser');
+  assert.equal(resolveUserDataRoot({ env: { XDG_CONFIG_HOME: '/settings' }, argv: [], platform: 'linux' }), '/settings/openbrowser');
+  await fsp.mkdir(path.join(root, 'logs'));
+  for (const [script, filename, envKey] of [
+    ['read-startup-log.js', 'browser-startup.log', 'OPENBROWSER_STARTUP_LOG'],
+    ['read-rpa-log.js', 'rpa-automation.log', 'OPENBROWSER_RPA_LOG'],
+  ]) {
+    const log = path.join(root, 'logs', filename);
+    await fsp.writeFile(log, '{"type":"example"}\n');
+    function read(args, env) {
+      return execFileSync(process.execPath, [path.resolve(__dirname, '../../scripts', script), ...args], {
+        env: { ...process.env, OPENBROWSER_USER_DATA: root, [envKey]: '', ...env }, encoding: 'utf8',
+      });
+    }
+    assert.match(read([], {}), /"type":"example"/);
+    assert.match(read(['--file', log], { [envKey]: path.join(root, 'wrong.log') }), /"type":"example"/);
+    assert.match(read([], { [envKey]: log, OPENBROWSER_USER_DATA: explicitRoot }), /"type":"example"/);
+  }
+});
+
+function syncFixture({ controller, color, tile } = {}) {
   const events = [];
-  const failure = new Error('Loading of unpacked extensions is disabled by the administrator.');
-  const context = {
-    syncSelection: [], syncState: { active: false }, sanitizeIds: ids => ids,
-    engine: { runningWithCdp: ids => ids }, tile: async () => {}, syncTabsFromMaster: async () => ({ tabCount: 2 }),
-    liveSync: { start: async () => {} }, emit: event => events.push(event),
-    endSync: () => assert.fail('a theme error cannot stop a working session'),
-    localUiSync: { request: async () => { throw failure; } },
-  };
-  context.syncSnapshot = mainFunction('syncSnapshot', context);
-  const start = mainFunction('beginSyncInner', context);
-  const result = await start(['master', 'slave']);
+  const session = createSyncSession({
+    getEngine: () => ({ runningWithCdp: ids => ids }),
+    getController: () => controller || { start() {}, stop() {} },
+    sanitizeIds: ids => [...ids],
+    tile: tile || (() => {}),
+    syncTabs: () => ({ tabCount: 2 }),
+    color: color || (() => {}),
+    emit: event => events.push(event),
+    isQuitting: () => false,
+  });
+  return { session, events };
+}
+
+test('sync startup survives an unavailable window theme but checks that the session is still active', async () => {
+  let color = () => { throw new Error('Loading of unpacked extensions is disabled by the administrator.'); };
+  const { session, events } = syncFixture({ color: () => color() });
+  const result = await session.start(['master', 'slave']);
   assert.equal(result.state.active, true);
   assert.equal(result.state.master, 'master');
   assert.equal(events[0].action, 'master-color');
   assert.match(events[0].payload, /禁止|disabled/);
   assert.equal(events[1].type, 'sync-state');
-  context.localUiSync.request = async () => { context.syncState.active = false; };
-  await assert.rejects(start(['master', 'slave']), /同步会话已结束/);
+  color = () => session.handle({ type: 'sync-disconnected' });
+  await assert.rejects(session.start(['master', 'slave']), /同步会话已结束/);
+});
+
+test('sync stop waits through an in-flight start and removal uses actual session membership', async () => {
+  const entered = Promise.withResolvers();
+  const ready = Promise.withResolvers();
+  let stopped = 0;
+  const { session } = syncFixture({ controller: {
+    async start() { entered.resolve(); await ready.promise; },
+    stop() { stopped++; },
+  } });
+  const start = session.start(['master', 'slave']);
+  await entered.promise;
+  const stop = session.stop();
+  assert.equal(stopped, 0);
+  await assert.rejects(session.start(['master', 'slave']), /正在执行/);
+  ready.resolve();
+  assert.equal((await start).state.active, true);
+  assert.equal((await stop).state.active, false);
+  assert.equal(stopped, 1);
+  await session.start(['master', 'slave']);
+  session.setSelection(['different', 'selection']);
+  assert.equal(session.includes('slave'), true);
+  await session.remove(['slave']);
+  assert.deepEqual(session.snapshot(), { active: false, master: null, selected: ['different', 'selection'] });
+  assert.equal(stopped, 2);
+});
+
+test('sync HTTP forwards layout once and waits for the stop receipt', async () => {
+  const laidOut = [], settings = [];
+  const ending = Promise.withResolvers(), stopped = Promise.withResolvers();
+  let stopFailure;
+  const { session } = syncFixture({
+    tile: (_ids, cascade) => laidOut.push(cascade),
+    controller: {
+      updateSettings: value => settings.push(value),
+      start() {},
+      async stop() {
+        ending.resolve();
+        await stopped.promise;
+        if (stopFailure) throw stopFailure;
+      },
+    },
+  });
+  const syncBridge = new WindowSyncBridge({ beginSync: session.start, endSync: session.stop });
+  const api = new LocalApiServer({ port: 0, host: '127.0.0.1', syncBridge });
+  try {
+    await api.start();
+    const post = (name, body = {}) => fetch(api.info().url + 'api/sync/' + name, {
+      method: 'POST', headers: { 'x-api-key': api.apiKey, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const ids = ['master', 'slave'];
+    assert.equal((await post('start', { ids, cascade: true, operate: ['click'] })).status, 200);
+    assert.equal((await post('start', { ids, tile: false })).status, 200);
+    assert.deepEqual(laidOut, [true]);
+    assert.deepEqual(settings, [{ keyboard: false, click: true, scroll: false, track: false }]);
+    let replied = false;
+    const response = post('stop').then(result => { replied = true; return result; });
+    await ending.promise;
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(replied, false);
+    stopped.resolve();
+    const reply = await response;
+    assert.equal(reply.status, 200);
+    assert.deepEqual((await reply.json()).data, { success: true, state: { active: false, master: null, selected: ids } });
+    stopFailure = new Error('fixture stop failure');
+    assert.equal((await post('stop')).status, 400);
+  } finally {
+    stopped.resolve();
+    await api.stop();
+  }
 });
 
 function fixture({ settingsStore, loadSettingsForStartup = () => Promise.resolve(), ask = async () => ({ mode: 'tray', remember: true }) } = {}) {
@@ -177,35 +290,35 @@ function hostStartupFixture() {
   const documentStarted = Promise.withResolvers();
   const engineStarted = Promise.withResolvers();
   const engine = Promise.withResolvers();
-  const calls = { exits: [], dialogs: [], rejected: [], ready: 0, watcher: 0 };
+  const handlers = new Map();
+  const calls = { exits: [], dialogs: [], ready: 0, watcher: 0 };
   const context = {
-    app: { whenReady: async () => {}, setName() {}, exit: code => calls.exits.push(code) },
-    process: { platform: 'linux', argv: [] },
-    quitting: false, startupFailed: false, roxyPreview: false,
-    session: { defaultSession: { webRequest: { onBeforeRequest() {} }, setPermissionRequestHandler() {}, setPermissionCheckHandler() {} } },
-    registerTrustedIpc() {}, loadSettingsForStartup: () => settings.promise,
-    createWindow() { documentStarted.resolve(); return document.promise; },
-    startPageReady: Promise.resolve(),
-    async ensureDataRootIsolationSecure() { return { ok: true }; },
-    runEngineFixture() { engineStarted.resolve(); return engine.promise; },
-    resolveStartupReady() { calls.ready++; }, rejectStartupReady: error => calls.rejected.push(error),
+    app: { getVersion: () => 'fixture-version', exit: code => calls.exits.push(code) },
     dialog: { showErrorBox: (_title, message) => calls.dialogs.push(message) },
-    console: { error() {} }, handleProfileLaunch() {},
-    appUpdate: { startAppUpdateWatcher() { calls.watcher++; } },
+    console: { error() {} },
   };
-  // Run the actual readiness callback and error handler, replacing only the
-  // unrelated engine/domain setup with an inert readiness promise.
-  const startup = declarations.find(node => source.startsWith('app.whenReady().then(', node.start));
-  assert.ok(startup, 'main must register its initial readiness callback');
-  const body = source.slice(startup.start, startup.end);
-  const begin = body.indexOf('  engine = new BrowserEngine(');
-  const end = body.indexOf('  await Promise.all([windowPromise, startPageReady]);');
-  assert.ok(begin > 0 && end > begin);
-  if (declarations.some(node => node.id?.name === 'reportStartupFailure'))
-    context.reportStartupFailure = mainFunction('reportStartupFailure', context);
-  const startupComplete = runInNewContext(body.slice(0, begin) + '  await runEngineFixture();\n' + body.slice(end), context, { filename });
+  const sender = {};
+  const registerTrustedIpc = (channel, handler) => handlers.set(channel, handler);
+  const startup = createDesktopStartup({
+    prepare() {
+      registerStartupIpc({ registerTrustedIpc, ready: startup.ready, app: context.app,
+        getEngine: () => ({ profileStartupFailures: 2 }), syncSession: { snapshot: () => ({ active: false }) } });
+      registerWorkbenchRequest({ registerTrustedIpc, ready: startup.ready,
+        dialogs: { request: (method, payload, owner) => ({ method, payload, owner }) },
+        getLocalService: () => ({ request: (method) => method }),
+      });
+    },
+    loadSettings: () => settings.promise,
+    createWindow() { documentStarted.resolve(); return document.promise; },
+    async validateRoot() { return { ok: true }; },
+    initialize(_settings, isPending) { engineStarted.resolve(isPending); return engine.promise; },
+    onReady() { calls.ready++; calls.watcher++; },
+    onFailure: mainFunction('reportStartupFailure', context),
+  });
+  const startupComplete = startup.run();
+  const invoke = (channel, ...args) => handlers.get(channel)({ sender }, ...args);
   return { settings, document, documentStarted: documentStarted.promise, engine, engineStarted: engineStarted.promise,
-    calls, startupComplete, startQuit() { context.quitting = true; } };
+    calls, startupComplete, startup, invoke, sender };
 }
 
 test('a hard initial document failure is reported even while settings are stalled', async () => {
@@ -215,7 +328,7 @@ test('a hard initial document failure is reported even while settings are stalle
   host.document.reject(failure);
   await new Promise(setImmediate);
   assert.deepEqual(host.calls.exits, [1]);
-  assert.deepEqual(host.calls.rejected, [failure]);
+  await assert.rejects(host.startup.ready, error => error === failure);
   assert.match(host.calls.dialogs[0], /inert local document load failure/);
   host.settings.reject(new Error('later settings failure'));
   await host.startupComplete;
@@ -227,7 +340,7 @@ test('persistent initial document cancellation is fatal while a clean quit stays
   for (const errorCode of [{ code: 'ERR_ABORTED' }, { errno: -3 }, null]) {
     const host = hostStartupFixture();
     await host.documentStarted;
-    if (!errorCode) host.startQuit();
+    if (!errorCode) host.startup.cancel();
     host.document.reject(errorCode ? Object.assign(new Error('superseded navigation'), errorCode) : new Error('window closed during quit'));
     await new Promise(setImmediate);
     assert.deepEqual(host.calls.exits, errorCode ? [1] : []);
@@ -244,14 +357,73 @@ test('normal startup keeps engine and window work parallel without opening IPC e
   await host.documentStarted;
   host.settings.resolve({ profileDataRoot: '/synthetic' });
   await host.engineStarted;
+  let answered = false;
+  const info = host.invoke('system:info', { workbenchStartup: true }).then(result => { answered = true; return result; });
+  const dialog = host.invoke('rebuild:request', 'ui:dialog:open', { kind: 'fixture' });
   host.engine.resolve();
   await new Promise(setImmediate);
   assert.equal(host.calls.ready, 0, 'a pending document must still hold readiness');
+  assert.equal(answered, false);
+  assert.deepEqual(host.invoke('sync:state'), { active: false });
   host.document.resolve();
   await host.startupComplete;
+  assert.deepEqual(await info, { appVersion: 'fixture-version', profileStartupFailures: 2 });
+  assert.deepEqual(unwrapIpcResult(await dialog), {
+    method: 'ui:dialog:open', payload: { kind: 'fixture' }, owner: host.sender,
+  });
   assert.deepEqual(host.calls.exits, []);
   assert.equal(host.calls.ready, 1);
   assert.equal(host.calls.watcher, 1);
+});
+
+test('quit rejects waiting renderer IPC and blocks runtime publication made after cancellation', async () => {
+  const host = hostStartupFixture();
+  await host.documentStarted;
+  host.settings.resolve({ profileDataRoot: '/synthetic' });
+  const isPending = await host.engineStarted;
+  const info = assert.rejects(host.invoke('system:info'), { code: 'APP_SHUTTING_DOWN' });
+  const rebuild = host.invoke('rebuild:request', 'profiles:query', {});
+  assert.equal(isPending(), true);
+  host.startup.cancel();
+  await info;
+  const reply = await rebuild;
+  assert.throws(() => unwrapIpcResult(reply), { code: 'APP_SHUTTING_DOWN' });
+  assert.equal(isPending(), false);
+  host.document.resolve();
+  host.engine.resolve();
+  await host.startupComplete;
+  assert.equal(host.calls.ready, 0);
+  assert.deepEqual(host.calls.exits, []);
+});
+
+test('quit waits for a late automation mount to close and drains an existing mount once', async () => {
+  for (const cancel of [false, true]) {
+    const stack = Promise.withResolvers();
+    const opened = Promise.withResolvers();
+    const closed = Promise.withResolvers();
+    let pending = true;
+    const calls = [];
+    const context = {
+      cloudOps: {}, app: {}, engine: {}, liveSync: {}, syncSession: {}, tile() {}, emit() {},
+      process: { env: {} }, automation: null,
+      startAutomation(options) { opened.resolve(options); return stack.promise; },
+    };
+    const initialize = mainFunction('initializeAutomation', context);
+    const stop = mainFunction('stopAutomationForQuit', context);
+    context.automationStartup = initialize(Promise.resolve({}), () => pending);
+    const options = await opened.promise;
+    if (cancel) pending = false;
+    const drain = stop();
+    assert.equal(options.canStartApi(), !cancel);
+    const mounted = { stop() { calls.push('closed'); return closed.promise; } };
+    stack.resolve(mounted);
+    await new Promise(setImmediate);
+    assert.deepEqual(calls, ['closed']);
+    assert.equal(context.automation, cancel ? null : mounted);
+    closed.resolve();
+    await drain;
+    assert.deepEqual(calls, ['closed']);
+  }
 });
 
 test('clean quit drains accepted settings writes but rejects new work after the flush', async () => {
@@ -270,6 +442,7 @@ test('clean quit drains accepted settings writes but rejects new work after the 
     fatalFailure: false, quitting: false, quitCleanupPromise: null, quitCleanupSettled: false,
     isTrustedAppIndexUrl: value => value === sender.getURL(),
     ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) },
+    startup: { cancel() {} }, automationStartup: undefined,
     engine: null, liveSync: null, destroyTray() {}, stopShortcutBridge() {},
     settingsStore: settings.settingsStore,
     async drainBrowsersForQuit() { return { stopped: true, remaining: [] }; },
@@ -279,6 +452,7 @@ test('clean quit drains accepted settings writes but rejects new work after the 
   };
   context.assertTrustedIpcSender = mainFunction('assertTrustedIpcSender', context);
   const registerTrustedIpc = mainFunction('registerTrustedIpc', context);
+  context.stopAutomationForQuit = mainFunction('stopAutomationForQuit', context);
   const beginQuitCleanup = mainFunction('beginQuitCleanup', context);
   const systemIpcPath = path.resolve(__dirname, '../../main/system-ipc.js');
   const module = { exports: {} };
@@ -366,6 +540,7 @@ async function profileStorageFixture(t) {
     engineInitComplete: true, cloudOps: { runQuitCloudBackup: async () => ({ skipped: true }) },
     createProfileRootRecoveryProbe,
     quitting: false, quitCleanupPromise: null, quitCleanupSettled: false, fatalFailure: false,
+    startup: { cancel() {} }, automationStartup: undefined,
     localUiSync: null, localUiService: null, liveSync: null, automation: null,
     async drainBrowsersForQuit() { return { stopped: true, remaining: [] }; },
     destroyTray() {}, stopShortcutBridge() {}, app: { getPath: name => {
@@ -375,6 +550,7 @@ async function profileStorageFixture(t) {
     emit: value => events.push([value.type, value.profileRoot, engine.getProfileDataRoot(), settingsStore.getLocalSettings().profileDataRoot]),
   };
   const update = mainFunction('updateProfileDataRoot', context);
+  context.stopAutomationForQuit = mainFunction('stopAutomationForQuit', context);
   const quit = mainFunction('beginQuitCleanup', context);
   moduleFrom('../../main/system-ipc.js', { '../automation/local-settings': settingsStore }).registerSystemIpc({
     registerTrustedIpc: (channel, handler) => handlers.set(channel, handler), updateProfileDataRoot: update,

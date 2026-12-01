@@ -12,6 +12,7 @@ const { app, session } = require('../host-bridge');
 const path = require('path');
 const fsp = require('fs/promises');
 const { readResponseBuffer } = require('../automation/response-body');
+const { validChromeStoreId } = require('../automation/store-fetch');
 
 async function fetchStorePackage(url, proxyValue = null, { signal } = {}) {
   signal?.throwIfAborted();
@@ -36,10 +37,6 @@ async function fetchStorePackage(url, proxyValue = null, { signal } = {}) {
 }
 
 const chromeStoreIconRequests = new Map();
-
-function validChromeStoreId(value) {
-  return /^[a-p]{32}$/i.test(String(value || '')) ? String(value).toLowerCase() : null;
-}
 
 function chromeStoreImageUrl(html) {
   const text = String(html || '');

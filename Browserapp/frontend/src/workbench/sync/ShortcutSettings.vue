@@ -1,6 +1,6 @@
 <script setup>
 import { computed, onMounted, ref, toRaw } from 'vue';
-import { pi as isWindows } from './utils-BIWenCnY.js';
+import { isWindows } from './workbench-environment.js';
 import { t as upperFirst } from './upperFirst-BFdaJQ3h.js';
 import { t as Button } from './rx-button-DyzuUt-V.js';
 import { t as TextInput } from './inputtext-Crzvb5jQ.js';

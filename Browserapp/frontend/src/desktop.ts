@@ -15,8 +15,16 @@ export interface DesktopEvent {
   lifecycle?: { pending?: boolean };
 }
 
+export interface ReplyError {
+  message: string;
+  code?: string | number;
+  completed?: number;
+  remainingIds?: string[];
+  stale?: { id: string; baseRev: number; rev: number }[];
+}
+
 export type Reply<T> = { ipcResult: 1; ok: true; value: T }
-  | { ipcResult: 1; ok: false; error: { message: string; code?: string | number; completed?: number } };
+  | { ipcResult: 1; ok: false; error: ReplyError };
 
 declare global {
   interface Window {

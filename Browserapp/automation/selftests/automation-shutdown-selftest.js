@@ -24,10 +24,34 @@ async function main() {
     assert.equal(error.errors[0].cause.message, 'rpaEngine failure');
     return true;
   });
-  assert.deepEqual(calls, Object.keys(resources), 'later resources are still closed and flushed');
+  assert.deepEqual(new Set(calls), new Set(Object.keys(resources)), 'later resources are still closed and flushed');
+  assert.ok(calls.indexOf('rpaEngine') < calls.indexOf('rpaStore'));
+  assert.ok(calls.indexOf('localApi') < calls.indexOf('proxyStore'));
   failing = false;
   await stop();
   assert.equal(calls.length, 12, 'a failed shutdown can be retried');
+
+  const delayed = Promise.withResolvers(), closed = Promise.withResolvers();
+  const durable = [];
+  let cancellationCalls = 0;
+  const boundedStop = createAutomationStop({
+    rpaEngine: { stop() { cancellationCalls++; return delayed.promise; } },
+    localApi: { stop() { closed.resolve(); } },
+    accountStore: { flush() { durable.push('accounts'); } },
+    transferStore: { flush() { durable.push('transfers'); } },
+    rpaStore: { flush() { durable.push('tasks'); } },
+    timeoutMs: 50,
+  });
+  const bounded = boundedStop();
+  await closed.promise;
+  const checkTimeout = error => error.errors.length === 1 &&
+    error.errors[0].service === 'rpa' && error.errors[0].cause.code === 'LIFECYCLE_TIMEOUT';
+  await assert.rejects(bounded, checkTimeout);
+  assert.deepEqual(new Set(durable), new Set(['accounts', 'transfers', 'tasks']));
+  await assert.rejects(boundedStop(), checkTimeout);
+  assert.equal(cancellationCalls, 1, 'retry joins a still-running cleanup');
+  delayed.resolve();
+  await boundedStop();
 
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ob-shutdown-'));
   const previousKey = process.env.OPENBROWSER_MASTER_KEY_FILE;
@@ -36,10 +60,27 @@ async function main() {
   crypto.resetLocalMasterKeyCache();
   let stack;
   try {
-    stack = await require('../index').startAutomation({
+    const { startAutomation } = require('../index');
+    const context = {
       app: { getPath: () => root, getVersion: () => '1.0.0' },
       engine: { profiles: new Map(), running: new Map(), status: () => [] }, port: 0,
+    };
+    const enteredRecovery = Promise.withResolvers(), recover = Promise.withResolvers();
+    let canStartApi = true;
+    const pending = startAutomation({
+      ...context, canStartApi: () => canStartApi,
+      beforeApiStart() { enteredRecovery.resolve(); return recover.promise; },
     });
+    await enteredRecovery.promise;
+    canStartApi = false;
+    recover.resolve();
+    const cancelled = await pending;
+    try {
+      assert.equal(cancelled.info.enabled, false);
+      assert.equal(cancelled.localApi.server, null, 'quit during storage recovery must not start an API listener');
+    } finally { await cancelled.stop(); }
+
+    stack = await startAutomation(context);
     const server = stack.localApi.server;
     assert.equal(server.listening, true);
     stack.rpaEngine.stop = () => { throw Error('real-stack cancellation failure'); };

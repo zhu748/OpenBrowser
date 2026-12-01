@@ -13,12 +13,18 @@ const { registerExtensionIpc } = require('./main/extensions-ipc');
 const { registerKernelIpc } = require('./main/kernel-ipc');
 const { registerProfileIpc } = require('./main/profile-ipc');
 const { registerAutomationControlIpc } = require('./main/automation-ipc');
+const { registerAppCenterIpc } = require('./main/app-center-ipc');
 const { registerSystemIpc } = require('./main/system-ipc');
 const { createProfileRootRecoveryProbe } = require('./main/profile-root-recovery');
 const { registerProxyIpc } = require('./main/proxy-ipc');
 const { applyDockIcon, applyWindowChrome, mainWindowBounds, trayIconImage, windowBackground, windowIconPath } = require('./main/desktop-chrome');
 const { createWindowCloseHandler } = require('./main/window-close');
+const { resolveUserDataRoot } = require('./main/user-data-path');
 const { LiveSyncController } = require('./live-sync-v5');
+const { createSyncSession } = require('./main/sync-session');
+const { createSyncActions, registerSyncIpc } = require('./main/sync-ipc');
+const { createDesktopStartup } = require('./main/startup');
+const { registerWorkbenchRequest, registerStartupIpc } = require('./main/workbench-ipc');
 
 function workbenchRoot() {
   if (!sourceRenderer) {
@@ -48,8 +54,7 @@ try {
 
 const { planGridFor, minHeightFor } = require('./automation/window-arrangement');
 const { attachShellNavigationGuard, createShellNavigationPolicy } = require('./automation/shell-guard');
-const { fetchStoreEntries } = require('./automation/store-fetch');
-const { fetchStorePackage, fetchChromeStoreIcon, fetchChromeStoreMetadata, validChromeStoreId } = require('./main/chrome-store-metadata');
+const { fetchStorePackage, fetchChromeStoreIcon, fetchChromeStoreMetadata } = require('./main/chrome-store-metadata');
 const { startAutomation } = require('./automation');
 
 const { ensureDataRootIsolationSecure, terminateProcessesUsingProfile, sanitizeIds } = require('./automation/isolation');
@@ -60,10 +65,7 @@ const settingsStore = require('./automation/local-settings');
 const cloudOps = require('./automation/cloud-ops');
 const { lifecycleTimeout } = require('./engine/browser-candidates');
 
-const appDataRoot = app.getPath('appData');
-const cliDataRoot = process.argv.find(arg => arg.startsWith('--openbrowser-user-data='))?.slice(24);
-const userDataRoot = cliDataRoot ? path.resolve(cliDataRoot) : process.env.OPENBROWSER_USER_DATA
-  ? path.resolve(process.env.OPENBROWSER_USER_DATA) : path.join(appDataRoot, 'openbrowser');
+const userDataRoot = resolveUserDataRoot({ appData: app.getPath('appData') });
 app.setName('OpenBrowser');
 try { process.title = 'OpenBrowser'; } catch (_) { /* ignore */ }
 // Guard: root/sudo would isolate configs under /var/root and break CPU/memory UI sync.
@@ -177,11 +179,7 @@ const proxyStoreAccessor = () => {
   if (!automation?.proxyStore) throw new Error('代理库未就绪');
   return automation.proxyStore;
 };
-let resolveStartupReady;
-let rejectStartupReady;
-const startupReady = new Promise((resolve, reject) => { resolveStartupReady = resolve; rejectStartupReady = reject; });
-startupReady.catch(() => {});
-let startupFailed = false;
+let automationStartup;
 let quitting = false;
 let quitCleanupPromise = null;
 let quitBrowserDrain = null;
@@ -190,15 +188,18 @@ let localUiDialogs;
 let localUiWorkspaces;
 let localUiSync;
 let quitCleanupSettled = false;
-let syncSelection = [];
-let syncState = { active: false, master: null, selected: [] };
+const syncSession = createSyncSession({
+  getEngine: () => engine, getController: () => liveSync, sanitizeIds, tile,
+  syncTabs: syncTabsFromMaster, color: (action) => localUiSync?.request('sync:' + action + '-color'),
+  emit, isQuitting: () => quitting,
+});
 const windows = new Set();
 let mainWindow = null;
 async function handleProfileLaunch(argv) {
   try {
     const request = require('./rebuild/host-actions').parseLaunch(argv);
     if (!request.id && !request.urls.length) return;
-    await startupReady;
+    await startup.ready;
     if (quitting) throw Error('应用正在退出');
     let defaultId;
     if (!request.id) {
@@ -246,12 +247,8 @@ function assertTrustedIpcSender(event) {
   }
 }
 
-async function beforeProfileRemoval(ids) {
-  const removed = new Set(ids);
-  if (syncState.active && syncState.selected.some((id) => removed.has(id))) await endSync();
-  syncSelection = syncSelection.filter((id) => !removed.has(id));
-  syncState = { ...syncState, selected: syncState.selected.filter((id) => !removed.has(id)) };
-  emit({ type: 'sync-state', ...syncSnapshot() });
+function beforeProfileRemoval(ids) {
+  return syncSession.remove(ids);
 }
 
 function registerTrustedIpc(channel, handler) {
@@ -315,7 +312,6 @@ function unregisterTrackedShortcuts() {
   registeredShortcutAccelerators = [];
 }
 let shortcutActionInFlight = false;
-let syncActionInFlight = false;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -658,90 +654,14 @@ async function syncTabsFromMaster(ids) {
   };
 }
 
-function syncSnapshot() { return { ...syncState, selected: [...syncState.selected] }; }
-
-function handleLiveSyncEvent(value) {
-  emit(value);
-  if ((value.type === 'sync-disconnected' || (value.type === 'live-sync' && value.active === false)) && syncState.active) {
-    syncState = { active: false, master: null, selected: [...syncSelection] };
-    emit({ type: 'sync-state', ...syncSnapshot(), reason: value.type });
-  }
-}
-
-async function beginSync(ids = syncSelection) {
-  // Re-entrancy guard: the shortcut path has always been serialized via
-  // shortcutActionInFlight, but the renderer's ops.startSync and the Local API
-  // can both reach this directly — two overlapping runs used to tile + sync
-  // tabs twice (a CDP fan-out storm) and raced each other's stop()/start()
-  // into misleading "窗口已关闭" errors.
-  if (syncActionInFlight) throw new Error('同步操作正在执行，请稍候');
-  syncActionInFlight = true;
-  try {
-    return await beginSyncInner(ids);
-  } finally {
-    syncActionInFlight = false;
-  }
-}
-
-async function beginSyncInner(ids = syncSelection) {
-  let selected = sanitizeIds(ids);
-  let expanded = false;
-  if (selected.length < 2) {
-    selected = engine.runningWithCdp([...engine.running.keys()]).map((entry) => entry.id);
-    expanded = selected.length >= 2;
-  }
-  if (selected.length < 2) throw new Error('\u8bf7\u81f3\u5c11\u9009\u62e9\u4e24\u4e2a\u8fd0\u884c\u4e2d\u7684\u6d4f\u89c8\u5668\u73af\u5883');
-  if (expanded) emit({ type: 'sync-notice', message: '\u672a\u9009\u62e9\u73af\u5883\uff0c\u5df2\u81ea\u52a8\u7eb3\u5165\u5168\u90e8\u8fd0\u884c\u4e2d\u7684\u73af\u5883\u8fdb\u884c\u540c\u6b65' });
-  const assertRunning = () => {
-    if (engine.runningWithCdp(selected).length !== selected.length) {
-      throw new Error('选中的窗口已关闭或无法同步，请重新选择');
-    }
-  };
-  assertRunning();
-  await tile(selected, false);
-  assertRunning();
-  const tabs = await syncTabsFromMaster(selected);
-  assertRunning();
-  await liveSync.start(selected);
-  syncSelection = selected;
-  syncState = { active: true, master: selected[0], selected };
-  let colorError;
-  try { await localUiSync?.request('sync:apply-color'); }
-  catch (error) { colorError = error; }
-  if (!syncState.active || syncState.master !== selected[0]) throw new Error('同步会话已结束，请重新选择窗口');
-  if (colorError) {
-    const message = `同步已启动，主控窗口配色未应用：${colorError.message || colorError}`;
-    emit({ type: 'sync-warning', action: 'master-color', message, channel: 'local:error', payload: message });
-  }
-  emit({ type: 'sync-state', ...syncSnapshot() });
-  return { success: true, ...tabs, state: syncSnapshot() };
-}
-
-async function endSync() {
-  liveSync?.stop();
-  // The color reset is cosmetic: a renderer that is already gone (window
-  // closed) used to throw here and leave syncState.active = true forever —
-  // the UI kept showing "同步中" while the sync engine was already down.
-  try { await localUiSync?.request('sync:reset-color'); }
-  catch (error) { console.warn('[sync] reset-color failed:', error?.message || error); }
-  syncState = { active: false, master: null, selected: [...syncSelection] };
-  emit({ type: 'sync-state', ...syncSnapshot() });
-  return { success: true, state: syncSnapshot() };
-}
-
-async function restartSync() {
-  await endSync();
-  return beginSync(syncSelection);
-}
-
 async function runShortcut(action) {
   if (shortcutActionInFlight) return;
   shortcutActionInFlight = true;
   emit({ type: 'shortcut-triggered', action });
   try {
-    if (action === 'start') await beginSync(syncSelection);
-    else if (action === 'stop') await endSync();
-    else await restartSync();
+    if (action === 'start') await syncSession.start();
+    else if (action === 'stop') await syncSession.stop();
+    else await syncSession.restart();
   } catch (error) {
     emit({ type: 'sync-error', action, message: error.message });
   } finally { shortcutActionInFlight = false; }
@@ -958,17 +878,31 @@ async function createWindow() {
   present();
 }
 
+async function runLocalSyncShortcut(action, { windowAction, tabAction }) {
+  if (quitting) return;
+  try {
+    const ids = syncSession.snapshot().selected;
+    const openDialog = (kind) => localUiDialogs.request('ui:dialog:open', { kind });
+    if (action === 'startSync') { await syncSession.start(ids); emit({ channel: 'local:navigate', payload: '/synchronizer/active' }); }
+    else if (action === 'stopSync') { await syncSession.stop(); emit({ channel: 'local:navigate', payload: '/synchronizer' }); }
+    else if (action === 'showAllWindows') await windowAction({ ids, action: 'normal' });
+    else if (action === 'gridLayout' || action === 'stackLayout') await windowAction({ ids, action: action === 'gridLayout' ? 'tile' : 'cascade' });
+    else if (action === 'openBatchInputDialog') await openDialog('batch-inputs');
+    else if (action === 'openSites') await openDialog('open-sites');
+    else if (action === 'openSyncWindowList') await openDialog('syncing-window-list');
+    else if (action === 'openPreferenceSettings') await openDialog('preferences');
+    else await tabAction({ ids, action: ({ unifiedTabs: 'sync', closeOtherTabs: 'closeOthers', closeCurrentTab: 'close', closeBlankTabs: 'closeBlank' })[action] });
+  } catch (error) { emit({ channel: 'local:error', payload: error.message }); }
+}
+
 function reportStartupFailure(error) {
-  if (startupFailed || quitting) return;
-  startupFailed = true;
-  rejectStartupReady(error);
   const message = error?.message || String(error);
   console.error('OpenBrowser startup failed:', message);
   try { dialog.showErrorBox('OpenBrowser', `启动失败：${message}\n\n程序即将退出。`); } catch (_) {}
   app.exit(1);
 }
 
-app.whenReady().then(async () => {
+function prepareDesktop() {
   try { app.setName('OpenBrowser'); } catch (_) { /* ignore */ }
   try { process.title = 'OpenBrowser'; } catch (_) { /* ignore */ }
   if (process.platform === 'darwin' && app.dock) {
@@ -1012,76 +946,35 @@ app.whenReady().then(async () => {
     callback(false);
   });
   session.defaultSession.setPermissionCheckHandler(() => false);
-  // Window creation only needs Electron readiness, not engine state: overlap it
-  // with settings loading so the first frame is not behind disk I/O. The
-  // renderer's initialize() invokes system:info as soon as index.html loads,
-  // so that handler (and only it) must be registered BEFORE createWindow();
-  // awaiting it earlier in the chain left a window where the first invoke
-  // rejected with "No handler registered" and the profile list never rendered.
-  if (roxyPreview) {
-    const { captureIpcResult } = require('./shared/ipc-result');
-    registerTrustedIpc('rebuild:request', (_event, method, payload) => captureIpcResult(async () => {
-      await startupReady;
-      if (typeof method === 'string' && method.startsWith('ui:dialog:'))
-        return localUiDialogs.request(method, payload, _event.sender);
-      if (typeof method === 'string' && method.startsWith('ui:workspace:'))
-        return localUiWorkspaces.request(method, payload, _event.sender);
-      if (typeof method === 'string' && method.startsWith('sync:'))
-        return localUiSync.request(method, payload);
-      if (!localUiService) {
-        const { LocalService } = require('./rebuild/local-service');
-        localUiService = new LocalService({ engine, root: app.getPath('userData'), dialog, window: () => BrowserWindow.getFocusedWindow() || mainWindow, proxyStore: proxyStoreAccessor, accountStore: () => automation?.accountStore, automation: () => automation, beforeRemove: beforeProfileRemoval,
-          isSynchronizing: (id) => syncState.active && syncState.selected.includes(id) });
-      }
-      return localUiService.request(method, payload);
-    }));
+  // The renderer can paint while storage loads. Register its entry points
+  // before creating the window so the first invokes can wait on readiness.
+  if (roxyPreview) registerWorkbenchRequest({
+    registerTrustedIpc, ready: startup.ready, dialogs: localUiDialogs, workspaces: localUiWorkspaces,
+    getSync: () => localUiSync, getLocalService,
+  });
+  registerStartupIpc({ registerTrustedIpc, ready: startup.ready, app,
+    getEngine: () => engine, getAutomation: () => automation, settingsStore, defaultProfileDataRoot, syncSession });
+}
+
+function getLocalService() {
+  if (!localUiService) {
+    const { LocalService } = require('./rebuild/local-service');
+    localUiService = new LocalService({
+      engine, root: app.getPath('userData'), dialog, window: () => BrowserWindow.getFocusedWindow() || mainWindow,
+      proxyStore: proxyStoreAccessor, accountStore: () => automation?.accountStore, automation: () => automation,
+      beforeRemove: beforeProfileRemoval, isSynchronizing: syncSession.includes,
+    });
   }
-  registerTrustedIpc('system:info', async (_event, options) => {
-    // The first frame may paint while storage and automation initialize, but
-    // renderer initialization must wait until its whole IPC surface exists.
-    await startupReady;
-    const workbenchInfo = { appVersion: app.getVersion(), profileStartupFailures: engine?.profileStartupFailures || 0 };
-    if (options?.workbenchStartup === true) return workbenchInfo;
-    return {
-      ...workbenchInfo,
-      chrome: process.versions.chrome,
-      browsers: engine?.candidates?.() ?? [],
-      profileRoot: engine?.getProfileDataRoot?.() ?? '',
-      defaultProfileRoot: defaultProfileDataRoot,
-      localApi: automation?.info || null,
-      startPage: engine?.startPageServer?.info?.() || null,
-      kernel: engine?.kernelStatus?.() ?? { installed: false },
-      kernelSelection: engine?.browserSelection?.() ?? [],
-      systemBrowsers: engine?.systemBrowserCandidates?.().filter((item) => fs.existsSync(item.path)) ?? [],
-      preferIndependentKernel: engine?.preferIndependentKernel ?? true,
-      allowSystemBrowserFallback: engine?.allowSystemBrowserFallback ?? false,
-      systemBrowserPath: engine?.systemBrowserPath ?? '',
-      titleBarIntegrated: false,
-      platform: process.platform,
-      closeAction: settingsStore.normalizeCloseAction(settingsStore.getLocalSettings().closeAction),
-    };
-  });
-  // The renderer's initialize() also invokes sync:state right after getInfo —
-  // same early-registration requirement, or the bare await in initialize()
-  // rejects and the profile list never renders (verified in round 2).
-  registerTrustedIpc('sync:state', () => syncSnapshot());
-  const localSettingsPromise = loadSettingsForStartup();
-  const windowPromise = createWindow().catch((error) => {
-    // A hard document failure cannot be recovered by the unrelated storage
-    // startup path. Surface it without waiting for disk or engine readiness.
-    reportStartupFailure(error);
-  });
-  const localSettings = await localSettingsPromise;
-  if (startupFailed || quitting) return;
-  const initialRootCheck = await ensureDataRootIsolationSecure(localSettings.profileDataRoot);
-  if (startupFailed || quitting) return;
-  if (!initialRootCheck.ok) throw new Error(initialRootCheck.message);
+  return localUiService;
+}
+
+async function initializeDesktop(localSettings, isPending) {
   engine = new BrowserEngine(app, {
     profileDataRoot: localSettings.profileDataRoot,
     getHostScaleFactor: pickDisplayScaleFactor,
     requestSystemNetwork: require('./main/system-network').createSystemNetworkRequester(session),
   });
-  liveSync = new LiveSyncController(engine, handleLiveSyncEvent);
+  liveSync = new LiveSyncController(engine, syncSession.handle);
   const apiConfigReady = require('./rebuild/local-api').startupConfig(app.getPath('userData')).catch(error => {
     emit({ type: 'local-api-error', message: error.message });
     console.error('Local API configuration could not be loaded:', error.message);
@@ -1089,8 +982,8 @@ app.whenReady().then(async () => {
   });
   await engine.init(path.join(__dirname, 'bundled-extension'));
   engineInitComplete = true;
+  if (!isPending()) return;
   const startPageReady = engine.ensureStartPage().then(startPage => {
-    startPage.setEngine?.(engine);
     console.log('OpenBrowser start page:', startPage.info?.() || startPage.port);
   }).catch(error => {
     console.error('OpenBrowser start page server failed:', error.message);
@@ -1099,9 +992,9 @@ app.whenReady().then(async () => {
     emit(value);
     // Hub/ix style: when an opted-in profile closes, auto-push that env to cloud
     if (value?.type === 'profile-closed' && value.cloudBackup && value.profile?.id) {
-      const cloud = settingsStore.getLocalSettings()?.cloud || {};
+      const { cloud = {}, uiGroups = [] } = settingsStore.getLocalSettings();
       require('./automation/close-profile-sync').syncClosedProfile(engine, value, {
-        cloud, groups: settingsStore.getLocalSettings().uiGroups || [],
+        cloud, groups: uiGroups,
         push: payload => cloudOps.runCloudProfilePush(payload, { automatic: true }),
         onError: error => {
           console.warn('OpenBrowser auto cloud push failed:', error.message);
@@ -1120,43 +1013,19 @@ app.whenReady().then(async () => {
   engine.kernelIntegrityCheck?.().then((summary) => {
     if (summary && summary.status === 'mismatch') console.warn('[kernel] integrity mismatch', summary);
   }).catch((error) => console.warn('[kernel] integrity check skipped:', error.message));
+  const syncActions = createSyncActions({ engine, tile, syncTabs: syncTabsFromMaster });
   if (!roxyPreview) {
     startShortcutBridge();
     registerTextShortcuts();
   } else {
     const { SyncService } = require('./rebuild/sync-service');
-    localUiSync = new SyncService({ engine, controller: liveSync, state: syncSnapshot, workArea: pickWorkArea,
-      textAssignments: runTextAssignments, windowAction: runSyncWindowAction, tabAction: runSyncTabAction,
-      shortcuts: globalShortcut, shortcutAction: runLocalSyncShortcut });
+    localUiSync = new SyncService({ engine, controller: liveSync, state: syncSession.snapshot, workArea: pickWorkArea,
+      ...syncActions, shortcuts: globalShortcut, shortcutAction: action => runLocalSyncShortcut(action, syncActions) });
   }
 
-  try {
-    const apiConfig = await apiConfigReady;
-    automation = await startAutomation({
-      beforeApiStart: (proxyStore) => cloudOps.recoverPendingRestore({ proxyStore }),
-      app,
-      engine,
-      liveSync,
-      beginSync,
-      endSync,
-      restartSync,
-      getSyncState: syncSnapshot,
-      setSelection: (ids) => {
-        syncSelection = sanitizeIds(ids);
-        syncState.selected = [...syncSelection];
-        emit({ type: 'sync-state', ...syncSnapshot() });
-      },
-      tile,
-      emit,
-      port: Number(process.env.OPENBROWSER_API_PORT || apiConfig.port || 50325),
-      apiHost: apiConfig.apiAllowLan ? '0.0.0.0' : '127.0.0.1',
-      apiEnabled: apiConfig.open !== false,
-      apiKey: process.env.OPENBROWSER_API_KEY || undefined,
-    });
-  } catch (error) {
-    emit({ type: 'local-api-error', message: error.message });
-    console.error('Local API failed to start:', error.message);
-  }
+  automationStartup = initializeAutomation(apiConfigReady, isPending);
+  await automationStartup;
+  if (!isPending()) return;
 
   registerSystemIpc({ registerTrustedIpc, shell, dialog, clipboard, BrowserWindow,
     getEngine: () => engine, getAutomation: () => automation, getMainWindow: () => mainWindow,
@@ -1169,133 +1038,7 @@ app.whenReady().then(async () => {
 
   registerExtensionIpc({ registerTrustedIpc, engine, dialog, sanitizeIds, fetchStorePackage });
 
-  registerTrustedIpc('sync:sessions', () => engine.sessions());
-  registerTrustedIpc('sync:selection', (_event, ids) => { syncSelection = sanitizeIds(ids); syncState.selected = [...syncSelection]; emit({ type: 'sync-state', ...syncSnapshot() }); return syncSnapshot(); });
-  registerTrustedIpc('sync:settings:get', () => liveSync.getSettings());
-  registerTrustedIpc('sync:settings:set', (_event, value) => liveSync.updateSettings(value));
-  registerTrustedIpc('sync:start', (_event, ids) => beginSync(ids));
-  registerTrustedIpc('sync:stop', () => endSync());
-  registerTrustedIpc('sync:restart', () => restartSync());
-  async function runSyncWindowAction(payload) {
-    const ids = sanitizeIds(payload.ids); const entries = engine.runningWithCdp(ids); const action = String(payload.action);
-    if (action === 'matrix') return tile(ids, false, payload.options || {});
-    if (action === 'tile') return tile(ids, false);
-    if (action === 'cascade') return tile(ids, true);
-    if (!['minimized', 'normal', 'maximized', 'fullscreen'].includes(action)) throw new Error('Unknown window action');
-    const transitions = await Promise.all(entries.map(({ item }) => cdp.setWindowState(item.port, action, action === 'fullscreen'
-      ? { verify: true, fallbackState: 'maximized' }
-      : {})));
-    return { success: true, count: entries.length, degraded: transitions.filter((value) => value?.degraded).length };
-  }
-  registerTrustedIpc('sync:window', (_event, payload) => runSyncWindowAction(payload));
-  // Shared text-assignment runner for sync:text and sync:text-batch: the two
-  // used to carry near-identical copies of the delay clamp, concurrency and
-  // failure-aggregation logic, so any fix had to be applied twice.
-  async function runTextAssignments({ ids, resolveText, allowClear = false, clearAction = '', delayMin, delayMax }) {
-    const entries = new Map(engine.runningWithCdp(ids).map((entry) => [entry.id, entry]));
-    const min = Math.max(0, Math.min(5, Number(delayMin) || 0));
-    const max = Math.max(min, Math.min(5, Number(delayMax) || min));
-    const profiles = []; const failures = [];
-    // Environments are independent: run them concurrently so the per-entry
-    // random delays overlap instead of stacking (10 envs at delayMax=5 used to
-    // add ~25s of pure serial waiting before the last environment typed).
-    const outcomes = await Promise.all(ids.map(async (id) => {
-      const entry = entries.get(id);
-      if (!entry) return { id, failure: 'Environment is not running or has no CDP session' };
-      try {
-        let result;
-        if (allowClear && clearAction === 'clear') {
-          result = await cdp.clearFocused(entry.item.port);
-        } else {
-          const text = resolveText(id);
-          const delay = min + Math.random() * (max - min); if (delay) await sleep(delay * 1000);
-          result = await cdp.insertText(entry.item.port, text);
-        }
-        const textLength = allowClear && clearAction === 'clear' ? 0 : resolveText(id).length;
-        return { id, profile: { id, targetId: result.targetId, textLength } };
-      } catch (error) { return { id, failure: error.message }; }
-    }));
-    for (const outcome of outcomes) {
-      if (outcome.profile) profiles.push(outcome.profile);
-      else failures.push({ id: outcome.id, message: outcome.failure });
-    }
-    return { success: failures.length === 0 && profiles.length === ids.length, profiles, failures };
-  }
-  registerTrustedIpc('sync:text', async (_event, payload) => {
-    const ids = sanitizeIds(payload.ids); const action = String(payload.action); const text = String(payload.text || '').slice(0, 100000);
-    return runTextAssignments({ ids, resolveText: () => text, allowClear: true, clearAction: action, delayMin: payload.delayMin, delayMax: payload.delayMax });
-  });
-  registerTrustedIpc('sync:text-batch', async (_event, payload) => {
-    const ids = sanitizeIds(payload.ids);
-    const texts = Array.isArray(payload.texts) ? payload.texts.map((value) => String(value || '').slice(0, 100000)) : [];
-    if (!ids.length || texts.length !== ids.length) throw new Error('Text assignments must match the selected environments');
-    const assignments = new Map(ids.map((id, index) => [id, texts[index]]));
-    return runTextAssignments({ ids, resolveText: (id) => assignments.get(id) || '', delayMin: payload.delayMin, delayMax: payload.delayMax });
-  });
-  async function runSyncTabAction(payload) {
-    const ids = sanitizeIds(payload.ids); const entries = engine.runningWithCdp(ids); const action = String(payload.action); const value = payload.payload || {};
-    if (action === 'sync') return syncTabsFromMaster(ids);
-    if (action === 'list') return engine.sessions();
-    // Roxy 统一标签页语义：closeOthers = 关闭除当前页外的全部标签页；closeBlank = 关闭空白标签页。
-    const isBlankTab = (url) => /^(about:blank|chrome:\/\/(newtab|new-tab-page)\/?)/i.test(String(url || ''));
-    // Environments are independent (same rationale as syncTabsFromMaster and
-    // runTextAssignments): the old serial loop chained every CDP hop across
-    // all environments, so 10 environments x closeOthers was 60+ sequential
-    // round trips — seconds of visible UI stall.
-    const failures = [];
-    await Promise.all(entries.map(async ({ item }) => {
-      try {
-        if (action === 'new') await cdp.newTab(item.port, String(value.url || 'about:blank'));
-        else if (action === 'navigate') {
-          const current = await cdp.activeTab(item.port);
-          if (current) await cdp.call(current.webSocketDebuggerUrl, 'Page.navigate', { url: String(value.url || 'about:blank') });
-          else await cdp.newTab(item.port, String(value.url || 'about:blank'));
-        }
-        else if (action === 'reload') await cdp.reload(item.port);
-        else if (action === 'close') { const tab = await cdp.activeTab(item.port); if (tab) await cdp.closeTab(item.port, tab.id); }
-        else if (action === 'closeOthers') {
-          const current = await cdp.activeTab(item.port);
-          for (const tab of await cdp.tabs(item.port)) {
-            if (current && tab.id === current.id) continue;
-            await cdp.closeTab(item.port, tab.id);
-          }
-        }
-        else if (action === 'closeBlank') {
-          for (const tab of await cdp.tabs(item.port)) {
-            if (!isBlankTab(tab.url)) continue;
-            await cdp.closeTab(item.port, tab.id);
-          }
-        }
-        else throw new Error('Unknown tab action');
-      } catch (error) {
-        failures.push({ id: item.id, message: String(error?.message || error) });
-      }
-    }));
-    if (failures.length) {
-      const error = new Error(`部分环境标签页操作失败（${failures.length}/${entries.length}）：${failures.map((failure) => failure.message).join('; ')}`);
-      error.failures = failures;
-      throw error;
-    }
-    return { success: true, count: entries.length };
-  }
-  registerTrustedIpc('sync:tabs', (_event, payload) => runSyncTabAction(payload));
-
-  async function runLocalSyncShortcut(action) {
-    if (quitting) return;
-    try {
-      const ids = syncSnapshot().selected;
-      const openDialog = (kind) => localUiDialogs.request('ui:dialog:open', { kind });
-      if (action === 'startSync') { await beginSync(ids); emit({ channel: 'local:navigate', payload: '/synchronizer/active' }); }
-      else if (action === 'stopSync') { await endSync(); emit({ channel: 'local:navigate', payload: '/synchronizer' }); }
-      else if (action === 'showAllWindows') await runSyncWindowAction({ ids, action: 'normal' });
-      else if (action === 'gridLayout' || action === 'stackLayout') await runSyncWindowAction({ ids, action: action === 'gridLayout' ? 'tile' : 'cascade' });
-      else if (action === 'openBatchInputDialog') await openDialog('batch-inputs');
-      else if (action === 'openSites') await openDialog('open-sites');
-      else if (action === 'openSyncWindowList') await openDialog('syncing-window-list');
-      else if (action === 'openPreferenceSettings') await openDialog('preferences');
-      else await runSyncTabAction({ ids, action: ({ unifiedTabs: 'sync', closeOtherTabs: 'closeOthers', closeCurrentTab: 'close', closeBlankTabs: 'closeBlank' })[action] });
-    } catch (error) { emit({ channel: 'local:error', payload: error.message }); }
-  }
+  registerSyncIpc({ registerTrustedIpc, engine, liveSync, syncSession, actions: syncActions });
 
   registerTrustedIpc('automation:local-api', () => automation?.info || null);
   registerTrustedIpc('automation:local-api-version', async () => {
@@ -1309,37 +1052,56 @@ app.whenReady().then(async () => {
   registerProxyIpc({ registerTrustedIpc, getEngine: () => engine, getProxyStore: proxyStoreAccessor, sanitizeIds });
   registerAutomationControlIpc({ registerTrustedIpc, getAutomation: () => automation,
     getMainWindow: () => mainWindow, app, dialog });
-  registerTrustedIpc('automation:app-center', (_event, filter) => {
-    if (!automation?.appCenter) return { list: { builtin: [], recommended: [], local: [] }, counts: { builtin: 0, recommended: 0, local: 0, installed: 0 } };
-    return automation.appCenter.list(filter || {});
-  });
-  registerTrustedIpc('automation:app-center-icons', async (_event, storeIds) => {
-    const ids = [...new Set((Array.isArray(storeIds) ? storeIds : []).map(validChromeStoreId).filter(Boolean))];
-    // Bounded fan-out: the panel may ask for dozens of entries at once.
-    return fetchStoreEntries(ids, (id, { signal }) => fetchChromeStoreIcon(id, { signal }));
-  });
-  registerTrustedIpc('automation:app-center-metadata', async (_event, storeIds) => {
-    const ids = [...new Set((Array.isArray(storeIds) ? storeIds : []).map(validChromeStoreId).filter(Boolean))];
-    return fetchStoreEntries(ids, (id, { signal }) => fetchChromeStoreMetadata(id, { signal }));
-  });
+  registerAppCenterIpc({ registerTrustedIpc, getAppCenter: () => automation?.appCenter,
+    fetchChromeStoreIcon, fetchChromeStoreMetadata });
 
+  await startPageReady;
+}
 
+async function initializeAutomation(apiConfigReady, isPending) {
+  try {
+    const apiConfig = await apiConfigReady;
+    if (!isPending()) return;
+    const mounted = await startAutomation({
+      canStartApi: isPending,
+      beforeApiStart: (proxyStore) => cloudOps.recoverPendingRestore({ proxyStore }),
+      app,
+      engine,
+      liveSync,
+      beginSync: syncSession.start,
+      endSync: syncSession.stop,
+      restartSync: syncSession.restart,
+      getSyncState: syncSession.snapshot,
+      tile,
+      emit,
+      port: Number(process.env.OPENBROWSER_API_PORT || apiConfig.port || 50325),
+      apiHost: apiConfig.apiAllowLan ? '0.0.0.0' : '127.0.0.1',
+      apiEnabled: apiConfig.open !== false,
+      apiKey: process.env.OPENBROWSER_API_KEY || undefined,
+    });
+    if (isPending()) automation = mounted;
+    else await mounted.stop();
+  } catch (error) {
+    if (!isPending()) throw error;
+    emit({ type: 'local-api-error', message: error.message });
+    console.error('Local API failed to start:', error.message);
+  }
+}
 
+async function stopAutomationForQuit() {
+  await automationStartup;
+  await automation?.stop?.();
+}
 
-
-
-
-
-
-
-  // Window creation and engine initialization run in parallel, but ordinary
-  // renderer IPC opens only when both startup branches are done.
-  await Promise.all([windowPromise, startPageReady]);
-  if (startupFailed || quitting) return;
-  resolveStartupReady();
-  handleProfileLaunch(process.argv);
-  appUpdate.startAppUpdateWatcher();
-}).catch(reportStartupFailure);
+const startup = createDesktopStartup({
+  prepare: prepareDesktop, createWindow, loadSettings: loadSettingsForStartup,
+  validateRoot: ensureDataRootIsolationSecure, initialize: initializeDesktop, onFailure: reportStartupFailure,
+  onReady() {
+    handleProfileLaunch(process.argv);
+    appUpdate.startAppUpdateWatcher();
+  },
+});
+app.whenReady().then(startup.run, reportStartupFailure);
 
 async function stopAllForQuit() {
   if (!engine) return { stopped: true, remaining: [], errors: [] };
@@ -1399,6 +1161,7 @@ function drainBrowsersForQuit() {
 function beginQuitCleanup() {
   if (quitCleanupPromise) return quitCleanupPromise;
   quitting = true;
+  startup.cancel();
   engine?.beginShutdown?.();
   destroyTray();
   let stopResult = { stopped: false, remaining: [], errors: [] };
@@ -1447,15 +1210,12 @@ function beginQuitCleanup() {
     // A settings change made moments before quitting may still be inside the
     // quiet period; write it out before the process goes away.
     .then(() => runFlush('settings flush', () => settingsStore.flushSettingsWriter()))
-    // RPA task/template updates coalesce into one quiet-period write; flush it
-    // before the process goes away so the final task status reaches the disk.
-    .then(() => runFlush('rpa-store flush', () => automation?.rpaStore?.flush?.()))
     .then(() => {
       try { liveSync?.stop?.(); } catch (error) {
         console.warn('OpenBrowser quit live-sync cleanup failed:', error?.message || error);
       }
     })
-    .then(() => runFlush('automation cleanup', () => automation?.stop?.()))
+    .then(() => runFlush('automation cleanup', stopAutomationForQuit))
     .then(async () => {
       // Stop browsers and flush close-time state before packaging browser data.
       // Otherwise the backup can capture stale cookies or locked SQLite/LevelDB files.

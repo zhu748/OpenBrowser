@@ -25,11 +25,11 @@ class SyncRoutes {
     } catch (err) {
       return fail('invalid profile ids: ' + (err?.message || err), 400);
     }
-    if (input.operate) this.syncBridge.updateOperateList(input.operate);
     try {
       const result = await this.syncBridge.start(ids, {
         tile: booleanValue(input.tile, true),
         cascade: booleanValue(input.cascade, false),
+        operate: input.operate,
       });
       return ok(result);
     } catch (err) {
@@ -40,7 +40,7 @@ class SyncRoutes {
   async routeSyncStop() {
     if (!this.syncBridge) return fail('sync bridge unavailable', 503);
     try {
-      return ok(this.syncBridge.stop());
+      return ok(await this.syncBridge.stop());
     } catch (err) {
       return fail('sync stop failed: ' + (err?.message || err), 400);
     }

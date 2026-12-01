@@ -2,10 +2,10 @@
 
 
 const fsp = require('fs/promises');
-const path = require('path');
 const crypto = require('crypto');
 const { isDeepStrictEqual } = require('node:util');
 const credentialCrypto = require('../credential-crypto');
+const { writeRawAtomically } = require('../engine/atomic-file');
 const { cloneBuiltinTemplates } = require('./rpa-templates-builtin');
 // Most consumers of this module never open the local template catalog.
 let localCatalogCache = null;
@@ -29,8 +29,6 @@ const { enforceStoreBudget } = require('./rpa-store-budget');
  * Templates: built-in and user-created/imported.
  */
 const TASK_HISTORY_LIMIT = Math.max(1, Number(process.env.OPENBROWSER_RPA_TASK_HISTORY) || 100);
-
-const TRANSIENT_WRITE_ERRORS = new Set(['ENOENT', 'EEXIST', 'EINVAL', 'EBUSY', 'EAGAIN']);
 
 function parseStoreSizeLimit() {
   const mb = Number(process.env.OPENBROWSER_RPA_STORE_LIMIT_MB);
@@ -495,45 +493,10 @@ class RpaStore {
   /** The atomic-write body shared by save() and the coalesced writer. */
   async _writeAtomic() {
     if (this.loadError) throw this.loadError;
-    await fsp.mkdir(path.dirname(this.filePath), { recursive: true });
-    // One serialization serves both the budget check and the write: the old
-    // path stringified the full store 2-3 times per save (budget total, then
-    // the write itself, plus per-task sizes when over the limit).
-    const serialized = this.enforceStoreBudget()
-      ?? JSON.stringify(this.data);
-    // Same atomic-write discipline as engine/state-storage: unique exclusive
-    // temp file (0600), fsync before rename, fsync of the directory after,
-    // and bounded retries on transient filesystem errors. The previous
-    // fixed-name .tmp write could interleave with a second writer, skip the
-    // fsync entirely, or hand back a partially flushed file after a crash.
-    let lastError = null;
-    for (let attempt = 0; attempt < 4; attempt += 1) {
-      const temporary = `${this.filePath}.tmp-${process.pid}-${crypto.randomBytes(8).toString('hex')}`;
-      let handle = null;
-      try {
-        handle = await fsp.open(temporary, 'wx', 0o600);
-        // Match the compact UTF-8 size used by enforceStoreBudget and avoid
-        // writing indentation for every task/log/step on each save.
-        await handle.writeFile(credentialCrypto.encryptCredential(serialized));
-        await handle.sync();
-        await handle.close();
-        handle = null;
-        await fsp.rename(temporary, this.filePath);
-        try {
-          const directoryHandle = await fsp.open(path.dirname(this.filePath), 'r');
-          try { await directoryHandle.sync(); }
-          finally { await directoryHandle.close(); }
-        } catch (_) {}
-        return;
-      } catch (error) {
-        lastError = error;
-        if (handle) await handle.close().catch(() => {});
-        await fsp.rm(temporary, { force: true }).catch(() => {});
-        if (!TRANSIENT_WRITE_ERRORS.has(error?.code) || attempt === 3) throw error;
-        await new Promise((resolve) => setTimeout(resolve, 5 * (attempt + 1)));
-      }
-    }
-    throw lastError || new Error('rpa-store atomic write failed');
+    await writeRawAtomically(this.filePath, () => {
+      const serialized = this.enforceStoreBudget() ?? JSON.stringify(this.data);
+      return credentialCrypto.encryptCredential(serialized);
+    });
   }
 
   /**

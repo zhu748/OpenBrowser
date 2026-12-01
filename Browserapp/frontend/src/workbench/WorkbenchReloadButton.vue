@@ -1,5 +1,5 @@
 <script setup>
-import { ui as isMac } from './utils-BIWenCnY.js';
+import { isMac } from './workbench-environment.js';
 import { o as useEventListener } from './dist-NctnpPRe.js';
 import { t as Button } from './rx-button-DyzuUt-V.js';
 import { t as vTooltip } from './tooltip-BYYKWrvu.js';

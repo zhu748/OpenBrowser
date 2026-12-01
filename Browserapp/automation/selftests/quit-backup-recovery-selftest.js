@@ -73,6 +73,7 @@ async function fixture(t) {
     t.after(() => { cloudSync.buildBackupPackage = build; });
   };
   const runQuit = ({ flushError, initComplete = true, afterDrain } = {}) => quit.runInNewContext({
+    startup: { cancel() {} }, async stopAutomationForQuit() {},
     app, engine: currentEngine, engineInitComplete: initComplete, automation: null, localUiService: null, localUiSync: null, liveSync: null,
     fatalFailure: false, quitting: false, quitCleanupPromise: null, quitCleanupSettled: false,
     console: { warn: (...args) => warnings.push(args.join(' ')) },

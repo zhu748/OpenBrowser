@@ -12,15 +12,13 @@ const { syncCapabilities } = require('./automation/protocol/cross-platform');
 const { WindowGenerationRegistry, acceptWindowEvent, extractWindowIdentity } = require('./automation/protocol/window-generation');
 
 function getElectronScreen() {
+  // Plain Node resolves the npm launcher, which can download Electron on import.
+  if (!process.versions.electron) return null;
   try {
-    const bridge = require('./host-bridge');
-    if (bridge?.screen) return bridge.screen;
-  } catch (_) {}
-  try {
-    const electron = require('electron');
-    if (electron?.screen) return electron.screen;
-  } catch (_) {}
-  return null;
+    return require('./host-bridge').screen ?? null;
+  } catch (_) {
+    return null;
+  }
 }
 
 function clampWindowBounds(bounds) {

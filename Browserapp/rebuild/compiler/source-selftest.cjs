@@ -48,7 +48,11 @@ try {
     assert.ok(!fs.existsSync(built) && !fs.existsSync(path.join(app, "rebuild/compiler/vendor")));
     const env = { ...process.env,
       OPENBROWSER_EVIDENCE_DIR: path.join(temporary, "default-evidence") };
-    const build = () => spawnSync(process.execPath, [path.join(app, "frontend/build-workbench.cjs"), "--if-needed"],
+    const icon = path.join(app, "frontend/src/workbench/icons/success-BBEOuZPN.svg");
+    const iconOutput = path.join(built, "assets/success-BBEOuZPN.js");
+    const iconTime = new Date("2022-01-01T00:00:00Z");
+    fs.utimesSync(icon, iconTime, iconTime);
+    const build = (args = ["--if-needed"]) => spawnSync(process.execPath, [path.join(app, "frontend/build-workbench.cjs"), ...args],
       { cwd: temporary, env, encoding: "utf8" });
     const isolated = build();
     assert.equal(isolated.status, 0, isolated.error?.message || isolated.stderr);
@@ -60,7 +64,7 @@ try {
     assert.match(reused.stdout, /Reusing existing workbench build/);
     const live = built + ".build.lock-" + process.pid + "-fixture";
     fs.mkdirSync(live);
-    const concurrent = build();
+    const concurrent = build([]);
     fs.rmdirSync(live);
     assert.notEqual(concurrent.status, 0);
     assert.match(concurrent.stderr, /Another workbench build is running/);
@@ -92,6 +96,19 @@ try {
     assert.match(collision.stderr, /EEXIST/);
     assert.deepEqual(filesUnder(built), snapshot);
     assert.ok(!fs.existsSync(built + ".build.lock"));
+
+    fs.unlinkSync(path.join(app, "frontend/workbench/assets/bootstrap.js"));
+    const iconHash = hash(iconOutput);
+    const originalIcon = fs.readFileSync(icon, "utf8");
+    const updatedIcon = originalIcon.replace(/(<path\b[^>]*\bd="[Mm])(\d)/, (_, prefix, digit) =>
+      prefix + (digit === "9" ? "8" : "9"));
+    assert.notEqual(originalIcon, updatedIcon);
+    assert.equal(Buffer.byteLength(originalIcon), Buffer.byteLength(updatedIcon));
+    fs.writeFileSync(icon, updatedIcon);
+    fs.utimesSync(icon, iconTime, iconTime);
+    const updated = build();
+    assert.equal(updated.status, 0, updated.stderr);
+    assert.notEqual(hash(iconOutput), iconHash, "compiled SVG changes invalidate the cache even with identical stat metadata");
   });
   check("源码工作台能在没有归档或旧界面的目录独立编译", () => {
     const app = path.join(temporary, "source-renderer"), frontend = path.join(app, "frontend");

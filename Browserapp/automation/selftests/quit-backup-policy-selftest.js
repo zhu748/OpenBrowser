@@ -87,6 +87,7 @@ async function fixture(t, { initializeSettings = true } = {}) {
   }
   await engine.commitProfiles([{ ...profile, name: newName }]);
   const runQuit = (beforeFlush) => quit.runInNewContext({
+    startup: { cancel() {} }, async stopAutomationForQuit() {},
     app, engine, engineInitComplete: true, automation: null, localUiService: null, localUiSync: null, liveSync: null,
     fatalFailure: false, quitting: false, quitCleanupPromise: null, quitCleanupSettled: false,
     console: { warn: (...args) => warnings.push(args.join(' ')) }, destroyTray() {}, stopShortcutBridge() {},

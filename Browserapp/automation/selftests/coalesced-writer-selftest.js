@@ -130,6 +130,7 @@ function quitWithSettings(fixture) {
   const exits = [];
   const quit = new Script(source.slice(declaration.start, declaration.end) + '\nbeginQuitCleanup();', { filename });
   return quit.runInNewContext({
+    startup: { cancel() {} }, async stopAutomationForQuit() {},
     settingsStore: fixture.store,
     app: { exit: code => exits.push({ code, memoryLimit: decodeSettings(fs.readFileSync(fixture.file)).memoryLimit }) },
     quitting: false, fatalFailure: false, quitCleanupPromise: null, quitCleanupSettled: false,

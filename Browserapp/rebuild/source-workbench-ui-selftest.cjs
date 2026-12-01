@@ -277,7 +277,9 @@ async function exerciseSourceWorkbench(appRoot) {
   try {
     app = await electron.launch({
       executablePath: require('electron'),
-      args: [...(process.platform === 'linux' ? ['--no-sandbox', '--ozone-platform=headless', '--disable-gpu'] : []), appRoot],
+      args: [...(process.platform === 'linux'
+        ? ['--no-sandbox', '--ozone-platform=headless', '--disable-gpu', '--ozone-override-screen-size=1366,768']
+        : []), appRoot],
       env: { ...process.env, OPENBROWSER_RENDERER: 'source', OPENBROWSER_USER_DATA: data,
         OPENBROWSER_MASTER_KEY_FILE: path.join(data, 'master.key'), OPENBROWSER_API_PORT: '0' },
     });

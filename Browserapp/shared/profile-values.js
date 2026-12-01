@@ -74,7 +74,10 @@
   /** Scan without spreading rows into arguments or allocating a second array. */
   function maxProfileNumber(profiles) {
     let highest = 0;
-    for (const profile of profiles) highest = Math.max(highest, Number(profile.number) || 0);
+    for (const profile of profiles) {
+      const number = Number(profile.number);
+      if (Number.isInteger(number) && number > highest) highest = number;
+    }
     return highest;
   }
 

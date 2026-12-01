@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import { message, request } from '../desktop';
+import { createPagedReader } from '../read-paged-list';
 import ExtensionAvatar from './ExtensionAvatar.vue';
 import ExtensionGlyph from './ExtensionGlyph.vue';
 
@@ -68,36 +69,22 @@ const storeUrl = ref('');
 const popover = ref<HTMLElement>();
 const menu = ref<{ row: Extension; pin: boolean } | null>(null);
 let alive = true;
-let sequence = 0;
-
-async function refresh(target = page.value) {
-  const ticket = ++sequence;
-  loading.value = true;
+const reader = createPagedReader<Extension>(value => { loading.value = value; }, failure => { error.value = message(failure); });
+function refresh(target = page.value) {
   closeMenu();
-  try {
-    const pageSize = size.value;
-    const search = filter.value;
-    const fetchPage = (index: number) => request<{ rows: Extension[]; total: number }>('extensions:list', {
-      page_index: index, page_size: pageSize, queryValue: search,
-    });
-    let result = await fetchPage(target);
-    if (!alive || ticket !== sequence) return;
-    const finalPage = Math.max(1, Math.ceil(result.total / pageSize));
-    if (target > finalPage) {
-      target = finalPage;
-      result = await fetchPage(target);
-      if (!alive || ticket !== sequence) return;
-    }
+  const pageSize = size.value;
+  const search = filter.value;
+  const fetchPage = (index: number) => request<{ rows: Extension[]; total: number }>('extensions:list', {
+    page_index: index, page_size: pageSize, queryValue: search,
+  });
+  return reader.load(target, pageSize, fetchPage, (result, currentPage) => {
     rows.value = result.rows;
-    checked.value = checked.value.filter(id => result.rows.some(row => row.id === id));
+    const ids = new Set(result.rows.map(row => row.id));
+    checked.value = checked.value.filter(id => ids.has(id));
     total.value = result.total;
-    page.value = jump.value = target;
+    page.value = jump.value = currentPage;
     ready.value = true;
-  } catch (failure) {
-    if (alive && ticket === sequence) error.value = message(failure);
-  } finally {
-    if (alive && ticket === sequence) loading.value = false;
-  }
+  });
 }
 
 function reloadList() {
@@ -352,7 +339,7 @@ const titles: Record<Dialog, string> = {
 onMounted(() => { void refresh(); });
 onBeforeUnmount(() => {
   alive = false;
-  sequence++;
+  reader.dispose();
   closeMenu();
   dismiss();
 });

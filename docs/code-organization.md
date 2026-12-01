@@ -60,8 +60,8 @@ Electron 基准在 10、100、1,000 个环境上各执行 7 轮。与全套回�
   响应解包或缓存策略。下拉组件的选项匹配和过滤在 `select-options.mjs`；
   键盘交互、焦点和弹层定位仍由 `SelectInput.vue` 管理，拆分这些交互前应先补桌面验收。
   展开时，`0` 和 `false` 是合法选中值；`null` 和已被过滤掉的选项不参与初始聚焦。
-- **桌面宿主**：图标优先级和配色已从 `main.js` 拆出。剩余可独立处理的是应用中心
-  只读 IPC（先把依赖源码文本的检查改成行为测试）。`main/window-close.js`
+- **桌面宿主**：图标优先级和配色已从 `main.js` 拆出。应用中心只读 IPC 由
+  `main/app-center-ipc.js` 注册，限流及部分失败行为由 `store-fetch-selftest.js` 验证。`main/window-close.js`
   集中管理关闭询问：同一个窗口同时只有一个对话框，应用退出和窗口销毁后丢弃迟到的回答。
 - **本地通知**：标记已读仍由本地写队列串行处理，实际状态变化才保存。重复点击、
   未知 ID 和空选择不再重复写盘；保存失败仍回滚。
@@ -210,10 +210,20 @@ node scripts/benchmark-workbench.js --sizes 10,100,1000 --interaction-budget-ms 
 | `rebuild/sync-service.js`、`rebuild/sync-batch-text.js` | 同步服务持有串行调度。批量文本模块负责输入校验、目标 PID 匹配、原生写入和同步开关恢复。 |
 | `rebuild/local-route-registry.js` | 从领域表注册处理器与执行策略，拒绝重名、缺失处理器及缺失策略 |
 | `rebuild/routes/` | `profiles`、`collections`、`preferences`、`host`、`proxies`、`transfer` 与现有服务委派；处理器显式接收 service，不反向导入宿主服务 |
+| `engine/profile-store-api.js` | `commitProfiles` 在写入前从暂存记录生成回执，在提交后通知状态监听方。HTTP 创建、编辑和复制均使用该入口。 |
+| `engine/atomic-file.js` | 引擎状态、RPA 和代理库存储共用临时文件同步与原子替换。各调用方决定重试、序列化、加密和备份策略。 |
+| `automation/kernel/catalog.js` | 负责 Chromium 和 Firefox 版本目录的缓存、并发刷新和已安装标记。内核管理器提供已安装版本及经过校验的元数据请求。 |
+| `main/sync-session.js` | 串行协调桌面、快捷键与 HTTP 的同步启停和窗口移除。实际同步成员与界面选中项独立记录。 |
+| `main/sync-ipc.js` | 窗口状态、标签页和文本操作由同步工作台与桌面 IPC 共用。布局操作直接委派给现有排列入口。 |
+| `main/startup.js`、`main/workbench-ipc.js` | 协调窗口加载与运行时初始化。工作台的早期 IPC 在创建窗口前注册，就绪后分派，启动期间退出时结束等待。 |
+| `main/user-data-path.js` | 应用和启动、RPA 日志命令共用用户数据目录解析。日志命令还接受各自的显式文件路径。 |
+| `scripts/installer-verification.test.js` | 在临时目录按安装清单模拟卸载和重装，并从原用户目录重新打开 SQLite 窗口和浏览器会话文件。 |
+| `frontend/src/read-paged-list.ts` | 独立前端的账号、扩展和窗口列表共用页码回退和过期响应检查。页面负责筛选、菜单与选中项。 |
+| `frontend/src/profiles/api.ts` | 独立前端的窗口查询、编辑、创建与生命周期操作共用类型化 IPC 入口。永久删除时提交回收站时间戳和记录修订号。 |
 | `engine/launch-profile.js` | 启动结果的修订号校验与持久指纹身份迁移；Chromium/Firefox 共用，不依赖具体启动实现 |
 | `engine/launch-preparation.js` | 共用的代理准备、资源闸、出口定位、IP 策略及发布；启动器保留内核选择、进程创建和资源释放 |
 | `main/fatal-error.js` | 未捕获异常的单次关闭与 15 秒退出上限；停止新 IPC，退出码为 1，跳过退出自动备份 |
-| `automation/shutdown.js` | 按顺序尝试全部关闭与存储排空，汇总原始失败；并发调用共用一次尝试，失败后允许重试 |
+| `automation/shutdown.js` | 独立限时关闭 RPA 和 API，再由各分支刷盘，并汇总失败。并发调用共用一次尝试，失败后允许重试。 |
 | `automation/fingerprint/persona-locale.js`、`persona-display.js`、`consistency.js` | 指纹语言链、GPU/屏幕投影与组装后诊断；生成器保留随机抽样顺序和历史 seed 语义 |
 | `automation/fingerprint/persona-ua.js` | UA 与 Client Hints 意图解析、字段别名、严格模式及实际内核版本；无 I/O，不修改输入对象 |
 | `automation/user-agent.js`、`automation/fingerprint/runtime/ua-bootstrap.js` | 宿主 UA 构建与浏览器安装分开维护；安装函数只接收 JSON 配置和私有 token，源码直接接受 lint |
