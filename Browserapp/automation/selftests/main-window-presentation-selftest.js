@@ -22,12 +22,12 @@ function mainFunction(name, context) {
   return runInNewContext(source.slice(declaration.start, declaration.end) + '\n' + name, context, { filename });
 }
 
-test('main window nearly fills the work area while leaving room for native resizing', () => {
+test('main window leaves desktop space while fitting the profile table on common displays', () => {
   assert.deepEqual(mainWindowBounds({ x: 0, y: 0, width: 1920, height: 1040 }), {
-    x: 12, y: 12, width: 1896, height: 1016, minWidth: 960, minHeight: 680,
+    x: 153, y: 52, width: 1613, height: 936, minWidth: 960, minHeight: 680,
   });
   assert.deepEqual(mainWindowBounds({ x: -1366, y: 32, width: 1366, height: 728 }), {
-    x: -1354, y: 44, width: 1342, height: 704, minWidth: 960, minHeight: 680,
+    x: -1303, y: 56, width: 1240, height: 680, minWidth: 960, minHeight: 680,
   });
   assert.deepEqual(mainWindowBounds({ x: 0, y: 24, width: 800, height: 576 }), {
     x: 0, y: 24, width: 800, height: 576, minWidth: 800, minHeight: 576,

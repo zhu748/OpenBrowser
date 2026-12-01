@@ -56,7 +56,7 @@ async function main() {
     await scroller.getByText(longName, { exact: true }).waitFor();
     await scroller.getByText(projectName, { exact: true }).waitFor();
     assert.equal(await scroller.getByRole("columnheader").count(), 9);
-    for (const width of [1256, 1342, 1896]) {
+    for (const width of [1240, 1613, 1920]) {
       await page.setViewportSize({ width, height: 720 });
       const overflow = await scroller.evaluate(element => element.scrollWidth - element.clientWidth);
       assert.equal(overflow, 0, `default profile columns fit at ${width}px with long names`);

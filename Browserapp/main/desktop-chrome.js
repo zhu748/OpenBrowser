@@ -43,9 +43,11 @@ function mainWindowBounds(workArea) {
   const minHeight = 680;
   if (!workArea?.width || !workArea.height) return { width: 1280, height: 860, minWidth, minHeight };
 
-  // Use the display's work area in logical pixels, with a small margin and a cap for ultrawide displays.
-  const width = Math.min(workArea.width, 1920, Math.max(minWidth, workArea.width - 24));
-  const height = Math.min(workArea.height, 1280, Math.max(minHeight, workArea.height - 24));
+  // Leave visible desktop space around the workbench and give the default profile columns room on smaller displays.
+  const preferredWidth = Math.max(1240, Math.round(workArea.width * 0.84));
+  const availableWidth = Math.max(minWidth, workArea.width - 24);
+  const width = Math.min(workArea.width, availableWidth, preferredWidth, 1920);
+  const height = Math.min(workArea.height, 1280, Math.max(minHeight, Math.round(workArea.height * 0.90)));
   return {
     x: workArea.x + Math.floor((workArea.width - width) / 2),
     y: workArea.y + Math.floor((workArea.height - height) / 2),
