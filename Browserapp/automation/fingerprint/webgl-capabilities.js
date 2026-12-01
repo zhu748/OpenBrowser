@@ -31,5 +31,28 @@ function boundWebglLimit(native, requested, param) {
   return Math.min(native, target);
 }
 
-module.exports = { boundWebglLimit, readWebglParameter,
-  runtimeSource: `${readWebglParameter.toString()}\n${boundWebglLimit.toString()}\n` };
+function applyWebglReadPixelsNoise(args, mark, amplitudeNow, stabilityActiveNow, noiseFn, deltaFor, edgeNoiseFn) {
+  const pixels = args && args[6];
+  if (!pixels || !(pixels instanceof Uint8Array || pixels instanceof Uint8ClampedArray)) return;
+  const width = Math.trunc(Number(args[2]) || 0);
+  const height = Math.trunc(Number(args[3]) || 0);
+  const format = Number(args[4]);
+  const type = Number(args[5]);
+  const dstOffset = args.length >= 8 ? Math.trunc(Number(args[7]) || 0) : 0;
+  if (width <= 0 || height <= 0 || dstOffset < 0) return;
+  if (format !== 0x1908 /* RGBA */ || type !== 0x1401 /* UNSIGNED_BYTE */) return;
+  stabilityActiveNow();
+  edgeNoiseFn(pixels, width, height, mark, {
+    byteOffset: dstOffset,
+    maxWidth: 600,
+    maxHeight: 600,
+    amplitude: amplitudeNow(),
+    mask: 1,
+    noise: noiseFn,
+    deltaFor,
+    skipEqualRedAlpha: true,
+  });
+}
+
+module.exports = { boundWebglLimit, readWebglParameter, applyWebglReadPixelsNoise,
+  runtimeSource: `${readWebglParameter.toString()}\n${boundWebglLimit.toString()}\n${applyWebglReadPixelsNoise.toString()}\n` };

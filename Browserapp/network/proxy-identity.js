@@ -18,29 +18,35 @@ function hasExplicitScheme(value) {
   return /^[a-z][a-z0-9+.-]*:\/\//i.test(String(value || "").trim());
 }
 
-function sameProxyEndpoint(left, right) {
-  const a = parsedProxy(left);
-  const b = parsedProxy(right);
+function parseProxyIdentity(value) {
+  return { config: parsedProxy(value), explicitScheme: hasExplicitScheme(value) };
+}
+
+function sameParsedEndpoint(left, right) {
+  const a = left?.config;
+  const b = right?.config;
   if (!a || !b) return false;
   if (a.host !== b.host || Number(a.port) !== Number(b.port)) return false;
-  if (hasExplicitScheme(left) && hasExplicitScheme(right)) {
+  if (left.explicitScheme && right.explicitScheme) {
     return a.protocol === b.protocol;
   }
   return true;
 }
 
+function sameParsedIdentity(left, right) {
+  if (!sameParsedEndpoint(left, right)) return false;
+  return Boolean(
+    String(left.config.username || "") === String(right.config.username || "")
+    && String(left.config.password || "") === String(right.config.password || ""),
+  );
+}
+
+function sameProxyEndpoint(left, right) {
+  return sameParsedEndpoint(parseProxyIdentity(left), parseProxyIdentity(right));
+}
+
 function sameProxyIdentity(left, right) {
-  const a = parsedProxy(left);
-  const b = parsedProxy(right);
-  if (!a || !b) return false;
-  const protocolMatches = (hasExplicitScheme(left) && hasExplicitScheme(right))
-    ? a.protocol === b.protocol
-    : true;
-  return Boolean(protocolMatches
-    && a.host === b.host
-    && Number(a.port) === Number(b.port)
-    && String(a.username || "") === String(b.username || "")
-    && String(a.password || "") === String(b.password || ""));
+  return sameParsedIdentity(parseProxyIdentity(left), parseProxyIdentity(right));
 }
 
 function ownAliasValue(input, keys) {
@@ -65,8 +71,11 @@ function normalizedProxyAssociationId(value) {
 
 module.exports = {
   parsedProxy,
+  parseProxyIdentity,
   proxyHasCredentials,
   hasExplicitScheme,
+  sameParsedEndpoint,
+  sameParsedIdentity,
   sameProxyEndpoint,
   sameProxyIdentity,
   profileProxyAssociation,

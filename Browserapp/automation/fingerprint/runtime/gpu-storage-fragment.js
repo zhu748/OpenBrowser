@@ -15,7 +15,10 @@ const storageEstimate = require('./storage-estimate-fragment');
 // same-origin sub-window hook only when the realm exposes that hook registry.
 // Adapter-info prototype resolution falls back to the live instance when
 // the constructor is absent from the realm.
-function gpuStorageFragment({ realm, replaceHelper, guardedNavigator, iifeCloser }) {
+function gpuStorageFragment({ realm, replaceHelper, guardedNavigator, iifeCloser, includeWebgpu = true }) {
+  if (!includeWebgpu) {
+    return `${storageEstimate}\n${iifeCloser}`;
+  }
   const replace = replaceHelper;
   const navigatorGuard = guardedNavigator
     ? `  if (!isIosPersona && CFG.webgpu && typeof navigator !== "undefined" && navigator.gpu) {`

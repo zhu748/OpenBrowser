@@ -247,23 +247,32 @@ module.exports = {
     const keepUrls = (Array.isArray(options.keepUrls) ? options.keepUrls : [])
       .map((url) => String(url || '').trim())
       .filter(Boolean);
+    const keepRawSet = new Set(keepUrls);
+    const parsedKeepUrls = [];
+    for (const keep of keepUrls) {
+      try {
+        const k = new URL(keep);
+        parsedKeepUrls.push({
+          host: k.host,
+          path: k.pathname.replace(/\/+$/, ''),
+          search: k.search,
+        });
+      } catch (_) {}
+    }
     const isKeptUrl = (url) => {
       const value = String(url || '').trim();
       if (!value) return false;
-      if (keepUrls.includes(value)) return true;
+      if (keepRawSet.has(value)) return true;
       // The keep-list holds the raw CLI arguments; the tab URL may have been
       // canonicalized by the time keepDefaultTab runs (http→https upgrade,
       // trailing slash, host casing). Compare on trimmed host+path so a
       // redirected extra start tab still survives the sweep.
+      if (!parsedKeepUrls.length) return false;
       try {
         const u = new URL(value);
-        for (const keep of keepUrls) {
-          try {
-            const k = new URL(keep);
-            if (u.protocol.replace(':', '') === k.protocol.replace(':', '') || u.host === k.host) {
-              if (u.host === k.host && u.pathname.replace(/\/+$/, '') === k.pathname.replace(/\/+$/, '') && u.search === k.search) return true;
-            }
-          } catch (_) {}
+        const uPath = u.pathname.replace(/\/+$/, '');
+        for (const k of parsedKeepUrls) {
+          if (u.host === k.host && uPath === k.path && u.search === k.search) return true;
         }
       } catch (_) {}
       return false;

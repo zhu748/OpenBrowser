@@ -29,7 +29,28 @@ function noiseRealm(fp, worker, hostname, origin) {
   assert.ok(offset > 0, 'production noise bootstrap boundary exists');
   const scope = vm.createContext({ URL, origin, location: { hostname } });
   vm.runInContext(source.slice(0, offset) + `
-    globalThis.sample=(data=new Uint8ClampedArray(128*96*4).fill(100))=>{
+    globalThis.makeEdgePixels=(w=128,h=96)=>{
+      const data=new Uint8ClampedArray(w*h*4);
+      for(let y=0;y<h;y+=1){
+        for(let x=0;x<w;x+=1){
+          const i=(y*w+x)*4;
+          const inner=x>=16&&x<w-16&&y>=16&&y<h-16;
+          data[i]=inner?180:100;
+          data[i+1]=inner?120:100;
+          data[i+2]=inner?80:100;
+          data[i+3]=255;
+        }
+      }
+      return data;
+    };
+    globalThis.makeUniformPixels=(alpha=255,w=128,h=96)=>{
+      const data=new Uint8ClampedArray(w*h*4);
+      for(let i=0;i<data.length;i+=4){
+        data[i]=100;data[i+1]=100;data[i+2]=100;data[i+3]=alpha;
+      }
+      return data;
+    };
+    globalThis.sample=(data=globalThis.makeEdgePixels())=>{
       const image={width:128,height:96,data};
       applyCanvasNoise(image,CFG.canvas.mark);
       return {pixels:Array.from(image.data),active:stabilityActiveNow(),amp:noiseAmplitudeNow(),step:sampleStepDivisorNow()};
@@ -128,12 +149,13 @@ function networkRealm(fp, worker, expose = true) {
     for (const [mode, host, active] of [['auto', 'www.amazon.com', true], ['auto', 'example.test', false],
       ['force', 'example.test', true], ['off', 'www.amazon.com', false], ['force', 'cdn.amazon.com', false]]) {
       const fp = buildFingerprint(profile('policy', { stabilityMode: mode }));
+      const baseline = Array.from(vm.runInContext('makeEdgePixels()', noiseRealm(fp, false, host)));
       const results = [false, true].map((worker) => vm.runInContext('sample()', noiseRealm(fp, worker, host)));
       for (const result of results) {
         assert.equal(result.active, active);
         assert.equal(result.amp, active ? 1 : 3);
         assert.equal(result.step, active ? 128 : 64);
-        assert.ok(result.pixels.some((v) => v !== 100), `${mode} must preserve perturbation`);
+        assert.ok(result.pixels.some((v, i) => v !== baseline[i]), `${mode} must preserve perturbation`);
       }
       assert.deepEqual(Array.from(results[0].pixels), Array.from(results[1].pixels), 'realm pixel parity');
     }
@@ -149,7 +171,7 @@ function networkRealm(fp, worker, expose = true) {
       ]) assert.equal(vm.runInContext('sample().active', noiseRealm(fp, worker, hostname, origin)), active);
     }
   });
-  await test('stable samples repeat exactly, remain seed-specific, and preserve transparent pixels', () => {
+  await test('stable samples repeat exactly, remain seed-specific, and preserve uniform or translucent pixels', () => {
     for (const worker of [false, true]) {
       const a = noiseRealm(buildFingerprint(profile('seed-a', { stabilityMode: 'force' })), worker, 'example.test');
       const b = noiseRealm(buildFingerprint(profile('seed-b', { stabilityMode: 'force' })), worker, 'example.test');
@@ -157,11 +179,21 @@ function networkRealm(fp, worker, expose = true) {
       assert.deepEqual(pixels, Array.from(vm.runInContext('sample().pixels', a)));
       assert.notDeepEqual(pixels, Array.from(vm.runInContext('sample().pixels', b)));
       assert.ok(vm.runInContext('transparent().every(v=>v===0)', a));
+      assert.deepEqual(
+        Array.from(vm.runInContext('sample(makeUniformPixels(255)).pixels', a)),
+        Array.from(vm.runInContext('makeUniformPixels(255)', a)),
+        'uniform opaque fill must remain untouched',
+      );
+      assert.deepEqual(
+        Array.from(vm.runInContext('sample(makeUniformPixels(102)).pixels', a)),
+        Array.from(vm.runInContext('makeUniformPixels(102)', a)),
+        'semi-transparent uniform fill (#66666666) must remain untouched',
+      );
       const blankFirst = noiseRealm(buildFingerprint(profile('seed-a', { stabilityMode: 'force' })), worker, 'example.test');
       vm.runInContext('transparent()', blankFirst);
       assert.deepEqual(Array.from(vm.runInContext('sample().pixels', blankFirst)), pixels,
         'a transparent first read cannot suppress noise on later opaque draws of the same size');
-      blankFirst.foreignPixels = new Uint8ClampedArray(128 * 96 * 4).fill(100);
+      blankFirst.foreignPixels = new Uint8ClampedArray(vm.runInContext('makeEdgePixels()', blankFirst));
       assert.deepEqual(Array.from(vm.runInContext('sample(foreignPixels).pixels', blankFirst)), pixels,
         'byte pixels from a different realm use the same sampling plan');
     }

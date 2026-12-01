@@ -2,21 +2,13 @@
 
 // Ordered fragment of one emitted IIFE; runtime-source.js owns assembly.
 module.exports = `  // --- hide automation (navigator.webdriver / AutomationControlled) ---
-  try {
-    const hideWd = makeNativeGetter("webdriver", () => false, "navigator");
-    if (typeof Navigator !== "undefined") {
-      Object.defineProperty(Navigator.prototype, "webdriver", { configurable: true, enumerable: true, get: hideWd });
-    }
-    if (typeof navigator !== "undefined") {
-      try { delete navigator.webdriver; } catch (_) {}
-    }
-  } catch (_) {}
   // cdc_ / $cdc_ selenium leftovers if present
   try {
+    const cdcRe = /^(?:\\$?cdc_|__selenium|__webdriver|__driver_)/;
     const cleanTargets = typeof document !== "undefined" ? [document, (typeof window !== "undefined" ? window : null)].filter(Boolean) : [];
     for (const tgt of cleanTargets) {
       for (const key of Object.getOwnPropertyNames(tgt)) {
-        if (String(key).startsWith('$cdc_') || String(key).startsWith('cdc_') || String(key).startsWith('__selenium') || String(key).startsWith('__webdriver') || String(key).startsWith('__driver_')) {
+        if (cdcRe.test(String(key))) {
           try { delete tgt[key]; } catch (_) {}
         }
       }
@@ -144,12 +136,11 @@ module.exports = `  // --- hide automation (navigator.webdriver / AutomationCont
     }
     if (typeof MediaSource !== "undefined" && typeof MediaSource.isTypeSupported === "function") {
       const origIsSupported = MediaSource.isTypeSupported;
-      const patchedIsSupported = function isTypeSupported(type) {
+      const patchedIsSupported = nativeLike(function isTypeSupported(type) {
         const t = String(type || "").toLowerCase();
         if (t.includes("webm")) return false;
         return origIsSupported.call(this, type);
-      };
-      nativeLike(patchedIsSupported, origIsSupported, "isTypeSupported", 1);
+      }, origIsSupported, "isTypeSupported", 1);
       try {
         Object.defineProperty(MediaSource, "isTypeSupported", {
           configurable: true, enumerable: true, writable: true, value: patchedIsSupported,
@@ -158,12 +149,11 @@ module.exports = `  // --- hide automation (navigator.webdriver / AutomationCont
     }
     if (typeof HTMLMediaElement !== "undefined" && HTMLMediaElement.prototype && HTMLMediaElement.prototype.canPlayType) {
       const origCanPlay = HTMLMediaElement.prototype.canPlayType;
-      const patchedCanPlay = function canPlayType(type) {
+      const patchedCanPlay = nativeLike(function canPlayType(type) {
         const t = String(type || "").toLowerCase();
         if (t.includes("webm")) return "";
         return origCanPlay.call(this, type);
-      };
-      nativeLike(patchedCanPlay, origCanPlay, "canPlayType", 1);
+      }, origCanPlay, "canPlayType", 1);
       try {
         Object.defineProperty(HTMLMediaElement.prototype, "canPlayType", {
           configurable: true, enumerable: true, writable: true, value: patchedCanPlay,
@@ -242,13 +232,12 @@ module.exports = `  // --- hide automation (navigator.webdriver / AutomationCont
 
     if (typeof ScreenOrientation !== "undefined" && ScreenOrientation.prototype && ScreenOrientation.prototype.lock) {
       const origLock = ScreenOrientation.prototype.lock;
-      const patchedLock = function lock(orientation) {
+      const patchedLock = nativeLike(function lock(orientation) {
         if (!document.fullscreenElement) {
           return Promise.reject(new DOMException("screen.orientation.lock() is only available in fullscreen mode.", "SecurityError"));
         }
         return origLock.apply(this, arguments);
-      };
-      nativeLike(patchedLock, origLock, "lock", 1);
+      }, origLock, "lock", 1);
       try {
         Object.defineProperty(ScreenOrientation.prototype, "lock", {
           configurable: true,
@@ -263,7 +252,7 @@ module.exports = `  // --- hide automation (navigator.webdriver / AutomationCont
   const targetClaimedOs = String(CFG.os || "").toLowerCase();
   if (targetClaimedOs === "linux" && typeof MediaCapabilities !== "undefined" && MediaCapabilities.prototype && MediaCapabilities.prototype.decodingInfo) {
     const origDecodingInfo = MediaCapabilities.prototype.decodingInfo;
-    const patchedDecodingInfo = function decodingInfo(configuration) {
+    const patchedDecodingInfo = nativeLike(function decodingInfo(configuration) {
       const p = origDecodingInfo.apply(this, arguments);
       return p.then((res) => {
         try {
@@ -278,8 +267,7 @@ module.exports = `  // --- hide automation (navigator.webdriver / AutomationCont
         } catch (_) {}
         return res;
       });
-    };
-    nativeLike(patchedDecodingInfo, origDecodingInfo, "decodingInfo", 1);
+    }, origDecodingInfo, "decodingInfo", 1);
     try {
       Object.defineProperty(MediaCapabilities.prototype, "decodingInfo", {
         configurable: true,

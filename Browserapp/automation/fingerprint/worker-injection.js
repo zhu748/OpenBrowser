@@ -32,6 +32,9 @@ function buildWorkerInjectionScript(fp, options = {}) {
     return cached;
   }
   const timezone = injectionTimezone(fp);
+  const connection = normalizeNetworkInformation(fp.connection);
+  const webgl = injectionWebgl(fp);
+  const canvas = injectionCanvas(fp);
   const json = JSON.stringify({
     engine: fp.engine || fp.uaProfile?.engine || 'chromium',
     kernelVersion: fp.kernelVersion || '',
@@ -51,22 +54,29 @@ function buildWorkerInjectionScript(fp, options = {}) {
     languages: fp.languages,
     timezone,
     hardwareConcurrency: fp.hardwareConcurrency,
-    connection: normalizeNetworkInformation(fp.connection),
+    connection,
     ...(options.retiredWorkerIdentities?.length ? { retiredWorkerIdentities: options.retiredWorkerIdentities } : {}),
     // Pass persona's legal quantised tiers (0.25/0.5) through; snap illegal values to the
     // nearest step — same policy as the main-world script, shared in injection-config.js.
     deviceMemory: injectionDeviceMemory(fp),
-    webgl: injectionWebgl(fp),
+    webgl,
     webgpu: fp.webgpu || null,
-    canvas: injectionCanvas(fp),
+    canvas,
     seed: fp.seed,
     stability: injectionStability(fp),
   });
   // The private Function bridge in worker-bootstrap owns idempotency.
   // The entire prefix returns before any fragment can be installed twice.
+  const webglActive = Boolean(webgl && (webgl.mode === 'blocked' || webgl.mode === 'noise' || (webgl.metaMode && webgl.metaMode !== 'real')));
   const core = buildWorkerRuntimeFull({
-    json, bridgeToken, timezone, blockWebgl: fp.webgl?.mode === 'blocked',
-    canvasNoise: fp.canvas?.mode === 'noise',
+    json,
+    bridgeToken,
+    timezone,
+    blockWebgl: webgl?.mode === 'blocked',
+    webglActive,
+    canvasNoise: canvas?.mode === 'noise',
+    hasConnection: Boolean(connection),
+    hasWebgpu: Boolean(fp.webgpu && fp.webgpu.mode && fp.webgpu.mode !== 'real'),
     fontPresenceSource: buildWorkerFontPresenceSource(fp),
   });
   if (options.coreOnly) return rememberWorkerScript(cacheKey, core);

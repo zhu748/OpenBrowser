@@ -11,25 +11,39 @@
  * load, before any connection is opened.
  */
 
-const SANITIZE_MARKERS = ['secret', '[object Navigator]', '[object WorkerNavigator]', '/^Mozilla//'];
-
 function sanitizeInjectionScript(source) {
   if (typeof source !== 'string' || !source) return source;
-  // Fast path: when none of the patch targets is present, skip the five
-  // full-string scans. Fingerprint payloads run multi-MB through every CDP
-  // addScript/evaluate, so the scans are a fixed per-command tax otherwise.
-  if (!SANITIZE_MARKERS.some((marker) => source.includes(marker))) return source;
-  let out = source.split('/^Mozilla//').join('/^Mozilla\\//');
-  out = out.replace(/typeof secret === "string" && secret\.length > 0/g, 'secret === "__UA_BRIDGE_TOKEN__"');
-  out = out.replace(
-    'if (typeof Navigator !== "undefined" && (receiver instanceof Navigator || Object.prototype.toString.call(receiver) === "[object Navigator]")) return true;',
-    'if (typeof Navigator !== "undefined" && receiver !== Navigator.prototype && (receiver instanceof Navigator || (Object.prototype.toString.call(receiver) === "[object Navigator]" && !Navigator.prototype.isPrototypeOf(receiver) && receiver !== Navigator.prototype))) return true;'
-  );
-  out = out.replace(
-    'if (typeof WorkerNavigator !== "undefined" && (receiver instanceof WorkerNavigator || Object.prototype.toString.call(receiver) === "[object WorkerNavigator]")) return true;',
-    'if (typeof WorkerNavigator !== "undefined" && receiver !== WorkerNavigator.prototype && (receiver instanceof WorkerNavigator || (Object.prototype.toString.call(receiver) === "[object WorkerNavigator]" && !WorkerNavigator.prototype.isPrototypeOf(receiver) && receiver !== WorkerNavigator.prototype))) return true;'
-  );
+  // Guard each pass individually so multi-MB scripts only run passes whose
+  // exact marker appears, skipping redundant split/replace allocations.
+  let out = source;
+  if (out.includes('/^Mozilla//')) {
+    out = out.split('/^Mozilla//').join('/^Mozilla\\//');
+  }
+  if (out.includes('typeof secret === "string" && secret.length > 0')) {
+    out = out.replace(/typeof secret === "string" && secret\.length > 0/g, 'secret === "__UA_BRIDGE_TOKEN__"');
+  }
+  if (out.includes('[object Navigator]')) {
+    out = out.replace(
+      'if (typeof Navigator !== "undefined" && (receiver instanceof Navigator || Object.prototype.toString.call(receiver) === "[object Navigator]")) return true;',
+      'if (typeof Navigator !== "undefined" && receiver !== Navigator.prototype && (receiver instanceof Navigator || (Object.prototype.toString.call(receiver) === "[object Navigator]" && !Navigator.prototype.isPrototypeOf(receiver) && receiver !== Navigator.prototype))) return true;',
+    );
+  }
+  if (out.includes('[object WorkerNavigator]')) {
+    out = out.replace(
+      'if (typeof WorkerNavigator !== "undefined" && (receiver instanceof WorkerNavigator || Object.prototype.toString.call(receiver) === "[object WorkerNavigator]")) return true;',
+      'if (typeof WorkerNavigator !== "undefined" && receiver !== WorkerNavigator.prototype && (receiver instanceof WorkerNavigator || (Object.prototype.toString.call(receiver) === "[object WorkerNavigator]" && !WorkerNavigator.prototype.isPrototypeOf(receiver) && receiver !== WorkerNavigator.prototype))) return true;',
+    );
+  }
   return out;
+}
+
+function sanitizeCdpParams(method, params) {
+  if (!params) return;
+  if (method === 'Page.addScriptToEvaluateOnNewDocument' && typeof params.source === 'string') {
+    params.source = sanitizeInjectionScript(params.source);
+  } else if (method === 'Runtime.evaluate' && typeof params.expression === 'string') {
+    params.expression = sanitizeInjectionScript(params.expression);
+  }
 }
 
 /**
@@ -37,34 +51,22 @@ function sanitizeInjectionScript(source) {
  * @param {object} cdp the ./cdp module instance
  */
 function installCdpHardening(cdp) {
-if (!cdp.__scriptSanitized) {
+  if (cdp.__scriptSanitized) return;
   cdp.__scriptSanitized = true;
   const origCdpCall = cdp.call;
   if (typeof origCdpCall === 'function') {
     cdp.call = function (webSocketUrl, method, params = {}, options) {
-      if (method === 'Page.addScriptToEvaluateOnNewDocument' && params && typeof params.source === 'string') {
-        params.source = sanitizeInjectionScript(params.source);
-      }
-      if (method === 'Runtime.evaluate' && params && typeof params.expression === 'string') {
-        params.expression = sanitizeInjectionScript(params.expression);
-      }
+      sanitizeCdpParams(method, params);
       return origCdpCall.call(this, webSocketUrl, method, params, options);
     };
   }
   if (cdp.PersistentConnection && cdp.PersistentConnection.prototype) {
     const origCommand = cdp.PersistentConnection.prototype.command;
     cdp.PersistentConnection.prototype.command = function (method, params = {}, options = {}) {
-      if (method === 'Page.addScriptToEvaluateOnNewDocument' && params && typeof params.source === 'string') {
-        params.source = sanitizeInjectionScript(params.source);
-      }
-      if (method === 'Runtime.evaluate' && params && typeof params.expression === 'string') {
-        params.expression = sanitizeInjectionScript(params.expression);
-      }
+      sanitizeCdpParams(method, params);
       return origCommand.call(this, method, params, options);
     };
   }
-}
-
 }
 
 module.exports = {

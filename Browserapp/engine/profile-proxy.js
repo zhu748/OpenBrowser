@@ -14,35 +14,48 @@
 
 // Proxy support is a required engine capability; preserve dependency load errors.
 const { parseProxy, lookupProxyCountry, extractProxyFromApi, invokeProxyRefresh, classifyProxyError } = require('../proxy-forwarder');
+const { isProbeUnavailableError } = require('../network/probe-results');
 const { sameProxyIdentity } = require('./proxy-helpers');
 const { profileWriteGuard } = require('./profile-write-guard');
 const { waitForLaunchProbe } = require('./launch-preparation');
 const { isNoCredentialProxy } = require('../shared/proxy-redact');
 
+function formatExtractedProxy(extracted) {
+  return extracted.raw || (
+    extracted.protocol + '://'
+    + (extracted.username ? (encodeURIComponent(extracted.username) + ':' + encodeURIComponent(extracted.password) + '@') : '')
+    + extracted.host + ':' + extracted.port
+  );
+}
+
+function collectProxyCandidates(working, includeSource = false) {
+  const candidates = [];
+  const seen = new Set();
+  const push = (value, source) => {
+    const raw = String(value || '').trim();
+    if (!raw || isNoCredentialProxy(raw) || seen.has(raw)) return;
+    seen.add(raw);
+    candidates.push(includeSource ? { raw, source } : raw);
+  };
+  push(working.proxy, 'primary');
+  for (const item of working.proxyMeta?.backupProxies || []) push(item, 'backup');
+  return candidates;
+}
+
 module.exports = {
-  async resolveProfileProxyConfig(profile, { allowExtract = true } = {}) {
-    const working = this.resolveStoredProxyProfile(this.sanitizeProfile(profile));
+  async resolveProfileProxyConfig(profile, { allowExtract = true, _sanitized = false } = {}) {
+    const working = this.resolveStoredProxyProfile(_sanitized ? profile : this.sanitizeProfile(profile));
     let lastError = null;
-    const candidates = [];
-    const pushCandidate = (value, source) => {
-      const raw = String(value || '').trim();
-      if (!raw || isNoCredentialProxy(raw)) return;
-      if (candidates.some((item) => item.raw === raw)) return;
-      candidates.push({ raw, source });
-    };
-    pushCandidate(working.proxy, 'primary');
-    for (const item of working.proxyMeta?.backupProxies || []) pushCandidate(item, 'backup');
+    const candidates = collectProxyCandidates(working, true);
     if (allowExtract) {
       const extractUrl = String(working.proxyMeta?.apiExtractUrl || '').trim();
       if (extractUrl) {
         try {
           const extracted = await extractProxyFromApi(extractUrl);
-          const raw = extracted.raw || (
-            extracted.protocol + '://'
-            + (extracted.username ? (encodeURIComponent(extracted.username) + ':' + encodeURIComponent(extracted.password) + '@') : '')
-            + extracted.host + ':' + extracted.port
-          );
-          pushCandidate(raw, 'api');
+          const raw = formatExtractedProxy(extracted);
+          if (raw && !isNoCredentialProxy(raw) && !candidates.some((item) => item.raw === raw)) {
+            candidates.push({ raw, source: 'api' });
+          }
         } catch (error) {
           lastError = error;
         }
@@ -89,14 +102,7 @@ module.exports = {
   },
   async testProxy(raw, options = {}) {
     this._proxyTests ||= new Map();
-    const profile = this.sanitizeProfile(raw);
-    // Stable dedup key: the previous key serialized the whole proxyMeta object
-    // graph plus the options object, so two callers passing structurally equal
-    // but differently-ordered options (or a renderer-rewritten proxyMeta)
-    // missed each other's in-flight probe and doubled the upstream load.
-    // Keyed on the fields that actually change the probe outcome: profile id,
-    // effective endpoint, lookup channel and the semantic option values
-    // (absent options normalize to their defaults).
+    const profile = options._sanitized ? raw : this.sanitizeProfile(raw);
     const forcedRaw = String(options.proxy || options.forcedProxy || '').trim();
     const key = JSON.stringify([
       profile.id,
@@ -115,13 +121,13 @@ module.exports = {
       options.attemptTimeoutMs != null ? Number(options.attemptTimeoutMs) : 0,
     ]);
     if (this._proxyTests.has(key)) return this._proxyTests.get(key);
-    const task = this._testProxy(raw, options);
+    const task = this._testProxy(profile, { ...options, _sanitized: true });
     this._proxyTests.set(key, task);
     try { return await task; }
     finally { if (this._proxyTests.get(key) === task) this._proxyTests.delete(key); }
   },
   async _testProxy(raw, options = {}) {
-    const profile = this.sanitizeProfile(raw);
+    const profile = options._sanitized ? raw : this.sanitizeProfile(raw);
     const forcedRaw = String(options.proxy || options.forcedProxy || '').trim();
     let resolved;
     if (forcedRaw && !isNoCredentialProxy(forcedRaw)) {
@@ -129,7 +135,7 @@ module.exports = {
       if (!config) throw new Error('代理配置无效');
       resolved = { profile, config, raw: forcedRaw, source: options.proxySource || 'forced' };
     } else {
-      resolved = await this.resolveProfileProxyConfig(profile, { allowExtract: options.allowExtract !== false });
+      resolved = await this.resolveProfileProxyConfig(profile, { allowExtract: options.allowExtract !== false, _sanitized: true });
     }
     const previousResult = this.networkInfo?.get?.(profile.id);
     // Verification and geography belong to a proxy identity, not just a profile
@@ -182,7 +188,7 @@ module.exports = {
       raw,
     );
     const assertCurrent = profileWriteGuard(this, profile.id);
-    const network = await this.testProxy(profile, options);
+    const network = await this.testProxy(profile, { ...options, _sanitized: true });
     assertCurrent();
     const applied = this.applyNetworkToProfile(profile, network, { persist: false });
     // A successful manual check may be followed immediately by app shutdown. Do not
@@ -222,11 +228,7 @@ module.exports = {
       }
       assertCurrent();
       if (extracted) {
-        const rawProxy = extracted.raw || (
-          extracted.protocol + '://'
-          + (extracted.username ? (encodeURIComponent(extracted.username) + ':' + encodeURIComponent(extracted.password) + '@') : '')
-          + extracted.host + ':' + extracted.port
-        );
+        const rawProxy = formatExtractedProxy(extracted);
         const stored = this.profiles.get(profile.id);
         nextProfile = this.sanitizeProfile({ ...profile, networkMode: 'proxy', proxy: rawProxy,
           createdAt: stored?.createdAt ?? profile.createdAt,
@@ -278,12 +280,7 @@ module.exports = {
       try {
         const extracted = await extractProxyFromApi(extractUrl);
         signal?.throwIfAborted();
-        const rawProxy = extracted.raw || (
-          extracted.protocol + '://'
-          + (extracted.username ? (encodeURIComponent(extracted.username) + ':' + encodeURIComponent(extracted.password) + '@') : '')
-          + extracted.host + ':' + extracted.port
-        );
-        working = this.sanitizeProfile({ ...working, networkMode: 'proxy', proxy: rawProxy });
+        working = this.sanitizeProfile({ ...working, networkMode: 'proxy', proxy: formatExtractedProxy(extracted) });
       } catch (error) {
         signal?.throwIfAborted();
         if (!hasProxy) throw new Error('动态代理提取失败：' + (error.message || error));
@@ -298,14 +295,7 @@ module.exports = {
     }
     const shouldCheck = working.networkMode === 'proxy';
     if (shouldCheck && working.proxy && !isNoCredentialProxy(working.proxy)) {
-      const candidates = [];
-      const push = (value) => {
-        const raw = String(value || '').trim();
-        if (!raw || isNoCredentialProxy(raw)) return;
-        if (!candidates.includes(raw)) candidates.push(raw);
-      };
-      push(working.proxy);
-      for (const item of meta.backupProxies || []) push(item);
+      const candidates = collectProxyCandidates(working, false);
       let lastError = null;
       let ok = false;
       for (let index = 0; index < candidates.length; index += 1) {
@@ -315,6 +305,7 @@ module.exports = {
             allowExtract: false,
             proxy: candidate,
             proxySource: index === 0 ? 'primary' : 'backup',
+            _sanitized: true,
           }), signal);
           signal?.throwIfAborted();
           working = this.sanitizeProfile({ ...working, networkMode: 'proxy', proxy: network.proxyRaw || candidate });
@@ -330,14 +321,7 @@ module.exports = {
         }
       }
       if (!ok && lastError) {
-        // A rate-limited or unreachable exit-probe service is NOT a dead proxy. Treating a 429 as
-        // "proxy not ready" would block startup on a healthy tunnel. But we may only continue when
-        // the exit geography is still knowable: without it the timezone/language cannot be aligned
-        // to the real exit, and starting anyway would leak the host timezone.
-        const probeUnavailable = lastError.code === 'probe-unavailable'
-          || lastError.errorClass === 'probe-unavailable'
-          || lastError.probeUnavailable === true;
-        if (probeUnavailable) {
+        if (isProbeUnavailableError(lastError)) {
           const hasExitGeo = Boolean(
             working.exitIp
             || working.exitCountryCode

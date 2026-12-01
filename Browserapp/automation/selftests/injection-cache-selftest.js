@@ -25,18 +25,54 @@ assert.equal(audioWrites.isProcessed(audioBuffer, 0), true);
 assert.deepEqual(audioWrites.spansFor(audioBuffer, 1), [[0, 8]], 'channels have independent lifetimes');
 
 let noiseCalls = 0;
-const paint = createCanvasPixelNoise({ square: 2 }, () => true, () => 1, () => { noiseCalls++; return 0; }, () => -1);
-const small = new Uint8ClampedArray(32 * 32 * 4).fill(100);
-paint(small, 32, 32, 1);
-paint(small, 32, 32, 1);
-assert.equal(noiseCalls, 16 * 16, 'small stable grids reuse their plan');
-assert.equal(small[0], 98);
-const large = new Uint8ClampedArray(512 * 512 * 4).fill(100);
+const paint = createCanvasPixelNoise({ maxWidth: 600, maxHeight: 600 }, () => true, () => 1, () => { noiseCalls++; return 0; }, () => -1);
+const semiTransparent = new Uint8ClampedArray(32 * 32 * 4).fill(100);
+paint(semiTransparent, 32, 32, 1);
+assert.equal(noiseCalls, 0, 'semi-transparent pixels are never perturbed');
+assert.ok(semiTransparent.every((v) => v === 100), 'semi-transparent pixels stay exact');
+
+const makeOpaqueUniform = (w, h) => {
+  const buf = new Uint8ClampedArray(w * h * 4);
+  for (let i = 0; i < buf.length; i += 4) {
+    buf[i] = 100; buf[i + 1] = 100; buf[i + 2] = 100; buf[i + 3] = 255;
+  }
+  return buf;
+};
+const opaqueUniform = makeOpaqueUniform(32, 32);
+paint(opaqueUniform, 32, 32, 1);
+assert.equal(noiseCalls, 0, 'uniform opaque fills are never perturbed');
+
+const makePattern = (w, h) => {
+  const buf = makeOpaqueUniform(w, h);
+  for (let y = 1; y < h - 1; y += 1) {
+    for (let x = 1; x < w - 1; x += 2) {
+      const idx = (y * w + x) * 4;
+      buf[idx] = 180; buf[idx + 1] = 120; buf[idx + 2] = 80;
+    }
+  }
+  return buf;
+};
+const smallA = makePattern(32, 32);
+const smallB = makePattern(32, 32);
+paint(smallA, 32, 32, 1);
+const callsPerSmall = noiseCalls;
+paint(smallB, 32, 32, 1);
+assert.ok(callsPerSmall > 0, 'opaque non-uniform boundaries receive deterministic noise');
+assert.equal(noiseCalls, callsPerSmall * 2, 'noise runs statelessly without retaining grid plans');
+assert.deepEqual(smallA, smallB, 'repeat application on fresh pixels matches bit-for-bit');
+const smallExpected = makePattern(32, 32);
+assert.ok(smallA.some((v, i) => i % 4 !== 3 && v !== smallExpected[i]), 'at least one edge channel changes');
+assert.ok(smallA.every((v, i) => i % 4 !== 3 || v === 255), 'alpha stays opaque');
+
+const largeA = makePattern(512, 512);
+const largeB = makePattern(512, 512);
 const beforeLarge = noiseCalls;
-paint(large, 512, 512, 1);
-paint(large, 512, 512, 1);
-assert.equal(noiseCalls - beforeLarge, 2 * 256 * 256, 'oversized plans are computed without retention');
-assert.equal(large[0], 98, 'the cache ceiling never changes pixels');
+paint(largeA, 512, 512, 1);
+const callsPerLarge = noiseCalls - beforeLarge;
+paint(largeB, 512, 512, 1);
+assert.ok(callsPerLarge > 0, 'large opaque non-uniform boundaries receive noise');
+assert.equal(noiseCalls - beforeLarge, callsPerLarge * 2, 'large grids compute identically without retention');
+assert.deepEqual(largeA, largeB, 'large grids remain deterministic across calls');
 
 const accesses = [];
 const encodeOptions = Object.freeze({

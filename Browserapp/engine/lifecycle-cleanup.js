@@ -183,6 +183,23 @@ module.exports = {
 
     const reason = String(options.reason || 'browser-gone');
     const wasStopping = Boolean(item.stopping);
+    const releaseAuxiliaryHandles = (awaitIpc = false) => {
+      try { item.cdpConnection?.close?.(); } catch (_) {}
+      if (item.markerProcess && !item.markerProcess.killed) {
+        try { item.markerProcess.kill(); } catch (_) {}
+      }
+      if (ownsSharedResources()) {
+        const p = stopIpcStubForWindow(item.kernelWindowName).catch(() => {});
+        if (awaitIpc) return p;
+      }
+    };
+    const blockCleanup = (code, message, extra = null) => {
+      item.cleanupFailed = true;
+      item.cleanupState = 'blocked';
+      const failure = Object.assign(new Error(message), { code }, extra || {});
+      item.cleanupError = failure;
+      throw failure;
+    };
     const cleanup = async () => {
       // Mark first so the watcher and any late startup continuation stop touching
       // a browser whose ownership is already being torn down. Keep `running` until
@@ -217,20 +234,9 @@ module.exports = {
         item.childExitState = { ...(item.childExitState || {}), exited, code: item.child?.exitCode ?? null, signal: item.child?.signalCode || null };
         if (!exited) {
           // Fail closed: a live child may still own SQLite/LevelDB/profile locks.
-          // Release auxiliary handles, but never release the profile lock or delete
-          // the running item until a later cleanup attempt confirms child exit.
-          try { item.cdpConnection?.close?.(); } catch (_) {}
-          if (item.markerProcess && !item.markerProcess.killed) {
-            try { item.markerProcess.kill(); } catch (_) {}
-          }
-          // Do not close proxyForwarder while child has not exited to avoid network leak to host
-          if (ownsSharedResources()) stopIpcStubForWindow(item.kernelWindowName).catch(() => {});
-          item.cleanupFailed = true;
-          item.cleanupState = 'blocked';
-          const failure = new Error(`Browser child exit was not confirmed for profile ${profileId}; cleanup is fail-closed`);
-          failure.code = 'BROWSER_EXIT_UNCONFIRMED';
-          item.cleanupError = failure;
-          throw failure;
+          // Do not close proxyForwarder while child has not exited to avoid network leak to host.
+          releaseAuxiliaryHandles(false);
+          blockCleanup('BROWSER_EXIT_UNCONFIRMED', `Browser child exit was not confirmed for profile ${profileId}; cleanup is fail-closed`);
         }
       }
 
@@ -244,13 +250,11 @@ module.exports = {
         const helperDrain = await this.drainProfileHelpers(item.root);
         const activeHelperPids = (helperDrain.pids || []).filter(isPidAlive);
         if (!helperDrain.known || activeHelperPids.length > 0) {
-          const failure = new Error(`Chromium helper exit was not confirmed for profile ${profileId}; cleanup is fail-closed`);
-          failure.code = 'BROWSER_HELPERS_EXIT_UNCONFIRMED';
-          failure.pids = activeHelperPids;
-          item.cleanupFailed = true;
-          item.cleanupState = 'blocked';
-          item.cleanupError = failure;
-          throw failure;
+          blockCleanup(
+            'BROWSER_HELPERS_EXIT_UNCONFIRMED',
+            `Chromium helper exit was not confirmed for profile ${profileId}; cleanup is fail-closed`,
+            { pids: activeHelperPids },
+          );
         }
         browserDrained = true;
         if (ownsSharedResources()) await removeSingletonFiles(item.root, { attempts: 6, delayMs: 40 });
@@ -282,12 +286,7 @@ module.exports = {
         ? await releaseProfileLock(item.root, item.profileLock).catch(() => false) : false;
       if (!lockReleased && item.profileLock && fs.existsSync(lockPath(item.root))) {
         if (!options.ignoreForeignLock) {
-          item.cleanupFailed = true;
-          item.cleanupState = 'blocked';
-          const failure = new Error(`Profile lock release failed for profile ${profileId}; cleanup is fail-closed`);
-          failure.code = 'PROFILE_LOCK_RELEASE_FAILED';
-          item.cleanupError = failure;
-          throw failure;
+          blockCleanup('PROFILE_LOCK_RELEASE_FAILED', `Profile lock release failed for profile ${profileId}; cleanup is fail-closed`);
         }
       }
       if (this.running.get(profileId) === item) this.running.delete(profileId);

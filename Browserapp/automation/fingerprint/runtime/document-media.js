@@ -189,6 +189,7 @@ module.exports = `  // --- media capture policy ---
       const audioDevices = CFG.mediaDevices.devices.filter((d) => d.kind === 'audioinput');
       const videoDevices = CFG.mediaDevices.devices.filter((d) => d.kind === 'videoinput');
       const nativeToSpoofedMap = new Map();
+      const kindCounts = Object.create(null);
 
       const assignTrackInfo = (track, constraints) => {
         if (!track || typeof track.kind !== 'string') return;
@@ -220,7 +221,8 @@ module.exports = `  // --- media capture policy ---
           if (nativeToSpoofedMap.has(mapKey)) {
             matched = nativeToSpoofedMap.get(mapKey);
           } else {
-            const usedCount = Array.from(nativeToSpoofedMap.keys()).filter((k) => k.startsWith(track.kind + ':')).length;
+            const usedCount = kindCounts[track.kind] || 0;
+            kindCounts[track.kind] = usedCount + 1;
             matched = candidates[usedCount % candidates.length];
             nativeToSpoofedMap.set(mapKey, matched);
           }
@@ -295,6 +297,7 @@ module.exports = `  // --- media capture policy ---
   } else if (CFG.speech && CFG.speech.mode === "noise" && Array.isArray(CFG.speech.voices)) {
     try {
       const mockVoiceSet = new WeakSet();
+      let voicesExposed = false;
       const patchStructuredCloneForWindow = (targetWin) => {
         if (!targetWin || typeof targetWin.structuredClone !== "function") return;
         const origStructuredClone = targetWin.structuredClone;
@@ -313,7 +316,7 @@ module.exports = `  // --- media capture policy ---
           }
         };
         const patchedStructuredClone = nativeLike(function structuredClone(value, options) {
-          checkVoiceClone(value);
+          if (voicesExposed) checkVoiceClone(value);
           return origStructuredClone.apply(this, arguments);
         }, origStructuredClone, "structuredClone", 1);
         try {
@@ -330,13 +333,22 @@ module.exports = `  // --- media capture policy ---
 
       const voiceProto = typeof SpeechSynthesisVoice !== "undefined" ? SpeechSynthesisVoice.prototype : Object.prototype;
       const voiceStates = new WeakMap();
-      const patchedVoiceProtos = new WeakSet();
+      const patchedVoiceKeyState = new WeakMap();
       // Native voices keep their fields on the prototype as well. Use the same synthetic-instance
       // WeakMap pattern so the table cannot be distinguished by an own-property scan.
       const patchVoiceAccessor = (proto, key) => {
         if (!proto) return true;
+        let keyMap = patchedVoiceKeyState.get(proto);
+        if (keyMap && keyMap.has(key)) return keyMap.get(key);
+        if (!keyMap) {
+          keyMap = new Map();
+          patchedVoiceKeyState.set(proto, keyMap);
+        }
         const descriptor = Object.getOwnPropertyDescriptor(proto, key);
-        if (!descriptor || typeof descriptor.get !== "function") return false;
+        if (!descriptor || typeof descriptor.get !== "function") {
+          keyMap.set(key, false);
+          return false;
+        }
         const nativeGet = descriptor.get;
         Object.defineProperty(proto, key, {
           configurable: descriptor.configurable,
@@ -348,11 +360,11 @@ module.exports = `  // --- media capture policy ---
           }, nativeGet, "get " + key, 0),
           set: descriptor.set,
         });
+        keyMap.set(key, true);
         return true;
       };
       const patchVoiceProto = (proto) => {
-        if (!proto || patchedVoiceProtos.has(proto)) return;
-        patchedVoiceProtos.add(proto);
+        if (!proto || patchedVoiceKeyState.has(proto)) return;
         for (const key of ["name", "lang", "default", "localService", "voiceURI"]) {
           patchVoiceAccessor(proto, key);
         }
@@ -400,7 +412,11 @@ module.exports = `  // --- media capture policy ---
       try {
         setTimeout(markVoicesReady, 1000);
       } catch (_) { markVoicesReady(); }
-      const readVoices = () => (voicesReady ? voices.slice() : []);
+      const readVoices = (list = voices) => {
+        if (!voicesReady) return [];
+        if (list.length) voicesExposed = true;
+        return list.slice();
+      };
 
       const mainSpProto = typeof SpeechSynthesis !== "undefined" ? SpeechSynthesis.prototype : null;
       const mainPausedDesc = mainSpProto ? Object.getOwnPropertyDescriptor(mainSpProto, "paused") : null;
@@ -425,7 +441,7 @@ module.exports = `  // --- media capture policy ---
             windowVoicesMap.set(targetWin, winVoices);
           }
 
-          const targetReadVoices = () => (voicesReady ? winVoices.slice() : []);
+          const targetReadVoices = () => readVoices(winVoices);
           const targetPausedDesc = spProto ? Object.getOwnPropertyDescriptor(spProto, "paused") : mainPausedDesc;
 
           const isSpeechReceiver = (receiver) => {

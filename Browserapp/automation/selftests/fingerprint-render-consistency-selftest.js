@@ -45,27 +45,49 @@ const PROBE = `(async () => {
   out.matchResolution = matchMedia('(resolution:' + dpr + 'dppx)').matches;
   out.matchDeviceWidth = matchMedia('(device-width:' + sw + 'px)').matches;
 
-  // 2. Canvas 2D: noise present and stable within the document
+  // 2. Canvas 2D: solid fills remain pure; edge pixels carry deterministic noise
+  const isSolidPure = (bytes) => {
+    for (let i = 0; i < bytes.length; i += 4) {
+      if (bytes[i] !== 100 || bytes[i + 1] !== 100 || bytes[i + 2] !== 100 || bytes[i + 3] !== 255) return false;
+    }
+    return true;
+  };
+  const hasEdgeNoise = (bytes) => bytes.some((v, idx) => {
+    const p = idx >> 2;
+    const x = p % 48;
+    const y = (p / 48) | 0;
+    const inner = x >= 8 && x < 32 && y >= 8 && y < 24;
+    const ch = idx & 3;
+    const exp = ch === 3 ? 255 : (inner ? [180, 120, 80][ch] : 100);
+    return v !== exp;
+  });
+  const paintProbe = (ctx) => {
+    ctx.fillStyle = 'rgb(100,100,100)';
+    ctx.fillRect(0, 0, 48, 32);
+    const solidPure = isSolidPure(ctx.getImageData(0, 0, 48, 32).data);
+    ctx.fillStyle = 'rgb(180,120,80)';
+    ctx.fillRect(8, 8, 24, 16);
+    const data = Array.from(ctx.getImageData(0, 0, 48, 32).data);
+    return { solidPure, data };
+  };
   const read2d = () => {
     const c = document.createElement('canvas');
     c.width = 48; c.height = 32;
-    const ctx = c.getContext('2d');
-    ctx.fillStyle = 'rgb(100,100,100)';
-    ctx.fillRect(0, 0, 48, 32);
-    return Array.from(ctx.getImageData(0, 0, 48, 32).data).filter((_, i) => i % 4 === 0).join(',');
+    return paintProbe(c.getContext('2d'));
   };
-  out.canvasA = read2d();
-  out.canvasB = read2d();
-  out.canvasNoisy = out.canvasA.split(',').some((v) => Number(v) !== 100);
+  const probeA = read2d();
+  const probeB = read2d();
+  out.canvasSolidPure = probeA.solidPure && probeB.solidPure;
+  out.canvasA = probeA.data.join(',');
+  out.canvasB = probeB.data.join(',');
+  out.canvasNoisy = hasEdgeNoise(probeA.data);
 
   // 3. OffscreenCanvas (worker-free path)
   try {
     const oc = new OffscreenCanvas(48, 32);
-    const octx = oc.getContext('2d');
-    octx.fillStyle = 'rgb(100,100,100)';
-    octx.fillRect(0, 0, 48, 32);
-    const data = Array.from(octx.getImageData(0, 0, 48, 32).data).filter((_, i) => i % 4 === 0);
-    out.offscreenNoisy = data.some((v) => v !== 100);
+    const offProbe = paintProbe(oc.getContext('2d'));
+    out.offscreenSolidPure = offProbe.solidPure;
+    out.offscreenNoisy = hasEdgeNoise(offProbe.data);
     out.offscreenReadable = true;
   } catch (e) { out.offscreenReadable = false; out.offscreenError = String(e); }
 
@@ -159,13 +181,15 @@ const PROBE = `(async () => {
     console.log('PASS render CSS media queries agree with JS screen/DPR');
 
     // --- Canvas noise present + stable ---
-    assert.equal(probe.canvasNoisy, true, 'Canvas 2D must carry per-persona noise');
+    assert.equal(probe.canvasSolidPure, true, 'Solid uniform Canvas 2D fill must remain unmodified');
+    assert.equal(probe.canvasNoisy, true, 'Canvas 2D must carry per-persona boundary noise');
     assert.equal(probe.canvasA, probe.canvasB, 'Canvas noise must be stable within a document');
-    console.log('PASS render Canvas 2D noise stable and present');
+    console.log('PASS render Canvas 2D noise stable and pure on solid fills');
 
     // --- OffscreenCanvas ---
     assert.equal(probe.offscreenReadable, true, 'OffscreenCanvas must be readable');
-    assert.equal(probe.offscreenNoisy, true, 'OffscreenCanvas must carry noise');
+    assert.equal(probe.offscreenSolidPure, true, 'Solid uniform OffscreenCanvas fill must remain unmodified');
+    assert.equal(probe.offscreenNoisy, true, 'OffscreenCanvas must carry boundary noise');
     console.log('PASS render OffscreenCanvas noise present');
 
     // --- WebGL persona strings ---

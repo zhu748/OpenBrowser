@@ -76,8 +76,12 @@ function installVideoFrameCopy(proto, replace, applyNoise) {
         const view = byteView(destination);
         if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(stride) || stride < rowBytes
           || offset + (height - 1) * stride + rowBytes > view.length) return layouts;
-        const red = format.startsWith('BG') ? 2 : 0, opaque = format.endsWith('X');
         const length = width * height * 4;
+        if (format === 'RGBA' && stride === rowBytes) {
+          applyNoise(view.subarray(offset, offset + length), width, height);
+          return layouts;
+        }
+        const red = format.startsWith('BG') ? 2 : 0, opaque = format.endsWith('X');
         const locate = (index) => offset + Math.floor(index / rowBytes) * stride + Math.floor((index % rowBytes) / 4) * 4;
         // A zero-byte typed-array facade lets the shared noise policy address
         // logical RGBA pixels without allocating/copying an entire frame.
@@ -92,7 +96,10 @@ function installVideoFrameCopy(proto, replace, applyNoise) {
           },
           set(_target, key, value) {
             const index = typeof key === 'string' ? Number(key) : NaN;
-            if (Number.isSafeInteger(index) && index >= 0 && index < length && index % 4 === 0) view[locate(index) + red] = value;
+            if (Number.isSafeInteger(index) && index >= 0 && index < length) {
+              const channel = index % 4;
+              if (channel < 3) view[locate(index) + (channel === 0 ? red : channel === 2 ? 2 - red : channel)] = value;
+            }
             return true;
           },
         });

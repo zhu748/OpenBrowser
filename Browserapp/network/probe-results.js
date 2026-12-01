@@ -4,13 +4,53 @@
 const net = require('node:net');
 const { normalizeLatitude, normalizeLongitude } = require('../automation/input-validation');
 
+const RE_COUNTRY_CODE = /^[A-Z]{2}$/;
+const RE_AUTH_ERROR = /authentication failed|username or password|407|rejected available authentication|auth failed/i;
+const RE_RATE_LIMIT = /429|rate\s*limit|too many requests/i;
+const RE_SOCKS5_ERROR = /SOCKS5 (?:authentication|username|proxy selected|upstream|proxy test tunnel)|Local SOCKS5 bridge/i;
+const RE_PROBE_HTTP = /(?:Proxy exit lookup|Proxy edge probe|ifconfig\.me proxy check|lookup returned HTTP|returned HTTP)\s*(?!407)\d{3}/i;
+const RE_PROBE_TIMEOUT = /Proxy exit lookup timed out|HTTPS proxy request timed out|lookup timed out/i;
+const RE_UNREACHABLE = /ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|ENETUNREACH|ECONNRESET|EPIPE|EADDRNOTAVAIL/i;
+
+function isProbeUnavailableError(error) {
+  return Boolean(error && (error.code === 'probe-unavailable' || error.errorClass === 'probe-unavailable' || error.probeUnavailable === true));
+}
+
+function extractTimezone(tz) {
+  return tz && typeof tz === 'object' ? String(tz.id || tz.name || '') : String(tz || '');
+}
+
+function buildGeoLookupResult(overrides) {
+  return {
+    ip: '',
+    country: '',
+    countryCode: '',
+    region: '',
+    city: '',
+    zip: '',
+    timezone: '',
+    latitude: null,
+    longitude: null,
+    isp: '',
+    organization: '',
+    asn: '',
+    asName: '',
+    mobile: false,
+    proxy: false,
+    hosting: false,
+    geoRole: 'registry',
+    checkedAt: new Date().toISOString(),
+    ...overrides,
+  };
+}
+
 function normalizeIpApiResult(value) {
   const ip = String(value.query || '');
   const countryCode = String(value.countryCode || '').toUpperCase();
-  if (value.status !== 'success' || !ip || !/^[A-Z]{2}$/.test(countryCode)) {
+  if (value.status !== 'success' || !ip || !RE_COUNTRY_CODE.test(countryCode)) {
     throw new Error(String(value.message || 'Proxy exit lookup response was incomplete'));
   }
-  return {
+  return buildGeoLookupResult({
     ip,
     country: String(value.country || ''),
     countryCode,
@@ -27,10 +67,7 @@ function normalizeIpApiResult(value) {
     mobile: Boolean(value.mobile),
     proxy: Boolean(value.proxy),
     hosting: Boolean(value.hosting),
-    // ip-api style feeds are closer to registry / WHOIS-facing attributes.
-    geoRole: 'registry',
-    checkedAt: new Date().toISOString(),
-  };
+  });
 }
 
 function normalizeIpPureResult(value) {
@@ -61,77 +98,61 @@ function normalizeIpPureResult(value) {
 function attachIpPure(network, result) {
   if (!result || !network?.ip) return network;
   if (result.ip && result.ip !== network.ip) return network;
+  const risk = {
+    fraudScore: result.fraudScore,
+    isResidential: result.isResidential,
+    isBroadcast: result.isBroadcast,
+    asOrganization: result.asOrganization || '',
+  };
   return {
     ...network,
     // Keep risk fields under a neutral key. UI must not surface provider brand.
-    riskIntel: {
-      fraudScore: result.fraudScore,
-      isResidential: result.isResidential,
-      isBroadcast: result.isBroadcast,
-      asOrganization: result.asOrganization || '',
-    },
+    riskIntel: risk,
     // Backward-compatible alias for older score code paths.
-    ipPure: {
-      fraudScore: result.fraudScore,
-      isResidential: result.isResidential,
-      isBroadcast: result.isBroadcast,
-      asOrganization: result.asOrganization || '',
-    },
+    ipPure: { ...risk },
   };
 }
 
 function parseCloudflareTrace(body = '') {
-  const text = String(body || '');
-  const pick = (key) => {
-    const match = text.match(new RegExp(`(?:^|\\n)${key}=([^\\n\\r]+)`, 'i'));
-    return match ? String(match[1]).trim() : '';
-  };
-  const ip = pick('ip');
-  const loc = pick('loc').toUpperCase();
-  const colo = pick('colo');
-  if (!ip || !/^[A-Z]{2}$/.test(loc)) {
+  let ip = '';
+  let loc = '';
+  let colo = '';
+  for (const rawLine of String(body || '').split(/\r?\n/)) {
+    const eq = rawLine.indexOf('=');
+    if (eq <= 0) continue;
+    const key = rawLine.slice(0, eq).toLowerCase();
+    const val = rawLine.slice(eq + 1).trim();
+    if (key === 'ip') ip = val;
+    else if (key === 'loc') loc = val.toUpperCase();
+    else if (key === 'colo') colo = val;
+  }
+  if (!ip || !RE_COUNTRY_CODE.test(loc)) {
     throw new Error('edge location probe response was incomplete');
   }
-  return {
+  return buildGeoLookupResult({
     ip,
     country: loc,
     countryCode: loc,
-    region: '',
-    city: '',
-    zip: '',
-    timezone: '',
-    latitude: null,
-    longitude: null,
-    isp: '',
-    organization: '',
-    asn: '',
-    asName: '',
-    mobile: false,
-    proxy: false,
-    hosting: false,
     colo,
     // Cloudflare loc reflects the egress/anycast edge the client actually hits.
     geoRole: 'usage',
-    checkedAt: new Date().toISOString(),
-  };
+  });
 }
 
 function normalizeIpInfoResult(value) {
   const ip = String(value.ip || '').trim();
   const countryCode = String(value.country || value.countryCode || '').toUpperCase();
-  if (!ip || !/^[A-Z]{2}$/.test(countryCode)) {
+  if (!ip || !RE_COUNTRY_CODE.test(countryCode)) {
     throw new Error('secondary exit lookup response was incomplete');
   }
-  const regionCity = String(value.region || '');
-  const city = String(value.city || '');
   const org = String(value.org || '');
   const asnMatch = org.match(/\bAS\d+\b/i);
-  return {
+  return buildGeoLookupResult({
     ip,
     country: countryCode,
     countryCode,
-    region: regionCity,
-    city,
+    region: String(value.region || ''),
+    city: String(value.city || ''),
     zip: String(value.postal || value.zip || ''),
     timezone: String(value.timezone || ''),
     latitude: normalizeLatitude(value.latitude ?? value.loc?.split?.(',')?.[0]),
@@ -140,12 +161,7 @@ function normalizeIpInfoResult(value) {
     organization: org,
     asn: asnMatch ? asnMatch[0].toUpperCase() : '',
     asName: org.replace(/\bAS\d+\b/i, '').trim(),
-    mobile: false,
-    proxy: false,
-    hosting: false,
-    geoRole: 'registry',
-    checkedAt: new Date().toISOString(),
-  };
+  });
 }
 
 function firstFilled(...values) {
@@ -173,25 +189,37 @@ function mergeNetworkLookups(parts = []) {
     const ip = String(item.ip).trim();
     ipVotes.set(ip, (ipVotes.get(ip) || 0) + 1);
   }
-  const ip = [...ipVotes.entries()].sort((a, b) => b[1] - a[1] || 0)[0][0];
+  const ip = [...ipVotes.entries()].sort((a, b) => b[1] - a[1])[0][0];
   const sameIp = list.filter((item) => String(item.ip).trim() === ip);
 
   const countryVotes = new Map();
-  const usageCodes = [];
-  const registryCodes = [];
+  let usageCountry = '';
+  let registryCountry = '';
+  let anyMobile = false;
+  let anyProxy = false;
+  let anyHosting = false;
+  let primary = sameIp[0];
+  let primaryFound = false;
+  let usage = null;
   for (const item of sameIp) {
+    if (item.mobile) anyMobile = true;
+    if (item.proxy) anyProxy = true;
+    if (item.hosting) anyHosting = true;
+    if (!usage && item.geoRole === 'usage') usage = item;
+    if (!primaryFound && item.geoRole !== 'usage') {
+      primary = item;
+      primaryFound = true;
+    }
     const code = String(item.countryCode || '').toUpperCase();
-    if (!/^[A-Z]{2}$/.test(code)) continue;
+    if (!RE_COUNTRY_CODE.test(code)) continue;
     countryVotes.set(code, (countryVotes.get(code) || 0) + 1);
-    if (item.geoRole === 'usage') usageCodes.push(code);
-    else registryCodes.push(code);
+    if (item.geoRole === 'usage') { if (!usageCountry) usageCountry = code; }
+    else if (!registryCountry) registryCountry = code;
   }
   const countries = [...countryVotes.entries()]
     .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
     .map(([code]) => code);
 
-  const usageCountry = usageCodes.find(Boolean) || '';
-  const registryCountry = registryCodes.find(Boolean) || '';
   // Prefer real egress/usage country when available; fall back to majority registry.
   const countryCode = usageCountry || countries[0] || '';
   const geoConflict = countries.length > 1;
@@ -213,9 +241,6 @@ function mergeNetworkLookups(parts = []) {
     return null;
   };
 
-  const primary = sameIp.find((item) => item.geoRole !== 'usage') || sameIp[0];
-  const usage = sameIp.find((item) => item.geoRole === 'usage') || null;
-
   return {
     ip,
     country: firstFilled(
@@ -225,8 +250,8 @@ function mergeNetworkLookups(parts = []) {
     ),
     countryCode,
     countries,
-    countryUsage: usageCountry || '',
-    countryRegistered: registryCountry || '',
+    countryUsage: usageCountry,
+    countryRegistered: registryCountry,
     geoConflict,
     countryNote,
     region: firstFilled(pick('region'), ''),
@@ -239,9 +264,9 @@ function mergeNetworkLookups(parts = []) {
     organization: firstFilled(pick('organization'), pick('asOrganization'), ''),
     asn: firstFilled(pick('asn'), ''),
     asName: firstFilled(pick('asName'), pick('asOrganization'), ''),
-    mobile: sameIp.some((item) => item.mobile),
-    proxy: sameIp.some((item) => item.proxy),
-    hosting: sameIp.some((item) => item.hosting),
+    mobile: anyMobile,
+    proxy: anyProxy,
+    hosting: anyHosting,
     colo: usage?.colo || pick('colo') || '',
     sourceCount: sameIp.length,
     checkedAt: new Date().toISOString(),
@@ -249,96 +274,38 @@ function mergeNetworkLookups(parts = []) {
 }
 
 function isProxyLinkError(error) {
-  if (!error) return false;
-  if (error.code === 'probe-unavailable' || error.errorClass === 'probe-unavailable' || error.probeUnavailable) {
-    return false;
-  }
+  if (!error || isProbeUnavailableError(error)) return false;
   const msg = String(error.message || error);
-
-  // Authentication failures are proxy link errors
-  if (/authentication failed|username or password|407|rejected available authentication|auth failed/i.test(msg)) {
-    return true;
-  }
-
-  // SOCKS5 protocol / upstream errors
-  if (/SOCKS5 (?:authentication|username|proxy selected|upstream|proxy test tunnel)|Local SOCKS5 bridge/i.test(msg)) {
-    return true;
-  }
-
-  // HTTP CONNECT tunnel failure
-  if (/Proxy test tunnel failed with HTTP/i.test(msg)) {
-    return true;
-  }
-
-  // Connection to proxy socket timed out
-  if (/Proxy connection timed out/i.test(msg)) {
-    return true;
-  }
-
-  // Upstream bridge failures
-  if (/UPSTREAM_CONNECT_FAILED|LOCAL_PROXY_FAILED|Proxy upstream connection failed/i.test(msg)) {
-    return true;
-  }
-
-  // Network / socket connection errors
-  if (/ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|ENETUNREACH|ECONNRESET|EPIPE|EADDRNOTAVAIL/i.test(msg)) {
-    return true;
-  }
-
-  // Protocol invalid
-  if (/Unsupported proxy protocol|Invalid proxy protocol|Proxy configuration is required/i.test(msg)) {
-    return true;
-  }
-
-  return false;
+  return RE_AUTH_ERROR.test(msg)
+    || RE_SOCKS5_ERROR.test(msg)
+    || /Proxy test tunnel failed with HTTP/i.test(msg)
+    || /Proxy connection timed out/i.test(msg)
+    || /UPSTREAM_CONNECT_FAILED|LOCAL_PROXY_FAILED|Proxy upstream connection failed/i.test(msg)
+    || RE_UNREACHABLE.test(msg)
+    || /Unsupported proxy protocol|Invalid proxy protocol|Proxy configuration is required/i.test(msg);
 }
 
 function isProbeServiceError(error) {
   if (!error) return false;
-  if (error.code === 'probe-unavailable' || error.errorClass === 'probe-unavailable' || error.probeUnavailable) {
-    return true;
-  }
+  if (isProbeUnavailableError(error)) return true;
   if (isProxyLinkError(error)) return false;
 
   const msg = String(error.message || error);
-
-  // HTTP 429 rate limit
-  if (/429|rate\s*limit|too many requests/i.test(msg)) {
-    return true;
-  }
-
-  // HTTP status from probe services (not 407)
-  if (/(?:Proxy exit lookup|Proxy edge probe|ifconfig\.me proxy check|lookup returned HTTP|returned HTTP)\s*(?!407)\d{3}/i.test(msg)) {
-    return true;
-  }
-
-  // Timeouts during probe request
-  if (/Proxy exit lookup timed out|HTTPS proxy request timed out|lookup timed out/i.test(msg)) {
-    return true;
-  }
-
-  // JSON parsing
-  if (error instanceof SyntaxError || /Unexpected token|Unexpected end of JSON|JSON parsing failed/i.test(msg)) {
-    return true;
-  }
-
-  // Incomplete / invalid probe response
-  if (/(?:response was incomplete|did not contain a valid IP address|edge location probe response|quota)/i.test(msg)) {
-    return true;
-  }
-
-  return false;
+  return RE_RATE_LIMIT.test(msg)
+    || RE_PROBE_HTTP.test(msg)
+    || RE_PROBE_TIMEOUT.test(msg)
+    || error instanceof SyntaxError
+    || /Unexpected token|Unexpected end of JSON|JSON parsing failed/i.test(msg)
+    || /(?:response was incomplete|did not contain a valid IP address|edge location probe response|quota)/i.test(msg);
 }
 
 function classifyProxyError(error) {
   if (!error) return 'unknown';
-  if (error.code === 'probe-unavailable' || error.errorClass === 'probe-unavailable' || error.probeUnavailable) {
-    return 'probe-unavailable';
-  }
+  if (isProbeUnavailableError(error)) return 'probe-unavailable';
   const msg = String(error.message ? error.message : error || '');
   if (/probe-unavailable|探测服务不可用/i.test(msg)) return 'probe-unavailable';
   if (/authentication failed|username or password|407|rejected available authentication/i.test(msg)) return 'auth';
-  if (/429|rate\s*limit|too many requests/i.test(msg)) return 'probe-unavailable';
+  if (RE_RATE_LIMIT.test(msg)) return 'probe-unavailable';
   if (/(?:Proxy exit lookup|Proxy edge probe|ifconfig\.me proxy check)\s*(?:returned HTTP\s*(?!407)\d{3}|timed out)/i.test(msg)) {
     return 'probe-unavailable';
   }
@@ -358,20 +325,17 @@ function networkTypeFromLookup(result = {}) {
 function normalizeIpWhoResult(value) {
   const ip = String(value.ip || value.query || '');
   const countryCode = String(value.country_code || value.countryCode || '').toUpperCase();
-  if (value.success === false || !ip || !/^[A-Z]{2}$/.test(countryCode)) {
+  if (value.success === false || !ip || !RE_COUNTRY_CODE.test(countryCode)) {
     throw new Error(String(value.message || 'Direct exit lookup response was incomplete'));
   }
-  const tz = value.timezone && typeof value.timezone === 'object'
-    ? String(value.timezone.id || value.timezone.name || '')
-    : String(value.timezone || '');
-  return {
+  return buildGeoLookupResult({
     ip,
     country: String(value.country || ''),
     countryCode,
     region: String(value.region || value.regionName || ''),
     city: String(value.city || ''),
     zip: String(value.postal || value.zip || ''),
-    timezone: tz,
+    timezone: extractTimezone(value.timezone),
     latitude: normalizeLatitude(value.latitude ?? value.lat),
     longitude: normalizeLongitude(value.longitude ?? value.lon),
     isp: String(value.connection?.isp || value.isp || ''),
@@ -381,49 +345,39 @@ function normalizeIpWhoResult(value) {
     mobile: Boolean(value.connection?.mobile || value.mobile),
     proxy: Boolean(value.security?.proxy || value.proxy),
     hosting: Boolean(value.connection?.hosting || value.hosting),
-    geoRole: 'registry',
-    checkedAt: new Date().toISOString(),
-  };
+  });
 }
 
 function normalizeIpWhoisAppResult(value) {
   const ip = String(value.ip || '').trim();
   const countryCode = String(value.country_code || value.countryCode || '').toUpperCase();
-  if (value.success === false || !ip || !/^[A-Z]{2}$/.test(countryCode)) {
+  if (value.success === false || !ip || !RE_COUNTRY_CODE.test(countryCode)) {
     throw new Error(String(value.message || 'ipwhois.app exit lookup response was incomplete'));
   }
-  const tz = value.timezone && typeof value.timezone === 'object'
-    ? String(value.timezone.id || value.timezone.name || '')
-    : String(value.timezone || '');
-  return {
+  return buildGeoLookupResult({
     ip,
     country: String(value.country || ''),
     countryCode,
     region: String(value.region || ''),
     city: String(value.city || ''),
     zip: String(value.postal || value.zip || ''),
-    timezone: tz,
+    timezone: extractTimezone(value.timezone),
     latitude: normalizeLatitude(value.latitude),
     longitude: normalizeLongitude(value.longitude),
     isp: String(value.isp || ''),
     organization: String(value.org || ''),
     asn: String(value.asn || '').split(/\s+/, 1)[0],
     asName: String(value.org || value.isp || ''),
-    mobile: false,
-    proxy: false,
-    hosting: false,
-    geoRole: 'registry',
-    checkedAt: new Date().toISOString(),
-  };
+  });
 }
 
 function normalizeFreeIpApiResult(value) {
   const ip = String(value.ipAddress || value.ip || '').trim();
   const countryCode = String(value.countryCode || value.country_code || '').toUpperCase();
-  if (!ip || !/^[A-Z]{2}$/.test(countryCode)) {
+  if (!ip || !RE_COUNTRY_CODE.test(countryCode)) {
     throw new Error('freeipapi exit lookup response was incomplete');
   }
-  return {
+  return buildGeoLookupResult({
     ip,
     country: String(value.countryName || value.country || ''),
     countryCode,
@@ -433,16 +387,7 @@ function normalizeFreeIpApiResult(value) {
     timezone: String(value.timeZone || value.timezone || ''),
     latitude: normalizeLatitude(value.latitude),
     longitude: normalizeLongitude(value.longitude),
-    isp: '',
-    organization: '',
-    asn: '',
-    asName: '',
-    mobile: false,
-    proxy: false,
-    hosting: false,
-    geoRole: 'registry',
-    checkedAt: new Date().toISOString(),
-  };
+  });
 }
 
 /**
@@ -469,6 +414,7 @@ module.exports = {
   parseCloudflareTrace,
   normalizeIpInfoResult,
   mergeNetworkLookups,
+  isProbeUnavailableError,
   isProxyLinkError,
   isProbeServiceError,
   classifyProxyError,

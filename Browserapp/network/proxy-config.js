@@ -129,6 +129,13 @@ function parseProxyString(value) {
     body = scheme[2];
   }
 
+  const splitUserinfo = (userinfo) => {
+    const separator = userinfo.indexOf(':');
+    return [
+      decode(separator < 0 ? userinfo : userinfo.slice(0, separator)),
+      decode(separator < 0 ? '' : userinfo.slice(separator + 1)),
+    ];
+  };
   let host = '';
   let port = 0;
   let username = '';
@@ -155,9 +162,7 @@ function parseProxyString(value) {
       host = normalizeProxyHost(authority[3]);
       port = Number(authority[4] || (protocol === 'https' ? 443 : 0));
       if (hasAuthSeparator) {
-        const separator = userinfo.indexOf(':');
-        username = decode(separator < 0 ? userinfo : userinfo.slice(0, separator));
-        password = decode(separator < 0 ? '' : userinfo.slice(separator + 1));
+        [username, password] = splitUserinfo(userinfo);
       } else if (userinfo) {
         throw new Error('Invalid proxy format');
       }
@@ -171,18 +176,12 @@ function parseProxyString(value) {
       protocol = 'socks5';
       host = normalizeProxyHost(userAtHost[3]);
       port = Number(userAtHost[4]);
-      const userinfo = userAtHost[1];
-      const separator = userinfo.indexOf(':');
-      username = decode(separator < 0 ? userinfo : userinfo.slice(0, separator));
-      password = decode(separator < 0 ? '' : userinfo.slice(separator + 1));
+      [username, password] = splitUserinfo(userAtHost[1]);
     } else if (hostAtUser) {
       protocol = 'socks5';
       host = normalizeProxyHost(hostAtUser[1]);
       port = Number(hostAtUser[2]);
-      const userinfo = hostAtUser[3];
-      const separator = userinfo.indexOf(':');
-      username = decode(separator < 0 ? userinfo : userinfo.slice(0, separator));
-      password = decode(separator < 0 ? '' : userinfo.slice(separator + 1));
+      [username, password] = splitUserinfo(hostAtUser[3]);
     } else if (legacy) {
       host = normalizeProxyHost(legacy[1]);
       port = Number(legacy[2]);

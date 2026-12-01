@@ -31,6 +31,7 @@ const TZ_CORE = `  const engineReportsTargetZone = (() => {
       const origSetTime = Date.prototype.setTime;
       const origGetTzOffset = Date.prototype.getTimezoneOffset;
       const origGetTime = Date.prototype.getTime;
+      const origGetUTCMilliseconds = Date.prototype.getUTCMilliseconds;
       // Native getTime is the brand check: a receiver that is not a Date has to throw exactly the
       // TypeError the engine throws rather than answer with a coerced value.
       const asDate = (self) => { origGetTime.call(self); return self; };
@@ -54,17 +55,18 @@ const TZ_CORE = `  const engineReportsTargetZone = (() => {
       // ICU has no long zone name for every instant, while V8 still prints one: outside the modern
       // metazone range the long form degrades to a numeric offset. A reference instant in the same
       // standard/daylight state supplies the name V8 prints, chosen by nearest offset.
+      let longZoneNameFormatter = null;
+      const getLongZoneNameFormatter = () => (longZoneNameFormatter ??= new OrigDateTimeFormat(undefined, { timeZone: targetTz, timeZoneName: 'long' }));
       const zoneNameRefs = (() => {
-        const nameAt = (ms) => new OrigDateTimeFormat(undefined, { timeZone: targetTz, timeZoneName: 'long' })
-          .formatToParts(new Date(ms)).find((p) => p.type === 'timeZoneName')?.value || '';
+        const fmt = getLongZoneNameFormatter();
+        const nameAt = (ms) => fmt.formatToParts(new Date(ms)).find((p) => p.type === 'timeZoneName')?.value || '';
         const winter = Date.UTC(2026, 0, 15, 12);
         const summer = Date.UTC(2026, 6, 15, 12);
         return [{ offset: getOffsetMinutes(new Date(winter)), name: nameAt(winter) }, { offset: getOffsetMinutes(new Date(summer)), name: nameAt(summer) }];
       })();
-      const zoneNameFor = (date) => {
-        const name = new OrigDateTimeFormat(undefined, { timeZone: targetTz, timeZoneName: 'long' })
-          .formatToParts(date).find((p) => p.type === 'timeZoneName')?.value || '';
-        const offset = getOffsetMinutes(date);
+      const zoneNameFor = (date, knownOffset) => {
+        const name = getLongZoneNameFormatter().formatToParts(date).find((p) => p.type === 'timeZoneName')?.value || '';
+        const offset = knownOffset !== undefined ? knownOffset : getOffsetMinutes(date);
         const exact = zoneNameRefs.find((ref) => ref.offset === offset);
         if (exact) return /^GMT/.test(name) ? (exact.name || name) : name;
         let best = zoneNameRefs[0];
@@ -184,9 +186,7 @@ const TZ_CORE = `  const engineReportsTargetZone = (() => {
 
 
 
-      // Hottest path in the injection: Date.prototype.toString previously built
-      // TWO ICU formatters per call (this one plus the offset probe). The options
-      // are fixed for the injection lifetime, so build once and reuse.
+      // Hottest path in the injection: cache the formatter and compute zone offset once per call.
       let toPartsFormatter = null;
       const getToPartsFormatter = () => {
         if (!toPartsFormatter) {
@@ -202,25 +202,43 @@ const TZ_CORE = `  const engineReportsTargetZone = (() => {
             minute: '2-digit',
             second: '2-digit',
             hour12: false,
-            timeZoneName: 'long'
           });
         }
         return toPartsFormatter;
       };
+      const formatDateParts = (date) => {
+        const parts = getToPartsFormatter().formatToParts(date);
+        let weekday = '', month = '', day = '', hour = '', minute = '', second = '';
+        for (let i = 0; i < parts.length; i += 1) {
+          const p = parts[i];
+          switch (p.type) {
+            case 'weekday': weekday = p.value; break;
+            case 'month': month = p.value; break;
+            case 'day': day = p.value; break;
+            case 'hour': hour = p.value; break;
+            case 'minute': minute = p.value; break;
+            case 'second': second = p.value; break;
+          }
+        }
+        const diffMins = getOffsetMinutes(date);
+        const shifted = new Date(date.getTime() - diffMins * 60000);
+        const localYear = !isNaN(shifted.getTime()) ? shifted.getUTCFullYear() : getLocalComponents(date).getUTCFullYear();
+        const year = localYear < 0 ? '-' + String(-localYear).padStart(4, '0') : String(localYear).padStart(4, '0');
+        return {
+          weekday,
+          month,
+          day,
+          year,
+          hour: (hour === '24' ? '00' : hour).padStart(2, '0'),
+          minute: minute.padStart(2, '0'),
+          second: second.padStart(2, '0'),
+          diffMins,
+        };
+      };
       const formatTzDate = (date) => {
         try {
-          const parts = getToPartsFormatter().formatToParts(date);
-          const get = (type) => parts.find(p => p.type === type)?.value || '';
-          const weekday = get('weekday');
-          const month = get('month');
-          const day = get('day');
-          const localYear = getLocalComponents(date).getUTCFullYear();
-          const year = localYear < 0 ? '-' + String(-localYear).padStart(4, '0') : String(localYear).padStart(4, '0');
-          const hour = (get('hour') === '24' ? '00' : get('hour')).padStart(2, '0');
-          const minute = get('minute').padStart(2, '0');
-          const second = get('second').padStart(2, '0');
-          const tzName = zoneNameFor(date);
-          const diffMins = getOffsetMinutes(date);
+          const { weekday, month, day, year, hour, minute, second, diffMins } = formatDateParts(date);
+          const tzName = zoneNameFor(date, diffMins);
           const sign = diffMins <= 0 ? '+' : '-';
           const absMins = Math.trunc(Math.abs(diffMins));
           const offH = String(Math.floor(absMins / 60)).padStart(2, '0');
@@ -246,8 +264,13 @@ const TZ_CORE = `  const engineReportsTargetZone = (() => {
 
       __REPLACE_HELPER__(Date.prototype, 'toDateString', () => function toDateString() {
         if (isNaN(asDate(this).getTime())) return 'Invalid Date';
-        const full = formatTzDate(this);
-        return full.split(' ').slice(0, 4).join(' ');
+        try {
+          const { weekday, month, day, year } = formatDateParts(this);
+          return weekday + ' ' + month + ' ' + day + ' ' + year;
+        } catch (_) {
+          const full = formatTzDate(this);
+          return full.split(' ').slice(0, 4).join(' ');
+        }
       });
 
       __REPLACE_HELPER__(Date.prototype, 'toLocaleString', (orig) => function toLocaleString(locales, options) {
@@ -301,8 +324,8 @@ const TZ_CORE = `  const engineReportsTargetZone = (() => {
       });
 
       __REPLACE_HELPER__(Date.prototype, 'getMilliseconds', () => function getMilliseconds() {
-        if (isNaN(asDate(this).getTime())) return NaN;
-        return getLocalComponents(this).getUTCMilliseconds();
+        if (isNaN(origGetTime.call(this))) return NaN;
+        return origGetUTCMilliseconds.call(this);
       });
 
       __REPLACE_HELPER__(Date.prototype, 'getYear', () => function getYear() {

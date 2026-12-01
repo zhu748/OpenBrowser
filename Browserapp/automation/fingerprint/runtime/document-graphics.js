@@ -1,5 +1,7 @@
 'use strict';
 
+const { webglFragment } = require('./webgl-fragment');
+
 // Ordered fragment of one emitted IIFE; runtime-source.js owns assembly.
 module.exports = `  // --- canvas ---
   if (CFG.canvas && CFG.canvas.mode === 'blocked') {
@@ -43,93 +45,60 @@ module.exports = `  // --- canvas ---
         const measureJitterCache = createTextMetricJitterCache(
           String(targetWin?.location?.origin || globalThis.location?.origin || ''),
           String(CFG.seed || CFG.canvas?.mark || '1'));
-        const hookGetAndPut = (proto) => {
-          if (!proto) return;
-          const originalGet = replaceMethod(proto, 'getImageData', (original) => function getImageData(...args) {
-            const result = original.apply(this, args);
-            try {
-              if (readback.matches(this, result, args)) return readback.tag(result);
-            } catch (_) {}
-            const noised = applyCanvasNoise(result, mark);
-            try { readback.tag(noised); } catch (_) {}
-            return noised;
+        const htmlProto = targetWin.HTMLCanvasElement?.prototype;
+        const offProto = targetWin.OffscreenCanvas?.prototype;
+        const htmlW = htmlProto && Object.getOwnPropertyDescriptor(htmlProto, 'width')?.get;
+        const htmlH = htmlProto && Object.getOwnPropertyDescriptor(htmlProto, 'height')?.get;
+        const offW = offProto && Object.getOwnPropertyDescriptor(offProto, 'width')?.get;
+        const offH = offProto && Object.getOwnPropertyDescriptor(offProto, 'height')?.get;
+        const imgProto = targetWin.HTMLImageElement?.prototype;
+        const imgCurrentSrc = imgProto && Object.getOwnPropertyDescriptor(imgProto, 'currentSrc')?.get;
+        const imgSrc = imgProto && Object.getOwnPropertyDescriptor(imgProto, 'src')?.get;
+        const imgUrlOf = imgCurrentSrc ? (el) => { try { return imgCurrentSrc.call(el) || imgSrc?.call(el) || ''; } catch (_) { return ''; } } : null;
+        const dimOf = (canvasEl, isOffscreen) => {
+          if (!canvasEl) return null;
+          try {
+            if (isOffscreen && offW && offH) return { width: offW.call(canvasEl), height: offH.call(canvasEl) };
+            if (!isOffscreen && htmlW && htmlH) return { width: htmlW.call(canvasEl), height: htmlH.call(canvasEl) };
+            return { width: canvasEl.width, height: canvasEl.height };
+          } catch (_) { return null; }
+        };
+        const hookGetAndPut = (proto, isOffscreen) => {
+          if (!proto) return null;
+          const canvasGetter = Object.getOwnPropertyDescriptor(proto, 'canvas')?.get;
+          const canvasOf = (ctx) => { try { return canvasGetter ? canvasGetter.call(ctx) : ctx.canvas; } catch (_) { return null; } };
+          const originalGet = installCanvas2dContextHooks(proto, replaceMethod, {
+            mark,
+            readback,
+            canvasOf,
+            dimOf,
+            offscreen: isOffscreen,
+            imgUrlOf,
           });
-          if (proto.putImageData) {
-            replaceMethod(proto, 'putImageData', (origPut) => function putImageData(...args) {
-              const result = origPut.apply(this, args);
-              try { readback.wrote(this, args); } catch (_) {}
-              return result;
-            });
-          }
-          if (proto.measureText) {
-            replaceMethod(proto, 'measureText', (origMeasure) => function measureText(text, ...args) {
-              const currentFont = String(this.font || '');
-              const cleanFont = sanitizeCanvasFontShorthand(currentFont);
-              let fontSwapped = false;
-              let temporaryFont;
-              if (cleanFont !== currentFont) {
-                try {
-                  this.font = cleanFont;
-                  temporaryFont = String(this.font || '');
-                  fontSwapped = true;
-                } catch (_) {}
-              }
-              let call;
-              try {
-                call = invokeNativeText(origMeasure, this, arguments);
-              } finally {
-                if (fontSwapped) {
-                  try { if (String(this.font || '') === temporaryFont) this.font = currentFont; } catch (_) {}
-                }
-              }
-              const tm = call.value;
-              try {
-                const { jitter, widthJitter } = measureJitterCache.get(String(this.font || ''), call.text);
-                return new Proxy(tm, {
-                  get(target, prop, receiver) {
-                    if (prop === 'constructor') return target.constructor;
-                    const val = Reflect.get(target, prop, target);
-                    if (typeof val === 'number') {
-                      if (prop === 'width') return val === 0 ? 0 : Math.max(0, val + widthJitter);
-                      if (prop === 'actualBoundingBoxRight') return val + jitter;
-                      if (prop === 'actualBoundingBoxLeft') return val - jitter;
-                      if (prop === 'actualBoundingBoxAscent') return val + (jitter * 0.5);
-                      if (prop === 'actualBoundingBoxDescent') return val - (jitter * 0.5);
-                      // fontBoundingBox* and the baseline offsets expose the FONT's own
-                      // metrics, not the text's — a different font (or none) answers with
-                      // the host's rasterized values. The same seeded jitter family applies
-                      // (half-strength on the vertical box edges, mirroring the ascent/
-                      // descent treatment), keeping every numeric property persona-sourced.
-                      if (prop === 'fontBoundingBoxAscent') return val + (jitter * 0.5);
-                      if (prop === 'fontBoundingBoxDescent') return val - (jitter * 0.5);
-                      if (prop === 'fontBoundingBoxLeft') return val - jitter;
-                      if (prop === 'fontBoundingBoxRight') return val + jitter;
-                      // Baselines are intrinsic constants of the font's em box; the
-                      // smallest defensible nudge (quarter-strength) keeps them from
-                      // reading the host verbatim without inventing impossible geometry.
-                      if (prop === 'alphabeticBaseline') return val + (jitter * 0.25);
-                      if (prop === 'ideographicBaseline' || prop === 'hangingBaseline') return val + (jitter * 0.25);
-                    }
-                    return typeof val === 'function' ? val.bind(target) : val;
-                  }
-                });
-              } catch (_) {
-                return tm;
-              }
-            });
-          }
+          installMeasureTextJitter(proto, replaceMethod, measureJitterCache, sanitizeCanvasFontShorthand);
           return originalGet;
         };
 
-        const rawGet = hookGetAndPut(targetWin.CanvasRenderingContext2D?.prototype);
-        hookGetAndPut(targetWin.OffscreenCanvasRenderingContext2D?.prototype);
+        const rawGet2d = targetWin.CanvasRenderingContext2D?.prototype?.getImageData;
+        const rawGetOffscreen = targetWin.OffscreenCanvasRenderingContext2D?.prototype?.getImageData;
+        const readRawCanvasPixels = (context, width, height) => rawGet2d
+          ? rawGet2d.call(context, 0, 0, width, height)
+          : context.getImageData(0, 0, width, height);
+        const readRawOffscreenPixels = (context, width, height) => rawGetOffscreen
+          ? rawGetOffscreen.call(context, 0, 0, width, height)
+          : context.getImageData(0, 0, width, height);
+        const applyCanvasPixels = (image) => applyCanvasNoise(image, mark);
+        installHtmlCanvasEncoding(targetWin, replaceMethod, readRawCanvasPixels, applyCanvasPixels, readback);
+        installOffscreenCanvasEncoding(targetWin, replaceMethod, readback, readRawOffscreenPixels);
+
+        const rawGet = hookGetAndPut(targetWin.CanvasRenderingContext2D?.prototype, false);
+        hookGetAndPut(targetWin.OffscreenCanvasRenderingContext2D?.prototype, true);
+        installBlobAndBitmapHooks(targetWin, replaceMethod, readback, imgUrlOf);
 
         const readCanvasPixels = (context, width, height) => {
           return rawGet ? applyCanvasNoise(rawGet.call(context, 0, 0, width, height), mark)
             : context.getImageData(0, 0, width, height);
         };
-        installHtmlCanvasEncoding(targetWin, replaceMethod, readCanvasPixels);
-        installOffscreenCanvasEncoding(targetWin, replaceMethod);
 
         installVideoFrameCopy(targetWin.VideoFrame?.prototype, replaceMethod, (data, width, height) => canvasPixelNoise(data, width, height, mark));
 
@@ -144,7 +113,7 @@ module.exports = `  // --- canvas ---
           };
           const maskedCopyOf = (value) => {
             const size = sourceSize(value);
-            if (!size || webglCanvases.has(value)) return null;
+            if (!size || webglCanvases.has(value) || readback.lookupSource(value, imgUrlOf)) return null;
             try {
               const doc = (value && value.ownerDocument) || (targetWin && targetWin.document) || document;
               const copy = doc.createElement('canvas');
@@ -191,244 +160,7 @@ module.exports = `  // --- canvas ---
     subWindowSyncHooks.push((subWin) => { patchCanvasForWindow(subWin); });
   }
 
-  // --- webgl ---
-  if (CFG.webgl && CFG.webgl.mode === 'blocked') {
-    const patchWebglBlocked = (target) => {
-      blockWebglContext(target.HTMLCanvasElement?.prototype, replaceMethod, true);
-      blockWebglContext(target.OffscreenCanvas?.prototype, replaceMethod, false);
-    };
-    patchWebglBlocked(globalThis);
-    subWindowSyncHooks.push(patchWebglBlocked);
-  } else if (CFG.webgl && (CFG.webgl.mode === 'noise' || (CFG.webgl.metaMode && CFG.webgl.metaMode !== 'real'))) {
-    try {
-      const mark = Number(CFG.webgl.mark) || 1;
-      const metaMode = String(CFG.webgl.metaMode || 'noise');
-      const pixelNoise = CFG.webgl.mode === 'noise';
-      const enabledDebugExts = new WeakSet();
-
-      const targetGpuVendor = (() => {
-        const gv = String(CFG.webgl?.gpu?.vendor || '').toLowerCase();
-        if (gv) return gv;
-        const v = String(CFG.webgl?.vendor || '').toLowerCase();
-        const r = String(CFG.webgl?.renderer || '').toLowerCase();
-        if (v.includes('nvidia') || r.includes('nvidia')) return 'nvidia';
-        if (v.includes('amd') || v.includes('ati') || r.includes('amd') || r.includes('radeon')) return 'amd';
-        if (v.includes('intel') || r.includes('intel')) return 'intel';
-        if (v.includes('apple') || r.includes('apple')) return 'apple';
-        return '';
-      })();
-
-      const isDisallowedVendorExtension = (name) => {
-        if (!targetGpuVendor || metaMode === 'real') return false;
-        const lower = String(name || '').toLowerCase();
-        if (lower.startsWith('nv_') && targetGpuVendor !== 'nvidia') return true;
-        if (lower.startsWith('amd_') && targetGpuVendor !== 'amd') return true;
-        if (lower.startsWith('intel_') && targetGpuVendor !== 'intel') return true;
-        if (lower.startsWith('qcom_') && targetGpuVendor !== 'qualcomm') return true;
-        return false;
-      };
-
-      const patchGetExtension = (proto) => {
-        if (!proto || !proto.getExtension) return;
-        replaceMethod(proto, 'getExtension', (original) => function(name) {
-          const extName = String(name || '').toLowerCase();
-          if (metaMode === 'blocked' && extName === 'webgl_debug_renderer_info') return null;
-          if (isDisallowedVendorExtension(extName)) return null;
-          let ext = original.apply(this, arguments);
-          if (extName === 'webgl_debug_renderer_info') {
-            if (!ext && metaMode !== 'blocked' && metaMode !== 'real' && (CFG.webgl?.vendor || CFG.webgl?.renderer)) {
-              const debugProto = typeof WebGLDebugRendererInfo !== "undefined" ? WebGLDebugRendererInfo.prototype : Object.prototype;
-              ext = Object.create(debugProto);
-              Object.defineProperty(ext, 'UNMASKED_VENDOR_WEBGL', { value: 0x9245, enumerable: true, writable: false, configurable: false });
-              Object.defineProperty(ext, 'UNMASKED_RENDERER_WEBGL', { value: 0x9246, enumerable: true, writable: false, configurable: false });
-            }
-            if (ext) enabledDebugExts.add(this);
-          }
-          return ext;
-        });
-      };
-
-      const precisionOverridesMap = new WeakMap();
-      const patchPrecisionFormatProto = (proto) => {
-        if (!proto) return;
-        for (const prop of ['rangeMin', 'rangeMax', 'precision']) {
-          const desc = Object.getOwnPropertyDescriptor(proto, prop);
-          if (desc && typeof desc.get === 'function') {
-            const nativeGet = desc.get;
-            Object.defineProperty(proto, prop, {
-              configurable: desc.configurable,
-              enumerable: desc.enumerable,
-              get: nativeLike(function () {
-                const custom = precisionOverridesMap.get(this);
-                if (custom && typeof custom[prop] === 'number') {
-                  return custom[prop];
-                }
-                return nativeGet.call(this);
-              }, nativeGet, 'get ' + prop, 0),
-              set: desc.set,
-            });
-          }
-        }
-      };
-
-      const patchGetShaderPrecisionFormat = (proto) => {
-        if (!proto || !proto.getShaderPrecisionFormat) return;
-        if (metaMode === 'real') return;
-        replaceMethod(proto, 'getShaderPrecisionFormat', (original) => function(shaderType, precisionType) {
-          const invocation = invokeNativeUnsigned(original, this, arguments, [0, 1]);
-          const fmt = invocation.value;
-          precisionType = invocation.values[1];
-          if (!fmt) return null;
-
-          const osName = String(CFG.os || '').toLowerCase();
-          const isMobilePersona = Boolean(CFG.mobile) || osName === 'android' || osName === 'ios'
-            || (CFG.platform && /Android|iPhone|iPad/i.test(CFG.platform))
-            || (CFG.webgl?.gpu?.vendor && /qualcomm|arm/i.test(CFG.webgl.gpu.vendor));
-
-          let target = null;
-          if (isMobilePersona) {
-            if (precisionType === 0x8df1 /* MEDIUM_FLOAT */ || precisionType === 0x8df0 /* LOW_FLOAT */) {
-              target = { rangeMin: 14, rangeMax: 14, precision: 10 };
-            } else if (precisionType === 0x8df2 /* HIGH_FLOAT */) {
-              target = { rangeMin: 127, rangeMax: 127, precision: 23 };
-            } else if (precisionType === 0x8df3 /* LOW_INT */ || precisionType === 0x8df4 /* MEDIUM_INT */) {
-              target = { rangeMin: 15, rangeMax: 14, precision: 0 };
-            } else if (precisionType === 0x8df5 /* HIGH_INT */) {
-              target = { rangeMin: 31, rangeMax: 30, precision: 0 };
-            }
-          } else {
-            if (precisionType === 0x8df0 || precisionType === 0x8df1 || precisionType === 0x8df2) {
-              target = { rangeMin: 127, rangeMax: 127, precision: 23 };
-            } else if (precisionType === 0x8df3 || precisionType === 0x8df4 || precisionType === 0x8df5) {
-              target = { rangeMin: 31, rangeMax: 30, precision: 0 };
-            }
-          }
-
-          if (target) {
-            for (const key of ['rangeMin', 'rangeMax', 'precision']) target[key] = Math.min(Number(fmt[key]), target[key]);
-            precisionOverridesMap.set(fmt, target);
-          }
-          return fmt;
-        });
-      };
-
-      const patchGetParameter = (proto) => {
-        if (!proto || !proto.getParameter) return;
-        if (metaMode === 'real') return;
-        replaceMethod(proto, 'getParameter', (original) => function(param) {
-          const queried = readWebglParameter(original, this, arguments);
-          const native = queried.value;
-          const enumValue = queried.param;
-          if (native === null) return native;
-          if (enumValue === 0x9245 || enumValue === 0x9246) {
-            if (!enabledDebugExts.has(this)) return native;
-            if (metaMode === 'blocked') return '';
-            return enumValue === 0x9245 ? CFG.webgl.vendor : CFG.webgl.renderer;
-          }
-          const limits = CFG.webgl && CFG.webgl.limits;
-          if (limits) {
-            const key = enumValue === 0x0d3a ? 0x84e8 : enumValue;
-            if (Object.prototype.hasOwnProperty.call(limits, key)) {
-              return boundWebglLimit(native, limits[key], enumValue);
-            }
-          }
-          return native;
-        });
-      };
-
-      // Subtle deterministic readPixels noise so WebGL hashers diverge per env
-      const patchReadPixels = (proto) => {
-        if (!pixelNoise || !proto || !proto.readPixels) return;
-        replaceMethod(proto, 'readPixels', (original) => function(...args) {
-          const result = original.apply(this, args);
-          try {
-            const pixels = args[6];
-            if (pixels && pixels.length && (pixels instanceof Uint8Array || pixels instanceof Uint8ClampedArray)) {
-              // Skip empty/black buffer
-              let hasNonZero = false;
-              for (let i = 0; i < pixels.length; i += 32) {
-                if (pixels[i] !== 0) { hasNonZero = true; break; }
-              }
-              if (!hasNonZero) return result;
-
-              const amp = noiseAmplitudeNow();
-              const step = Math.max(4, Math.floor(pixels.length / sampleStepDivisorNow()));
-              for (let i = 0; i < pixels.length; i += step) {
-                const alphaIdx = i - (i % 4) + 3;
-                if (alphaIdx < pixels.length && pixels[alphaIdx] === 0) continue;
-                const n = noiseDelta(noise(i + mark), amp);
-                pixels[i] = Math.max(0, Math.min(255, (pixels[i] || 0) + n));
-              }
-            }
-          } catch (_) {}
-          return result;
-        });
-      };
-
-      const patchGetSupportedExtensions = (proto) => {
-        if (!proto || !proto.getSupportedExtensions) return;
-        replaceMethod(proto, 'getSupportedExtensions', (original) => function() {
-          let list = original.apply(this, arguments);
-          if (!Array.isArray(list)) return list;
-          if (metaMode === 'blocked') {
-            list = list.filter((ext) => String(ext).toLowerCase() !== 'webgl_debug_renderer_info');
-          } else if (metaMode !== 'real' && (CFG.webgl?.vendor || CFG.webgl?.renderer)) {
-            if (!list.some((ext) => String(ext).toLowerCase() === 'webgl_debug_renderer_info')) {
-              list = [...list, 'WEBGL_debug_renderer_info'];
-            }
-          }
-          list = list.filter((ext) => !isDisallowedVendorExtension(ext));
-          return list;
-        });
-      };
-
-      if (typeof WebGLShaderPrecisionFormat !== 'undefined' && WebGLShaderPrecisionFormat.prototype) {
-        patchPrecisionFormatProto(WebGLShaderPrecisionFormat.prototype);
-      }
-      const globalWebglAlreadyPatched = adoptNativeBridgeWrappers(globalThis.WebGLRenderingContext?.prototype, globalThis.WebGL2RenderingContext?.prototype);
-      if (!globalWebglAlreadyPatched && globalThis.WebGLRenderingContext) {
-        patchGetParameter(WebGLRenderingContext.prototype);
-        patchGetShaderPrecisionFormat(WebGLRenderingContext.prototype);
-        patchReadPixels(WebGLRenderingContext.prototype);
-        patchGetExtension(WebGLRenderingContext.prototype);
-        patchGetSupportedExtensions(WebGLRenderingContext.prototype);
-      }
-      if (!globalWebglAlreadyPatched && globalThis.WebGL2RenderingContext) {
-        patchGetParameter(WebGL2RenderingContext.prototype);
-        patchGetShaderPrecisionFormat(WebGL2RenderingContext.prototype);
-        patchReadPixels(WebGL2RenderingContext.prototype);
-        patchGetExtension(WebGL2RenderingContext.prototype);
-        patchGetSupportedExtensions(WebGL2RenderingContext.prototype);
-      }
-      const patchedWebglWindows = new WeakSet();
-      subWindowSyncHooks.push((subWin) => {
-        if (!subWin || patchedWebglWindows.has(subWin)) return;
-        if (adoptNativeBridgeWrappers(subWin.WebGLRenderingContext?.prototype, subWin.WebGL2RenderingContext?.prototype)) {
-          try { patchedWebglWindows.add(subWin); } catch (_) {}
-          return;
-        }
-        try { patchedWebglWindows.add(subWin); } catch (_) {}
-        if (subWin.WebGLShaderPrecisionFormat && subWin.WebGLShaderPrecisionFormat.prototype) {
-          patchPrecisionFormatProto(subWin.WebGLShaderPrecisionFormat.prototype);
-        }
-        if (subWin.WebGLRenderingContext) {
-          patchGetParameter(subWin.WebGLRenderingContext.prototype);
-          patchGetShaderPrecisionFormat(subWin.WebGLRenderingContext.prototype);
-          patchReadPixels(subWin.WebGLRenderingContext.prototype);
-          patchGetExtension(subWin.WebGLRenderingContext.prototype);
-          patchGetSupportedExtensions(subWin.WebGLRenderingContext.prototype);
-        }
-        if (subWin.WebGL2RenderingContext) {
-          patchGetParameter(subWin.WebGL2RenderingContext.prototype);
-          patchGetShaderPrecisionFormat(subWin.WebGL2RenderingContext.prototype);
-          patchReadPixels(subWin.WebGL2RenderingContext.prototype);
-          patchGetExtension(subWin.WebGL2RenderingContext.prototype);
-          patchGetSupportedExtensions(subWin.WebGL2RenderingContext.prototype);
-        }
-      });
-    } catch (_) {}
-  }
-
+${webglFragment({ replaceHelper: 'replaceMethod', syncSubWindows: true, adoptBridge: true })}
   // --- client rects ---
   if (CFG.clientRects && CFG.clientRects.mode === 'noise') {
     try {

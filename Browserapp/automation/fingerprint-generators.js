@@ -638,11 +638,12 @@ function createSpeechVoicesFromSeed(seedInput, languages = ['en-US'], mode = 'no
   const seed = hashSeed(String(seedInput || primary));
   // 18-32 voices, closer to full system tables — but never more than the platform has.
   const count = Math.min(pool.length, 18 + (u32(seed, 4) % 15));
+  const primaryLower = primary.toLowerCase();
   const scored = pool.map((base, index) => {
     let score = 0;
     const lang = String(base.lang || '').toLowerCase();
     const prefix = lang.split('-')[0];
-    if (lang === primary.toLowerCase()) score += 100;
+    if (lang === primaryLower) score += 100;
     else if (langSet.has(lang)) score += 80;
     else if (prefix === primaryLang) score += 60;
     else if (langPrefixSet.has(prefix)) score += 40;
@@ -798,45 +799,31 @@ function webglPresetsForOs(os, options = {}) {
 // kind of cross check a detector runs. Each entry below is the value a page sees for that GPU
 // class under a current desktop driver; `texture` doubles as the viewport/cube/renderbuffer size
 // because those limits are equal on every desktop driver in the table.
+const LIMITS_NVIDIA = Object.freeze({ texture: 32768, vertexUniform: 1024, varying: 32, pointSize: 1024, uniformBufferOffsetAlignment: 256, maxUniformBlockSize: 65536, maxVertexUniformBlocks: 14, maxFragmentUniformBlocks: 14, maxCombinedTextureImageUnits: 192 });
+const LIMITS_AMD_RDNA = Object.freeze({ texture: 16384, vertexUniform: 1024, varying: 32, pointSize: 1024, uniformBufferOffsetAlignment: 256, maxUniformBlockSize: 65536, maxVertexUniformBlocks: 14, maxFragmentUniformBlocks: 14, maxCombinedTextureImageUnits: 128 });
+const LIMITS_AMD_GCN = Object.freeze({ ...LIMITS_AMD_RDNA, vertexUniform: 4096 });
+const LIMITS_INTEL_GEN9 = Object.freeze({ ...LIMITS_AMD_RDNA, maxCombinedTextureImageUnits: 96 });
+const LIMITS_INTEL_GEN7 = Object.freeze({ ...LIMITS_INTEL_GEN9, texture: 8192 });
+const LIMITS_APPLE = Object.freeze({ texture: 16384, vertexUniform: 1024, varying: 32, pointSize: 511, uniformBufferOffsetAlignment: 256, maxUniformBlockSize: 65536, maxVertexUniformBlocks: 12, maxFragmentUniformBlocks: 12, maxCombinedTextureImageUnits: 80 });
+const LIMITS_MOBILE_16K = Object.freeze({ ...LIMITS_INTEL_GEN9, uniformBufferOffsetAlignment: 64 });
+const LIMITS_MOBILE_8K = Object.freeze({ ...LIMITS_MOBILE_16K, texture: 8192 });
+
 const WEBGL_GPU_LIMITS = {
   // vendor: architecture -> limits
-  nvidia: {
-    ada: { texture: 32768, vertexUniform: 1024, varying: 32, pointSize: 1024, uniformBufferOffsetAlignment: 256, maxUniformBlockSize: 65536, maxVertexUniformBlocks: 14, maxFragmentUniformBlocks: 14, maxCombinedTextureImageUnits: 192 },
-    ampere: { texture: 32768, vertexUniform: 1024, varying: 32, pointSize: 1024, uniformBufferOffsetAlignment: 256, maxUniformBlockSize: 65536, maxVertexUniformBlocks: 14, maxFragmentUniformBlocks: 14, maxCombinedTextureImageUnits: 192 },
-    turing: { texture: 32768, vertexUniform: 1024, varying: 32, pointSize: 1024, uniformBufferOffsetAlignment: 256, maxUniformBlockSize: 65536, maxVertexUniformBlocks: 14, maxFragmentUniformBlocks: 14, maxCombinedTextureImageUnits: 192 },
-  },
+  nvidia: { ada: LIMITS_NVIDIA, ampere: LIMITS_NVIDIA, turing: LIMITS_NVIDIA },
   amd: {
-    'rdna-3': { texture: 16384, vertexUniform: 1024, varying: 32, pointSize: 1024, uniformBufferOffsetAlignment: 256, maxUniformBlockSize: 65536, maxVertexUniformBlocks: 14, maxFragmentUniformBlocks: 14, maxCombinedTextureImageUnits: 128 },
-    'rdna-2': { texture: 16384, vertexUniform: 1024, varying: 32, pointSize: 1024, uniformBufferOffsetAlignment: 256, maxUniformBlockSize: 65536, maxVertexUniformBlocks: 14, maxFragmentUniformBlocks: 14, maxCombinedTextureImageUnits: 128 },
-    'rdna-1': { texture: 16384, vertexUniform: 1024, varying: 32, pointSize: 1024, uniformBufferOffsetAlignment: 256, maxUniformBlockSize: 65536, maxVertexUniformBlocks: 14, maxFragmentUniformBlocks: 14, maxCombinedTextureImageUnits: 128 },
-    'gcn-4': { texture: 16384, vertexUniform: 4096, varying: 32, pointSize: 1024, uniformBufferOffsetAlignment: 256, maxUniformBlockSize: 65536, maxVertexUniformBlocks: 14, maxFragmentUniformBlocks: 14, maxCombinedTextureImageUnits: 128 },
-    'gcn-3': { texture: 16384, vertexUniform: 4096, varying: 32, pointSize: 1024, uniformBufferOffsetAlignment: 256, maxUniformBlockSize: 65536, maxVertexUniformBlocks: 14, maxFragmentUniformBlocks: 14, maxCombinedTextureImageUnits: 128 },
-    vega: { texture: 16384, vertexUniform: 4096, varying: 32, pointSize: 1024, uniformBufferOffsetAlignment: 256, maxUniformBlockSize: 65536, maxVertexUniformBlocks: 14, maxFragmentUniformBlocks: 14, maxCombinedTextureImageUnits: 128 },
+    'rdna-3': LIMITS_AMD_RDNA, 'rdna-2': LIMITS_AMD_RDNA, 'rdna-1': LIMITS_AMD_RDNA,
+    'gcn-4': LIMITS_AMD_GCN, 'gcn-3': LIMITS_AMD_GCN, vega: LIMITS_AMD_GCN,
   },
   intel: {
-    alchemist: { texture: 16384, vertexUniform: 1024, varying: 32, pointSize: 1024, uniformBufferOffsetAlignment: 256, maxUniformBlockSize: 65536, maxVertexUniformBlocks: 14, maxFragmentUniformBlocks: 14, maxCombinedTextureImageUnits: 96 },
-    gen12: { texture: 16384, vertexUniform: 1024, varying: 32, pointSize: 1024, uniformBufferOffsetAlignment: 256, maxUniformBlockSize: 65536, maxVertexUniformBlocks: 14, maxFragmentUniformBlocks: 14, maxCombinedTextureImageUnits: 96 },
-    gen11: { texture: 16384, vertexUniform: 1024, varying: 32, pointSize: 1024, uniformBufferOffsetAlignment: 256, maxUniformBlockSize: 65536, maxVertexUniformBlocks: 14, maxFragmentUniformBlocks: 14, maxCombinedTextureImageUnits: 96 },
-    gen9: { texture: 16384, vertexUniform: 1024, varying: 32, pointSize: 1024, uniformBufferOffsetAlignment: 256, maxUniformBlockSize: 65536, maxVertexUniformBlocks: 14, maxFragmentUniformBlocks: 14, maxCombinedTextureImageUnits: 96 },
-    gen7: { texture: 8192, vertexUniform: 1024, varying: 32, pointSize: 1024, uniformBufferOffsetAlignment: 256, maxUniformBlockSize: 65536, maxVertexUniformBlocks: 14, maxFragmentUniformBlocks: 14, maxCombinedTextureImageUnits: 96 },
+    alchemist: LIMITS_INTEL_GEN9, gen12: LIMITS_INTEL_GEN9, gen11: LIMITS_INTEL_GEN9, gen9: LIMITS_INTEL_GEN9,
+    gen7: LIMITS_INTEL_GEN7,
   },
-  apple: {
-    'common-3': { texture: 16384, vertexUniform: 1024, varying: 32, pointSize: 511, uniformBufferOffsetAlignment: 256, maxUniformBlockSize: 65536, maxVertexUniformBlocks: 12, maxFragmentUniformBlocks: 12, maxCombinedTextureImageUnits: 80 },
-    'common-4': { texture: 16384, vertexUniform: 1024, varying: 32, pointSize: 511, uniformBufferOffsetAlignment: 256, maxUniformBlockSize: 65536, maxVertexUniformBlocks: 12, maxFragmentUniformBlocks: 12, maxCombinedTextureImageUnits: 80 },
-  },
-  qualcomm: {
-    'adreno-700': { texture: 16384, vertexUniform: 1024, varying: 32, pointSize: 1024, uniformBufferOffsetAlignment: 64, maxUniformBlockSize: 65536, maxVertexUniformBlocks: 14, maxFragmentUniformBlocks: 14, maxCombinedTextureImageUnits: 96 },
-  },
-  arm: {
-    valhall: { texture: 16384, vertexUniform: 1024, varying: 32, pointSize: 1024, uniformBufferOffsetAlignment: 64, maxUniformBlockSize: 65536, maxVertexUniformBlocks: 14, maxFragmentUniformBlocks: 14, maxCombinedTextureImageUnits: 96 },
-  },
-  samsung: {
-    'rdna-2': { texture: 16384, vertexUniform: 1024, varying: 32, pointSize: 1024, uniformBufferOffsetAlignment: 256, maxUniformBlockSize: 65536, maxVertexUniformBlocks: 14, maxFragmentUniformBlocks: 14, maxCombinedTextureImageUnits: 128 },
-  },
-  imagination: {
-    rogue: { texture: 8192, vertexUniform: 1024, varying: 32, pointSize: 1024, uniformBufferOffsetAlignment: 64, maxUniformBlockSize: 65536, maxVertexUniformBlocks: 14, maxFragmentUniformBlocks: 14, maxCombinedTextureImageUnits: 96 },
-    powervr: { texture: 8192, vertexUniform: 1024, varying: 32, pointSize: 1024, uniformBufferOffsetAlignment: 64, maxUniformBlockSize: 65536, maxVertexUniformBlocks: 14, maxFragmentUniformBlocks: 14, maxCombinedTextureImageUnits: 96 },
-  },
+  apple: { 'common-3': LIMITS_APPLE, 'common-4': LIMITS_APPLE },
+  qualcomm: { 'adreno-700': LIMITS_MOBILE_16K },
+  arm: { valhall: LIMITS_MOBILE_16K },
+  samsung: { 'rdna-2': LIMITS_AMD_RDNA },
+  imagination: { rogue: LIMITS_MOBILE_8K, powervr: LIMITS_MOBILE_8K },
 };
 
 const HOST_WEBGL2_DEFAULTS = Object.freeze({
@@ -890,13 +877,7 @@ function normalizeGpuArchitecture(vendor, arch) {
 
   if (v === "intel") {
     const m = raw.match(/^gen-?(\d+)(?:-?lp)?$/);
-    if (m) {
-      const canonical = "gen" + m[1];
-      if (WEBGL_GPU_LIMITS.intel && Object.prototype.hasOwnProperty.call(WEBGL_GPU_LIMITS.intel, canonical)) {
-        return canonical;
-      }
-      return canonical;
-    }
+    if (m) return "gen" + m[1];
     if (raw === "alchemist" || raw === "battlemage") {
       return raw;
     }
@@ -970,6 +951,15 @@ function webglParameterOverrides(gpu, options = {}) {
   const shouldReconcile = options.reconcileHost ?? options.clampToHost;
   if (shouldReconcile) {
     const hostLimits = options.hostLimits || getHostWebglLimits(options.hostPlatform || process.platform);
+    const clampWebgl2 = (limits, requireFinite) => {
+      if (!limits || typeof limits !== 'object') return;
+      const ok = (v) => (requireFinite ? Number.isFinite(v) : v !== undefined);
+      if (ok(limits.maxUniformBlockSize)) maxUniformBlockSize = Math.min(maxUniformBlockSize, limits.maxUniformBlockSize);
+      if (ok(limits.maxVertexUniformBlocks)) maxVertexUniformBlocks = Math.min(maxVertexUniformBlocks, limits.maxVertexUniformBlocks);
+      if (ok(limits.maxFragmentUniformBlocks)) maxFragmentUniformBlocks = Math.min(maxFragmentUniformBlocks, limits.maxFragmentUniformBlocks);
+      if (ok(limits.maxCombinedTextureImageUnits)) maxCombinedTextureImageUnits = Math.min(maxCombinedTextureImageUnits, limits.maxCombinedTextureImageUnits);
+      if (ok(limits.uniformBufferOffsetAlignment)) uniformBufferOffsetAlignment = Math.max(uniformBufferOffsetAlignment, limits.uniformBufferOffsetAlignment);
+    };
     if (hostLimits) {
       if (Number.isFinite(hostLimits.maxTextureSize) && hostLimits.maxTextureSize > 0) {
         textureLimit = Math.min(textureLimit, hostLimits.maxTextureSize);
@@ -980,31 +970,9 @@ function webglParameterOverrides(gpu, options = {}) {
       }
       const p = String(options.hostPlatform || process.platform).toLowerCase().trim();
       const hostWebgl2 = HOST_WEBGL2_DEFAULTS[p === 'darwin' || p === 'macos' ? 'macos' : (p === 'linux' ? 'linux' : 'windows')];
-      if (hostWebgl2) {
-        maxUniformBlockSize = Math.min(maxUniformBlockSize, hostWebgl2.maxUniformBlockSize);
-        maxVertexUniformBlocks = Math.min(maxVertexUniformBlocks, hostWebgl2.maxVertexUniformBlocks);
-        maxFragmentUniformBlocks = Math.min(maxFragmentUniformBlocks, hostWebgl2.maxFragmentUniformBlocks);
-        maxCombinedTextureImageUnits = Math.min(maxCombinedTextureImageUnits, hostWebgl2.maxCombinedTextureImageUnits);
-        uniformBufferOffsetAlignment = Math.max(uniformBufferOffsetAlignment, hostWebgl2.uniformBufferOffsetAlignment);
-      }
+      clampWebgl2(hostWebgl2, false);
     }
-    if (options.hostLimits && typeof options.hostLimits === 'object') {
-      if (Number.isFinite(options.hostLimits.maxUniformBlockSize)) {
-        maxUniformBlockSize = Math.min(maxUniformBlockSize, options.hostLimits.maxUniformBlockSize);
-      }
-      if (Number.isFinite(options.hostLimits.maxVertexUniformBlocks)) {
-        maxVertexUniformBlocks = Math.min(maxVertexUniformBlocks, options.hostLimits.maxVertexUniformBlocks);
-      }
-      if (Number.isFinite(options.hostLimits.maxFragmentUniformBlocks)) {
-        maxFragmentUniformBlocks = Math.min(maxFragmentUniformBlocks, options.hostLimits.maxFragmentUniformBlocks);
-      }
-      if (Number.isFinite(options.hostLimits.maxCombinedTextureImageUnits)) {
-        maxCombinedTextureImageUnits = Math.min(maxCombinedTextureImageUnits, options.hostLimits.maxCombinedTextureImageUnits);
-      }
-      if (Number.isFinite(options.hostLimits.uniformBufferOffsetAlignment)) {
-        uniformBufferOffsetAlignment = Math.max(uniformBufferOffsetAlignment, options.hostLimits.uniformBufferOffsetAlignment);
-      }
-    }
+    clampWebgl2(options.hostLimits, true);
   }
   overrides[WEBGL_PARAM_IDS.MAX_TEXTURE_SIZE] = textureLimit;
   overrides[WEBGL_PARAM_IDS.MAX_CUBE_MAP_TEXTURE_SIZE] = textureLimit;

@@ -56,7 +56,6 @@ ${canvasNoise ? canvasNoiseRuntime : ''}
   // one as an existing bridge and silently skip it.
   let sanitizeElementFontScope = (element, callback) => callback();
   let sanitizeCanvasFontShorthand = (font) => font;
-  let isForeignCanvasFont = (family) => false;
   const inspectBridge = (fn) => {
     try {
       if (typeof fn !== 'function') return null;

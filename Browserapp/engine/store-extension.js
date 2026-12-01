@@ -63,16 +63,16 @@ function protobufFields(buffer) {
   return fields;
 }
 
-function extensionIdFromKey(publicKey) {
-  const bytes = crypto.createHash('sha256').update(publicKey).digest().subarray(0, 16); let result = '';
-  for (const byte of bytes) result += String.fromCharCode(97 + (byte >>> 4), 97 + (byte & 15));
-  return result;
-}
+const { assertExtensionTreeSafe } = require('./browser-candidates');
 
 function extensionIdFromBytes(bytes) {
   let result = '';
   for (const byte of bytes) result += String.fromCharCode(97 + (byte >>> 4), 97 + (byte & 15));
   return result;
+}
+
+function extensionIdFromKey(publicKey) {
+  return extensionIdFromBytes(crypto.createHash('sha256').update(publicKey).digest().subarray(0, 16));
 }
 
 function crxDetails(buffer) {
@@ -107,24 +107,6 @@ function crxZip(buffer) { return crxDetails(buffer).zip; }
 
 
 
-async function assertExtractedTreeSafe(root) {
-  const pending = [root];
-  let count = 0;
-  while (pending.length) {
-    const current = pending.pop();
-    for (const entry of await fsp.readdir(current, { withFileTypes: true })) {
-      count += 1;
-      if (count > 20000) throw new Error('扩展包文件数量超过安全限制');
-      const target = path.join(current, entry.name);
-      const stat = await fsp.lstat(target);
-      if (stat.isSymbolicLink() || (!stat.isDirectory() && !stat.isFile())) throw new Error('扩展包包含链接或特殊文件');
-      if (stat.isDirectory()) pending.push(target);
-    }
-  }
-}
-
-
-
 async function addChromeStoreExtension(input, root, readManifest, fetchPackage = download) {
   const storeId = extractStoreId(input);
   const query = new URLSearchParams({ response: 'redirect', prodversion: '150.0.0.0', acceptformat: 'crx2,crx3', x: `id=${storeId}&installsource=ondemand&uc` });
@@ -152,12 +134,12 @@ async function addChromeStoreExtension(input, root, readManifest, fetchPackage =
       await fsp.mkdir(path.dirname(target), { recursive: true });
       await fsp.writeFile(target, archive.read(entry.name));
     }
-    await assertExtractedTreeSafe(temporary);
+    await assertExtensionTreeSafe(temporary, { regularFilesOnly: true });
     if (!archive.has('manifest.json')) throw new Error('扩展包缺少 manifest.json');
     if (details.publicKey) { const manifestFile = path.join(temporary, 'manifest.json'); const manifest = JSON.parse(await fsp.readFile(manifestFile, 'utf8')); if (!manifest.key) { manifest.key = details.publicKey.toString('base64'); await fsp.writeFile(manifestFile, JSON.stringify(manifest), 'utf8'); } }
     await fsp.rm(directory, { recursive: true, force: true });
     await fsp.rename(temporary, directory);
-    const extension = await readManifest(directory, false);
+    const extension = await readManifest(directory, false, { prevalidated: true });
     return { ...extension, id: `store-${storeId}`, storeId, source: 'Chrome Web Store', storeUrl: `https://chromewebstore.google.com/detail/${storeId}` };
   } finally {
     await fsp.rm(temporary, { recursive: true, force: true }).catch(() => {});

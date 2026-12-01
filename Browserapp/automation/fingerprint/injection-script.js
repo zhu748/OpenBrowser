@@ -60,13 +60,11 @@ function buildInjectionScript(fp, options = {}) {
     audio: fp.audio,
     clientRects: fp.clientRects,
     webrtc: fp.webrtc,
-    webrtcPolicy: fp.webrtcPolicy,
     webrtcAddress: fp.webrtcAddress || null,
     webrtcLocalMdns: typeof fp.webrtcLocalMdns === 'string' ? fp.webrtcLocalMdns : '',
     mediaPreferences: fp.mediaPreferences || { colorScheme: 'light', reducedMotion: 'no-preference', forcedColors: 'none', contrast: 'no-preference' },
     battery: fp.battery || null,
     connection: normalizeNetworkInformation(fp.connection),
-    geoPermission: fp.geoPermission || null,
     webgpu: fp.webgpu || null,
     bluetooth: fp.bluetooth || null,
     mediaDevices: fp.mediaDevices || null,
@@ -75,8 +73,6 @@ function buildInjectionScript(fp, options = {}) {
     maxTouchPoints: fp.maxTouchPoints,
     mobile: Boolean(fp.mobile),
     mobileDevice: fp.mobileDevice || null,
-    // Documents and workers resolve metadata through the same fallback.
-    userAgentMetadata: fp.userAgentMetadata || fp.uaProfile?.metadata || null,
     // A document can infer iOS from the platform even without an explicit UA profile.
     vendor: fp.vendor ?? ((fp.mobileDevice?.os === 'ios' || fp.uaProfile?.os === 'ios' || (fp.platform && /iphone|ipad|ipod/i.test(fp.platform))) ? 'Apple Computer, Inc.' : (fp.uaProfile?.vendor ?? 'Google Inc.')),
     seed: fp.seed,

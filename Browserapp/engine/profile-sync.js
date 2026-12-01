@@ -10,7 +10,7 @@
  */
 const { assertProfileNotMaintained } = require('./profile-maintenance');
 const { isDeepStrictEqual } = require('node:util');
-const { proxyHasCredentials, sameProxyEndpoint, sameProxyIdentity } = require('./index');
+const { parseProxyIdentity, sameParsedEndpoint, sameParsedIdentity } = require('./index');
 
 function extensionInheritance(engine) {
   const globallyEnabled = engine.listExtensions().filter((extension) => !Array.isArray(extension.assignedGroupIds) && (extension.enabledAll || extension.enabledByDefault)).map((extension) => extension.id);
@@ -53,14 +53,20 @@ function prepareProfileSync(engine, values, { maintenanceToken, checkRevisions =
       throw Object.assign(new Error('环境配置已变更，请刷新后重试：' + sanitized.id), { code: 'PROFILE_STALE_REV' });
     }
     let profile = sanitized;
+    let parsedSanitizedProxy = null;
     if (previous && sanitized.proxyId && previous.proxyId === sanitized.proxyId) {
       const stored = engine.proxyStore?.get?.(sanitized.proxyId);
-      const matchesPrevious = sameProxyIdentity(sanitized.proxy, previous.proxy)
-        || (!proxyHasCredentials(sanitized.proxy) && sameProxyEndpoint(sanitized.proxy, previous.proxy));
-      const matchesStored = Boolean(stored?.raw) && (
-        sameProxyIdentity(sanitized.proxy, stored.raw)
-        || (!proxyHasCredentials(sanitized.proxy) && sameProxyEndpoint(sanitized.proxy, stored.raw))
-      );
+      parsedSanitizedProxy = parseProxyIdentity(sanitized.proxy);
+      const parsedPreviousProxy = parseProxyIdentity(previous.proxy);
+      const sanitizedHasAuth = Boolean(parsedSanitizedProxy.config?.authenticated);
+      const matchesPrevious = sameParsedIdentity(parsedSanitizedProxy, parsedPreviousProxy)
+        || (!sanitizedHasAuth && sameParsedEndpoint(parsedSanitizedProxy, parsedPreviousProxy));
+      let matchesStored = false;
+      if (!matchesPrevious && stored?.raw) {
+        const parsedStored = parseProxyIdentity(stored.raw);
+        matchesStored = sameParsedIdentity(parsedSanitizedProxy, parsedStored)
+          || (!sanitizedHasAuth && sameParsedEndpoint(parsedSanitizedProxy, parsedStored));
+      }
       if (!matchesPrevious && !matchesStored) {
         // A linked profile whose endpoint/auth was manually edited becomes a
         // manual proxy. This prevents the old library id from overwriting it.
@@ -81,10 +87,14 @@ function prepareProfileSync(engine, values, { maintenanceToken, checkRevisions =
     if (previous) {
       const nextProxy = String(profile.proxy || '');
       const prevProxy = String(previous.proxy || '');
-      const nextHasAuth = proxyHasCredentials(nextProxy);
-      const prevHasAuth = proxyHasCredentials(prevProxy);
+      const parsedNext = (parsedSanitizedProxy && nextProxy === String(sanitized.proxy || ''))
+        ? parsedSanitizedProxy
+        : parseProxyIdentity(nextProxy);
+      const parsedPrev = parseProxyIdentity(prevProxy);
+      const nextHasAuth = Boolean(parsedNext.config?.authenticated);
+      const prevHasAuth = Boolean(parsedPrev.config?.authenticated);
       const explicitlyCleared = String(value?.proxyAuthAction ?? value?.proxy_auth_action ?? '').toLowerCase() === 'clear';
-      if (!explicitlyCleared && !nextHasAuth && prevHasAuth && sameProxyEndpoint(prevProxy, nextProxy)) {
+      if (!explicitlyCleared && !nextHasAuth && prevHasAuth && sameParsedEndpoint(parsedPrev, parsedNext)) {
         merged = { ...profile, proxy: prevProxy };
       }
       // Restore cookies/platform secrets only when UI clearly redacted ALL of them

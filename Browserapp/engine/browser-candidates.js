@@ -120,7 +120,7 @@ function stopIpcStubForWindow(windowName) {
   });
 }
 
-async function assertExtensionTreeSafe(root) {
+async function assertExtensionTreeSafe(root, { regularFilesOnly = false } = {}) {
   const resolved = path.resolve(root);
   const rootStat = await fsp.lstat(resolved);
   if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) throw new Error("Extension root must be a real directory");
@@ -130,10 +130,12 @@ async function assertExtensionTreeSafe(root) {
     const current = pending.pop();
     for (const entry of await fsp.readdir(current, { withFileTypes: true })) {
       entriesSeen += 1;
-      if (entriesSeen > 20000) throw new Error("Extension contains too many files");
+      if (entriesSeen > 20000) throw new Error(regularFilesOnly ? "扩展包文件数量超过安全限制" : "Extension contains too many files");
       const target = path.join(current, entry.name);
       const stat = await fsp.lstat(target);
-      if (stat.isSymbolicLink()) throw new Error("Extension must not contain symbolic links or junctions");
+      if (stat.isSymbolicLink() || (regularFilesOnly && !stat.isDirectory() && !stat.isFile())) {
+        throw new Error(regularFilesOnly ? "扩展包包含链接或特殊文件" : "Extension must not contain symbolic links or junctions");
+      }
       if (stat.isDirectory()) pending.push(target);
     }
   }

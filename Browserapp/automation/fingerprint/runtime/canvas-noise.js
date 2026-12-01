@@ -1,52 +1,28 @@
 'use strict';
 
+const { perturbOpaqueEdgePixels } = require('../noise-policy');
+
 function createCanvasPixelNoise(stability, stableNow, amplitudeNow, noise, deltaFor) {
   const maxWidth = Number(stability?.maxWidth) || 600;
   const maxHeight = Number(stability?.maxHeight) || 600;
-  const square = Math.max(2, Number(stability?.square) || 8);
-  const plans = new Map();
-  // Cache only small sampling grids. Larger grids use the same calculation
-  // without retaining a plan for every canvas size.
-  const maxPlans = 64;
-  const maxPlanSamples = 16384;
 
-  return function applyCanvasPixelNoise(data, width, height, mark) {
-    const right = Math.min(width, maxWidth);
-    const bottom = Math.min(height, maxHeight);
-    const length = data.length;
-    const amp = amplitudeNow();
-    if (stableNow() && Math.ceil(right / square) * Math.ceil(bottom / square) <= maxPlanSamples) {
-      const key = width + 'x' + height + ':' + mark;
-      let plan = plans.get(key);
-      if (!plan) {
-        plan = [];
-        for (let y = 0; y < bottom; y += square) {
-          for (let x = 0; x < right; x += square) {
-            const offset = (y * width + x) * 4;
-            const delta = deltaFor(noise(offset + mark), amp);
-            if (delta) plan.push(offset, delta);
-          }
-        }
-        if (plans.size >= maxPlans) plans.delete(plans.keys().next().value);
-        plans.set(key, plan);
-      }
-      // Transparency belongs to the current read, not to the sampling plan.
-      for (let i = 0; i < plan.length; i += 2) {
-        const offset = plan[i];
-        if (offset + 3 < length && data[offset + 3] !== 0) {
-          data[offset] = Math.max(0, Math.min(255, data[offset] + plan[i + 1]));
-        }
-      }
-      return;
-    }
-    for (let y = 0; y < bottom; y += square) {
-      for (let x = 0; x < right; x += square) {
-        const offset = (y * width + x) * 4;
-        if (offset + 3 < length && data[offset + 3] !== 0) {
-          data[offset] = Math.max(0, Math.min(255, data[offset] + deltaFor(noise(offset + mark), amp)));
-        }
-      }
-    }
+  return function applyCanvasPixelNoise(data, width, height, mark, originX = 0, originY = 0, neighborData = null, neighborWidth = 0, neighborHeight = 0, neighborOriginX = 0, neighborOriginY = 0) {
+    stableNow();
+    perturbOpaqueEdgePixels(data, width, height, mark, {
+      originX,
+      originY,
+      maxWidth,
+      maxHeight,
+      neighborData,
+      neighborWidth,
+      neighborHeight,
+      neighborOriginX,
+      neighborOriginY,
+      amplitude: amplitudeNow(),
+      mask: 1,
+      noise,
+      deltaFor,
+    });
   };
 }
 
@@ -67,11 +43,22 @@ const runtimeSource = `
     return type === 'Uint8Array' || type === 'Uint8ClampedArray' ? data : null;
   };
   const canvasPixelNoise = (${createCanvasPixelNoise.toString()})(CFG.stability, stabilityActiveNow, noiseAmplitudeNow, noise, noiseDelta);
-  const applyCanvasNoise = (image, mark) => {
+  const applyCanvasNoise = (image, mark, originX, originY, neighborData, neighborWidth, neighborHeight, neighborOriginX, neighborOriginY) => {
     try {
       const data = canvasBytePixels(image);
-      if (data) canvasPixelNoise(data, canvasImageWidth ? canvasImageWidth.call(image) : image.width,
-        canvasImageHeight ? canvasImageHeight.call(image) : image.height, mark);
+      if (data) canvasPixelNoise(
+        data,
+        canvasImageWidth ? canvasImageWidth.call(image) : image.width,
+        canvasImageHeight ? canvasImageHeight.call(image) : image.height,
+        mark,
+        originX,
+        originY,
+        neighborData,
+        neighborWidth,
+        neighborHeight,
+        neighborOriginX,
+        neighborOriginY,
+      );
     } catch (_) {}
     return image;
   };

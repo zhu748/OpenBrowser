@@ -35,6 +35,48 @@ const { hostScreenSummary } = require('./launch-display');
 const { readKernelVersion } = require('./launch-profile');
 const { profileWriteGuard } = require('./profile-write-guard');
 const SUBTARGET_DETACH_GRACE_MS = 250;
+const pageLikeTypes = new Set(['page', 'iframe', 'popup', 'webview']);
+const workerTypes = new Set(['worker', 'shared_worker', 'service_worker']);
+const internalUrl = /^(chrome|chrome-untrusted|chrome-extension|chrome-search|edge|edge-untrusted|edge-extension|devtools):/i;
+const browserUiUrl = /^(?:chrome(?:-untrusted|-search)?|edge(?:-untrusted)?):/i;
+const WORKER_SCRIPT_RESPONSE_PATTERNS = Object.freeze([
+  { urlPattern: '*.js', requestStage: 'Response' },
+  { urlPattern: '*.js?*', requestStage: 'Response' },
+  { urlPattern: '*.mjs', requestStage: 'Response' },
+  { urlPattern: '*.mjs?*', requestStage: 'Response' },
+  // Extensionless worker/SW scripts arrive with resourceType "Other";
+  // matches() filters on Sec-Fetch-Dest before rewriting.
+  { urlPattern: '*', requestStage: 'Response', resourceType: 'Other' },
+]);
+
+function hasSetCookieHeader(headers) {
+  if (!headers) return false;
+  for (const name in headers) {
+    if (name.toLowerCase() === 'set-cookie') return true;
+  }
+  return false;
+}
+
+async function applyWorkerNetworkOverride(runCommand, sessionId, requestHeaderRewriter) {
+  await runCommand('Network.enable', {}, { sessionId, timeout: 3000 });
+  const workerUa = requestHeaderRewriter.enabled ? requestHeaderRewriter.persona : null;
+  if (workerUa) {
+    await runCommand('Network.setUserAgentOverride', {
+      userAgent: workerUa.userAgent,
+      acceptLanguage: workerUa.acceptLanguage,
+      platform: workerUa.platformNav || workerUa.platform,
+      ...(requestHeaderRewriter.supportsClientHints ? { userAgentMetadata: workerUa.metadata } : {}),
+    }, { sessionId, timeout: 3000 });
+  }
+}
+
+async function ensureFontBlobBridgeBinding(invoke, fontBlobBridge) {
+  if (!fontBlobBridge?.channelName) return;
+  try {
+    await invoke('Runtime.enable', {}).catch(() => {});
+    await invoke('Runtime.addBinding', { name: fontBlobBridge.channelName }).catch(() => {});
+  } catch (_) {}
+}
 
 // Stable identity of the document-start config. Two inject payloads built from the same
 // fingerprint serialise identically, so this is what decides whether a live tab still matches
@@ -126,7 +168,6 @@ module.exports = {
     });
     item.requestHeaderRewriter = requestHeaderRewriter;
     // One owner for DedicatedWorker, SharedWorker and ServiceWorker delivery.
-    const workerTypes = new Set(['worker', 'shared_worker', 'service_worker']);
     const targetSetup = new Map();
     const sessionStates = new Map();
     const openerlessTargets = new Map();
@@ -134,8 +175,6 @@ module.exports = {
     // This live map is cleared by cancellation/detach and never marks a
     // pending document as delivered.
     item.fingerprintSessionStates = sessionStates;
-    const internalUrl = /^(chrome|chrome-untrusted|chrome-extension|chrome-search|edge|edge-untrusted|edge-extension|devtools):/i;
-    const browserUiUrl = /^(?:chrome(?:-untrusted|-search)?|edge(?:-untrusted)?):/i;
     const report = (error, targetInfo = {}) => {
       item.workerFingerprintError = error.message;
       this.emit({
@@ -188,8 +227,12 @@ module.exports = {
       }
     };
 
-    const replacementFor = (state) => [...sessionStates.values()].some((other) =>
-      other !== state && other.targetId === state.targetId && !other.reason);
+    const replacementFor = (state) => {
+      for (const other of sessionStates.values()) {
+        if (other !== state && other.targetId === state.targetId && !other.reason) return true;
+      }
+      return false;
+    };
     const ownsConnection = (connection) => item.workerFingerprintConnection === connection;
     const isActive = (connection) => ownsConnection(connection)
       && !connection.closed && !item.stopping && !item.cleanedUp;
@@ -384,7 +427,7 @@ module.exports = {
         }
       }
       if (!item.stopping && event?.method === 'Network.responseReceivedExtraInfo'
-          && Object.keys(event.params?.headers || {}).some(name => name.toLowerCase() === 'set-cookie')) {
+          && hasSetCookieHeader(event.params?.headers)) {
         this.scheduleCookieChangeCapture?.(item);
       }
       // Failed loads may never produce a response-stage pause.
@@ -444,8 +487,10 @@ module.exports = {
         const detachedSessionId = event.params?.sessionId;
         const detachedTargetId = event.params?.targetId || (detachedSessionId ? workerSessionToTargetId.get(detachedSessionId) : null);
         const detachedState = detachedSessionId ? releaseSession(detachedSessionId, 'detached') : null;
-        const hasReplacement = [...policySessions].some(([id, target]) =>
-          id !== detachedSessionId && target.targetId === detachedTargetId);
+        let hasReplacement = false;
+        for (const [id, target] of policySessions) {
+          if (id !== detachedSessionId && target.targetId === detachedTargetId) { hasReplacement = true; break; }
+        }
         if (!hasReplacement && detachedTargetId && item.attachedWorkerTargets) {
           item.attachedWorkerTargets.delete(detachedTargetId);
         }
@@ -492,8 +537,12 @@ module.exports = {
       if (!sessionId) return;
       if (targetSetup.has(sessionId)) return targetSetup.get(sessionId);
       const targetId = targetInfo.targetId;
-      const workerOwner = item.workerScriptPrefixDelivery && targetInfo.type === 'service_worker' && targetId
-        ? [...sessionStates.values()].find(other => other.targetId === targetId && !other.reason) : null;
+      let workerOwner = null;
+      if (item.workerScriptPrefixDelivery && targetInfo.type === 'service_worker' && targetId) {
+        for (const other of sessionStates.values()) {
+          if (other.targetId === targetId && !other.reason) { workerOwner = other; break; }
+        }
+      }
       if (workerOwner?.serviceWorkerGate) {
         // Browser and page auto-attach both announce the same SW. A second
         // Debugger agent can pause the first agent's delivery commands, or
@@ -519,6 +568,7 @@ module.exports = {
       const state = new FingerprintSession({ sessionId, targetId, targetType: targetInfo.type, item, connection });
       sessionStates.set(sessionId, state);
       const scopedConnection = { command: (method, params, options) => state.command(method, params, options) };
+      const runStateCommand = (method, params, opts) => state.command(method, params, opts);
 
       const setup = (async () => {
         // Keep one resume latch per target. The openerless path below hands
@@ -538,16 +588,7 @@ module.exports = {
           if (state.serviceWorkerNeedsNetwork) {
             state.serviceWorkerNeedsNetwork = false;
             try {
-              await state.command('Network.enable', {}, { sessionId, timeout: 3000 });
-              const workerUa = requestHeaderRewriter.enabled ? requestHeaderRewriter.persona : null;
-              if (workerUa) {
-                await state.command('Network.setUserAgentOverride', {
-                  userAgent: workerUa.userAgent,
-                  acceptLanguage: workerUa.acceptLanguage,
-                  platform: workerUa.platformNav || workerUa.platform,
-                  ...(requestHeaderRewriter.supportsClientHints ? { userAgentMetadata: workerUa.metadata } : {}),
-                }, { sessionId, timeout: 3000 });
-              }
+              await applyWorkerNetworkOverride(runStateCommand, sessionId, requestHeaderRewriter);
             } catch (error) {
               // The SW may already be stopped (no clients); its script is prefixed
               // regardless, so this is a best-effort header override, never fatal.
@@ -565,25 +606,12 @@ module.exports = {
                 { urlPattern: '*', requestStage: 'Response', resourceType: 'Document' },
                 { urlPattern: '*', requestStage: 'Response', resourceType: 'Stylesheet' },
               ] : []),
-              // Chromium 157+ worker delivery: the page-level Fetch prefixer needs the
-              // response stage of worker scripts. Their resourceType is "Other" (not
-              // "Script"), so the patterns must be URL-based, not resourceType-based.
-              { urlPattern: '*.js', requestStage: 'Response' },
-              { urlPattern: '*.js?*', requestStage: 'Response' },
-              { urlPattern: '*.mjs', requestStage: 'Response' },
-              { urlPattern: '*.mjs?*', requestStage: 'Response' },
-              // Extensionless worker endpoints (/api/worker, /sw?v=2) match none of the
-              // suffix patterns. Worker script loads are classified resourceType "Other",
-              // so a suffix-free "Other" response pattern still reaches them while leaving
-              // page scripts (resourceType "Script"), documents and stylesheets untouched.
-              // matches() then filters on Sec-Fetch-Dest before anything is rewritten.
-              { urlPattern: '*', requestStage: 'Response', resourceType: 'Other' },
+              ...WORKER_SCRIPT_RESPONSE_PATTERNS,
             ],
           }, { sessionId, timeout });
         };
         try {
-          const pageLikeTypes = new Set(['page', 'iframe', 'popup', 'webview']);
-          if (targetInfo.type === 'page' || targetInfo.type === 'iframe' || pageLikeTypes.has(targetInfo.type)) {
+          if (pageLikeTypes.has(targetInfo.type)) {
             // Nested attach so workers/iframes under this page also pause for inject.
             await state.command('Target.setAutoAttach', {
               autoAttach: true,
@@ -655,28 +683,10 @@ module.exports = {
                 // Dedicated/Shared workers: script prefixing (page-level Fetch) carries
                 // the JS mocks; the network-layer override below keeps their fetch()
                 // headers persona too (works on paused dedicated workers, unlike SWs).
-                await state.command('Network.enable', {}, { sessionId, timeout: 3000 });
-                const workerUa = requestHeaderRewriter.enabled ? requestHeaderRewriter.persona : null;
-                if (workerUa) {
-                  await state.command('Network.setUserAgentOverride', {
-                    userAgent: workerUa.userAgent,
-                    acceptLanguage: workerUa.acceptLanguage,
-                    platform: workerUa.platformNav || workerUa.platform,
-                    ...(requestHeaderRewriter.supportsClientHints ? { userAgentMetadata: workerUa.metadata } : {}),
-                  }, { sessionId, timeout: 3000 });
-                }
+                await applyWorkerNetworkOverride(runStateCommand, sessionId, requestHeaderRewriter);
               }
             } else {
-              await state.command('Network.enable', {}, { sessionId, timeout: 3000 });
-              const workerUa = requestHeaderRewriter.enabled ? requestHeaderRewriter.persona : null;
-              if (workerUa) {
-                await state.command('Network.setUserAgentOverride', {
-                  userAgent: workerUa.userAgent,
-                  acceptLanguage: workerUa.acceptLanguage,
-                  platform: workerUa.platformNav || workerUa.platform,
-                  ...(requestHeaderRewriter.supportsClientHints ? { userAgentMetadata: workerUa.metadata } : {}),
-                }, { sessionId, timeout: 3000 });
-              }
+              await applyWorkerNetworkOverride(runStateCommand, sessionId, requestHeaderRewriter);
               await state.command('Fetch.enable', {
                 patterns: [{ urlPattern: '*', requestStage: 'Request' }],
               }, { sessionId, timeout: 3000 }).catch((error) => {
@@ -836,7 +846,6 @@ module.exports = {
         const tid = t.targetId || t.id;
         const ttype = t.type;
         const turl = String(t.url || '');
-        const pageLikeTypes = new Set(['page', 'iframe', 'popup', 'webview']);
         if (tid && !destroyedDuringDiscovery.has(tid) && !internalUrl.test(turl)
           && (pageLikeTypes.has(ttype) || workerTypes.has(ttype))) {
           pendingInitialTargets.add(tid);
@@ -869,13 +878,7 @@ module.exports = {
         await connection.command('Fetch.enable', {
           patterns: [
             { urlPattern: '*', requestStage: 'Request' },
-            { urlPattern: '*.js', requestStage: 'Response' },
-            { urlPattern: '*.js?*', requestStage: 'Response' },
-            { urlPattern: '*.mjs', requestStage: 'Response' },
-            { urlPattern: '*.mjs?*', requestStage: 'Response' },
-            // Extensionless worker/SW scripts are resourceType "Other" (see the page-level
-            // pattern above); Sec-Fetch-Dest filtering happens in WorkerScriptPrefixer.
-            { urlPattern: '*', requestStage: 'Response', resourceType: 'Other' },
+            ...WORKER_SCRIPT_RESPONSE_PATTERNS,
           ],
         }, { timeout: 8000 });
       }
@@ -958,15 +961,7 @@ module.exports = {
     const fontBlobBridge = injectFp?.fontBlobBridge || baseFp?.fontBlobBridge || item?.fontBlobBridge || item?.fingerprint?.fontBlobBridge;
     if (fontBlobBridge?.channelName) {
       if (!item.fontBlobBridge) item.fontBlobBridge = fontBlobBridge;
-      try {
-        await sessionCall('Runtime.enable', {}).catch(() => {});
-        await sessionCall('Runtime.addBinding', { name: fontBlobBridge.channelName }).catch((err) => {
-          const msg = String(err?.message || err);
-          if (!/already exists/i.test(msg)) {
-            // ignore non-fatal binding errors
-          }
-        });
-      } catch (_) {}
+      await ensureFontBlobBridgeBinding(sessionCall, fontBlobBridge);
     }
     await applyFingerprintToTab(sessionCall, null, injectFp, enriched, {
       // Keep one registration per connection/session. Once this persistent
@@ -1270,4 +1265,5 @@ module.exports = {
 
 fingerprintConfigHash,
 isEphemeralDocumentUrl,
+ensureFontBlobBridgeBinding,
 };

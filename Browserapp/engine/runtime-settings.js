@@ -16,7 +16,7 @@ const { sanitizeUrlForLog } = require('../automation/log-sanitizer');
 const { compileUrlAccessPolicy } = require('../automation/url-access-policy');
 const { runtimePolicyProfile, compileTargetRuntimePolicy, applyTargetRuntimePolicy, pruneRuntimePolicyPages } = require('./runtime-policy');
 const { evaluateFingerprintDelivery } = require('../automation/request-header-rewriter');
-const { fingerprintConfigHash, isEphemeralDocumentUrl } = require('./fingerprint-injection');
+const { fingerprintConfigHash, isEphemeralDocumentUrl, ensureFontBlobBridgeBinding } = require('./fingerprint-injection');
 const { pageFingerprintConnection, pageFingerprintRegistration, confirmPageFingerprintConnection,
   closePageFingerprintConnection, closePageFingerprintConnections } = require('./fingerprint-transport');
 const { isActiveFingerprintSession } = require('./fingerprint-session');
@@ -226,13 +226,7 @@ module.exports = {
         const fontBlobBridge = fp?.fontBlobBridge || options?.trackOn?.fontBlobBridge || options?.trackOn?.fingerprint?.fontBlobBridge;
         if (fontBlobBridge?.channelName && tab.webSocketDebuggerUrl) {
           if (options?.trackOn) { options.trackOn.fontBlobBridge = fontBlobBridge; options.trackOn.fingerprint = fp; }
-          try {
-            await invoke('Runtime.enable', {}).catch(() => {});
-            await invoke('Runtime.addBinding', { name: fontBlobBridge.channelName }).catch((err) => {
-              const msg = String(err?.message || err);
-              if (!/already exists/i.test(msg)) {}
-            });
-          } catch (_) {}
+          await ensureFontBlobBridgeBinding(invoke, fontBlobBridge);
         }
         if (force || !applied.has(tab.id)) await waitForLaunchProbe(applyFingerprintToTab(invoke, null, fp, enriched, {
           applyKey: `target:${tab.id}`,

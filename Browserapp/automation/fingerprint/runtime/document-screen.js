@@ -191,6 +191,7 @@ module.exports = `  // --- screen ---
           }
           return String(value).toLowerCase() === drawn ? '(min-resolution: 0.001dppx)' : '(max-resolution: 0dppx)';
         });
+        const RESOLUTION_UNITS = new Set(['dppx', 'dpi', 'dpcm']);
         const rewriteMediaQuery = (query) => rewritePrefMedia(query.replace(RE_PERSONA_MEDIA, (whole, feature, raw, rawUnit) => {
           const name = feature.toLowerCase().replace(/^-webkit-/, '');
           const unit = String(rawUnit || '').toLowerCase();
@@ -199,7 +200,7 @@ module.exports = `  // --- screen ---
             if (unit !== 'px') return whole;
             actual = name.includes('device-width') ? dynamicScreen.width() : dynamicScreen.height();
           } else {
-            if (name.includes('resolution') && !['dppx', 'dpi', 'dpcm'].includes(unit)) return whole;
+            if (name.includes('resolution') && !RESOLUTION_UNITS.has(unit)) return whole;
             if (name.includes('device-pixel-ratio') && unit) return whole;
             actual = Number(s.devicePixelRatio) || 1;
             if (unit === 'dpi') expected /= 96;
@@ -275,7 +276,7 @@ module.exports = `  // --- screen ---
             }
           }
           const subUa = CFG.userAgent || (typeof navigator !== "undefined" ? navigator.userAgent : "");
-          const subAppVer = CFG.appVersion || (subUa.startsWith("Mozilla/") ? subUa.slice(8) : subUa);
+          const subAppVer = subUa.startsWith("Mozilla/") ? subUa.slice(8) : subUa;
           const gUa = makeNativeGetter("userAgent", () => subUa, "navigator", subWin);
           const gApp = makeNativeGetter("appVersion", () => subAppVer, "navigator", subWin);
           Object.defineProperty(subNav, "userAgent", { configurable: true, enumerable: true, get: gUa });
@@ -601,7 +602,10 @@ module.exports = `  // --- screen ---
           });
         }
 
-        const sboxBootstrap = '<script>(' + String(function(cfg) {
+        let sboxBootstrapCache = null;
+        const getSboxBootstrap = () => {
+          if (sboxBootstrapCache !== null) return sboxBootstrapCache;
+          sboxBootstrapCache = '<script>(' + String(function(cfg) {
           try {
             try {
               const curScript = document.currentScript;
@@ -735,7 +739,10 @@ module.exports = `  // --- screen ---
           screen: CFG.screen,
           webgl: { vendor: CFG.webgl?.vendor, renderer: CFG.webgl?.renderer }, bridgeToken: BRIDGE_TOKEN
         }).replace(/</g, "\\u003c") + ");<\/script>";
+          return sboxBootstrapCache;
+        };
 
+        const isSrcdocName = (name) => name === "srcdoc" || (typeof name === "string" && name.length === 6 && name.toLowerCase() === "srcdoc");
         const cleanSrcdoc = (val) => {
           if (typeof val !== "string") return val;
           const marker = "</script>";
@@ -763,7 +770,7 @@ module.exports = `  // --- screen ---
               let patched = val;
               try {
                 if (typeof val === "string" && val.length > 0) {
-                  patched = sboxBootstrap + val;
+                  patched = getSboxBootstrap() + val;
                 }
               } catch (_) {}
               return origSetSrcdoc.call(this, patched);
@@ -774,7 +781,7 @@ module.exports = `  // --- screen ---
           const origGetAttribute = Element.prototype.getAttribute;
           Element.prototype.getAttribute = nativeLike(function getAttribute(name, ...args) {
             const val = origGetAttribute.call(this, name, ...args);
-            if (String(name).toLowerCase() === "srcdoc") {
+            if (isSrcdocName(name)) {
               if (rawSrcdocMap.has(this)) return rawSrcdocMap.get(this);
               return cleanSrcdoc(val);
             }
@@ -785,7 +792,7 @@ module.exports = `  // --- screen ---
           const origGetAttributeNS = Element.prototype.getAttributeNS;
           Element.prototype.getAttributeNS = nativeLike(function getAttributeNS(ns, name, ...args) {
             const val = origGetAttributeNS.call(this, ns, name, ...args);
-            if (String(name).toLowerCase() === "srcdoc") {
+            if (isSrcdocName(name)) {
               if (rawSrcdocMap.has(this)) return rawSrcdocMap.get(this);
               return cleanSrcdoc(val);
             }
@@ -796,7 +803,7 @@ module.exports = `  // --- screen ---
           const origGetAttributeNode = Element.prototype.getAttributeNode;
           Element.prototype.getAttributeNode = nativeLike(function getAttributeNode(name, ...args) {
             const node = origGetAttributeNode.call(this, name, ...args);
-            if (node && String(name).toLowerCase() === "srcdoc") {
+            if (node && isSrcdocName(name)) {
               const rawVal = rawSrcdocMap.has(this) ? rawSrcdocMap.get(this) : cleanSrcdoc(node.value);
               try {
                 Object.defineProperty(node, "value", {
@@ -812,12 +819,12 @@ module.exports = `  // --- screen ---
         if (typeof Element !== "undefined" && Element.prototype.setAttribute) {
           const origSetAttribute = Element.prototype.setAttribute;
           Element.prototype.setAttribute = nativeLike(function setAttribute(name, val, ...args) {
-            if (String(name).toLowerCase() === "srcdoc" && typeof HTMLIFrameElement !== "undefined" && this instanceof HTMLIFrameElement) {
+            if (isSrcdocName(name) && typeof HTMLIFrameElement !== "undefined" && this instanceof HTMLIFrameElement) {
               rawSrcdocMap.set(this, String(val));
               let patched = val;
               try {
                 if (typeof val === "string" && val.length > 0) {
-                  patched = sboxBootstrap + val;
+                  patched = getSboxBootstrap() + val;
                 }
               } catch (_) {}
               return origSetAttribute.call(this, name, patched, ...args);
@@ -921,15 +928,6 @@ module.exports = `  // --- screen ---
       forceDocFlag('webkitFullscreenEnabled');
     } catch (_) {}
     try {
-      // The two entry points are separate functions in a real build - distinct objects, each named
-      // after its own property. Sharing one replacement made them identical and left the legacy one
-      // carrying the standard name, which a single equality or name check gives away.
-      // The fullscreen entry points are deliberately left exactly as the build ships them. A shim
-      // here could only change what the page observes: retrying through the legacy entry point turned
-      // the native rejection into a success (the legacy call resolves in this build without actually
-      // entering fullscreen), and any replacement also adds its own frames to error stacks.
-    } catch (_) {}
-    try {
       const ensureIframeFullscreen = (node) => {
         if (!node || node.nodeType !== 1 || node.tagName !== 'IFRAME') return;
         try {
@@ -967,7 +965,7 @@ module.exports = `  // --- screen ---
             for (const n of m.addedNodes) {
               ensureIframeFullscreen(n);
               ensureSubWindow(n);
-              if (n.querySelectorAll) {
+              if (n.nodeType === 1 && n.firstElementChild && n.querySelectorAll) {
                 try {
                   n.querySelectorAll('iframe, frame').forEach((sub) => {
                     ensureIframeFullscreen(sub);

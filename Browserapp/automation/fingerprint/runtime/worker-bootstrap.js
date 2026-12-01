@@ -220,10 +220,7 @@ ${canvasNoise ? canvasNoiseRuntime : ''}
           });
         } catch (_) {}
       }
-      // Self-contained judgement: the flags now come from the IIFE-top declarations, so this
-      // read can no longer throw and swallow the whole estimate patch.
-      const isIosPersona = CFG.os === "ios" || CFG.platform === "iPhone" || CFG.mobileDevice?.os === "ios" || (CFG.platform && /iphone|ipad|ipod/i.test(CFG.platform));
-      const isAndroidPersona = CFG.os === "android" || CFG.mobileDevice?.os === "android" || (CFG.platform && /android/i.test(CFG.platform));
+      // Self-contained judgement: the flags now come from the IIFE-top declarations.
       if (isIosPersona) {
         try {
           if (typeof WorkerNavigator !== "undefined" && WorkerNavigator.prototype) {

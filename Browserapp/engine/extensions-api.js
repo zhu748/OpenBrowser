@@ -25,8 +25,8 @@ function publishInstalledExtension(engine, metadata) {
 }
 
 module.exports = {
-  async readExtension(directory, builtIn = false) {
-    const extensionPath = await assertExtensionTreeSafe(directory);
+  async readExtension(directory, builtIn = false, { prevalidated = false } = {}) {
+    const extensionPath = prevalidated ? await fsp.realpath(path.resolve(directory)) : await assertExtensionTreeSafe(directory);
     const manifestPath = path.join(extensionPath, 'manifest.json');
     const manifest = JSON.parse(await fsp.readFile(manifestPath, 'utf8'));
     if (![2, 3].includes(manifest.manifest_version)

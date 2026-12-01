@@ -165,7 +165,13 @@ async function runBrowser(browser, server, id, hostDpr, dpr, dntMode) {
       await registration.unregister();
       const sample=(canvas)=>{
         canvas.width=128;canvas.height=96;
-        const ctx=canvas.getContext('2d');ctx.fillStyle='rgb(100,100,100)';ctx.fillRect(0,0,128,96);
+        const ctx=canvas.getContext('2d');
+        ctx.fillStyle='rgb(100,100,100)';ctx.fillRect(0,0,128,96);
+        const solid=ctx.getImageData(0,0,128,96).data;
+        for(let i=0;i<solid.length;i+=4){
+          if(solid[i]!==100||solid[i+1]!==100||solid[i+2]!==100||solid[i+3]!==255)throw new Error('solid fill modified');
+        }
+        ctx.fillStyle='rgb(180,120,80)';ctx.fillRect(16,16,64,48);
         return Array.from(ctx.getImageData(0,0,128,96).data);
       };
       const canvas=document.createElement('canvas');
@@ -199,7 +205,28 @@ async function runBrowser(browser, server, id, hostDpr, dpr, dntMode) {
     assert.deepEqual(live.canvas, live.repeat);
     assert.equal(live.blobMatches, true, 'Blob Worker uses the owning origin stability policy');
     assert.deepEqual(live.frameMatches, [true, true], 'both about:blank iframe accessors preserve the inherited policy and a single noise layer');
-    assert.ok(live.canvas.some((value, index) => index % 4 === 0 && value !== 100), 'stable Canvas must retain noise');
+    const isEdgePixel = (x, y) => (
+      ((x === 15 || x === 80) && y >= 16 && y < 64)
+      || ((y === 15 || y === 64) && x >= 16 && x < 80)
+      || ((x === 16 || x === 79) && y >= 16 && y < 64)
+      || ((y === 16 || y === 63) && x >= 16 && x < 80)
+    );
+    let edgeChanged = false;
+    for (let idx = 0; idx < live.canvas.length; idx += 4) {
+      const p = idx >> 2;
+      const x = p % 128;
+      const y = (p / 128) | 0;
+      const inner = x >= 16 && x < 80 && y >= 16 && y < 64;
+      const base = inner ? [180, 120, 80, 255] : [100, 100, 100, 255];
+      assert.equal(live.canvas[idx + 3], 255, 'opaque alpha stays 255');
+      const diff = [0, 1, 2].some((ch) => live.canvas[idx + ch] !== base[ch]);
+      if (isEdgePixel(x, y)) {
+        if (diff) edgeChanged = true;
+      } else {
+        assert.equal(diff, false, `uniform interior pixel (${x}, ${y}) must remain unmodified`);
+      }
+    }
+    assert.ok(edgeChanged, 'stable Canvas must retain boundary noise');
     assert.ok(!events.some((event) => /injection-failed/.test(event.type)), JSON.stringify(events));
     console.log('PASS ' + id + ' inline identity, CSS resolution/screen, stable Canvas');
     return live.canvas;

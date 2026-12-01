@@ -17,12 +17,11 @@ const documentScreen = require('./runtime/document-screen');
 const documentGraphics = require('./runtime/document-graphics');
 const documentWebrtc = require('./runtime/document-webrtc');
 const documentMedia = require('./runtime/document-media');
-const documentGpuStorage = require('./runtime/document-gpu-storage');
+const { gpuStorageFragment } = require('./runtime/gpu-storage-fragment');
 const workerBootstrap = require('./runtime/worker-bootstrap');
 const workerConstructorPatch = require('./runtime/worker-constructor-patch');
 const workerTimezone = require('./runtime/worker-timezone');
 const workerGraphics = require('./runtime/worker-graphics');
-const workerGpuStorage = require('./runtime/worker-gpu-storage');
 const workerSessionBootstrap = require('./runtime/worker-session-bootstrap');
 const networkFragment = require('./runtime/network-fragment');
 const canvasReadback = require('./runtime/canvas-readback');
@@ -30,10 +29,40 @@ const textMetricsCache = require('./runtime/text-metrics-cache').runtimeSource;
 const audioWriteTracker = require('./runtime/audio-write-tracker').runtimeSource;
 const videoFrameReadback = require('./runtime/video-frame-readback').runtimeSource;
 const canvasEncoding = require('./runtime/canvas-encoding');
-const canvasHelpers = canvasReadback + textMetricsCache + videoFrameReadback + canvasEncoding.offscreenRuntimeSource;
+const canvas2dFragment = require('./runtime/canvas-2d-fragment').runtimeSource;
+const canvasHelpers = canvasReadback + textMetricsCache + videoFrameReadback + canvasEncoding.offscreenRuntimeSource + canvas2dFragment;
 const { runtimeSource: nativeArguments } = require('./native-arguments');
 const { runtimeSource: webglCapabilities } = require('./webgl-capabilities');
 const { contextKindSource, contextBlockingSource } = require('./webgl-context-policy');
+
+const documentStorageOnlyGpu = gpuStorageFragment({
+  realm: 'document',
+  replaceHelper: 'replaceMethod',
+  guardedNavigator: true,
+  includeWebgpu: false,
+  iifeCloser: `\n} catch (_) {}\n})();`,
+});
+const documentFullGpu = gpuStorageFragment({
+  realm: 'document',
+  replaceHelper: 'replaceMethod',
+  guardedNavigator: true,
+  includeWebgpu: true,
+  iifeCloser: `\n} catch (_) {}\n})();`,
+});
+const workerStorageOnlyGpu = gpuStorageFragment({
+  realm: 'worker',
+  replaceHelper: 'replace',
+  guardedNavigator: false,
+  includeWebgpu: false,
+  iifeCloser: `\n})();\n`,
+});
+const workerFullGpu = gpuStorageFragment({
+  realm: 'worker',
+  replaceHelper: 'replace',
+  guardedNavigator: false,
+  includeWebgpu: true,
+  iifeCloser: `\n})();\n`,
+});
 
 // webrtc fragment: only executes for 'disabled' or ('proxy' + address).
 // 'real' (or an absent value) makes every top-level branch dead.
@@ -65,18 +94,20 @@ function mediaFragmentActive(cfg) {
 
 function buildDocumentRuntime({ config, ...context }) {
   const blockWebgl = config.webgl?.mode === 'blocked';
+  const webglActive = blockWebgl || config.webgl?.mode === 'noise' || Boolean(config.webgl?.metaMode && config.webgl.metaMode !== 'real');
   const canvasNoise = config.canvas?.mode === 'noise';
+  const includeWebgpu = Boolean(config.webgpu && config.webgpu.mode && config.webgpu.mode !== 'real');
   // The pruning checks and the emitted script read the same configuration.
   return [
     documentBootstrap({ ...context, canvasNoise, json: JSON.stringify(config) }),
     nativeArguments,
     documentNavigator,
-    networkFragment,
+    config.connection ? networkFragment : '',
     config.timezone ? documentTimezone : '',
     config.audio?.mode === 'noise' ? audioWriteTracker + documentAudio : '',
     fontsFragmentActive(config) ? documentFonts : '',
     documentScreen,
-    webglCapabilities,
+    !blockWebgl && webglActive ? webglCapabilities : '',
     blockWebgl || canvasNoise ? contextKindSource : '',
     blockWebgl ? contextBlockingSource : '',
     canvasNoise ? canvasHelpers + canvasEncoding.htmlRuntimeSource : '',
@@ -85,7 +116,7 @@ function buildDocumentRuntime({ config, ...context }) {
     mediaFragmentActive(config) ? documentMedia : '',
     // Install inside the document helper closure, before its IIFE closes.
     context.workerSource ? workerConstructorPatch({ workerSource: context.workerSource }) : '',
-    documentGpuStorage,
+    includeWebgpu ? documentFullGpu : documentStorageOnlyGpu,
   ].join('');
 }
 
@@ -95,13 +126,13 @@ function buildWorkerRuntime(context) {
   const assembled = [
     workerBootstrap(context),
     nativeArguments,
-    networkFragment,
+    context.hasConnection !== false ? networkFragment : '',
     context.timezone ? workerTimezone : '',
     context.canvasNoise ? canvasHelpers : '',
-    webglCapabilities,
+    !context.blockWebgl && context.webglActive !== false ? webglCapabilities : '',
     context.blockWebgl ? contextKindSource + contextBlockingSource : '',
     workerGraphics,
-    workerGpuStorage,
+    context.hasWebgpu !== false ? workerFullGpu : workerStorageOnlyGpu,
   ].join('');
   return assembled;
 }

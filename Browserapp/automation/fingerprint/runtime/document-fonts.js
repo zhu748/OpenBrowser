@@ -76,12 +76,6 @@ module.exports = `  // --- fonts ---
         const forcedStatus = new WeakMap();
         const settledLocal = new WeakMap();
 
-        // A plain local() source names exactly one candidate. Anything with a trailing comma has
-        // further candidates and belongs to the engine.
-        const isPlainLocalSource = (source) => {
-          const text = String(source === undefined || source === null ? '' : source).trim();
-          return /^local\\s*\\(\\s*(?:"[^"]*"|'[^']*'|[^)'"]*)\\s*\\)$/i.test(text);
-        };
         const missingFontError = () => {
           try { return new DOMException('A network error occurred.', 'NetworkError'); }
           catch (_) {
@@ -200,98 +194,8 @@ module.exports = `  // --- fonts ---
       const foreignFontSet = new Set(CFG.fonts.foreign
         .map((name) => String(name || '').trim().toLowerCase())
         .filter(Boolean));
-      // document.fonts.check() consults the HOST font store, so on a cross-OS host the
-      // platform aliases (fontconfig mapping "Helvetica Neue" onto a local face) answer true
-      // for a family the claimed platform never ships — a one-line OS oracle. The real
-      // engine returns false when ANY family in the shorthand is unavailable, so the
-      // patched check answers false for lists containing a foreign family and stays native
-      // for everything else.
-      try {
-        const fontsSet = globalThis.document && globalThis.document.fonts;
-        if (fontsSet && typeof fontsSet.check === 'function') {
-          const proto = globalThis.FontFaceSet && globalThis.FontFaceSet.prototype;
-          const nativeDesc = proto ? Object.getOwnPropertyDescriptor(proto, 'check') : null;
-          // Patch the PROTOTYPE method, never the instance: a stock FontFaceSet exposes zero
-          // own members (verified against Chrome 157 / Firefox 160), so an own-property gate
-          // is itself a one-read shape tell. The prototype stays patched, the instance stays
-          // shape-clean, and foreign lists are answered before the native is consulted.
-          const nativeCheckFn = nativeDesc && typeof nativeDesc.value === 'function' ? nativeDesc.value : fontsSet.check.bind(fontsSet);
-          const parseFamilyListFromShorthand = (value) => {
-            const match = String(value || '').match(/^([\\s\\S]*?\\d+(?:\\.\\d+)?(?:px|pt|em|rem|%)(?:\\s*\\/\\s*[^\\s,]+)?\\s+)([\\s\\S]+)$/i);
-            if (!match) return null;
-            const families = [];
-            let current = '';
-            let quote = null;
-            for (let i = 0; i < match[2].length; i += 1) {
-              const ch = match[2][i];
-              if (quote) {
-                current += ch;
-                if (ch === quote && match[2][i - 1] !== '\\\\') quote = null;
-                continue;
-              }
-              if (ch === '"' || ch === "'") { quote = ch; current += ch; continue; }
-              if (ch === ',') { families.push(current.trim()); current = ''; continue; }
-              current += ch;
-            }
-            if (current.trim()) families.push(current.trim());
-            return families;
-          };
-          const isForeignToken = (token) => {
-            const stripped = String(token || '').trim().replace(/^(['"])([\\s\\S]*)\\1$/, '$2').trim().toLowerCase();
-            return foreignFontSet.has(stripped);
-          };
-          // A foreign family a page registered as its own WEB font (FontFace + add / an
-          // @font-face url() rule) is genuinely available, and the real engine answers
-          // check() true for it. FontFaceSet is Set-like, so the registered faces can be
-          // walked from the receiver; only foreign families with no registered face are
-          // answered false.
-          const stripFamily = (token) => String(token || '').trim().replace(/^(['"])([\\s\\S]*)\\1$/, '$2').trim().toLowerCase();
-          const hasRegisteredFace = (set, lowerFamily) => {
-            try {
-              for (const face of set) {
-                if (face && stripFamily(String(face.family || '')) === lowerFamily) return true;
-              }
-            } catch (_) {}
-            return false;
-          };
-          const patchedCheck = nativeLike(function check(font, ...rest) {
-            const families = parseFamilyListFromShorthand(font);
-            if (families) {
-              for (const token of families) {
-                if (!isForeignToken(token)) continue;
-                if (!hasRegisteredFace(this, stripFamily(token))) return false;
-              }
-            }
-            return nativeCheckFn.call(this, font, ...rest);
-          }, nativeCheckFn, 'check', 1, false);
-          if (proto && nativeDesc) {
-            Object.defineProperty(proto, 'check', { configurable: true, enumerable: true, writable: true, value: patchedCheck });
-          } else {
-            Object.defineProperty(fontsSet, 'check', { configurable: true, enumerable: true, writable: true, value: patchedCheck });
-          }
-          subWindowSyncHooks.push((subWin) => {
-            try {
-              const subProto = subWin.FontFaceSet && subWin.FontFaceSet.prototype;
-              const subFonts = subWin.document && subWin.document.fonts;
-              if (subProto && typeof subFonts.check === 'function') {
-                const subNative = Object.getOwnPropertyDescriptor(subProto, 'check');
-                const subNativeFn = subNative && subNative.value ? subNative.value : subFonts.check.bind(subFonts);
-                const subCheck = nativeLike(function check(font, ...rest) {
-                  const families = parseFamilyListFromShorthand(font);
-                  if (families) {
-                    for (const token of families) {
-                      if (!isForeignToken(token)) continue;
-                      if (!hasRegisteredFace(this, stripFamily(token))) return false;
-                    }
-                  }
-                  return subNativeFn.call(this, font, ...rest);
-                }, subNativeFn, 'check', 1, false);
-                Object.defineProperty(subProto, 'check', { configurable: true, enumerable: true, writable: true, value: subCheck });
-              }
-            } catch (_) {}
-          });
-        }
-      } catch (_) {}
+      const RE_FONT_SHORTHAND = /^([\\s\\S]*?\\d+(?:\\.\\d+)?(?:px|pt|em|rem|%)(?:\\s*\\/\\s*[^\\s,]+)?\\s+)([\\s\\S]+)$/i;
+      const RE_QUOTED_FAMILY = /^(['"])([\\s\\S]*)\\1$/;
       const splitFamilyList = (value) => {
         const out = [];
         let current = '';
@@ -318,16 +222,14 @@ module.exports = `  // --- fonts ---
         if (current.trim()) out.push(current.trim());
         return out;
       };
-      const stripFamily = (token) => String(token || '').trim()
-        .replace(/^(['"])([\\s\\S]*)\\1$/, '$2')
-        .trim();
+      const stripFamily = (token) => String(token || '').trim().replace(RE_QUOTED_FAMILY, '$2').trim();
       const isForeignFamily = (token) => foreignFontSet.has(stripFamily(token).toLowerCase());
       const sanitizeFamilyList = (families) => {
         const kept = families.filter((token) => !isForeignFamily(token));
         return kept.length ? kept.join(', ') : 'monospace';
       };
       const fontFamilyPart = (font) => {
-        const match = String(font || '').match(/^([\\s\\S]*?\\d+(?:\\.\\d+)?(?:px|pt|em|rem|%)(?:\\s*\\/\\s*[^\\s,]+)?\\s+)([\\s\\S]+)$/i);
+        const match = String(font || '').match(RE_FONT_SHORTHAND);
         return match ? { prefix: match[1], families: splitFamilyList(match[2]) } : null;
       };
       const sanitizeFontShorthand = (font) => {
@@ -340,8 +242,46 @@ module.exports = `  // --- fonts ---
       const sanitizeFamilyOnly = (value) => sanitizeFamilyList(splitFamilyList(String(value || '')));
       const familyHasForeign = (value) => splitFamilyList(String(value || '')).some(isForeignFamily);
 
+      // document.fonts.check() consults the HOST font store, so on a cross-OS host the
+      // platform aliases answer true for a family the claimed platform never ships.
+      // Registered page web fonts (FontFaceSet entries) remain available.
+      try {
+        const hasRegisteredFace = (set, lowerFamily) => {
+          try {
+            for (const face of set) {
+              if (face && stripFamily(String(face.family || '')).toLowerCase() === lowerFamily) return true;
+            }
+          } catch (_) {}
+          return false;
+        };
+        const wrapFontCheck = (nativeFn) => nativeLike(function check(font, ...rest) {
+          const parsed = fontFamilyPart(font);
+          if (parsed) {
+            for (const token of parsed.families) {
+              if (!isForeignFamily(token)) continue;
+              if (!hasRegisteredFace(this, stripFamily(token).toLowerCase())) return false;
+            }
+          }
+          return nativeFn.call(this, font, ...rest);
+        }, nativeFn, 'check', 1, false);
+        const installFontsCheck = (fontsSet, proto) => {
+          if (!fontsSet || typeof fontsSet.check !== 'function') return;
+          const nativeDesc = proto ? Object.getOwnPropertyDescriptor(proto, 'check') : null;
+          const nativeCheckFn = nativeDesc && typeof nativeDesc.value === 'function' ? nativeDesc.value : fontsSet.check.bind(fontsSet);
+          const wrapped = wrapFontCheck(nativeCheckFn);
+          if (proto && nativeDesc) {
+            Object.defineProperty(proto, 'check', { configurable: true, enumerable: true, writable: true, value: wrapped });
+          } else if (fontsSet === globalThis.document?.fonts) {
+            Object.defineProperty(fontsSet, 'check', { configurable: true, enumerable: true, writable: true, value: wrapped });
+          }
+        };
+        installFontsCheck(globalThis.document?.fonts, globalThis.FontFaceSet?.prototype);
+        subWindowSyncHooks.push((subWin) => {
+          try { installFontsCheck(subWin.document?.fonts, subWin.FontFaceSet?.prototype); } catch (_) {}
+        });
+      } catch (_) {}
+
       sanitizeCanvasFontShorthand = sanitizeFontShorthand;
-      isForeignCanvasFont = isForeignFamily;
 
       const patchCanvasFont = (proto) => {
         if (!proto) return;
@@ -393,6 +333,7 @@ module.exports = `  // --- fonts ---
       // Elements cleaned by the innermost active sanitize scope (see the
       // dedup note inside sanitizeElementFontScope).
       let fontScopeCleaned = new Set();
+      const nativeGetAttr = typeof Element !== 'undefined' && Element.prototype?.getAttribute ? Element.prototype.getAttribute : null;
       const bumpFontScopeEpoch = () => { fontScopeEpoch += 1; };
       if (typeof globalThis.MutationObserver === 'function' && globalThis.document) {
         try {
@@ -478,17 +419,17 @@ module.exports = `  // --- fonts ---
         // once per nesting level, which multiplied the mutation records a
         // page's MutationObserver could observe.
         const cleanedByOuterScope = fontScopeDepth > 1 ? fontScopeCleaned : null;
-        const modified = [];
-        fontScopeCleaned = new Set();
+        let modified = null;
+        if (cleanedByOuterScope) fontScopeCleaned = new Set();
         const applyCleanFamily = (node, style, originalInline, originalAttr, clean) => {
           if (cleanedByOuterScope && cleanedByOuterScope.has(node)) return;
           try {
             if (style) {
               style.setProperty('font-family', clean, 'important');
-              modified.push({ style, originalInline });
+              (modified ??= []).push({ style, originalInline });
             } else if (node.setAttribute) {
               node.setAttribute('font-family', clean);
-              modified.push({ element: node, originalAttr });
+              (modified ??= []).push({ element: node, originalAttr });
             }
             if (node && typeof node === 'object') { try { fontScopeCleaned.add(node); } catch (_) {} }
           } catch (_) {}
@@ -499,9 +440,9 @@ module.exports = `  // --- fonts ---
           let originalInline = '';
           try { style = node.style; originalInline = style ? style.fontFamily : ''; } catch (_) {}
           let originalAttr = null;
-          try { originalAttr = node.getAttribute ? node.getAttribute('font-family') : null; } catch (_) {}
+          try { originalAttr = nativeGetAttr ? nativeGetAttr.call(node, 'font-family') : (node.getAttribute ? node.getAttribute('font-family') : null); } catch (_) {}
           let className = '';
-          try { className = node.getAttribute ? (node.getAttribute('class') || '') : ''; } catch (_) {}
+          try { className = nativeGetAttr ? (nativeGetAttr.call(node, 'class') || '') : (node.getAttribute ? (node.getAttribute('class') || '') : ''); } catch (_) {}
           const cached = fontScopeVerdicts.get(node);
           if (cached && cached.inline === originalInline && cached.attr === originalAttr && cached.cls === className && cached.epoch === fontScopeEpoch) {
             if (cached.clean) applyCleanFamily(node, style, originalInline, originalAttr, cached.clean);
@@ -540,20 +481,22 @@ module.exports = `  // --- fonts ---
           }
           return callback();
         } finally {
-          for (let i = modified.length - 1; i >= 0; i -= 1) {
-            const item = modified[i];
-            try {
-              if (item.style) {
-                if (item.originalInline) item.style.fontFamily = item.originalInline;
-                else item.style.removeProperty('font-family');
-              } else if (item.element) {
-                if (item.originalAttr !== null && item.originalAttr !== undefined) item.element.setAttribute('font-family', item.originalAttr);
-                else if (item.element.removeAttribute) item.element.removeAttribute('font-family');
-              }
-            } catch (_) {}
+          if (modified) {
+            for (let i = modified.length - 1; i >= 0; i -= 1) {
+              const item = modified[i];
+              try {
+                if (item.style) {
+                  if (item.originalInline) item.style.fontFamily = item.originalInline;
+                  else item.style.removeProperty('font-family');
+                } else if (item.element) {
+                  if (item.originalAttr !== null && item.originalAttr !== undefined) item.element.setAttribute('font-family', item.originalAttr);
+                  else if (item.element.removeAttribute) item.element.removeAttribute('font-family');
+                }
+              } catch (_) {}
+            }
           }
-          // Restore the enclosing scope's cleaned-set: this scope is popping.
-          fontScopeCleaned = cleanedByOuterScope || new Set();
+          if (cleanedByOuterScope) fontScopeCleaned = cleanedByOuterScope;
+          else if (fontScopeCleaned.size) fontScopeCleaned.clear();
           fontScopeDepth -= 1;
         }
       };

@@ -28,12 +28,14 @@ module.exports = `  // --- webrtc ---
       // reflexive candidate (an exit that differs from the profile proxy) on screen, which is
       // exactly the address a detector looks for.
       const candidatePattern = /^(a=)?candidate:(\\S+) (\\d+) (\\S+) (\\d+) (\\S+) (\\d+) typ (\\S+)([\\s\\S]*)$/;
+      const raddrPattern = / raddr (\\S+)/;
+      const connectionPattern = /^(c=IN IP[46] )([^\\s]+)([\\s]*)$/;
       const isRelayType = (type) => String(type || '') === 'relay';
-      const rewriteCandidateLine = (line) => {
+      const rewriteCandidateLine = (line, preMatched) => {
         if (typeof line !== 'string' || !targetIp) return line;
         // The ICE event hands out "candidate:..." while the SDP line carries "a=candidate:...",
         // so the prefix is optional and has to be preserved on the way out.
-        const m = line.match(candidatePattern);
+        const m = preMatched || line.match(candidatePattern);
         if (!m) return line;
         let changed = false;
         let addr = m[6];
@@ -44,7 +46,7 @@ module.exports = `  // --- webrtc ---
         // raddr names the base address the candidate was observed from, which is this machine even
         // when the candidate itself is a relay allocation. Masking it only when it looked private
         // left the base address of a public host next to the rewritten candidate.
-        const tail = m[9].replace(/ raddr (\\S+)/, (whole, base) => {
+        const tail = m[9].replace(raddrPattern, (whole, base) => {
           if (base === '0.0.0.0' || base === '::') return whole;
           changed = true;
           return ' raddr 0.0.0.0';
@@ -59,7 +61,7 @@ module.exports = `  // --- webrtc ---
       // holds, because that one belongs to the TURN server rather than to this machine.
       const rewriteConnectionLine = (line, relayAddresses) => {
         if (typeof line !== 'string' || !targetIp) return line;
-        const m = line.match(/^(c=IN IP[46] )([^\\s]+)([\\s]*)$/);
+        const m = line.match(connectionPattern);
         if (!m) return line;
         if (relayAddresses && relayAddresses.has(m[2])) return line;
         // 0.0.0.0 and :: are the placeholders the engine writes when nothing was gathered yet; they
@@ -72,20 +74,31 @@ module.exports = `  // --- webrtc ---
         try {
           const nl = String.fromCharCode(10);
           const lines = desc.sdp.split(nl);
+          const matches = new Array(lines.length);
           const relayAddresses = new Set();
-          for (const line of lines) {
-            const m = line.match(candidatePattern);
-            if (m && isRelayType(m[8])) relayAddresses.add(m[6]);
+          for (let i = 0; i < lines.length; i += 1) {
+            const line = lines[i];
+            if (line.startsWith('a=candidate:') || line.startsWith('candidate:')) {
+              const m = line.match(candidatePattern);
+              if (m) {
+                matches[i] = m;
+                if (isRelayType(m[8])) relayAddresses.add(m[6]);
+              }
+            }
           }
           let changed = false;
-          const mapped = lines.map((line) => {
-            const candidate = rewriteCandidateLine(line);
-            const next = candidate === line ? rewriteConnectionLine(line, relayAddresses) : candidate;
-            if (next !== line) changed = true;
-            return next;
-          });
+          for (let i = 0; i < lines.length; i += 1) {
+            const line = lines[i];
+            let next = line;
+            if (matches[i]) next = rewriteCandidateLine(line, matches[i]);
+            else if (line.startsWith('c=IN ')) next = rewriteConnectionLine(line, relayAddresses);
+            if (next !== line) {
+              lines[i] = next;
+              changed = true;
+            }
+          }
           if (!changed) return desc;
-          return Object.assign({}, desc, { sdp: mapped.join(nl) });
+          return Object.assign({}, desc, { sdp: lines.join(nl) });
         } catch (_) { return desc; }
       };
       // Descriptions the page reads have to stay brand-checkable, or instanceof becomes a tell.
@@ -100,6 +113,16 @@ module.exports = `  // --- webrtc ---
       // rebuild was hiding. The rewrite therefore happens on the candidate the event carries: the
       // event object stays the one the engine dispatched, and only the candidate it hands out is
       // replaced, with the engine's own constructor so the brand check still passes.
+      const rebuildCandidate = (candidate, rawLine) => {
+        const line = rewriteCandidateLine(rawLine);
+        if (line === rawLine) return null;
+        return new RTCIceCandidate({
+          candidate: line,
+          sdpMid: candidate.sdpMid,
+          sdpMLineIndex: candidate.sdpMLineIndex,
+          usernameFragment: candidate.usernameFragment,
+        });
+      };
       const eventCandidates = new WeakMap();
       const iceEventDescriptor = (() => {
         try {
@@ -127,18 +150,7 @@ module.exports = `  // --- webrtc ---
               try { cached = eventCandidates.get(this); } catch (_) { return original; }
               if (cached !== undefined) return cached;
               let rebuilt = null;
-              try {
-                const raw = original.candidate;
-                const line = rewriteCandidateLine(raw);
-                if (line !== raw) {
-                  rebuilt = new RTCIceCandidate({
-                    candidate: line,
-                    sdpMid: original.sdpMid,
-                    sdpMLineIndex: original.sdpMLineIndex,
-                    usernameFragment: original.usernameFragment,
-                  });
-                }
-              } catch (_) { rebuilt = null; }
+              try { rebuilt = rebuildCandidate(original, original.candidate); } catch (_) { rebuilt = null; }
               try { eventCandidates.set(this, rebuilt || original); } catch (_) {}
               return rebuilt || original;
             }, nativeGet, 'get candidate', 0),
@@ -150,8 +162,7 @@ module.exports = `  // --- webrtc ---
         // The engine's own description accessors are read first, so the wrappers installed below can
         // still reach the raw descriptions the engine stored.
         const nativeDescriptionDescriptors = new Map();
-        for (const key of ['localDescription', 'currentLocalDescription', 'pendingLocalDescription',
-          'remoteDescription', 'currentRemoteDescription', 'pendingRemoteDescription']) {
+        for (const key of ['localDescription', 'currentLocalDescription', 'pendingLocalDescription']) {
           try {
             const descriptor = Object.getOwnPropertyDescriptor(pcProto, key);
             if (descriptor && typeof descriptor.get === 'function') nativeDescriptionDescriptors.set(key, descriptor);
@@ -242,18 +253,7 @@ module.exports = `  // --- webrtc ---
             try { cached = transportCandidates.get(candidate); } catch (_) { return candidate; }
             if (cached !== undefined) return cached;
             let rebuilt = null;
-            try {
-              const raw = String(candidate.candidate || '');
-              const line = rewriteCandidateLine(raw);
-              if (line !== raw) {
-                rebuilt = new RTCIceCandidate({
-                  candidate: line,
-                  sdpMid: candidate.sdpMid,
-                  sdpMLineIndex: candidate.sdpMLineIndex,
-                  usernameFragment: candidate.usernameFragment,
-                });
-              }
-            } catch (_) { rebuilt = null; }
+            try { rebuilt = rebuildCandidate(candidate, String(candidate.candidate || '')); } catch (_) { rebuilt = null; }
             try { transportCandidates.set(candidate, rebuilt || candidate); } catch (_) {}
             return rebuilt || candidate;
           };

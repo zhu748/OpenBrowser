@@ -3,6 +3,23 @@
 // Preserve native receiver/arity/preceding-argument checks while recording
 // WebIDL unsigned-long conversions. User coercion hooks run exactly once.
 function invokeNativeUnsigned(original, receiver, args, indices) {
+  let allNumbers = true;
+  for (let i = 0; i < indices.length; i += 1) {
+    const index = indices[i];
+    if (index < args.length && typeof args[index] !== 'number') {
+      allNumbers = false;
+      break;
+    }
+  }
+  if (allNumbers) {
+    const value = Reflect.apply(original, receiver, args);
+    const values = [];
+    for (let i = 0; i < indices.length; i += 1) {
+      const index = indices[i];
+      if (index < args.length) values[index] = (+args[index]) >>> 0;
+    }
+    return { value, values };
+  }
   const forwarded = Array.from(args);
   const values = [];
   for (const index of indices) {
