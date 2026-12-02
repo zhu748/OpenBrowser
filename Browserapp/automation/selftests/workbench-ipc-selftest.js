@@ -7,7 +7,8 @@ const path = require('node:path');
 const { setImmediate: tick } = require('node:timers/promises');
 const { pathToFileURL } = require('node:url');
 const vm = require('node:vm');
-const { captureIpcResult, unwrapIpcResult } = require('../../shared/ipc-result');
+const ipcResult = require('../../shared/ipc-result');
+const { captureIpcResult, unwrapIpcResult } = ipcResult;
 
 async function rendererFixture(relative, modules, globals = {}, exportName) {
   const { parse } = require('acorn');
@@ -139,6 +140,7 @@ async function projectListPageChecks() {
   let delaySort, delayRead;
   const reads = [];
   const renderer = vm.createContext({
+    ipcResult,
     ...tableModule, currentScope: () => null, createProfileLifecycleBridge: () => ({ handle() {} }),
     rebuild: {
       onEvent: listener => { engine.emit = listener; },
@@ -685,6 +687,7 @@ async function profileSortPreferenceChecks(openTable, getState, errors) {
   const bridgeFile = path.resolve(__dirname, '../../rebuild/renderer-bridge.js');
   const code = (await fs.readFile(bridgeFile, 'utf8')).replace(/^import\s+[\s\S]*?;$/gm, '');
   const renderer = vm.createContext({
+    ipcResult,
     createProfileLifecycleBridge: () => ({}),
     rebuild: { request: (name, payload) => captureIpcResult(() => service.request(name, structuredClone(payload))) },
   });
@@ -894,6 +897,7 @@ async function savedViewDateChecks() {
   let persisted;
   service.save = async () => { persisted = JSON.stringify(service.data); };
   const renderer = vm.createContext({
+    ipcResult,
     Date,
     createProfileLifecycleBridge: () => ({}),
     rebuild: { request: (name, payload) => service.request(name, structuredClone(payload)) },
@@ -958,6 +962,7 @@ async function inlineRenameChecks() {
   let pendingRead;
   const methods = [];
   const renderer = vm.createContext({
+    ipcResult,
     createProfileLifecycleBridge: () => ({}),
     rebuild: {
       async request(method, payload) {
@@ -1112,6 +1117,7 @@ async function startupSettingsChecks() {
     const root = element('app'), body = element('body');
     body.append(root);
     const context = vm.createContext({
+      ipcResult,
       URL, location: { href: 'obui://app/index.html#/browser/list' },
       navigator: { language }, localStorage: { getItem: () => cachedLocale && JSON.stringify({ currentLocale: cachedLocale }) },
       document: { body, documentElement: element('html'), createElement: element, querySelector: query => query === '#app' ? root : undefined },
@@ -1133,7 +1139,7 @@ async function startupSettingsChecks() {
         counts.apps++;
         return { use: noop, config: {}, mount() { counts.mounts++; root.replaceChildren(); } };
       },
-      installPrimeVue: noop, installGlobalComponents: noop, registerRouter: noop, finishLoading: noop,
+      installPrimeVue: noop, installGlobalComponents: noop, finishLoading: noop,
       installRouter: async () => { counts.installs++; if (routeError) throw routeError; },
       router: { afterEach() { counts.routeHooks++; }, replace: async () => {},
         resolve: () => ({ matched: ['fixture'] }), currentRoute: { value: { matched: ['fixture'] } } },
@@ -1243,6 +1249,7 @@ async function localPreferenceChecks() {
       await persist();
     };
     const renderer = vm.createContext({
+      ipcResult,
       createProfileLifecycleBridge: () => ({}),
       __applyLocalUserConfig: saved => applied.push(structuredClone(saved)),
       rebuild: { async request(method, payload) {
@@ -1385,6 +1392,7 @@ async function profileBatchChecks() {
     return { running: true, alreadyRunning: true };
   } };
   const api = await rendererFixture('rebuild/renderer-bridge.js', {
+    './ipc-result.js': { default: ipcResult },
     './runtime-core.esm-bundler-CBj16o9G.js': {},
     './workbench-profile-lifecycle.js': { createProfileLifecycleBridge },
     './workbench-table.js': {},
@@ -1432,6 +1440,7 @@ async function profileWriteRefreshChecks() {
   const reads = [], changes = [], projectChanges = [], refreshed = [];
   const firstReply = Promise.withResolvers();
   const api = await rendererFixture('rebuild/renderer-bridge.js', {
+    './ipc-result.js': { default: ipcResult },
     './runtime-core.esm-bundler-CBj16o9G.js': { mt: () => null },
     './workbench-profile-lifecycle.js': { createProfileLifecycleBridge: () => ({ handle() {}, snapshotCursor: () => 0,
       refreshReceipts: rows => refreshed.push(rows.map(row => row.id)) }) },
@@ -1525,7 +1534,7 @@ async function profilePreviewValidationChecks() {
     './quick-kroUOSn_.js': { i: () => '' },
     './account-2bDq0W_G.js': { t: { Order: 1 } },
     './createDefaultAccordions-CO1KkbkO.js': { r: {}, t: () => [] },
-    './hook-CnJE4hRq.js': { o: {} },
+    './workbench-prime-menus.js': { SplitButton: {} },
     './rx-input-number-EcSY6ALQ.js': { t: {} },
     './useAsyncGate-D7VA7DLY.js': { n: profileForm },
     './mate-group-CBm6kY0g.js': { t: {} },
@@ -1717,10 +1726,15 @@ async function main() {
   await profileWriteRefreshChecks();
   await profilePreviewValidationChecks();
   const result = await captureIpcResult(() => {
-    throw Object.assign(Error('partial delete'), { code: 'EIO', completed: 200, remainingIds: ['a'], privateField: 'fixture' });
+    throw Object.assign(Error('partial delete'), {
+      code: 'EIO', completed: 200, remainingIds: ['a', null], privateField: 'fixture',
+      stale: [null, { id: 'a', baseRev: 1, rev: 2, privateField: 'fixture' }, { id: 'b', baseRev: '2', rev: 3 }],
+    });
   });
   assert.throws(() => unwrapIpcResult(result), error =>
-    error.code === 'EIO' && error.completed === 200 && error.remainingIds[0] === 'a' && !('privateField' in error));
+    error.code === 'EIO' && error.completed === 200 && !('privateField' in error));
+  assert.deepEqual(result.error.remainingIds, ['a']);
+  assert.deepEqual(result.error.stale, [{ id: 'a', baseRev: 1, rev: 2 }]);
   console.log('WORKBENCH_IPC_SELFTEST OK (table queries, retry, sort preferences, inline rename revisions, local preference snapshots, startup settings, navigation, preview validation and partial error DTO)');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

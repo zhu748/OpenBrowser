@@ -75,7 +75,7 @@ async function groupsSave(service, p) {
     if (!Object.hasOwn(p, "pinStatus") || Object.hasOwn(p, "projectName"))
       throw Error("默认项目不能重命名");
     service.data.settings.defaultProjectPin = p.pinStatus;
-    await service.save();
+    await service.save("preferences");
     service.engine.emit?.({ type: "profiles", action: "group-metadata" });
     return true;
   }
@@ -94,7 +94,7 @@ async function groupsSave(service, p) {
   };
   service.data.groups = previous ? service.data.groups.map(project => project.id === id ? row : project) :
     [...service.data.groups, row];
-  await service.save();
+  await service.save("metadata");
   service.engine.emit?.({ type: "profiles", action: "group-metadata" });
   return row;
 }
@@ -128,14 +128,15 @@ async function labelsSave(service, p) {
   service.data.labels = service.data.labels
     .filter((label) => label.id !== id)
     .concat(row);
-  await service.save();
+  await service.save("metadata");
   e.emit?.({ type: "profiles", action: "label-metadata" });
   return row;
 }
 
 async function labelsDelete(service, p) {
   const e = service.engine;
-  rememberRecordIds(service.data, "labels");
+  const metadata = { labels: service.data.labels, recordIds: { ...service.data.recordIds } };
+  rememberRecordIds(metadata, "labels");
   const ids = new Set(p.ids.map(Number));
   const changes = [...e.profiles.values()]
     .filter((profile) => labelIdsOf(profile).some((id) => ids.has(id)))
@@ -152,7 +153,8 @@ async function labelsDelete(service, p) {
       };
     });
   const result = await profileRelations(service, changes, () => {
-    service.data.labels = (service.data.labels || []).filter(
+    service.data.recordIds = metadata.recordIds;
+    service.data.labels = (metadata.labels || []).filter(
       (row) => !ids.has(row.id),
     );
   });
@@ -218,7 +220,7 @@ async function groupsSort(service, p) {
   });
   if (!changed) return true;
   service.data.groups = sorted;
-  await service.save();
+  await service.save("metadata");
   service.engine.emit?.({ type: "profiles", action: "group-metadata" });
   return true;
 }
@@ -253,7 +255,7 @@ async function templatesSave(service, p) {
   service.data.templates = service.data.templates
     .filter((v) => v.id !== row.id)
     .concat(row);
-  await service.save();
+  await service.save("metadata");
   return row;
 }
 
@@ -266,7 +268,7 @@ async function templatesDelete(service, p) {
   // Record the highest old ID before replacing the list.
   rememberRecordIds(service.data, "templates");
   service.data.templates = remaining;
-  await service.save();
+  await service.save("metadata");
   return true;
 }
 
@@ -302,7 +304,7 @@ async function filtersSave(service, p) {
   service.data.filters = service.data.filters
     .filter((v) => v.filter_name !== oldName)
     .concat(row);
-  await service.save();
+  await service.save("preferences");
   return true;
 }
 
@@ -316,23 +318,23 @@ async function filtersDelete(service, p) {
   const settings = service.data.settings;
   if (Array.isArray(settings?.filterSort))
     settings.filterSort = settings.filterSort.filter((item) => item?.name !== p.filter_name);
-  await service.save();
+  await service.save("preferences");
   return true;
 }
 
 module.exports = [
   ["groups:list", groupsList, "read"],
   ["groups:query", groupsQuery, "read"],
-  ["groups:save", groupsSave, "serial"],
+  ["groups:save", groupsSave, "serial", ["groups", "settings"]],
   ["labels:list", labelsList, "read"],
-  ["labels:save", labelsSave, "serial"],
-  ["labels:delete", labelsDelete, "serial"],
-  ["groups:delete", groupsDelete, "serial"],
-  ["groups:sort", groupsSort, "serial"],
+  ["labels:save", labelsSave, "serial", ["labels", "recordIds"]],
+  ["labels:delete", labelsDelete, "serial", ["labels", "recordIds", "pendingProfileRelations"]],
+  ["groups:delete", groupsDelete, "serial", ["groups", "pendingProfileRelations"]],
+  ["groups:sort", groupsSort, "serial", ["groups"]],
   ["templates:list", templatesList, "read"],
-  ["templates:save", templatesSave, "serial"],
-  ["templates:delete", templatesDelete, "serial"],
+  ["templates:save", templatesSave, "serial", ["templates", "recordIds"]],
+  ["templates:delete", templatesDelete, "serial", ["templates", "recordIds"]],
   ["filters:list", filtersList, "read"],
-  ["filters:save", filtersSave, "serial"],
-  ["filters:delete", filtersDelete, "serial"],
+  ["filters:save", filtersSave, "serial", ["filters", "settings"]],
+  ["filters:delete", filtersDelete, "serial", ["filters", "settings"]],
 ];

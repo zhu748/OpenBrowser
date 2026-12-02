@@ -15,8 +15,8 @@ const fsp = require('node:fs/promises');
 const { createRequire } = require('node:module');
 const os = require('node:os');
 const path = require('path');
-const { Script, runInNewContext } = require('node:vm');
-const { parse } = require('acorn');
+const { runInNewContext } = require('node:vm');
+const { createQuitCleanup } = require('../../main/quit-cleanup');
 
 const { createCoalescedWriter, DEFAULT_DELAY_MS } = require('../coalesced-writer');
 const { deepEqual } = require('../object-utils');
@@ -122,22 +122,14 @@ async function withSettings(run) {
 }
 
 function quitWithSettings(fixture) {
-  const filename = path.join(__dirname, '../../main.js');
-  const source = fs.readFileSync(filename, 'utf8');
-  const declaration = parse(source, { ecmaVersion: 'latest', sourceType: 'commonjs' }).body
-    .find(node => node.type === 'FunctionDeclaration' && node.id.name === 'beginQuitCleanup');
-  assert.ok(declaration, 'cannot find the main-process quit flow');
   const exits = [];
-  const quit = new Script(source.slice(declaration.start, declaration.end) + '\nbeginQuitCleanup();', { filename });
-  return quit.runInNewContext({
-    startup: { cancel() {} }, async stopAutomationForQuit() {},
-    settingsStore: fixture.store,
-    app: { exit: code => exits.push({ code, memoryLimit: decodeSettings(fs.readFileSync(fixture.file)).memoryLimit }) },
-    quitting: false, fatalFailure: false, quitCleanupPromise: null, quitCleanupSettled: false,
-    engine: null, automation: null, liveSync: null, localUiSync: null, localUiService: null,
-    destroyTray() {}, stopShortcutBridge() {}, lifecycleTimeout: pending => pending,
-    async drainBrowsersForQuit() { return { stopped: true, remaining: [], errors: [] }; },
-  }).then(() => exits);
+  return createQuitCleanup({
+    async drain() { return { stopped: true, remaining: [] }; },
+    flushEngine() {},
+    flushSettings: fixture.store.flushSettingsWriter,
+    canBackUp: () => false,
+    finish: () => exits.push({ code: 0, memoryLimit: decodeSettings(fs.readFileSync(fixture.file)).memoryLimit }),
+  }).start().then(() => exits);
 }
 
 // The queue's timer is deliberately unref'd so deferred work never keeps the

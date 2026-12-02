@@ -206,8 +206,8 @@ async function kernelsList(service) {
 }
 
 module.exports = [
-  ["host:shortcut", hostShortcut, "serial"],
-  ["host:default-browser", hostDefaultBrowser, "serial"],
+  ["host:shortcut", hostShortcut, "serial", []],
+  ["host:default-browser", hostDefaultBrowser, "serial", ["settings"]],
   ["fingerprint:preview", fingerprintPreview, "parallel", false],
   ['fingerprint:sample-fields', fingerprintFields, 'parallel'],
   ["host:dictionary", hostDictionary, "parallel"],

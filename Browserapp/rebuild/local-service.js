@@ -1,7 +1,5 @@
 "use strict";
-const path = require("node:path");
-const { writeRawAtomically } = require("../engine/state-storage");
-const { readLocalStore, encodeLocalStore } = require("./local-store");
+const { localStorePath, readLocalStore, writeLocalStore } = require("./local-store");
 const clone = (v) => structuredClone(v);
 const { fromRoxy, toRoxy } = require("./profile-dto");
 const { buildProfileIndex, decorateProfile } = require("./profile-index");
@@ -21,6 +19,10 @@ function removeLegacyActivityNotifications(data) {
   return true;
 }
 
+function snapshotLocalFields(data, fields) {
+  return clone(Object.fromEntries(fields.filter(field => Object.hasOwn(data, field)).map(field => [field, data[field]])));
+}
+
 class LocalService {
   constructor({
     engine,
@@ -32,6 +34,7 @@ class LocalService {
     automation,
     beforeRemove,
     isSynchronizing,
+    readInitialStore,
   }) {
     Object.assign(this, {
       engine,
@@ -42,6 +45,7 @@ class LocalService {
       accountStore,
       automation,
       beforeRemove,
+      readInitialStore,
     });
     this.queue = Promise.resolve();
     this.extensions = new (require("./extensions").Extensions)(this);
@@ -62,7 +66,7 @@ class LocalService {
       window,
       localRequest: (method, payload) => this.request(method, payload),
     });
-    this.file = path.join(root, "rebuild-local.json");
+    this.file = localStorePath(root);
   }
   resolveInputs(input) {
     const p = clone(input);
@@ -113,11 +117,15 @@ class LocalService {
     if (this.data) return;
     let migrated = false;
     try {
-      const loaded = await readLocalStore(this.file);
+      const readInitialStore = this.readInitialStore;
+      this.readInitialStore = undefined;
+      const loaded = await (readInitialStore ? readInitialStore() : readLocalStore(this.file));
       this.data = loaded.data;
+      this.localStoreLayout = loaded.layout;
       migrated = loaded.legacy;
     } catch (e) {
       if (e.code !== "ENOENT") throw e;
+      this.localStoreLayout = undefined;
       this.data = {
         version: 1,
         groups: [],
@@ -151,8 +159,11 @@ class LocalService {
     }
     if (migrated) await this.save();
   }
-  async save() {
-    await writeRawAtomically(this.file, encodeLocalStore(this.data));
+  async save(section) {
+    this.localStoreLayout = await writeLocalStore(this.file, this.data, this.localStoreLayout, section);
+  }
+  readSetting(key) {
+    return this.enqueueLocal(() => clone(this.data.settings?.[key]));
   }
   profileIndex(snapshot) {
     const profiles = this.engine.profiles,
@@ -183,23 +194,28 @@ class LocalService {
     const invoke = () => route.handle(this, payload, method);
     if (route.execution === "parallel")
       return route.requiresLocalData ? this.load().then(invoke) : Promise.resolve().then(invoke);
-    return this.enqueueLocal(invoke, { rollback: route.execution !== "read" });
+    return this.enqueueLocal(invoke, route.rollbackFields);
   }
-  enqueueLocal(invoke, { rollback = true } = {}) {
+  enqueueLocal(invoke, rollbackFields = []) {
     // Serializing local mutations prevents lost updates; failures never poison the queue.
     const run = this.queue.then(async () => {
       await this.load();
-      // Ordered reads observe completed writes without allocating a rollback
-      // copy of unrelated templates, filters and notifications.
-      if (!rollback) return invoke();
-      const previous = clone(this.data);
+      // The queue also orders reads and operations whose store owns rollback.
+      if (!rollbackFields.length) return invoke();
+      const previous = snapshotLocalFields(this.data, rollbackFields);
       try {
         return await invoke();
       } catch (error) {
-        if (error.code === "PROFILE_RELATIONS_RECOVERY_PENDING") {
+        if (error?.code === "PROFILE_RELATIONS_RECOVERY_PENDING") {
           this.data = undefined;
           this.loadPromise = null;
-        } else this.data = previous;
+          this.profileProjection = undefined;
+        } else {
+          for (const field of rollbackFields) {
+            if (Object.hasOwn(previous, field)) this.data[field] = previous[field];
+            else delete this.data[field];
+          }
+        }
         throw error;
       }
     });

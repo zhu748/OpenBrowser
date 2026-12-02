@@ -3,6 +3,7 @@ import {
   d as computed,
 } from "./runtime-core.esm-bundler-CBj16o9G.js";
 import { createTaskHistory } from "./agent-task-history.js";
+import "./local-api.js";
 const connected = ref(false),
   lastError = ref(),
   taskLogs = ref([]),

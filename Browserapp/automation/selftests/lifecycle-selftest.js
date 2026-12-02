@@ -6,6 +6,8 @@ const os = require('os');
 const path = require('path');
 const { EventEmitter } = require('node:events');
 const { BrowserEngine } = require('../../engine');
+const { createQuitCleanup } = require('../../main/quit-cleanup');
+const { drainOwnedBrowsers } = require('../../main/quit-browser-drain');
 const {
   acquireProfileLock,
   updateProfileLock,
@@ -630,12 +632,30 @@ async function testStopAllBoundsHungEnvironment() {
 
 async function testAppQuitCleanupContract() {
   const source = await fs.readFile(path.join(__dirname, '..', '..', 'main.js'), 'utf8');
-  assert.ok(source.includes('async function stopAllForQuit()'), 'application quit must use a dedicated browser drain');
-  assert.ok(source.includes('for (let attempt = 0; attempt < 2 && remaining.length; attempt += 1)'), 'quit must retry explicit remaining environments');
-  assert.ok(source.includes('if (stopResult.remaining.length) return;'), 'quit backup must not read browser data while processes remain');
   assert.ok(source.includes("app.on('window-all-closed'"), 'closing the final control window must enter application shutdown');
   assert.ok(!source.includes("if (process.platform !== 'darwin' && !quitting) app.quit();"), 'macOS final-window close must not bypass browser cleanup');
-  assert.ok(source.includes('liveSync?.stop?.()'), 'quit must invalidate live-sync work before stopping environments');
+
+  const running = new Map([['still-owned', { pid: 1234, root: '/synthetic/browser' }]]);
+  let retries = 0;
+  let checks = 0;
+  const engine = {
+    running,
+    async stopAll() { return { stopped: true, remaining: [] }; },
+    async stop(id) { assert.equal(id, 'still-owned'); retries++; return { running: false, cleanupBlocked: true }; },
+    async drainProfileHelpers(root) { assert.equal(root, '/synthetic/browser'); checks++; },
+  };
+  const unconfirmed = await drainOwnedBrowsers(engine, { warn() {} });
+  assert.equal(retries, 2);
+  assert.equal(checks, 1);
+  assert.deepStrictEqual(unconfirmed, { stopped: false, remaining: ['still-owned'], errors: [] });
+  engine.stop = async id => { running.delete(id); return { running: false }; };
+  assert.deepStrictEqual(await drainOwnedBrowsers(engine), { stopped: true, remaining: [], errors: [] });
+  engine.stopAll = () => new Promise(() => {});
+  const timedOut = await drainOwnedBrowsers(engine, { async timeout(_pending, budget, label) {
+    assert.equal(budget, 40000);
+    throw Error(label);
+  } });
+  assert.deepStrictEqual(timedOut, { stopped: false, remaining: [], errors: ['Quit browser drain timed out'] });
 }
 
 async function testShutdownRejectsNewAndPendingStarts() {
@@ -923,48 +943,32 @@ async function testRestartRetainsLockWhenProcessScanUnknown() {
 }
 
 async function testQuitFlushFailureStillCleansUp() {
-  const source = await fs.readFile(path.join(__dirname, '..', '..', 'main.js'), 'utf8');
-  const start = source.indexOf('function beginQuitCleanup() {');
-  const end = source.indexOf('// A renderer or helper process', start);
-  assert.ok(start >= 0 && end > start);
   const calls = [];
   const warnings = [];
   const failedWrite = (label) => async () => { calls.push(label); throw new Error(label + ' failed'); };
-  const context = {
-    startup: { cancel() {} }, stopAutomationForQuit: () => context.automation.stop(),
-    quitCleanupPromise: null, quitting: false, quitCleanupSettled: false, fatalFailure: false,
-    localUiSync: undefined, localUiService: undefined,
-    destroyTray: () => {},
-    drainBrowsersForQuit: async () => ({ stopped: true, remaining: [], errors: [] }),
-    engine: { flushPersistence: failedWrite('engine') },
-    engineInitComplete: true,
-    settingsStore: {
-      getLocalSettings: () => ({ cloud: { enabled: true, autoSyncOnQuit: true } }),
-      flushSettingsWriter: failedWrite('settings'),
-    },
-    automation: {
-      stop: failedWrite('automation-stop'),
-    },
-    liveSync: { stop: () => { calls.push('sync-stop'); } },
-    cloudOps: { runQuitCloudBackup: async () => { calls.push('backup'); } },
-    lifecycleTimeout: (promise) => promise,
-    stopShortcutBridge: () => { calls.push('shortcut-stop'); },
-    app: { exit: () => { calls.push('exit'); } },
-    console: { warn: (...args) => warnings.push(args.join(' ')) },
-  };
-  await require('vm').runInNewContext(source.slice(start, end) + '\nbeginQuitCleanup();', context);
-  assert.deepStrictEqual(calls, ['engine', 'settings', 'sync-stop', 'automation-stop', 'shortcut-stop', 'exit']);
-  assert.strictEqual(warnings.length, 3, 'every failed flush must be reported');
-  assert.strictEqual(context.quitCleanupSettled, true);
+  const makeQuit = (scenario) => createQuitCleanup({
+    services: () => [
+      ['live-sync cleanup', () => calls.push('sync-stop')],
+      ['automation cleanup', scenario.startsWith('automation') ? failedWrite('automation-stop') : () => calls.push('automation-stop')],
+    ],
+    drain: async () => { calls.push('drain'); return { stopped: scenario !== 'unconfirmed-stop', remaining: [] }; },
+    flushEngine: scenario === 'automation-and-flush-failure' ? failedWrite('engine') : () => calls.push('engine'),
+    flushSettings: scenario === 'automation-and-flush-failure' ? failedWrite('settings') : () => calls.push('settings'),
+    canBackUp: () => true,
+    backUp: () => calls.push('backup'),
+    finish: () => calls.push('exit'),
+    warn: (...args) => warnings.push(args.join(' ')),
+  });
+  const broken = makeQuit('automation-and-flush-failure');
+  const cleanup = broken.start();
+  assert.strictEqual(broken.start(), cleanup);
+  await cleanup;
+  assert.deepStrictEqual(calls, ['sync-stop', 'automation-stop', 'drain', 'engine', 'settings', 'exit']);
+  assert.strictEqual(warnings.length, 3, 'every failed stage must be reported');
+  assert.strictEqual(broken.isSettled(), true);
   for (const scenario of ['automation-failure', 'unconfirmed-stop', 'healthy']) {
     calls.length = 0;
-    warnings.length = 0;
-    context.quitCleanupPromise = null;
-    context.engine.flushPersistence = async () => {};
-    context.settingsStore.flushSettingsWriter = async () => {};
-    context.automation.stop = scenario === 'automation-failure' ? failedWrite('automation-stop') : async () => {};
-    context.drainBrowsersForQuit = async () => ({ stopped: scenario !== 'unconfirmed-stop', remaining: [], errors: [] });
-    await require('vm').runInNewContext(source.slice(start, end) + '\nbeginQuitCleanup();', context);
+    await makeQuit(scenario).start();
     assert.equal(calls.includes('backup'), scenario === 'healthy', 'backup eligibility: ' + scenario);
   }
 }

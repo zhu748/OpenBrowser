@@ -6,7 +6,7 @@ import { n as workspaceTitle } from './workspace-CNvgSgaH.js';
 import { n as useConfirm } from './useconfirm-CV4GTWBW.js';
 import { n as useRouteContext } from './useRouteContext-Cfh7KChG.js';
 import { t as useDialog } from './useDialog-BC-nc8J-.js';
-import { I as windowManager } from './CreateTemplateDialog-Bpq9OLTG.js';
+import { windowManager } from './workbench-agent-profile-options.js';
 import { t as useOnboarding } from './hooks-BozaoB_u.js';
 import { t as profileLabels } from './useProfileEntityLabels-BfqbVpel.js';
 import DiskSpaceDialog from './workbench-disk-space-dialog.js';

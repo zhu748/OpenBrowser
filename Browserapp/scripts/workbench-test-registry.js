@@ -18,6 +18,7 @@ const nodeAliases = {
   "skill-packages-selftest.cjs": "skills",
   "cookie-robot-selftest.cjs": "robot",
   "host-actions-selftest.cjs": "host",
+  "local-store-selftest.cjs": "local-store",
   "local-api-selftest.cjs": "api",
   "environment-network-selftest.cjs": "environment-network",
   "template-catalog-selftest.cjs": "template-catalog",

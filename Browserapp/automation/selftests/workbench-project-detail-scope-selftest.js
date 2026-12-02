@@ -71,7 +71,7 @@ async function fixture() {
   const route = vue.reactive({ name: 'project-item', params: { id: 'A' }, query: {} });
   const requests = [], publications = [], selectedActions = [], errors = [];
   let invalidReply = false, latestRefresh;
-  const bridge = vm.createContext({ createProfileLifecycleBridge: () => ({}), $t: tr,
+  const bridge = vm.createContext({ ipcResult: require('../../shared/ipc-result'), createProfileLifecycleBridge: () => ({}), $t: tr,
     rebuild: { request: (method, payload) => captureIpcResult(() => {
       assert.equal(method, 'profiles:query', 'only local list reads may dispatch');
       requests.push(structuredClone(payload));

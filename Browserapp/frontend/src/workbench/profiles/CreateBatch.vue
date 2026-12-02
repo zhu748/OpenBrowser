@@ -4,7 +4,7 @@ import { a as findField, h as requests } from './utils-BIWenCnY.js';
 import { n as useNotice } from './agent-BmSFI9WH.js';
 import { t as vTooltip } from './tooltip-BYYKWrvu.js';
 import { t as Button } from './rx-button-DyzuUt-V.js';
-import { o as SplitButton } from './hook-CnJE4hRq.js';
+import { SplitButton } from './workbench-prime-menus.js';
 import { i as getWindowName } from './quick-kroUOSn_.js';
 import { o as hasName } from './utils-CnUy4XUk.js';
 import { t as bindMode } from './account-2bDq0W_G.js';

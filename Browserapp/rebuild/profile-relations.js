@@ -62,7 +62,7 @@ async function restoreProfileRelations(engine, journal) {
 async function profileRelations(service, changes, updateMetadata) {
   if (!changes.length) {
     updateMetadata();
-    await service.save();
+    await service.save("metadata");
     return true;
   }
   const originalMetadata = { ...service.data };
@@ -72,7 +72,7 @@ async function profileRelations(service, changes, updateMetadata) {
     after: patch,
   }));
   service.data.pendingProfileRelations = journal;
-  await service.save();
+  await service.save("metadata");
   let applied = false;
   try {
     await service.engine.commitProfiles(changes.map(({ original, patch, baseRev }) => ({
@@ -81,14 +81,14 @@ async function profileRelations(service, changes, updateMetadata) {
     applied = true;
     updateMetadata();
     delete service.data.pendingProfileRelations;
-    await service.save();
+    await service.save("metadata");
     return true;
   } catch (error) {
     service.data = originalMetadata;
     let conflicts = [];
     try {
       if (applied) conflicts = await restoreProfileRelations(service.engine, journal);
-      await service.save();
+      await service.save("metadata");
     } catch (rollbackError) {
       throw Object.assign(new AggregateError([error, rollbackError], "窗口关联保存失败，后续请求将重新尝试恢复"), {
         code: "PROFILE_RELATIONS_RECOVERY_PENDING",

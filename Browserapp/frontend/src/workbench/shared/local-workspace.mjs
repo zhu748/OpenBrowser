@@ -94,10 +94,8 @@ function backRoute() {
   const [path, search] = String(router.options.history.state.back).split('?');
   return { path, query: { ...Object.fromEntries(new URLSearchParams(search)), ...router.currentRoute.value.query } };
 }
-function registerRouter() {}
-
 export { useWorkspace, workspaceType as Ot, workspaceTypes as tn, workspaceRoles as Ut, requestModes as Kt,
   isPrivate as Dt, isPublicMember as Pt, isEcommerce as Tt, usePermissions as nn, useRole as at, browserEngine as qt,
   toggleState as en, agentToggle as H, taskPlan as F, taskRunKind as P, accountPermissions as rn, useUser as v,
   useLocale as sn, useProxyVendors as _t, localApi as h, useAgentApi as N, loadDictionary as m, getRequestHeaders as ln,
-  backRoute as wt, registerRouter as Ct };
+  backRoute as wt };

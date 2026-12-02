@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue';
 import { t as vTooltip } from './tooltip-BYYKWrvu.js';
 import { t as Button } from './rx-button-DyzuUt-V.js';
-import { o as SplitButton } from './hook-CnJE4hRq.js';
+import { SplitButton } from './workbench-prime-menus.js';
 import { n as ProfileForm } from './useAsyncGate-D7VA7DLY.js';
 import { i as WindowInputs, n as createAccordions, r as Fingerprint } from './createDefaultAccordions-CO1KkbkO.js';
 import { t as ProfileMetadata } from './mate-group-CBm6kY0g.js';

@@ -18,6 +18,21 @@ function check(name, operation) {
   try { operation(); result.checks.push(name); }
   catch (error) { result.failures.push({ name, error: error.stack }); }
 }
+function staticImports(root, entries) {
+  const parse = require("acorn").parse;
+  const visited = new Set();
+  const pending = entries.map(entry => path.join(root, "assets", entry));
+  while (pending.length) {
+    const file = pending.pop();
+    if (visited.has(file)) continue;
+    visited.add(file);
+    const { body } = parse(fs.readFileSync(file, "utf8"), { ecmaVersion: "latest", sourceType: "module" });
+    for (const { source } of body) {
+      if (source) pending.push(source.value.startsWith("/") ? path.join(root, source.value) : path.resolve(path.dirname(file), source.value));
+    }
+  }
+  return visited;
+}
 try {
   check("工作区不含归档构建入口或补丁模块", () => {
     const compiler = path.join(repo, "Browserapp/rebuild/compiler");
@@ -56,6 +71,9 @@ try {
       { cwd: temporary, env, encoding: "utf8" });
     const isolated = build();
     assert.equal(isolated.status, 0, isolated.error?.message || isolated.stderr);
+    const startup = staticImports(built, ["bootstrap.js", "layout-C916OUcf.js", "list-ByevuXQD.js"]);
+    for (const asset of ["agent-channel.js", "hook-CnJE4hRq.js", "CreateTemplateDialog-Bpq9OLTG.js"])
+      assert.ok(!startup.has(path.join(built, "assets", asset)), `${asset} must load with the Agent view, after workbench startup`);
     const snapshot = filesUnder(built);
     assert.deepEqual(snapshot, filesUnder(path.join(current, "roxy-ui")));
     assert.equal(isRuntimeResource("frontend/workbench/index.html"), false);
@@ -118,6 +136,10 @@ try {
     fs.cpSync(path.join(input, "src"), path.join(frontend, "src"), { recursive: true });
     fs.copyFileSync(path.join(input, "build.mjs"), path.join(frontend, "build.mjs"));
     fs.copyFileSync(path.join(input, "index.html"), path.join(frontend, "index.html"));
+    fs.mkdirSync(path.join(app, "shared"));
+    for (const name of ["ipc-result.js", "ipc-result.d.ts"]) {
+      fs.copyFileSync(path.join(repo, "Browserapp/shared", name), path.join(app, "shared", name));
+    }
     fs.symlinkSync(dependencies, path.join(app, "node_modules"), process.platform === "win32" ? "junction" : "dir");
     const standalone = spawnSync(process.execPath, [path.join(frontend, "build.mjs")], {
       cwd: app, env: process.env, encoding: "utf8",

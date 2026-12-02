@@ -380,7 +380,7 @@ async function runSettingsRoundTrip(root, sqlite) {
     let service = new LocalService({ engine, root });
     let versions = ["156", "155"];
     const permitted = new Set(["profiles:create", "profiles:read", "profiles:update"]);
-    const context = vm.createContext({
+    const context = vm.createContext({ ipcResult: require('../shared/ipc-result'),
       $t: text => text,
       createProfileLifecycleBridge: () => ({}),
       rebuild: { request: (method, payload) => captureIpcResult(() => {

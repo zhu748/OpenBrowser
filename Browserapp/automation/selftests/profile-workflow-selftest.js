@@ -6,6 +6,7 @@ const fsp = require('fs/promises');
 const os = require('os');
 const path = require('path');
 const { BrowserEngine } = require('../../engine');
+const { registerProxyIpc } = require('../../main/proxy-ipc');
 
 async function main() {
   const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'openbrowser-profile-workflow-'));
@@ -19,8 +20,9 @@ async function main() {
     proxy: 'socks5://127.0.0.1:1080',
     platform: { type: 'other', startUrl: 'https://example.com/' },
   };
+  let first, restarted, verified;
   try {
-    const first = new BrowserEngine(app);
+    first = new BrowserEngine(app);
     await first.init(null);
     first.syncProfiles([{
       ...base,
@@ -35,7 +37,7 @@ async function main() {
     }]);
     await first.persist();
 
-    const restarted = new BrowserEngine(app);
+    restarted = new BrowserEngine(app);
     await restarted.init(null);
     let profile = restarted.status().find((item) => item.id === base.id);
     assert.equal(profile.exitIp, '203.0.113.8', 'exit IP must survive engine restart');
@@ -51,14 +53,34 @@ async function main() {
     profile = restarted.status().find((item) => item.id === base.id);
     assert.equal(profile.exitIp, '', 'changing proxy must invalidate the previous exit state');
 
+    const handlers = new Map();
+    registerProxyIpc({ registerTrustedIpc: (name, handler) => handlers.set(name, handler), getEngine: () => restarted });
+    restarted.testProxy = async () => ({ ip: '198.51.100.9', countryCode: 'US', timezone: 'America/New_York' });
+    const persist = restarted.persist.bind(restarted);
+    const saving = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    restarted.persist = async () => {
+      saving.resolve();
+      await release.promise;
+      return persist();
+    };
+    const receipt = handlers.get('profiles:apply-proxy-fingerprint')(null, profile);
+    try {
+      await Promise.race([saving.promise, receipt.then(() => assert.fail('manual exit check must save before replying'))]);
+      const pending = Symbol('pending');
+      assert.equal(await Promise.race([receipt, Promise.resolve(pending)]), pending);
+    } finally { release.resolve(); }
+    assert.equal((await receipt).profile.exitIp, '198.51.100.9');
+    verified = new BrowserEngine(app);
+    await verified.init(null);
+    assert.equal(verified.profileForEdit(base.id).profile.exitIp, '198.51.100.9', 'manual exit check must survive another boot');
+
     const html = fs.readFileSync(path.join(__dirname, '..', '..', 'index.html'), 'utf8');
     const renderer = fs.readFileSync(path.join(__dirname, '..', '..', 'renderer.js'), 'utf8');
     const fingerprintInject = require('../../automation/fingerprint').buildInjectionScript(require('../../automation/fingerprint').buildFingerprint(base));
     const fingerprintTab = fs.readFileSync(path.join(__dirname, '..', '..', 'automation', 'fingerprint', 'tab-apply.js'), 'utf8');
     const liveSync = fs.readFileSync(path.join(__dirname, '..', '..', 'live-sync-v5.js'), 'utf8');
     const nativeMirror = fs.readFileSync(path.join(__dirname, '..', '..', 'native-input-mirror.cs'), 'utf8');
-    // main.js IPC handlers moved to main/*-ipc.js; the proxy assertions scan the extracted module.
-    const proxyIpc = fs.readFileSync(path.join(__dirname, '..', '..', 'main', 'proxy-ipc.js'), 'utf8');
 
     assert.ok(html.includes('name="startUrl"'), 'create dialog must expose startup URL');
     assert.ok(html.includes('id="batch-add-template"'), 'batch create must expose preference template');
@@ -66,9 +88,6 @@ async function main() {
     assert.ok(renderer.includes('delete privacy.fingerprint'), 'copied preferences must create an independent fingerprint identity');
     assert.ok(renderer.includes('assignedExtensions || []'), 'copied profiles must inherit source extension assignments');
     assert.ok(renderer.includes("platform: { type: 'other', startUrl }"), 'create flow must persist startup URL');
-    assert.ok(proxyIpc.includes("engine.checkProxy(profile, { persist: true })"), 'manual exit checks must persist in engine state');
-    // checkProxy moved to the engine/profile-proxy.js mixin; its persist gate reads the mixin.
-    assert.ok(fs.readFileSync(path.join(__dirname, '..', '..', 'engine', 'profile-proxy.js'), 'utf8').includes('if (options.persist) await this.persist()'), 'manual exit check must await durable persistence');
     // Phones pin the viewport; desktop metrics use zero dimensions so window
     // resize remains live while DPR and CSS device queries follow the persona.
     const tabInject = fingerprintTab.slice(fingerprintTab.indexOf('async function applyFingerprintToTab'));
@@ -82,6 +101,7 @@ async function main() {
 
     process.stdout.write(JSON.stringify({ success: true, checks: 18 }, null, 2));
   } finally {
+    for (const engine of [first, restarted, verified]) engine?.sqliteStore?.close();
     await fsp.rm(root, { recursive: true, force: true }).catch(() => {});
   }
 }

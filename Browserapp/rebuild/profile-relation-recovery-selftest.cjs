@@ -194,6 +194,36 @@ async function exercise(root, sqlite, scenario) {
   } finally { engine.sqliteStore?.close(); }
 }
 
+async function exerciseLabelRollback(root, sqlite) {
+  const engine = new BrowserEngine({ getPath: () => root });
+  const service = new LocalService({ root, engine });
+  try {
+    await engine.init(null);
+    assert.equal(engine.usingSqlite, sqlite);
+    await engine.commitProfiles([{ id: "label-target", name: "Fixture", tag: "9" }]);
+    // Older workspaces did not persist the label ID counter.
+    await service.load();
+    service.data.labels = [{ id: 9, name: "Legacy label", color: "#12a3fc" }];
+    await service.save();
+    await service.request("settings:set", { compact: true });
+    const { data: original, layout } = await readLocalStore(service.file);
+    assert.ok(layout, "exercise rollback with preferences in a separate document");
+    const save = service.save.bind(service);
+    const diskFull = Object.assign(Error("fixture final label write"), { code: "ENOSPC" });
+    let writes = 0;
+    service.save = section => ++writes === 2 ? Promise.reject(diskFull) : save(section);
+    await assert.rejects(service.request("labels:delete", { ids: [9] }), error => error === diskFull);
+    assert.equal(writes, 3, "journal, failed commit and durable compensation");
+    assert.equal(engine.profileForEdit("label-target").profile.tag, "9");
+    assert.deepEqual(service.data, original);
+    assert.deepEqual(await readLocalStore(service.file), { data: original, layout, legacy: false });
+    service.save = save;
+    assert.equal(await service.request("labels:delete", { ids: [9] }), true);
+    assert.equal(engine.profileForEdit("label-target").profile.tag, "");
+    assert.equal((await service.request("labels:save", { name: "Next" })).id, 10);
+  } finally { engine.sqliteStore?.close(); }
+}
+
 async function main() {
   const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "ob-relations-recovery-"));
   const supported = ProfileStoreSqlite.isSupported;
@@ -205,11 +235,13 @@ async function main() {
     assert.ok(supported(), "exercise real SQLite and forced JSON");
     for (const sqlite of [true, false]) {
       ProfileStoreSqlite.isSupported = sqlite ? supported : () => false;
-      const scenarios = ["healthy", "deleted", "partial-view", "fallback-missing", "fallback-present",
+      const scenarios = ["healthy", "deleted", "partial-view", "fallback-missing", "fallback-present", "label-rollback",
         ...(sqlite ? ["unreadable", "EIO", "not-ready", "aggregate"] : [])];
       for (const scenario of scenarios) {
         try {
-          await exercise(await fs.mkdtemp(path.join(tmp, "case-")), sqlite, scenario);
+          const root = await fs.mkdtemp(path.join(tmp, "case-"));
+          if (scenario === "label-rollback") await exerciseLabelRollback(root, sqlite);
+          else await exercise(root, sqlite, scenario);
           passed++;
         } catch (error) {
           failures.push(new Error(`${sqlite ? "SQLite" : "JSON"} ${scenario}: ${error.message}`));

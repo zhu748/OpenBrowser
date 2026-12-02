@@ -54,7 +54,7 @@ async function transferExport(service, p) {
       const metadata = exportMetadata(service, profile, groupById);
       return { id, rev, metadata, exported: sanitizeProfile({ ...profile, ...metadata, proxyId: null }) };
     });
-  }, { rollback: false });
+  });
   const content = JSON.stringify(
     { format: "openbrowser-profiles", version: 1, profiles: rows.map(row => row.exported) }, null, 2,
   );
@@ -106,7 +106,7 @@ async function transferImport(service) {
     value.profiles.some(row => !row || typeof row !== "object" || Array.isArray(row))
   )
     throw Error("Invalid profile exchange file");
-  return service.enqueueLocal(() => commitImport(service, value.profiles));
+  return service.enqueueLocal(() => commitImport(service, value.profiles), ["groups"]);
 }
 
 async function commitImport(service, rows) {
@@ -145,7 +145,7 @@ async function commitImport(service, rows) {
   const originalGroups = service.data.groups;
   if (additions.length) {
     service.data.groups = [...originalGroups, ...additions];
-    await service.save();
+    await service.save("metadata");
   }
   try {
     let number = maxProfileNumber(e.profiles.values());
@@ -154,7 +154,7 @@ async function commitImport(service, rows) {
   } catch (error) {
     if (additions.length) {
       service.data.groups = originalGroups;
-      try { await service.save(); }
+      try { await service.save("metadata"); }
       catch (rollbackError) { throw new AggregateError([error, rollbackError], "导入失败且新增项目未能撤销"); }
     }
     throw error;

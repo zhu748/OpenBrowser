@@ -2,12 +2,10 @@
 
 const assert = require('node:assert/strict');
 const { randomBytes } = require('node:crypto');
-const { readFileSync } = require('node:fs');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
-const { Script } = require('node:vm');
 const { BrowserEngine } = require('../../engine');
 const { encodeLocalStore } = require('../../rebuild/local-store');
 const { startupConfig } = require('../../rebuild/local-api');
@@ -16,12 +14,7 @@ const cloudOps = require('../cloud-ops');
 const cloudSync = require('../cloud-sync');
 const { saveRestoreState } = require('../cloud/restore-state');
 
-const filename = path.join(__dirname, '../../main.js');
-const source = readFileSync(filename, 'utf8');
-const first = source.indexOf('function beginQuitCleanup()');
-const last = source.indexOf('// A renderer or helper', first);
-assert.ok(first >= 0 && last > first);
-const quit = new Script(source.slice(first, last) + '\nbeginQuitCleanup', { filename });
+const { createQuitCleanup } = require('../../main/quit-cleanup');
 const oldName = 'Known-good profile';
 const oldGroups = [{ id: 'local', name: 'Known-good group' }];
 const nextName = 'Current fixture profile';
@@ -72,17 +65,16 @@ async function fixture(t) {
     cloudSync.buildBackupPackage = options => { backupBuilds++; return run(options); };
     t.after(() => { cloudSync.buildBackupPackage = build; });
   };
-  const runQuit = ({ flushError, initComplete = true, afterDrain } = {}) => quit.runInNewContext({
-    startup: { cancel() {} }, async stopAutomationForQuit() {},
-    app, engine: currentEngine, engineInitComplete: initComplete, automation: null, localUiService: null, localUiSync: null, liveSync: null,
-    fatalFailure: false, quitting: false, quitCleanupPromise: null, quitCleanupSettled: false,
-    console: { warn: (...args) => warnings.push(args.join(' ')) },
-    destroyTray() {}, stopShortcutBridge() {}, cloudOps,
-    settingsStore: { getLocalSettings: () => settings, saveLocalSettings: save,
-      async flushSettingsWriter() { flushes++; if (flushError) throw Error('synthetic failed settings flush'); } },
-    async drainBrowsersForQuit() { await afterDrain?.(); return { stopped: true, remaining: [], errors: [] }; },
-    lifecycleTimeout: promise => promise,
-  })();
+  const runQuit = ({ flushError, initComplete = true, afterDrain } = {}) => createQuitCleanup({
+    begin: () => currentEngine?.beginShutdown(),
+    async drain() { await afterDrain?.(); return { stopped: true, remaining: [] }; },
+    flushEngine: () => currentEngine?.flushPersistence(),
+    async flushSettings() { flushes++; if (flushError) throw Error('synthetic failed settings flush'); },
+    canBackUp: () => Boolean(currentEngine) && initComplete,
+    backUp: cloudOps.runQuitCloudBackup,
+    finish: () => app.exit(0),
+    warn: (...args) => warnings.push(args.join(' ')),
+  }).start();
   return {
     root, journal, engine, instrumentBuild, runQuit, writeProfile,
     pendingBytes: () => Buffer.from(encryptCredential(JSON.stringify(pending))),

@@ -1,14 +1,16 @@
 'use strict';
 
+const { trackIpcRequests } = require('./ipc-requests');
+
 /** Extension IPC domain; all handlers use the host's trusted registration. */
-function registerExtensionIpc({ registerTrustedIpc, engine, dialog, sanitizeIds, fetchStorePackage }) {
+function registerExtensionIpc({ registerTrustedIpc, engine, dialog, sanitizeIds, fetchStorePackage, requests = trackIpcRequests() }) {
   let actions = Promise.resolve();
   function registerAction(channel, handler) {
-    registerTrustedIpc(channel, (...args) => {
+    registerTrustedIpc(channel, requests.wrap((...args) => {
       const next = actions.then(() => handler(...args));
       actions = next.catch(() => {});
       return next;
-    });
+    }));
   }
   // Batch stop+restart for the extension install / global-toggle flows. This
   // used to be two serial for-loops: one failing stop aborted the whole batch
@@ -57,8 +59,10 @@ function registerExtensionIpc({ registerTrustedIpc, engine, dialog, sanitizeIds,
   }
   registerTrustedIpc('extensions:list', () => engine.listExtensions());
   registerAction('extensions:add-folder', async () => {
+    requests.assertOpen();
     const result = await dialog.showOpenDialog({ title: '选择已解压的 Chrome 扩展目录', properties: ['openDirectory'] });
     if (result.canceled || !result.filePaths[0]) return { canceled: true };
+    requests.assertOpen();
     const extension = await engine.addExtension(result.filePaths[0]);
     const assignment = await engine.setExtensionEnabledAll(extension.id, true);
     const ids = [...engine.profiles.keys()];

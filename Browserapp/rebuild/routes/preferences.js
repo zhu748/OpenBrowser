@@ -15,7 +15,7 @@ async function activityAppend(service, p) {
     at: new Date().toISOString(),
   });
   service.data.activity = service.data.activity.slice(-500);
-  await service.save();
+  await service.save("preferences");
   return true;
 }
 
@@ -27,10 +27,10 @@ async function settingsSet(service, p) {
   if (!object(p)) throw Error("Invalid settings");
   const current = service.data.settings;
   const next = { ...current, ...p };
-  // Identical saves from multiple windows do not need another whole-store write.
+  // Identical saves from multiple windows do not need another disk write.
   if (isDeepStrictEqual(current, next)) return true;
   service.data.settings = next;
-  await service.save();
+  await service.save("preferences");
   return true;
 }
 
@@ -56,7 +56,7 @@ async function notificationsAppend(service, p) {
     read: false,
   });
   service.data.notifications = service.data.notifications.slice(-100);
-  await service.save();
+  await service.save("preferences");
   return true;
 }
 
@@ -73,15 +73,15 @@ async function notificationsRead(service, p) {
     notice.read = true;
     changed = true;
   }
-  if (changed) await service.save();
+  if (changed) await service.save("preferences");
   return true;
 }
 
 module.exports = [
-  ["activity:append", activityAppend, "serial"],
+  ["activity:append", activityAppend, "serial", ["activity"]],
   ["settings:get", settingsGet, "read"],
-  ["settings:set", settingsSet, "serial"],
+  ["settings:set", settingsSet, "serial", ["settings"]],
   ["notifications:list", notificationsList, "read"],
-  ["notifications:append", notificationsAppend, "serial"],
-  ["notifications:read", notificationsRead, "serial"],
+  ["notifications:append", notificationsAppend, "serial", ["notifications"]],
+  ["notifications:read", notificationsRead, "serial", ["notifications"]],
 ];

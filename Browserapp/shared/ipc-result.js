@@ -14,7 +14,9 @@
       const detail = { message: String(error?.message || error || 'Operation failed') };
       if (typeof error?.code === 'string' || typeof error?.code === 'number') detail.code = error.code;
       if (Array.isArray(error?.stale)) {
-        detail.stale = error.stale.map(({ id, baseRev, rev }) => ({ id, baseRev, rev }));
+        detail.stale = error.stale
+          .filter(row => typeof row?.id === 'string' && Number.isSafeInteger(row.baseRev) && Number.isSafeInteger(row.rev))
+          .map(({ id, baseRev, rev }) => ({ id, baseRev, rev }));
       }
       if (Number.isSafeInteger(error?.completed) && error.completed >= 0) detail.completed = error.completed;
       if (Array.isArray(error?.remainingIds)) {

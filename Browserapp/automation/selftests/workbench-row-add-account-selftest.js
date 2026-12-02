@@ -115,7 +115,7 @@ async function fixture(t, sqlite) {
   engine.on(event => onEvent?.(event));
   const bridgeCode = (await read('rebuild/renderer-bridge.js')).replace(/^import\s+[\s\S]*?;$/gm, '');
   const { isProjectListChange } = await import('../../rebuild/workbench-table.mjs');
-  const bridge = vm.createContext({
+  const bridge = vm.createContext({ ipcResult: require('../../shared/ipc-result'),
     createProfileLifecycleBridge: () => ({ handle: noop }),
     invalidateProfileTableCache: () => activity.push('invalidated'),
     invalidateProjectListCache: noop,

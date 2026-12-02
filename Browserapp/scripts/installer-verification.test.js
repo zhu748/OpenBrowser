@@ -72,9 +72,10 @@ test('one exact manifest drives NSIS copy and deletion; unowned siblings survive
   assert(!disk.has(target('empty')));
 });
 
-test('reapplying the installer plan preserves and reopens a window from the roaming data directory', async t => {
+test('reapplying the installer plan preserves windows and split workbench preferences in roaming data', async t => {
   const { dir, render } = fixture(t);
   const { BrowserEngine } = require('../engine');
+  const { LocalService } = require('../rebuild/local-service');
   const local = path.join(dir, 'AppData', 'Local');
   const roaming = path.join(dir, 'AppData', 'Roaming');
   const userData = resolveUserDataRoot({ appData: roaming, argv: [], env: {} });
@@ -93,6 +94,7 @@ test('reapplying the installer plan preserves and reopens a window from the roam
   const oldKey = process.env.OPENBROWSER_MASTER_KEY;
   process.env.OPENBROWSER_MASTER_KEY = randomBytes(32).toString('hex');
   let engine;
+  const workbench = () => new LocalService({ root: userData, engine });
   const boot = async () => {
     fs.mkdirSync(userData, { recursive: true });
     engine = new BrowserEngine({ getPath: () => userData });
@@ -102,6 +104,10 @@ test('reapplying the installer plan preserves and reopens a window from the roam
     installFiles();
     await boot();
     await engine.commitProfiles([{ id: 'fixture-window', name: 'Keep this window' }]);
+    const service = workbench();
+    await service.request('groups:save', { projectName: 'Keep this project' });
+    await service.request('settings:set', { batchOpenLayout: 'tile' });
+    assert(fs.existsSync(path.join(userData, 'rebuild-local.json.preferences-0.enc')));
     await engine.flushPersistence();
     engine.sqliteStore?.close();
     engine = null;
@@ -124,6 +130,9 @@ test('reapplying the installer plan preserves and reopens a window from the roam
     await boot();
     assert.equal(engine.profileForEdit('fixture-window').profile.name, 'Keep this window');
     assert.equal(fs.readFileSync(browserData, 'utf8'), 'fixture browser state');
+    const reopened = workbench();
+    assert.equal((await reopened.request('settings:get')).batchOpenLayout, 'tile');
+    assert((await reopened.request('groups:list')).some(group => group.projectName === 'Keep this project'));
   } finally {
     engine?.sqliteStore?.close();
     if (oldKey === undefined) delete process.env.OPENBROWSER_MASTER_KEY;

@@ -77,10 +77,11 @@ walk.simple(parse(preload), { CallExpression(node) {
     ops.set(property.key.name || property.key.value, { file: "preload.js", line: property.loc.start.line, channels });
   }
 } });
+const ipcRegistrars = new Set(["registerTrustedIpc", "register", "registerWrite", "registerAction", "handle"]);
 for (const file of ["main.js", ...fs.readdirSync(path.join(base,"main")).filter(file=>file.endsWith(".js")).map(file=>"main/"+file)]) {
   const code = fs.readFileSync(path.join(base, file), "utf8");
   walk.simple(parse(code), { CallExpression(node) {
-    if (["registerTrustedIpc", "register", "handle"].includes(node.callee.name || node.callee.property?.name) && typeof literal(node.arguments[0]) === "string")
+    if (ipcRegistrars.has(node.callee.name || node.callee.property?.name) && typeof literal(node.arguments[0]) === "string")
       handlers.set(literal(node.arguments[0]), { file, line: node.loc.start.line });
   } });
 }

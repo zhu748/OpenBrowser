@@ -2,17 +2,23 @@
 
 const { existsSync } = require('node:fs');
 const { captureIpcResult } = require('../shared/ipc-result');
+const { trackIpcRequests } = require('./ipc-requests');
 
-function registerWorkbenchRequest({ registerTrustedIpc, ready, dialogs, workspaces, getSync, getLocalService }) {
-  registerTrustedIpc('rebuild:request', (event, method, payload) => captureIpcResult(async () => {
-    await ready;
+function registerWorkbenchRequest({ registerTrustedIpc, ready, dialogs, workspaces, getSync, getLocalService, isQuitting = () => false }) {
+  const requests = trackIpcRequests(isQuitting);
+  function dispatch(event, method, payload) {
     if (typeof method === 'string') {
       if (method.startsWith('ui:dialog:')) return dialogs.request(method, payload, event.sender);
       if (method.startsWith('ui:workspace:')) return workspaces.request(method, payload, event.sender);
       if (method.startsWith('sync:')) return getSync().request(method, payload);
     }
     return getLocalService().request(method, payload);
+  }
+  registerTrustedIpc('rebuild:request', (event, method, payload) => captureIpcResult(async () => {
+    await ready;
+    return requests.run(() => dispatch(event, method, payload));
   }));
+  return requests.drain;
 }
 
 function registerStartupIpc({ registerTrustedIpc, ready, app, getEngine, getAutomation, settingsStore, defaultProfileDataRoot, syncSession }) {

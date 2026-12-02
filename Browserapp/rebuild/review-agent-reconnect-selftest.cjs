@@ -7,7 +7,7 @@ const { _electron: electron } = require("playwright"),
   path = require("node:path"),
   http = require("node:http"),
   assert = require("node:assert/strict"),
-  { waitUntil } = require("./selftest-helpers.cjs");
+  { openWorkspacePage, waitUntil } = require("./selftest-helpers.cjs");
 (async () => {
   const repo = path.resolve(__dirname, "../.."),
     data = await createTestDirectory("review-reconnect-"),
@@ -61,6 +61,7 @@ const { _electron: electron } = require("playwright"),
         result.externalRequests.push(r.url());
     });
     await page.getByText("暂无窗口", { exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => typeof globalThis.__localAgentChannel), "undefined");
     await app.evaluate(
       (_electron, file) => {
         const { AgentService } = process.mainModule.require(file),
@@ -93,7 +94,7 @@ const { _electron: electron } = require("playwright"),
           }
         );
       });
-    await page.reload();
+    page = await openWorkspacePage(app, "/agent-console");
     await waitUntil(async () =>
       String((await state())?.error).includes("fixture info"),
     );

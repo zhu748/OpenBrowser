@@ -42,7 +42,7 @@ async function setDefault(service,p,{app,shell}=require('electron')){
  const spec=launchSpec(app),protocols=['http','https'];
  // Record the chosen target before changing OS handlers. An immediately
  // dispatched OS URL must already know which isolated profile to launch.
- service.data.settings.defaultProfileId=id;await service.save();
+ service.data.settings.defaultProfileId=id;await service.save("preferences");
  try {
  if(process.platform==='linux'){
   await fs.mkdir(process.env.XDG_CONFIG_HOME||path.join(app.getPath('home'),'.config'),{recursive:true,mode:0o700});

@@ -47,7 +47,7 @@ async function fixture() {
   const tableRef = vue.shallowRef({ getParams: () => ({ ...params }), getDataList: () => page.value });
   const reads = [], removals = [], warnings = [], disposers = [];
   let pauseClosed, pauseRead, canPurge = true;
-  const renderer = vm.createContext({
+  const renderer = vm.createContext({ ipcResult: require('../../shared/ipc-result'),
     $t: value => value, createProfileLifecycleBridge: () => ({}),
     rebuild: {
       async request(method, input) {

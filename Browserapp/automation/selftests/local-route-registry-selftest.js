@@ -6,32 +6,85 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { LocalService } = require('../../rebuild/local-service');
-const { createLocalRouteRegistry, localRoutes } = require('../../rebuild/local-route-registry');
+const { createLocalRouteRegistry, localRoutes, resolveLocalRoute } = require('../../rebuild/local-route-registry');
 
 const handle = async () => true;
-assert.throws(() => createLocalRouteRegistry([[['a:b', handle, 'serial'], ['a:b', handle, 'parallel']]]), /Duplicate/);
+assert.throws(() => createLocalRouteRegistry([[['a:b', handle, 'serial', []], ['a:b', handle, 'parallel']]]), /Duplicate/);
 assert.throws(() => createLocalRouteRegistry([[['a:b', null, 'serial']]]), /Missing local handler/);
 assert.throws(() => createLocalRouteRegistry([[['a:b', handle]]]), /execution policy/);
 assert.throws(() => createLocalRouteRegistry([[['a:b', handle, 'read', false]]]), /data policy/);
+for (const scope of [undefined, false, ['unknown'], ['groups', 'groups']])
+  assert.throws(() => createLocalRouteRegistry([[['a:b', handle, 'serial', scope]]]), /rollback scope/);
+assert.throws(() => createLocalRouteRegistry([[['a:b', handle, 'parallel', ['groups']]]]), /data policy/);
 const exact = async () => 'exact';
-const registry = createLocalRouteRegistry([[['a:', handle, 'serial'], ['a:b', exact, 'parallel']]]);
+const registry = createLocalRouteRegistry([[['a:', handle, 'serial', []], ['a:b', exact, 'parallel']]]);
 assert.equal(registry.resolve('a:b').handle, exact);
 assert.equal(registry.resolve('a:c').handle, handle);
 for (const routes of [
-  [['a:', handle, 'serial'], ['a:read:', exact, 'read']],
-  [['a:read:', exact, 'read'], ['a:', handle, 'serial']],
+  [['a:', handle, 'serial', []], ['a:read:', exact, 'read']],
+  [['a:read:', exact, 'read'], ['a:', handle, 'serial', []]],
 ]) {
   const nested = createLocalRouteRegistry([routes]);
   assert.equal(nested.resolve('a:read:list').handle, exact);
   assert.equal(nested.resolve('a:read:list').execution, 'read');
   assert.equal(nested.resolve('a:other').handle, handle);
 }
-assert.ok(localRoutes.every(Object.isFrozen));
+assert.ok(localRoutes.every(route => Object.isFrozen(route) && Object.isFrozen(route.rollbackFields)));
+assert.deepEqual(resolveLocalRoute('api:set').rollbackFields, ['settings']);
+assert.equal(resolveLocalRoute('api:get').execution, 'read');
+assert.deepEqual(resolveLocalRoute('proxies:create').rollbackFields, []);
 
 function deferred() {
   let resolve;
   const promise = new Promise((done) => { resolve = done; });
   return { promise, resolve };
+}
+
+async function checkScopedRollback() {
+  const templates = [{ id: 1, templateName: 'Original', content: '{}' }];
+  const groups = [{ id: 'project', projectName: 'Project' }];
+  const data = {
+    groups, templates,
+    settings: { quickTemplate: { id: 9 }, filterSort: [{ name: 'before', sort: 1 }] },
+    filters: [{ filter_name: 'before' }],
+  };
+  const service = Object.assign(Object.create(LocalService.prototype), {
+    queue: Promise.resolve(), data, load: async () => {}, save: async () => {},
+    proxyStore: () => ({ create: value => value }),
+    automation: () => ({ localApi: { port: 50325, host: '127.0.0.1' } }),
+  });
+  const copies = [];
+  const clone = globalThis.structuredClone;
+  globalThis.structuredClone = value => {
+    copies.push(Object.keys(value));
+    return clone(value);
+  };
+  try {
+    await service.request('settings:set', { compact: true });
+    await service.request('proxies:create', { name: 'Separate store' });
+    assert.equal((await service.request('api:get')).port, 50325);
+    assert.deepEqual(copies, [['settings']], 'external writes and ordered reads do not snapshot local metadata');
+    service.save = async () => { throw Object.assign(Error('fixture disk full'), { code: 'ENOSPC' }); };
+    await assert.rejects(service.request('filters:save', {
+      old_filter_name: 'before', new_filter_name: 'after',
+    }), { code: 'ENOSPC' });
+    assert.deepEqual(copies.at(-1), ['filters', 'settings']);
+    assert.deepEqual(data.filters, [{ filter_name: 'before' }]);
+    assert.deepEqual(data.settings.filterSort, [{ name: 'before', sort: 1 }]);
+    assert.strictEqual(data.groups, groups);
+    assert.strictEqual(data.templates, templates, 'unrelated fields retain their identity across rollback');
+
+    const saveTemplate = () => service.request('templates:save', { templateName: 'New', content: '{}' });
+    await assert.rejects(saveTemplate(), { code: 'ENOSPC' });
+    assert.equal(Object.hasOwn(data, 'recordIds'), false, 'rollback restores an absent legacy key');
+    assert.deepEqual(data.templates, templates);
+    service.save = async () => {};
+    assert.equal((await saveTemplate()).id, 10);
+    assert.equal(data.recordIds.templates, 10);
+    assert.equal(data.settings.compact, true);
+  } finally {
+    globalThis.structuredClone = clone;
+  }
 }
 
 async function checkActivityRecords() {
@@ -874,6 +927,7 @@ async function main() {
   await assert.rejects(service.request('missing:method'), { code: 'LOCAL_CHANNEL_UNIMPLEMENTED' });
   await service.request('settings:set', { recovered: true });
   assert.equal(service.data.settings.recovered, true);
+  await checkScopedRollback();
   await checkActivityRecords();
   await checkNotificationWrites(service);
   await checkLabelProjection();

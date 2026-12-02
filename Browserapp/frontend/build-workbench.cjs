@@ -87,6 +87,13 @@ function assemble(destination) {
       continue;
     }
     const { source: filename } = entry;
+    if (entry.commonjs) {
+      const { outputFiles } = require("esbuild").buildSync({
+        absWorkingDir: app, entryPoints: [filename], bundle: true, format: "esm", platform: "browser", write: false,
+      });
+      fs.writeFileSync(target, outputFiles[0].contents, { flag: "wx" });
+      continue;
+    }
     const source = fs.readFileSync(path.join(app, filename), "utf8");
     const compile = filename.endsWith(".svg") ? compileWorkbenchIcon : compileWorkbenchComponent;
     const { code, css } = compile({ ...entry, source, filename });

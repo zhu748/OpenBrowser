@@ -25,7 +25,7 @@ function loadSidebarComponent(name, imports = {}) {
     './basecomponent-ClhuVxJN.js': { Z: () => vue.h('svg') },
     './ripple-DKjDc6yC.js': { t: {} },
     './tooltip-BYYKWrvu.js': { t: {} },
-    './hook-CnJE4hRq.js': { m: {} },
+    './workbench-router.js': { menuCommands: {} },
     './roxy-claw-1j3mqM_d.js': { n: () => ({}) },
     './workbench-sidebar-menu-item.js': {
       default: vue.defineComponent({ render: () => vue.h('a', { href: '/projects/offline' }, 'Offline project') }),

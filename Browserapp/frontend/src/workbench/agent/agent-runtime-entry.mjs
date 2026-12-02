@@ -10,8 +10,6 @@ import {
   retryIcon as Xf,
 } from './workbench-tool-event-labels.js';
 import {
-  batchCreateRoute as _p,
-  createAutomationRoute as Ip,
   batchCreateGuide,
   automationGuide,
 } from './workbench-agent-route-intents.js';
@@ -264,21 +262,6 @@ function fillSampleInputs(prompt, template, locale) {
   );
 }
 var Onboarding = { render: () => null };
-export { Ip as N, _p as P };
-export {
-  ConfirmDialog as K,
-  ConfirmDialog as agentConfirmDialog,
-  TieredMenu as s,
-  SplitButton as o,
-} from './workbench-prime-menus.js';
-export {
-  router as d,
-  installRouter as f,
-  menuCommands as m,
-  useAgentNavigation as u,
-  useBusinessCode as w,
-} from './workbench-router.js';
-
 export const chatWorkspaceRuntime = {
   jt,
   kt,

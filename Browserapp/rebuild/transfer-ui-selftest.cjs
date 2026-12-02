@@ -144,7 +144,7 @@ async function fixture(t, { sqlite, count = 2 }) {
       } };
     } });
     const tr = (key, values = {}) => (packs[locale][key] || key).replace(/\{(\w+)\}/g, (_, name) => values[name]);
-    const context = vm.createContext({ rebuild: bridge.rebuild, createProfileLifecycleBridge: () => ({ handle: noop }),
+    const context = vm.createContext({ ipcResult: require('../shared/ipc-result'), rebuild: bridge.rebuild, createProfileLifecycleBridge: () => ({ handle: noop }),
       $t: tr, currentScope: () => null, invalidateProfileTableCache: noop, invalidateProjectListCache: noop,
       isProjectListChange, __localSubscriptions: subscriptions });
     vm.runInContext(bridgeSource, context);

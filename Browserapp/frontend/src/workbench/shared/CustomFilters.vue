@@ -6,7 +6,7 @@ import { Z as Icon } from './basecomponent-ClhuVxJN.js';
 import { t as vRipple } from './ripple-DKjDc6yC.js';
 import { t as Button } from './rx-button-DyzuUt-V.js';
 import { t as Checkbox } from './rx-checkbox-BrC0MzoD.js';
-import { o as SplitButton, s as TieredMenu } from './hook-CnJE4hRq.js';
+import { SplitButton, TieredMenu } from './workbench-prime-menus.js';
 import { t as formatDate } from './format-_cvrr_iF.js';
 import { t as Input } from './m-input-text-JVbCgVJP.js';
 import { t as useDialog } from './useDialog-BC-nc8J-.js';

@@ -5,7 +5,7 @@ import {
 } from './utils-BIWenCnY.js';
 import { a as storeToRefs, n as useFeedback } from './agent-BmSFI9WH.js';
 import { r as eventBus } from './rich-html-link-VdBpR3Cm.js';
-import { w as useBusinessCode } from './hook-CnJE4hRq.js';
+import { useBusinessCode } from './workbench-router.js';
 import { t as useDialog } from './useDialog-BC-nc8J-.js';
 import { t as useNetworkChecks } from './hooks-Jw3GridD.js';
 import { a as generateProfileName } from './quick-kroUOSn_.js';

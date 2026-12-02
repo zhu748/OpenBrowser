@@ -57,13 +57,15 @@ const { attachShellNavigationGuard, createShellNavigationPolicy } = require('./a
 const { fetchStorePackage, fetchChromeStoreIcon, fetchChromeStoreMetadata } = require('./main/chrome-store-metadata');
 const { startAutomation } = require('./automation');
 
-const { ensureDataRootIsolationSecure, terminateProcessesUsingProfile, sanitizeIds } = require('./automation/isolation');
+const { ensureDataRootIsolationSecure, sanitizeIds } = require('./automation/isolation');
 const { createCrashHandler, buildHelperProcessGoneReport } = require('./automation/crash-report');
 const { writeBrowserStartupDiagnostic } = require('./engine/diagnostics');
 const appUpdate = require('./automation/app-update');
 const settingsStore = require('./automation/local-settings');
 const cloudOps = require('./automation/cloud-ops');
-const { lifecycleTimeout } = require('./engine/browser-candidates');
+const { createQuitCleanup } = require('./main/quit-cleanup');
+const { trackIpcRequests } = require('./main/ipc-requests');
+const { drainOwnedBrowsers } = require('./main/quit-browser-drain');
 
 const userDataRoot = resolveUserDataRoot({ appData: app.getPath('appData') });
 app.setName('OpenBrowser');
@@ -112,11 +114,10 @@ const handleFatalError = require('./main/fatal-error').createFatalErrorHandler({
   log: logGlobalFailure,
   shutdown: () => {
     fatalFailure = true;
-    engine?.beginShutdown?.();
-    // A stalled Agent/store shutdown must not keep external browsers alive
-    // until the fatal deadline terminates their controlling host.
-    drainBrowsersForQuit().catch(error => logGlobalFailure('fatal-browser-drain', error));
-    return beginQuitCleanup();
+    const cleanup = quitCleanup.start();
+    // Start the browser drain immediately under the fatal deadline.
+    quitCleanup.drainBrowsers().catch(error => logGlobalFailure('fatal-browser-drain', error));
+    return cleanup;
   },
   exit: code => app.exit(code),
 });
@@ -181,13 +182,13 @@ const proxyStoreAccessor = () => {
 };
 let automationStartup;
 let quitting = false;
-let quitCleanupPromise = null;
-let quitBrowserDrain = null;
+let drainWorkbenchRequests;
+const classicRequests = trackIpcRequests(() => quitting);
+let startupLocalStore;
 let localUiService;
 let localUiDialogs;
 let localUiWorkspaces;
 let localUiSync;
-let quitCleanupSettled = false;
 const syncSession = createSyncSession({
   getEngine: () => engine, getController: () => liveSync, sanitizeIds, tile,
   syncTabs: syncTabsFromMaster, color: (action) => localUiSync?.request('sync:' + action + '-color'),
@@ -197,20 +198,18 @@ const windows = new Set();
 let mainWindow = null;
 async function handleProfileLaunch(argv) {
   try {
-    const request = require('./rebuild/host-actions').parseLaunch(argv);
+    const { parseLaunch, openLaunch } = require('./rebuild/host-actions');
+    const request = parseLaunch(argv);
     if (!request.id && !request.urls.length) return;
     await startup.ready;
     if (quitting) throw Error('应用正在退出');
     let defaultId;
     if (!request.id) {
-      if (localUiService) defaultId = (await localUiService.request('settings:get')).defaultProfileId;
-      else {
-        const { data: saved } = await require('./rebuild/local-store').readLocalStore(path.join(app.getPath('userData'), 'rebuild-local.json'));
-        if (saved.version !== 1) throw Error('不支持的本地设置版本');
-        defaultId = saved.settings?.defaultProfileId;
-      }
+      defaultId = localUiService
+        ? await localUiService.readSetting('defaultProfileId')
+        : (await startupLocalStore.read()).data.settings?.defaultProfileId;
     }
-    await require('./rebuild/host-actions').openLaunch(engine, request, defaultId);
+    if (!quitting) await openLaunch(engine, request, defaultId);
   } catch (error) {
     console.error('[OpenBrowser] profile launcher:', error.message);
     try { dialog.showErrorBox('OpenBrowser', error.message); } catch (_) {}
@@ -313,7 +312,6 @@ function unregisterTrackedShortcuts() {
 }
 let shortcutActionInFlight = false;
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function emit(value) {
   // Per-window isolation: webContents.send on a window destroyed between the
@@ -948,9 +946,9 @@ function prepareDesktop() {
   session.defaultSession.setPermissionCheckHandler(() => false);
   // The renderer can paint while storage loads. Register its entry points
   // before creating the window so the first invokes can wait on readiness.
-  if (roxyPreview) registerWorkbenchRequest({
+  if (roxyPreview) drainWorkbenchRequests = registerWorkbenchRequest({
     registerTrustedIpc, ready: startup.ready, dialogs: localUiDialogs, workspaces: localUiWorkspaces,
-    getSync: () => localUiSync, getLocalService,
+    getSync: () => localUiSync, getLocalService, isQuitting: () => quitting,
   });
   registerStartupIpc({ registerTrustedIpc, ready: startup.ready, app,
     getEngine: () => engine, getAutomation: () => automation, settingsStore, defaultProfileDataRoot, syncSession });
@@ -962,7 +960,7 @@ function getLocalService() {
     localUiService = new LocalService({
       engine, root: app.getPath('userData'), dialog, window: () => BrowserWindow.getFocusedWindow() || mainWindow,
       proxyStore: proxyStoreAccessor, accountStore: () => automation?.accountStore, automation: () => automation,
-      beforeRemove: beforeProfileRemoval, isSynchronizing: syncSession.includes,
+      beforeRemove: beforeProfileRemoval, isSynchronizing: syncSession.includes, readInitialStore: startupLocalStore.take,
     });
   }
   return localUiService;
@@ -975,7 +973,9 @@ async function initializeDesktop(localSettings, isPending) {
     requestSystemNetwork: require('./main/system-network').createSystemNetworkRequester(session),
   });
   liveSync = new LiveSyncController(engine, syncSession.handle);
-  const apiConfigReady = require('./rebuild/local-api').startupConfig(app.getPath('userData')).catch(error => {
+  const root = app.getPath('userData');
+  startupLocalStore = require('./rebuild/local-store').prepareLocalStore(root, { prefetch: roxyPreview });
+  const apiConfigReady = require('./rebuild/local-api').startupConfig(root, startupLocalStore.read).catch(error => {
     emit({ type: 'local-api-error', message: error.message });
     console.error('Local API configuration could not be loaded:', error.message);
     return { open: false };
@@ -1031,12 +1031,9 @@ async function initializeDesktop(localSettings, isPending) {
     getEngine: () => engine, getAutomation: () => automation, getMainWindow: () => mainWindow,
     defaultProfileDataRoot, isQuitting: () => quitting, destroyTray, applyWindowChrome, updateProfileDataRoot });
   registerKernelIpc({ registerTrustedIpc, engine, dialog });
-  registerProfileIpc({
-    registerTrustedIpc, engine, sanitizeIds,
-    beforeRemove: beforeProfileRemoval,
-  });
+  registerProfileIpc({ registerTrustedIpc, engine, sanitizeIds, beforeRemove: beforeProfileRemoval, requests: classicRequests });
 
-  registerExtensionIpc({ registerTrustedIpc, engine, dialog, sanitizeIds, fetchStorePackage });
+  registerExtensionIpc({ registerTrustedIpc, engine, dialog, sanitizeIds, fetchStorePackage, requests: classicRequests });
 
   registerSyncIpc({ registerTrustedIpc, engine, liveSync, syncSession, actions: syncActions });
 
@@ -1049,9 +1046,9 @@ async function initializeDesktop(localSettings, isPending) {
   registerTrustedIpc('automation:isolation-audit', () => engine.isolationAudit());
   registerTrustedIpc('automation:build-ua', (_event, payload = {}) => require('./automation/editor-ua').buildEditorUa(engine, payload));
 
-  registerProxyIpc({ registerTrustedIpc, getEngine: () => engine, getProxyStore: proxyStoreAccessor, sanitizeIds });
+  registerProxyIpc({ registerTrustedIpc, getEngine: () => engine, getProxyStore: proxyStoreAccessor, sanitizeIds, requests: classicRequests });
   registerAutomationControlIpc({ registerTrustedIpc, getAutomation: () => automation,
-    getMainWindow: () => mainWindow, app, dialog });
+    getMainWindow: () => mainWindow, app, dialog, requests: classicRequests });
   registerAppCenterIpc({ registerTrustedIpc, getAppCenter: () => automation?.appCenter,
     fetchChromeStoreIcon, fetchChromeStoreMetadata });
 
@@ -1088,9 +1085,13 @@ async function initializeAutomation(apiConfigReady, isPending) {
   }
 }
 
-async function stopAutomationForQuit() {
+async function stopAutomationForQuit(waitForWrites) {
   await automationStartup;
-  await automation?.stop?.();
+  await automation?.stop?.(waitForWrites);
+}
+
+function drainRendererRequests() {
+  return Promise.all([drainWorkbenchRequests?.(), classicRequests.drain()]);
 }
 
 const startup = createDesktopStartup({
@@ -1101,157 +1102,42 @@ const startup = createDesktopStartup({
     appUpdate.startAppUpdateWatcher();
   },
 });
-app.whenReady().then(startup.run, reportStartupFailure);
+if (gotSingleInstanceLock) app.whenReady().then(startup.run, reportStartupFailure);
 
-async function stopAllForQuit() {
-  if (!engine) return { stopped: true, remaining: [], errors: [] };
-  const lifecycleIds = () => [...new Set([
-    ...(engine.running?.keys?.() || []),
-    ...(engine.starting?.keys?.() || []),
-    ...(engine.stopping?.keys?.() || []),
-  ])];
-  let result = null;
-  const errors = [];
-  try { result = await engine.stopAll(); } catch (error) {
-    errors.push(String(error?.message || error));
-  }
-  let remaining = Array.isArray(result?.remaining) ? result.remaining : [];
-  if (!result) remaining = lifecycleIds();
-  if (Array.isArray(result?.errors)) errors.push(...result.errors);
-  for (let attempt = 0; attempt < 2 && remaining.length; attempt += 1) {
-    await Promise.allSettled(remaining.map((id) => lifecycleTimeout(
-      Promise.resolve().then(() => engine.stop(id)), 5_000, `Quit browser retry timed out for ${id}`
-    )));
-    await sleep(150 * (attempt + 1));
-    try { result = await engine.stopAll(); } catch (error) {
-      errors.push(String(error?.message || error));
-      result = null;
-    }
-    remaining = Array.isArray(result?.remaining) ? result.remaining : lifecycleIds();
-    if (Array.isArray(result?.errors)) errors.push(...result.errors);
-  }
-  if (remaining.length) {
-    console.warn('OpenBrowser quit left browser environments running, force-terminating:', remaining.join(', '));
-    for (const id of remaining) {
-      const item = engine.running?.get(id) || engine.starting?.get(id) || engine.stopping?.get(id);
-      if (item?.pid) {
-        try {
-          if (process.platform === 'win32') {
-            require('child_process').execFileSync('taskkill.exe', ['/PID', String(item.pid), '/T', '/F'], { windowsHide: true, timeout: 3000 });
-          } else {
-            process.kill(item.pid, 'SIGKILL');
-          }
-        } catch (_) {}
-      }
-      if (item?.root) {
-        // terminateProcessesUsingProfile is synchronous and returns a scan
-        // report (not a promise) — never chain .catch on it.
-        try { terminateProcessesUsingProfile(item.root); } catch (_) {}
-      }
-    }
-  }
-  return { ...(result || {}), stopped: remaining.length === 0, remaining, errors: [...new Set(errors)] };
-}
-
-function drainBrowsersForQuit() {
-  quitBrowserDrain ||= Promise.resolve().then(() => stopAllForQuit());
-  return quitBrowserDrain;
-}
-
-function beginQuitCleanup() {
-  if (quitCleanupPromise) return quitCleanupPromise;
-  quitting = true;
-  startup.cancel();
-  engine?.beginShutdown?.();
-  destroyTray();
-  let stopResult = { stopped: false, remaining: [], errors: [] };
-  let persistenceFailed = false;
-  const stageTimeoutMs = 15_000;
-  const runStage = (name, action, timeout = stageTimeoutMs) => lifecycleTimeout(
-    Promise.resolve().then(action), timeout, `Quit ${name} timed out after ${timeout / 1000}s`
-  );
-  const runFlush = async (name, action) => {
-    try { await runStage(name, action); }
-    catch (error) {
-      persistenceFailed = true;
-      console.warn(`OpenBrowser quit ${name} failed:`, error?.message || error);
-    }
-  };
-  quitCleanupPromise = Promise.resolve()
-    .then(async () => {
-      const services = [
-        ['local-sync', () => localUiSync?.shutdown()],
-        ['local-agent', () => localUiService?.agent?.shutdown()],
-        ['cookie-robot', () => localUiService?.robot?.shutdown()],
-        ['local-extensions', async () => { await localUiService?.queue; await localUiService?.extensions?.shutdown(); }],
-      ];
-      await Promise.all(services.map(async ([service, shutdown]) => {
-        try { await runStage(service, shutdown); }
-        catch (error) {
-          persistenceFailed = true;
-          const message = error?.message || String(error);
-          console.warn('OpenBrowser quit local service failed:', service, message);
-          try {
-            await runStage('diagnostic', () => writeBrowserStartupDiagnostic(app.getPath('userData'), {
-              type: 'local-service-shutdown-error', service, message,
-            }), 2_000);
-          } catch (error) { console.warn('OpenBrowser quit diagnostic failed:', error.message); }
-        }
-      }));
-    })
-    .then(async () => {
-      try { stopResult = await drainBrowsersForQuit(); }
-      catch (error) {
-        persistenceFailed = true;
-        console.warn('OpenBrowser quit browser drain failed:', error?.message || error);
-      }
-    })
-    .then(() => runFlush('engine flush', () => engine?.flushPersistence?.()))
-    // A settings change made moments before quitting may still be inside the
-    // quiet period; write it out before the process goes away.
-    .then(() => runFlush('settings flush', () => settingsStore.flushSettingsWriter()))
-    .then(() => {
-      try { liveSync?.stop?.(); } catch (error) {
-        console.warn('OpenBrowser quit live-sync cleanup failed:', error?.message || error);
-      }
-    })
-    .then(() => runFlush('automation cleanup', stopAutomationForQuit))
-    .then(async () => {
-      // Stop browsers and flush close-time state before packaging browser data.
-      // Otherwise the backup can capture stale cookies or locked SQLite/LevelDB files.
-      if (!stopResult.stopped) return;
-      if (stopResult.remaining.length) return;
-      if (persistenceFailed) return;
-      if (fatalFailure || !engine || !engineInitComplete) return;
-      try {
-        // The quit chain is the only path that actually exits the app, so a
-        // hung backup (network mount, huge browser-data archive) must not
-        // keep the windowless process alive indefinitely.
-        await lifecycleTimeout(
-          cloudOps.runQuitCloudBackup(),
-          90_000,
-          'Quit auto-backup timed out after 90s; exiting anyway'
-        );
-      } catch (error) {
-        if (error?.code === 'CLOUD_QUIT_BACKUP_BLOCKED' || error?.code === 'CLOUD_AUTO_BACKUP_INCOMPLETE') {
-          console.warn('OpenBrowser quit auto-backup skipped:', error.message);
-          return; // A safety veto must not rewrite settings during recovery.
-        }
-        // Never replay the configuration a failed or timed-out upload used.
-        console.warn('OpenBrowser quit auto-backup failed.');
-      }
-    })
-    .finally(() => {
-      // app.quit() here re-enters before-quit; Electron resets is_quitting_
-      // when the handler calls preventDefault, and the quitting guard would
-      // swallow that second quit forever (deadlock: no window, no tray, no
-      // exit). Exit directly and finish the will-quit work ourselves.
-      quitCleanupSettled = true;
-      try { stopShortcutBridge(); } catch (_) {}
-      app.exit(fatalFailure ? 1 : 0);
-    });
-  return quitCleanupPromise;
-}
+const quitCleanup = createQuitCleanup({
+  begin() {
+    quitting = true;
+    startup.cancel();
+    startupLocalStore?.release();
+    engine?.beginShutdown?.();
+    destroyTray();
+  },
+  services: () => [
+    ['automation cleanup', () => stopAutomationForQuit(drainRendererRequests)],
+    ['renderer requests', drainRendererRequests],
+    ['live-sync cleanup', () => liveSync?.stop?.()],
+    ['local-sync', () => localUiSync?.shutdown()],
+    ['local-agent', () => localUiService?.agent?.shutdown()],
+    ['cookie-robot', () => localUiService?.robot?.shutdown()],
+    ['local-extensions', async () => {
+      await localUiService?.queue;
+      await localUiService?.extensions?.shutdown();
+    }],
+  ],
+  drain: () => drainOwnedBrowsers(engine),
+  flushEngine: () => engine?.flushPersistence?.(),
+  flushSettings: settingsStore.flushSettingsWriter,
+  canBackUp: () => !fatalFailure && Boolean(engine) && engineInitComplete,
+  backUp: cloudOps.runQuitCloudBackup,
+  diagnose: (service, message) => writeBrowserStartupDiagnostic(app.getPath('userData'), {
+    type: 'local-service-shutdown-error', service, message,
+  }),
+  finish() {
+    // app.quit() would re-enter before-quit and could bypass or deadlock cleanup.
+    try { stopShortcutBridge(); } catch (_) {}
+    app.exit(fatalFailure ? 1 : 0);
+  },
+});
 
 // A renderer or helper process that dies takes its page down with it, and the
 // report is the only durable record of which page and which reason. It lands in
@@ -1287,15 +1173,15 @@ app.on('before-quit', (event) => {
   // A second quit request during cleanup must not bypass the awaited shutdown
   // chain (stopAll, persistence flush, quit backup): that orphans the external
   // browser kernels and drops pending state changes.
-  if (quitCleanupSettled) return;
+  if (quitCleanup.isSettled()) return;
   event.preventDefault();
-  if (!quitCleanupPromise) beginQuitCleanup();
+  quitCleanup.start();
 });
 app.on('will-quit', () => {
   stopShortcutBridge();
   // before-quit owns the awaited shutdown chain. Do not invoke automation.stop()
   // a second time while local API/RPA/proxy resources are already being closed.
-  if (!quitCleanupPromise) automation?.stop?.().catch(() => {});
+  if (!quitting) automation?.stop?.().catch(() => {});
 });
 app.on('window-all-closed', () => {
   // OpenBrowser owns external browser processes. Closing its last control

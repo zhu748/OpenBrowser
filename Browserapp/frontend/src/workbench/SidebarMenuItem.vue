@@ -5,7 +5,7 @@ import { y as useRoute } from './rich-html-link-VdBpR3Cm.js';
 import { Z as Icon } from './basecomponent-ClhuVxJN.js';
 import { t as vRipple } from './ripple-DKjDc6yC.js';
 import { t as vTooltip } from './tooltip-BYYKWrvu.js';
-import { m as menuCommands } from './hook-CnJE4hRq.js';
+import { menuCommands } from './workbench-router.js';
 import { n as useRoxyClaw } from './roxy-claw-1j3mqM_d.js';
 
 const props = defineProps({ item: { type: Object, required: true }, collapsed: Boolean, submenuId: String });

@@ -51,7 +51,7 @@ async function testEventRanges() {
 
 async function channelFixture(filename = path.resolve(__dirname, '../../rebuild/agent-channel.js'), summaries = []) {
   const { createTaskHistory } = await import('../../rebuild/agent-task-history.mjs');
-  const source = (await fs.readFile(filename, 'utf8')).replace(/^import[\s\S]*?from "[^"]+";\n/gm, '');
+  const source = (await fs.readFile(filename, 'utf8')).replace(/^import\s+(?:\{[^}]*\}\s+from\s+)?"[^"]+";\n/gm, '');
   assert.ok(!/^import /m.test(source), 'channel fixture must remove only its module imports');
   const snapshots = new Map(summaries.map(log => [log.id, { taskLogId: log.id, conversationId: log.conversationId, revision: 3,
     messages: [{ id: 'u-' + log.id, role: 'user', content: 'input' }, { id: 'a-' + log.id, role: 'assistant', content: 'prefix' }] }]));

@@ -1,5 +1,5 @@
-import { yn as windowMentions } from './utils-BIWenCnY.js';
-import { G as readTemplatePrompt } from './CreateTemplateDialog-Bpq9OLTG.js';
+import { yn as windowMentions } from './workbench-agent-template-tokens.js';
+import { readTemplatePrompt } from './workbench-agent-template-catalog.js';
 
 export const prefillKey = 'prefill';
 export const batchCreateIntent = 'batch-create-profiles';

@@ -14,8 +14,10 @@ const { parse } = require('acorn');
 const { mainWindowBounds } = require('../../main/desktop-chrome');
 const { createWindowCloseHandler } = require('../../main/window-close');
 const { createSyncSession } = require('../../main/sync-session');
+const { createQuitCleanup } = require('../../main/quit-cleanup');
 const { createDesktopStartup } = require('../../main/startup');
 const { registerStartupIpc, registerWorkbenchRequest } = require('../../main/workbench-ipc');
+const { registerProfileIpc } = require('../../main/profile-ipc');
 const { unwrapIpcResult } = require('../../shared/ipc-result');
 const { WindowSyncBridge } = require('../window-sync-bridge');
 const { LocalApiServer } = require('../local-api-server');
@@ -376,6 +378,39 @@ test('normal startup keeps engine and window work parallel without opening IPC e
   assert.equal(host.calls.watcher, 1);
 });
 
+test('system URL launch uses the prepared default, then the live queued setting and respects quit', async () => {
+  const ready = Promise.withResolvers(), read = Promise.withResolvers(), entered = Promise.withResolvers();
+  const calls = [], reports = [];
+  const context = {
+    engine: {}, quitting: false, startup: { ready: ready.promise }, localUiService: undefined,
+    startupLocalStore: { read: async () => ({ data: { settings: { defaultProfileId: 'prepared' } } }) },
+    dialog: { showErrorBox: (_title, message) => reports.push(message) }, console: { error() {} },
+    require: module => {
+      assert.equal(module, './rebuild/host-actions');
+      return {
+        parseLaunch: ([id]) => ({ id, urls: ['https://example.test'] }),
+        openLaunch: (_engine, request, fallback) => calls.push(request.id || fallback),
+      };
+    },
+  };
+  const launch = mainFunction('handleProfileLaunch', context);
+  const initial = launch([]);
+  assert.deepEqual(calls, []);
+  ready.resolve();
+  await initial;
+  context.localUiService = { async readSetting(key) { assert.equal(key, 'defaultProfileId'); return 'updated'; } };
+  await launch([]);
+  context.localUiService.readSetting = () => { entered.resolve(); return read.promise; };
+  await launch(['explicit']);
+  const pending = launch([]);
+  await entered.promise;
+  context.quitting = true;
+  read.resolve('too late');
+  await pending;
+  assert.deepEqual(calls, ['prepared', 'updated', 'explicit']);
+  assert.deepEqual(reports, []);
+});
+
 test('quit rejects waiting renderer IPC and blocks runtime publication made after cancellation', async () => {
   const host = hostStartupFixture();
   await host.documentStarted;
@@ -426,6 +461,72 @@ test('quit waits for a late automation mount to close and drains an existing mou
   }
 });
 
+test('quit waits for admitted workbench operations before flushing and rejects new ones', async () => {
+  const handlers = new Map();
+  const admitted = Promise.withResolvers();
+  const complete = Promise.withResolvers();
+  const calls = [];
+  let quitting = false;
+  const drain = registerWorkbenchRequest({
+    registerTrustedIpc: (name, handler) => handlers.set(name, handler),
+    ready: Promise.resolve(), isQuitting: () => quitting,
+    getLocalService: () => ({ async request() { admitted.resolve(); await complete.promise; calls.push('saved'); } }),
+  });
+  const invoke = () => handlers.get('rebuild:request')({}, 'profiles:update', {});
+  const accepted = invoke();
+  await admitted.promise;
+  const quit = createQuitCleanup({
+    begin() { quitting = true; },
+    services: () => [['workbench requests', drain]],
+    drain: async () => ({ stopped: true, remaining: [] }),
+    flushEngine: () => calls.push('flush'), flushSettings() {},
+    canBackUp: () => false, finish: () => calls.push('exit'),
+  }).start();
+  const late = await invoke();
+  assert.throws(() => unwrapIpcResult(late), { code: 'APP_SHUTTING_DOWN' });
+  assert.deepEqual(calls, []);
+  complete.resolve();
+  unwrapIpcResult(await accepted);
+  await quit;
+  assert.deepEqual(calls, ['saved', 'flush', 'exit']);
+});
+
+test('classic profile IPC keeps reads available while draining admitted edits', async () => {
+  const handlers = new Map();
+  const held = Promise.withResolvers();
+  let quitting = false;
+  const drain = registerProfileIpc({
+    registerTrustedIpc: (name, handler) => handlers.set(name, handler),
+    engine: { applyProfileCommands: () => held.promise, status: () => [{ id: 'fixture' }] },
+    isQuitting: () => quitting,
+  });
+  const invoke = (channel, ...args) => handlers.get(channel)({}, ...args);
+  const accepted = invoke('profiles:apply-commands', []);
+  quitting = true;
+  const stopped = drain();
+  const late = await invoke('profiles:apply-commands', []);
+  assert.throws(() => unwrapIpcResult(late), { code: 'APP_SHUTTING_DOWN' });
+  assert.deepEqual(invoke('profiles:status'), [{ id: 'fixture' }]);
+  const pending = Symbol('pending');
+  assert.equal(await Promise.race([stopped, Promise.resolve(pending)]), pending);
+  held.resolve(['saved']);
+  assert.deepEqual(unwrapIpcResult(await accepted), ['saved']);
+  await stopped;
+});
+
+function fixtureQuit(context) {
+  return createQuitCleanup({
+    begin() { context.quitting = true; context.engine?.beginShutdown?.(); },
+    services: () => [['automation cleanup', mainFunction('stopAutomationForQuit', context)]],
+    drain: context.drainBrowsersForQuit,
+    flushEngine: () => context.engine?.flushPersistence?.(),
+    flushSettings: context.settingsStore.flushSettingsWriter,
+    canBackUp: () => Boolean(context.engineInitComplete),
+    backUp: () => context.cloudOps.runQuitCloudBackup(),
+    finish: () => context.app.exit(0),
+  }).start;
+}
+
 test('clean quit drains accepted settings writes but rejects new work after the flush', async () => {
   const settings = startupSettings('ask');
   await settings.started;
@@ -439,21 +540,23 @@ test('clean quit drains accepted settings writes but rejects new work after the 
   const context = {
     mainWindow: { isDestroyed: () => false, webContents: sender },
     localUiDialogs: null, localUiWorkspaces: null, localUiSync: null, localUiService: null,
-    fatalFailure: false, quitting: false, quitCleanupPromise: null, quitCleanupSettled: false,
+    fatalFailure: false, quitting: false,
     isTrustedAppIndexUrl: value => value === sender.getURL(),
     ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) },
     startup: { cancel() {} }, automationStartup: undefined,
     engine: null, liveSync: null, destroyTray() {}, stopShortcutBridge() {},
-    settingsStore: settings.settingsStore,
+    settingsStore: { async flushSettingsWriter() {
+      await settings.settingsStore.flushSettingsWriter();
+      afterFlush.resolve();
+      await exitAllowed.promise;
+    } },
     async drainBrowsersForQuit() { return { stopped: true, remaining: [] }; },
-    lifecycleTimeout: pending => pending,
-    automation: { stop() { afterFlush.resolve(); return exitAllowed.promise; } },
+    automation: null,
     app: { exit: code => exits.push({ code, settings: settings.persisted() }) },
   };
   context.assertTrustedIpcSender = mainFunction('assertTrustedIpcSender', context);
   const registerTrustedIpc = mainFunction('registerTrustedIpc', context);
-  context.stopAutomationForQuit = mainFunction('stopAutomationForQuit', context);
-  const beginQuitCleanup = mainFunction('beginQuitCleanup', context);
+  const beginQuitCleanup = fixtureQuit(context);
   const systemIpcPath = path.resolve(__dirname, '../../main/system-ipc.js');
   const module = { exports: {} };
   runInNewContext(readFileSync(systemIpcPath, 'utf8'), {
@@ -539,19 +642,18 @@ async function profileStorageFixture(t) {
     engine, settingsStore, defaultProfileDataRoot: oldRoot, ensureDataRootIsolationSecure,
     engineInitComplete: true, cloudOps: { runQuitCloudBackup: async () => ({ skipped: true }) },
     createProfileRootRecoveryProbe,
-    quitting: false, quitCleanupPromise: null, quitCleanupSettled: false, fatalFailure: false,
+    quitting: false, fatalFailure: false,
     startup: { cancel() {} }, automationStartup: undefined,
     localUiSync: null, localUiService: null, liveSync: null, automation: null,
     async drainBrowsersForQuit() { return { stopped: true, remaining: [] }; },
     destroyTray() {}, stopShortcutBridge() {}, app: { getPath: name => {
       assert.equal(name, 'userData'); return scratch;
     }, exit: code => exits.push(code) },
-    lifecycleTimeout: pending => pending, console,
+    console,
     emit: value => events.push([value.type, value.profileRoot, engine.getProfileDataRoot(), settingsStore.getLocalSettings().profileDataRoot]),
   };
   const update = mainFunction('updateProfileDataRoot', context);
-  context.stopAutomationForQuit = mainFunction('stopAutomationForQuit', context);
-  const quit = mainFunction('beginQuitCleanup', context);
+  const quit = fixtureQuit(context);
   moduleFrom('../../main/system-ipc.js', { '../automation/local-settings': settingsStore }).registerSystemIpc({
     registerTrustedIpc: (channel, handler) => handlers.set(channel, handler), updateProfileDataRoot: update,
     isQuitting: () => context.quitting, getEngine: () => engine, defaultProfileDataRoot: oldRoot,

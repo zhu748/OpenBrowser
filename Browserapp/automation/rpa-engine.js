@@ -260,6 +260,11 @@ class RpaEngine {
     return this.running.has(taskId) || this.queued.has(taskId);
   }
 
+  shutdown() {
+    this.shuttingDown = true;
+    return this.stop();
+  }
+
   async stop(taskId) {
     // Honest cancel semantics: we only REQUEST cancellation here. The task
     // stays in `running` until its step loop / long-step polls observe the
@@ -393,6 +398,7 @@ class RpaEngine {
   }
 
   _reserveTask(taskId) {
+    if (this.shuttingDown) throw Object.assign(new Error('RPA engine is shutting down'), { code: 'APP_SHUTTING_DOWN', statusCode: 503 });
     if (this.isTaskActive(taskId)) throw new Error('Task already running or queued: ' + taskId);
     this.queued.add(taskId);
     const controller = new AbortController();

@@ -25,11 +25,12 @@ module.exports = [
   // metadata migration before delegating to its own scheduler.
   ["agent:", agent, "parallel", false],
   ["cookie-robot:", cookieRobot, "parallel"],
-  ["api:", api, "serial"],
-  ["extensions:", extensions, "serial"],
+  ["api:set", api, "serial", ["settings"]],
+  ["api:", api, "read"],
+  ["extensions:", extensions, "serial", []],
   ["accounts:list", accounts, "parallel", false],
   ["accounts:import-preview", accounts, "parallel", false],
   ["accounts:export", accounts, "parallel", false],
   ["accounts:export-template", accounts, "parallel", false],
-  ["accounts:", accounts, "serial"],
+  ["accounts:", accounts, "serial", []],
 ];

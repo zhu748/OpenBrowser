@@ -4,6 +4,10 @@
   "assets/layout-C916OUcf.js": "frontend/src/workbench/layout.mjs",
   "assets/create-Bs68oonD.js": "frontend/src/workbench/proxy-create.mjs",
   "assets/local-api.js": "rebuild/renderer-bridge.js",
+  "assets/ipc-result.js": {
+    "source": "shared/ipc-result.js",
+    "commonjs": true
+  },
   "assets/local-pages.js": "rebuild/local-pages.js",
   "assets/agent-channel.js": "rebuild/agent-channel.js",
   "assets/agent-task-history.js": "rebuild/agent-task-history.mjs",

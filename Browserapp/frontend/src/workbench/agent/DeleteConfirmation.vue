@@ -2,7 +2,7 @@
 import { Z as Icon } from './basecomponent-ClhuVxJN.js';
 import { t as Checkbox } from './rx-checkbox-BrC0MzoD.js';
 import { t as vTooltip } from './tooltip-BYYKWrvu.js';
-import { agentConfirmDialog as ConfirmDialog } from './hook-CnJE4hRq.js';
+import { ConfirmDialog } from './workbench-prime-menus.js';
 </script>
 
 <template>

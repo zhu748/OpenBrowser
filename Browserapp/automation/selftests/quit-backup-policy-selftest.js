@@ -8,19 +8,14 @@ const os = require('node:os');
 const path = require('node:path');
 const { createRequire } = require('node:module');
 const { test } = require('node:test');
-const { Script, runInNewContext } = require('node:vm');
+const { runInNewContext } = require('node:vm');
 const { BrowserEngine } = require('../../engine');
 const { decryptCredentialJson } = require('../../credential-crypto');
 const cloudOps = require('../cloud-ops');
 const cloudSync = require('../cloud-sync');
 const { readRestoreState } = require('../cloud/restore-state');
 
-const filename = path.join(__dirname, '../../main.js');
-const source = readFileSync(filename, 'utf8');
-const first = source.indexOf('function beginQuitCleanup()');
-const last = source.indexOf('// A renderer or helper', first);
-assert.ok(first >= 0 && last > first);
-const quit = new Script(source.slice(first, last) + '\nbeginQuitCleanup', { filename });
+const { createQuitCleanup } = require('../../main/quit-cleanup');
 
 function loadIsolated(file, overrides = {}) {
   const instance = { exports: {} };
@@ -86,14 +81,16 @@ async function fixture(t, { initializeSettings = true } = {}) {
     events.length = 0;
   }
   await engine.commitProfiles([{ ...profile, name: newName }]);
-  const runQuit = (beforeFlush) => quit.runInNewContext({
-    startup: { cancel() {} }, async stopAutomationForQuit() {},
-    app, engine, engineInitComplete: true, automation: null, localUiService: null, localUiSync: null, liveSync: null,
-    fatalFailure: false, quitting: false, quitCleanupPromise: null, quitCleanupSettled: false,
-    console: { warn: (...args) => warnings.push(args.join(' ')) }, destroyTray() {}, stopShortcutBridge() {},
-    cloudOps, settingsStore: settings, lifecycleTimeout: promise => promise,
-    async drainBrowsersForQuit() { await beforeFlush?.(); return { stopped: true, remaining: [], errors: [] }; },
-  })();
+  const runQuit = (beforeFlush) => createQuitCleanup({
+    begin: () => engine.beginShutdown(),
+    async drain() { await beforeFlush?.(); return { stopped: true, remaining: [] }; },
+    flushEngine: () => engine.flushPersistence(),
+    flushSettings: settings.flushSettingsWriter,
+    canBackUp: () => true,
+    backUp: cloudOps.runQuitCloudBackup,
+    finish: () => app.exit(0),
+    warn: (...args) => warnings.push(args.join(' ')),
+  }).start();
   return {
     root, dir, nextDir, cloud, settings, settingsFile, archive, exits, warnings, events, call, engine, runQuit,
     async readPack(usedDir = dir) {

@@ -6,8 +6,55 @@ const path = require('node:path');
 const os = require('node:os');
 const net = require('node:net');
 const { createAutomationStop } = require('../shutdown');
+const { LocalApiServer } = require('../local-api-server');
+
+async function checkApiDrain() {
+  const apiKey = 'shutdown-fixture-local-key';
+  const api = new LocalApiServer({ port: 0, apiKey });
+  const admitted = Promise.withResolvers();
+  const write = Promise.withResolvers();
+  let saved = false;
+  api.route = async () => {
+    admitted.resolve();
+    await write.promise;
+    saved = true;
+    return { code: 0, data: { saved } };
+  };
+  const { url } = await api.start();
+  const server = api.server;
+  const request = fetch(url + 'api/profile/update', {
+    method: 'POST', headers: { authorization: 'Bearer ' + apiKey }, body: '{}',
+  });
+  try {
+    await admitted.promise;
+    const stop = api.shutdown();
+    assert.strictEqual(api.shutdown(), stop);
+    assert.equal(server.listening, false, 'new transport connections are refused immediately');
+    const stillWriting = Symbol('still writing');
+    assert.equal(await Promise.race([stop, Promise.resolve(stillWriting)]), stillWriting);
+    write.resolve();
+    const response = await request;
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).data.saved, true);
+    await stop;
+    assert.equal(api.pendingRoutes.size, 0);
+  } finally {
+    write.resolve();
+    await api.shutdown();
+    await request.catch(() => {});
+  }
+  await assert.rejects(api.start(), /shutting down/);
+  const restartable = new LocalApiServer({ port: 0, apiKey });
+  try {
+    await restartable.start();
+    await restartable.stop();
+    await restartable.start();
+    assert.equal(restartable.server.listening, true, 'changing API settings can reopen the listener');
+  } finally { await restartable.shutdown(); }
+}
 
 async function main() {
+  await checkApiDrain();
   const calls = [];
   let failing = true;
   const resources = Object.fromEntries(['rpaEngine', 'localApi', 'proxyStore', 'accountStore', 'transferStore', 'rpaStore']
@@ -86,6 +133,7 @@ async function main() {
     stack.rpaEngine.stop = () => { throw Error('real-stack cancellation failure'); };
     await assert.rejects(stack.stop(), /real-stack cancellation failure/);
     assert.equal(server.listening, false, 'an RPA error cannot leave the actual API listener open');
+    await assert.rejects(stack.rpaEngine.submitTask({ profile_id: 'late-work' }), { code: 'APP_SHUTTING_DOWN' });
     await new Promise((resolve, reject) => {
       const socket = net.connect({ host: '127.0.0.1', port: stack.info.port });
       socket.setTimeout(2000, () => { socket.destroy(); reject(Error('connection test timed out')); });

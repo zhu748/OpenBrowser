@@ -4,14 +4,13 @@ import './rich-html-link-VdBpR3Cm.js';
 import { n as useNotifications } from './usetoast-DphSlejX.js';
 import { n as useAppearance } from './theme-mq6SsndU.js';
 import './local-api.js';
-import './agent-channel.js';
 import { i as loadLocale, r as i18n } from './locales-BfKu2SD4.js';
 import { r as createApp } from './runtime-dom.esm-bundler-_WxS4Zar.js';
 import { x as h, St as ref, Y as resolveComponent } from './runtime-core.esm-bundler-CBj16o9G.js';
 import { t as installPrimeVue } from './primevue-3KC3oRok.js';
 import { t as GlobalUi, r as installGlobalComponents } from './global-component-Hns640q-.js';
-import { d as router, f as installRouter } from './hook-CnJE4hRq.js';
-import { Ct as registerRouter, ci as finishLoading } from './utils-BIWenCnY.js';
+import { router, installRouter } from './workbench-router.js';
+import { ci as finishLoading } from './utils-BIWenCnY.js';
 import { syncDialogKinds } from './routes.js';
 
 const retryableSettingsReads = new Set(['EIO', 'EAGAIN', 'EBUSY', 'EMFILE', 'ENFILE']);
@@ -146,7 +145,6 @@ async function startWorkbench() {
   await installRouter(app);
   app.config.errorHandler = reportComponentError;
   router.afterEach(updateSyncScreen);
-  registerRouter(router);
 
   const url = new URL(location.href);
   const kind = url.searchParams.get('dialog');

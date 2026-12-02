@@ -120,6 +120,9 @@ class LocalApiServer {
     this.getVersion = options.getVersion || (() => '1.0.0');
     this.server = null;
     this.startedAt = null;
+    this.pendingRoutes = new Set();
+    this.closing = false;
+    this.shuttingDown = false;
     // 401 flood backoff: any local process may keep guessing credentials, so
     // consecutive failures escalate into a temporary lockout (max 60s).
     // Accounting is per client address: a single misconfigured client must
@@ -210,12 +213,18 @@ class LocalApiServer {
   }
 
   async start() {
+    if (this.stopping) await this.stopping;
+    if (this.shuttingDown) throw new Error('Local API is shutting down');
     if (this.server) return this.info();
-    this.server = http.createServer((req, res) => this.handle(req, res));
+    this.closing = false;
+    const server = http.createServer((req, res) => this.handle(req, res, server));
+    this.server = server;
     const preferred = await this.preferredListenPort();
+    if (this.server !== server) throw new Error('Local API startup was cancelled');
     try {
       await this.listenOn(preferred);
     } catch (error) {
+      if (this.server !== server) throw error;
       // Someone may have taken the port between the probe and the bind.
       const retryable = error && error.code === 'EADDRINUSE' && this.allowPortFallback && preferred !== 0;
       if (!retryable) {
@@ -224,8 +233,10 @@ class LocalApiServer {
       }
       this.portFallback = { requested: this.requestedPort, port: 0, reason: 'EADDRINUSE' };
       await this.listenOn(0);
+      if (this.server !== server) throw new Error('Local API startup was cancelled');
       this.portFallback.port = this.port;
     }
+    if (this.server !== server) throw new Error('Local API startup was cancelled');
     if (this.portFallback) {
       console.warn(`[local-api] port ${this.portFallback.requested} is unavailable (${this.portFallback.reason}); listening on ${this.port}`);
     }
@@ -278,17 +289,40 @@ class LocalApiServer {
     });
   }
 
-  async stop() {
-    if (!this.server) return;
+  shutdown() {
+    this.shuttingDown = true;
+    // A port change may already be closing the listener. Its transport
+    // receipt still needs to be joined with the handlers it disconnected.
+    this.shutdownPromise ||= this.stopping
+      ? Promise.all([this.stopping, this.waitForRoutes()]).then(() => {})
+      : this.closeListener(true);
+    return this.shutdownPromise;
+  }
+
+  stop() {
+    return this.closeListener(false);
+  }
+
+  waitForRoutes() {
+    return Promise.allSettled([...this.pendingRoutes]);
+  }
+
+  closeListener(waitForRoutes) {
+    this.closing = true;
+    this.stopping ||= this.drain(waitForRoutes).finally(() => { this.stopping = null; });
+    return this.stopping;
+  }
+
+  async drain(waitForRoutes) {
     const server = this.server;
     this.server = null;
     this.portFallback = null;
-    await new Promise((resolve) => {
-      server.close(() => resolve());
-      // Idle keep-alive sockets keep close() waiting forever, which would hang
-      // the quit path while an MCP client is still attached.
-      server.closeAllConnections?.();
-    });
+    const closed = server && new Promise((resolve) => server.close(() => resolve()));
+    // Closing a socket does not cancel a handler that has already begun a
+    // write. Stop admission first, then join the accepted operations.
+    if (waitForRoutes) await this.waitForRoutes();
+    server?.closeAllConnections?.();
+    await closed;
   }
 
   info() {
@@ -303,11 +337,12 @@ class LocalApiServer {
     };
   }
 
-  async handle(req, res) {
+  async handle(req, res, server = this.server) {
     let origin = '';
     try {
       origin = this.allowedOrigin(req);
       if (origin === null) return sendJson(res, 403, fail('origin not allowed', 403));
+      if (this.closing || this.server !== server) return sendJson(res, 503, fail('local API is shutting down', 503), origin);
       if (req.method === 'OPTIONS') return sendJson(res, 204, ok(), origin);
       const url = new URL(req.url || '/', `http://${this.host}:${this.port}`);
       const pathname = url.pathname.replace(/\/+$/, '') || '/';
@@ -356,7 +391,13 @@ class LocalApiServer {
         ? Object.assign(body.slice(), query)
         : { ...query, ...(body && typeof body === 'object' ? body : {}) };
 
-      const result = await this.route(method, pathname, input, req);
+      // Reading a request body can yield while shutdown closes admission.
+      if (this.closing || this.server !== server) return sendJson(res, 503, fail('local API is shutting down', 503), origin);
+      const operation = Promise.resolve().then(() => this.route(method, pathname, input, req));
+      this.pendingRoutes.add(operation);
+      let result;
+      try { result = await operation; }
+      finally { this.pendingRoutes.delete(operation); }
       if (result === undefined) return sendJson(res, 404, fail('not found', 404), origin);
       // Route-level failures carry an HTTP status as their code (all fail() call sites
       // use 3-digit codes): reflect it in the real HTTP status instead of always 200,

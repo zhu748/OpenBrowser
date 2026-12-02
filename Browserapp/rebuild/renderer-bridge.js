@@ -4,6 +4,7 @@ import {
 } from "./runtime-core.esm-bundler-CBj16o9G.js";
 import { createProfileLifecycleBridge } from './workbench-profile-lifecycle.js';
 import { invalidateProfileTableCache, invalidateProjectListCache, isProjectListChange } from './workbench-table.js';
+import ipcResult from './ipc-result.js';
 // Vue reactive proxies cannot cross Electron structured-clone IPC. Copy the DTO explicitly.
 const plain = (value, seen = new WeakSet()) => {
   if (value === null || typeof value !== "object") {
@@ -25,18 +26,7 @@ const plain = (value, seen = new WeakSet()) => {
 const request = async (method, payload = {}) => {
   if (!globalThis.rebuild) throw Error("请在 OpenBrowser 桌面程序中打开");
   globalThis.__localRequests?.push(method);
-  return globalThis.rebuild.request(method, plain(payload)).then((result) => {
-    // Keep domain errors as data across Electron's context bridge; see shared/ipc-result.js.
-    if (!result || result.ipcResult !== 1) return result;
-    if (result.ok) return result.value;
-    const detail = result.error || {};
-    const error = new Error(detail.message || "Operation failed");
-    if (detail.code !== undefined) error.code = detail.code;
-    if (Array.isArray(detail.stale)) error.stale = detail.stale;
-    if (Number.isSafeInteger(detail.completed)) error.completed = detail.completed;
-    if (Array.isArray(detail.remainingIds)) error.remainingIds = detail.remainingIds;
-    throw error;
-  });
+  return globalThis.rebuild.request(method, plain(payload)).then(ipcResult.unwrapIpcResult);
 };
 const ok = (data) => ({ code: 0, data, msg: "" });
 let settingsReadRevision = 0;

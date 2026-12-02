@@ -1,3 +1,5 @@
+import './agent-channel.js';
+
 export { default as t } from './workbench-task-status-badge.js';
 
 export function i({ taskLogs, taskExecutionDetails }) {

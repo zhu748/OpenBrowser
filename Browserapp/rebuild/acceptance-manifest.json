@@ -33,6 +33,7 @@
   "extensions-ui-selftest.cjs",
   "host-actions-selftest.cjs",
   "host-actions-ui-selftest.cjs",
+  "local-store-selftest.cjs",
   "local-api-selftest.cjs",
   "local-api-ui-selftest.cjs",
   "agent-approval-selftest.cjs",

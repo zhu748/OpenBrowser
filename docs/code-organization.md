@@ -203,12 +203,13 @@ node scripts/benchmark-workbench.js --sizes 10,100,1000 --interaction-budget-ms 
 | 模块 | 职责与维护约束 |
 | --- | --- |
 | `rebuild/local-service.js` | 依赖接线、本地数据加载、原子保存、串行写入与失败回滚；不承载领域分发分支 |
+| `rebuild/local-store.js` | 解码旧工作台文件，管理分文件提交、启动预读和中断恢复 |
 | `rebuild/profile-dto.js` | 工作台与引擎字段转换；高级选项和噪声字段双向共用映射；原 `local-service` 导出保持兼容 |
 | `rebuild/profile-fields.js` | 双向字段别名与窗口位置编码；不进行 I/O 或加载代理转发器 |
 | `rebuild/profile-index.js`、`rebuild/profile-query.js` | 环境列表索引负责窗口与分组、标签、代理的关联。查询模块负责筛选、稳定排序和分页，只为当前页转换完整 DTO。 |
 | `rebuild/extensions.js` | 扩展列表先筛选和分页，再读取当前页图标。图标缓存同时限制条数和占用空间，安装与分配沿用引擎的提交路径。 |
 | `rebuild/sync-service.js`、`rebuild/sync-batch-text.js` | 同步服务持有串行调度。批量文本模块负责输入校验、目标 PID 匹配、原生写入和同步开关恢复。 |
-| `rebuild/local-route-registry.js` | 从领域表注册处理器与执行策略，拒绝重名、缺失处理器及缺失策略 |
+| `rebuild/local-route-registry.js` | 注册领域处理器、执行策略和串行路由的回滚字段，校验重复路由和无效声明 |
 | `rebuild/routes/` | `profiles`、`collections`、`preferences`、`host`、`proxies`、`transfer` 与现有服务委派；处理器显式接收 service，不反向导入宿主服务 |
 | `engine/profile-store-api.js` | `commitProfiles` 在写入前从暂存记录生成回执，在提交后通知状态监听方。HTTP 创建、编辑和复制均使用该入口。 |
 | `engine/atomic-file.js` | 引擎状态、RPA 和代理库存储共用临时文件同步与原子替换。各调用方决定重试、序列化、加密和备份策略。 |
@@ -216,14 +217,16 @@ node scripts/benchmark-workbench.js --sizes 10,100,1000 --interaction-budget-ms 
 | `main/sync-session.js` | 串行协调桌面、快捷键与 HTTP 的同步启停和窗口移除。实际同步成员与界面选中项独立记录。 |
 | `main/sync-ipc.js` | 窗口状态、标签页和文本操作由同步工作台与桌面 IPC 共用。布局操作直接委派给现有排列入口。 |
 | `main/startup.js`、`main/workbench-ipc.js` | 协调窗口加载与运行时初始化。工作台的早期 IPC 在创建窗口前注册，就绪后分派，启动期间退出时结束等待。 |
+| `main/quit-cleanup.js`、`main/quit-browser-drain.js` | 退出开始后先停止服务接收请求，等待已接收的操作，再关闭浏览器并刷盘。浏览器重试受时限约束，残余进程按已知配置目录检查，只有确认关闭和刷盘成功才运行自动备份。 |
+| `main/ipc-requests.js` | 工作台 IPC 与经典窗口、代理、扩展、账号、转移和 RPA 写入共用请求跟踪。退出后拒绝新的写入，协调器等待已接收的请求。文件选择完成后再次检查退出状态。 |
 | `main/user-data-path.js` | 应用和启动、RPA 日志命令共用用户数据目录解析。日志命令还接受各自的显式文件路径。 |
-| `scripts/installer-verification.test.js` | 在临时目录按安装清单模拟卸载和重装，并从原用户目录重新打开 SQLite 窗口和浏览器会话文件。 |
+| `scripts/installer-verification.test.js` | 在临时目录按安装清单模拟卸载和重装，从原用户目录读回 SQLite 窗口、浏览器会话和分文件保存的工作台设置。 |
 | `frontend/src/read-paged-list.ts` | 独立前端的账号、扩展和窗口列表共用页码回退和过期响应检查。页面负责筛选、菜单与选中项。 |
 | `frontend/src/profiles/api.ts` | 独立前端的窗口查询、编辑、创建与生命周期操作共用类型化 IPC 入口。永久删除时提交回收站时间戳和记录修订号。 |
 | `engine/launch-profile.js` | 启动结果的修订号校验与持久指纹身份迁移；Chromium/Firefox 共用，不依赖具体启动实现 |
 | `engine/launch-preparation.js` | 共用的代理准备、资源闸、出口定位、IP 策略及发布；启动器保留内核选择、进程创建和资源释放 |
 | `main/fatal-error.js` | 未捕获异常的单次关闭与 15 秒退出上限；停止新 IPC，退出码为 1，跳过退出自动备份 |
-| `automation/shutdown.js` | 独立限时关闭 RPA 和 API，再由各分支刷盘，并汇总失败。并发调用共用一次尝试，失败后允许重试。 |
+| `automation/shutdown.js` | 独立限时关闭 RPA 和 API，门禁关闭后等待 API 与桌面已接收请求，再刷盘并汇总失败。偏好设置修改端口时可关闭后重新监听。 |
 | `automation/fingerprint/persona-locale.js`、`persona-display.js`、`consistency.js` | 指纹语言链、GPU/屏幕投影与组装后诊断；生成器保留随机抽样顺序和历史 seed 语义 |
 | `automation/fingerprint/persona-ua.js` | UA 与 Client Hints 意图解析、字段别名、严格模式及实际内核版本；无 I/O，不修改输入对象 |
 | `automation/user-agent.js`、`automation/fingerprint/runtime/ua-bootstrap.js` | 宿主 UA 构建与浏览器安装分开维护；安装函数只接收 JSON 配置和私有 token，源码直接接受 lint |
@@ -242,15 +245,18 @@ node scripts/benchmark-workbench.js --sizes 10,100,1000 --interaction-budget-ms 
 代理转发实现是引擎的必需能力。模块加载错误保留原始异常，不安装空代理桥或
 伪造直连配置；纯配置解析直接依赖 `network/proxy-config.js`。
 
-`LocalService` 的 parallel 策略用于不修改本地 JSON 的独立引擎/网络操作，
-不等同于“只读”。local JSON 变更仍由一个队列串行执行，失败恢复前一个快照；
-跨引擎与本地元数据的关联变更继续使用 `profile-relations.js` 的补偿流程。
-read 策略在同一队列中等待先前写入完成，只复制返回值，不复制整个仓库。
-Agent 与 Cookie Robot 也通过领域表分发；Agent 声明使用自己的存储，
-Cookie Robot 继续等待本地元数据加载。不得将本地 JSON 修改登记为 read。
-嵌套命名空间按最长前缀分发，精确路由优先，不依赖声明顺序。
-新增接口必须在领域表同时声明处理器和执行策略。ESLint 对新领域处理器执行
-100 行函数上限、禁止 DOM 全局及反向依赖；不把此门槛直接套到全部历史代码。
+`parallel` 用于独立的引擎或网络操作。本地 JSON 写入用 `serial`，并在领域表声明可能修改的顶层字段。
+`LocalService` 在队列中复制这些字段，失败时恢复原值，并移除原先不存在的字段。
+由引擎或独立存储提交、同时需要保序的操作用 `serial` 和空字段列表。
+`read` 在同一队列等待先前操作完成，无需创建回滚快照。
+跨引擎和本地元数据的关联变更由 `profile-relations.js` 补偿。删除标签时，标签列表和 ID 水位在同一次提交中更新。
+设置、筛选器、通知和活动记录调用 `save("preferences")`。项目、模板、标签、记录 ID 和关联恢复日志调用 `save("metadata")`。
+同时修改两部分时调用 `save()`。存储层先写入备用偏好文件，再原子替换主索引，已有读取继续使用旧索引指向的文件。
+默认工作台和独立前端在引擎初始化期间预读工作台存储。API 启动与早到的默认浏览器请求可共用这次读取，首次加载 `LocalService` 时接管数据。迁移和窗口关联恢复在引擎就绪后执行，失败时下次加载重新读盘。工作台运行后，默认浏览器通过同一队列读取单个窗口 ID。
+默认工作台的启动、导航和窗口列表从路由、菜单与窗口状态模块直接导入。Agent 页面加载时，状态组件才初始化事件订阅和握手。源码自测检查首页的静态依赖，Agent 重连验收从窗口列表进入 Agent 页面验证首次连接。
+Agent 与 Cookie Robot 也通过领域表分发。Agent 使用自己的存储，Cookie Robot 等待本地元数据加载。
+精确路由优先，嵌套命名空间按最长前缀分发。
+ESLint 对新领域处理器执行 100 行函数上限，并检查 DOM 全局引用和反向依赖。
 
 ### 测试与构建入口
 
@@ -429,7 +435,7 @@ CDP 连接复用、RPA 文件操作、API 嵌套凭据和状态索引的本次�
 | 内核 IPC | `Browserapp/main/kernel-ipc.js` | 14 个内核查询、下载、安装、校验、固定版本和文件选择频道；使用同一可信注册入口 |
 | 环境 IPC | `Browserapp/main/profile-ipc.js` | 15 个环境管理频道，统一移除前的同步选择清理；同步状态由宿主持有并通过回调注入 |
 | 自动化 IPC | `Browserapp/main/automation-ipc.js` | 22 个 RPA、模版、API Key 与 MCP 频道；注入可信注册入口，并在每次调用时获取当前自动化服务及窗口。临时步骤先校验再创建任务 |
-| IPC 结果契约 | `Browserapp/shared/ipc-result.js` | 环境修改命令和编辑快照通过普通对象传递结果；在 renderer 中重建带 code/stale 的错误，避免 Electron/contextBridge 丢失自定义 Error 字段 |
+| IPC 结果契约 | `Browserapp/shared/ipc-result.js` | 经典界面、默认工作台和源码工作台共用解包逻辑。通过普通对象传递错误详情，保留冲突修订、已完成数量和剩余记录 ID。 |
 | 数值与坐标契约 | `Browserapp/shared/profile-values.js` | UI/Node 共用无宿主依赖的有限数值、经纬度及成对坐标校验；空值、布尔值及越界坐标不能成为有效位置 |
 | 代理脱敏 | `Browserapp/shared/proxy-redact.js` | 浏览器与 Node 共用一份字符串脱敏实现；`automation/proxy-redact.js` 保留原有 require 入口 |
 | UI 持久化 | `Browserapp/ui/ui-state-store.js` | 通过回调读写存储和当前状态，统一立即保存、日志/出口事件合并保存、退出排空、配额降级与凭据脱敏；降级保留规范的 note/tag 字段 |

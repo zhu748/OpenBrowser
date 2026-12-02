@@ -26,6 +26,7 @@ await build({
   },
   build: {
     outDir,
+    commonjsOptions: { include: [/node_modules/, /[\\/]shared[\\/]ipc-result\.js$/] },
     emptyOutDir: !values['out-dir'],
     minify: 'esbuild',
     modulePreload: false,

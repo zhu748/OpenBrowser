@@ -217,14 +217,17 @@ for (const sqlite of [true, false]) {
     const failWrite = async () => { saving.resolve(); await release.promise; throw error; };
     if (sqlite) store.saveEngineState = failWrite;
     else fs.rename = async (source, target) => target === engine.stateFile ? failWrite() : rename(source, target);
-    service.enqueueLocal = function (call, options) {
-      if (options?.rollback === false) ordered.resolve("ordered");
-      return captured.call(this, call, options);
-    };
     const writing = f.updateNote("Uncommitted draft").catch(cause => cause);
     try {
       await saving.promise;
       assert.equal(engine.profileForEdit(sourceId).profile.note, "Uncommitted draft");
+      // The write already entered the queue. Observe the next enqueue without
+      // depending on how the service represents a read's rollback scope.
+      service.enqueueLocal = function (...args) {
+        const run = captured.apply(this, args);
+        ordered.resolve("ordered");
+        return run;
+      };
       const sending = f.request([sourceId]);
       const which = await Promise.race([ordered.promise, sending.then(() => "wrote prematurely")]);
       if (which === "ordered") {
@@ -236,7 +239,12 @@ for (const sqlite of [true, false]) {
       assert.deepEqual(await sending, { count: 1 });
       assert.equal((await f.readExport())[0].note, "Original note");
       assert.equal(which, "ordered");
-    } finally { release.resolve(); fs.rename = rename; if (sqlite) store.saveEngineState = save; }
+    } finally {
+      release.resolve();
+      service.enqueueLocal = captured;
+      fs.rename = rename;
+      if (sqlite) store.saveEngineState = save;
+    }
   });
 
   test(`${prefix}: export does not start or flush an unrelated direct engine write`, options, async t => {
