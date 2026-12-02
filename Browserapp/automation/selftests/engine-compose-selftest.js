@@ -25,4 +25,9 @@ for (const [key, owner] of Object.entries(BrowserEngine.methodOwners)) {
 }
 assert.equal(BrowserEngine.methodOwners.sessions, 'session-api');
 assert.equal(BrowserEngine.methodOwners.persist, 'persistence');
+assert.equal(BrowserEngine.methodOwners.chooseBrowser, 'kernel-api');
+assert.equal(BrowserEngine.methodOwners.setProxyStore, 'proxy-library');
+for (const name of ['chooseBrowser', 'setProxyStore']) {
+  assert.equal(Object.getOwnPropertyDescriptor(BrowserEngine.prototype, name).enumerable, false);
+}
 console.log('ENGINE_COMPOSE_SELFTEST OK (identity, ownership, collision preflight, getters and complete engine registry)');

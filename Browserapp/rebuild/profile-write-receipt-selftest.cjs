@@ -400,8 +400,11 @@ async function runSettingsRoundTrip(root, sqlite) {
     const { o: formatCookies, r: parseCookies, s: validateCookies } =
       await import("../frontend/src/workbench/profiles/fields/cookie-text.mjs");
     const api = context.__localApi;
+    const preferenceFields = await loadFormSource(context, `${wb}/profiles/fields/profile-preference-fields.mjs`, {
+      reactive: value => value, equalsOrDefault: fields.matchesOrDefault, setFieldVisibility: fields.changeVisibility,
+    }, ["createProfilePreferenceFields", "defaultProfileSettings", "toggleOptions"]);
     const { initializeProfileInputs } = await loadFormSource(context, `${wb}/profiles/profile-inputs.mjs`, {
-      ...draft, ...proxy, formatCookies, parseCookies, validateCookies, reactive: value => value, api,
+      ...draft, ...proxy, ...preferenceFields, formatCookies, parseCookies, validateCookies, reactive: value => value, api,
       findField: fields.findField, findFields: fields.selectFields, readFields: fields.readFields,
       setFieldVisibility: fields.changeVisibility, setFieldProperty: fields.updateFields, applyFields: fields.applyValues,
       equalsOrDefault: fields.matchesOrDefault, isOsBlockedForKernel: () => false, detectDesktopOs: () => "Windows",
@@ -424,6 +427,13 @@ async function runSettingsRoundTrip(root, sqlite) {
       ...base, ...fields.fingerprintFields(groups, metadata),
     });
     const [create, createBase] = await initializeProfileInputs({ windowName: "Profile round trip", speechVoices: false });
+    const [syncSessionStorage, sessionStorages, syncTab] = fields.selectFields(create, ["syncSessionStorage", "sessionStorages", "syncTab"]);
+    assert.equal(syncTab.value, true);
+    assert.equal(sessionStorages.visible, false);
+    syncSessionStorage.change({ value: true });
+    assert.equal(sessionStorages.visible, true);
+    syncSessionStorage.change({ value: false });
+    assert.equal(sessionStorages.visible, false);
     select(kernel(create), "__useLatestCore__");
     select(search(create), "Bing");
     const created = (await api.window.userAddWindowInfoV2Create(serialize(create, createBase))).data;

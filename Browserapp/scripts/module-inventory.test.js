@@ -40,6 +40,7 @@ test('classifies local services separately from assembled renderer modules and p
   assert.deepEqual(classify('Browserapp/rebuild/workbench-table.mjs'), ['workbench', 'supported']);
   assert.deepEqual(classify('Browserapp/rebuild/skills/automation-script-writing/SKILL.md'), ['skill-packages', 'supported']);
   assert.deepEqual(classify('Browserapp/automation/protocol/event-map.js'), ['protocol-contracts', 'supported']);
+  assert.deepEqual(classify('Browserapp/automation/profile-storage/sqlite-schema.js'), ['storage', 'supported']);
   assert.deepEqual(classify('Browserapp/bundled-extension/manifest.json'), ['bundled-extension', 'supported']);
 });
 
@@ -63,8 +64,14 @@ test('inventory CLI writes a categorized report without reinterpreting shipping 
     assert.equal(row.shipped, shipped);
   };
   find('Browserapp/main.js', 'desktop-host', true);
+  find('Browserapp/main/window-document.js', 'desktop-host', true);
+  find('Browserapp/engine/kernel-api.js', 'browser-engine', true);
+  find('Browserapp/automation/profile-storage/sqlite-schema.js', 'storage', true);
+  find('Browserapp/frontend/src/workbench/profiles/fields/profile-preference-fields.mjs', 'workbench', false);
   find('Browserapp/frontend/workbench/index.html', 'frontend-build-inputs', false);
   find('Browserapp/frontend/build-workbench.cjs', 'build-tools', false);
   find('Browserapp/scripts/module-inventory.test.js', 'tests-tools', false);
   find('docs/code-organization.md', 'documentation', false);
+  const main = fs.readFileSync(path.resolve(__dirname, '../main.js'), 'utf8');
+  assert.equal(byPath.get('Browserapp/main.js').lines, main.trimEnd().split('\n').length);
 });

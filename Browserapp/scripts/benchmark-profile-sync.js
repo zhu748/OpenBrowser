@@ -19,6 +19,7 @@
  * last-write, plus a steady-state no-change round.
  */
 const { performance } = require('node:perf_hooks');
+const { mock } = require('node:test');
 const os = require('node:os');
 const path = require('node:path');
 const { BrowserEngine } = require('../engine');
@@ -133,21 +134,26 @@ function goldenScenario() {
 }
 
 function runGolden() {
-  const engine = buildEngine(true);
-  const scenario = goldenScenario();
-  const rounds = {};
-  for (const key of ['A', 'B', 'C']) {
-    const staged = prepareProfileSync(engine, scenario[key]);
-    for (const [id, profile] of staged.profiles) engine.profiles.set(id, profile);
-    for (const [id, assigned] of staged.assignments) engine.assignments.set(id, assigned);
-    rounds[key] = staged;
+  // Use one reproducible clock and move it between writes so createdAt and
+  // updatedAt stay meaningful in comparisons of separate checkouts.
+  mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-11-10T00:00:00.000Z') });
+  try {
+    const engine = buildEngine(true);
+    const scenario = goldenScenario();
+    const rounds = {};
+    for (const key of ['A', 'B', 'C']) {
+      const staged = prepareProfileSync(engine, scenario[key]);
+      for (const [id, profile] of staged.profiles) engine.profiles.set(id, profile);
+      for (const [id, assigned] of staged.assignments) engine.assignments.set(id, assigned);
+      rounds[key] = staged;
+      mock.timers.tick(1000);
+    }
+    // No-store resolution keeps the association and the last raw endpoint.
+    rounds.D = prepareProfileSync(buildEngine(false), [{ ...scenario.A[2], id: 'g-nostore' }]);
+    return rounds;
+  } finally {
+    mock.timers.reset();
   }
-  // No-store resolution on a store-less engine (proxyId survives, raw kept).
-  const engineNoStore = buildEngine(false);
-  rounds.D = prepareProfileSync(engineNoStore, [
-    { ...goldenScenario().A[2], id: 'g-nostore' },
-  ]);
-  return rounds;
 }
 
 function stable(value) {

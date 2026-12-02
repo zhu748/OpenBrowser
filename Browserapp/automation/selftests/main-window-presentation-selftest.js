@@ -13,6 +13,8 @@ const { runInNewContext } = require('node:vm');
 const { parse } = require('acorn');
 const { mainWindowBounds } = require('../../main/desktop-chrome');
 const { createWindowCloseHandler } = require('../../main/window-close');
+const { loadMainWindowDocument } = require('../../main/window-document');
+const { createWindowTray } = require('../../main/window-tray');
 const { createSyncSession } = require('../../main/sync-session');
 const { createQuitCleanup } = require('../../main/quit-cleanup');
 const { createDesktopStartup } = require('../../main/startup');
@@ -219,7 +221,8 @@ function fixture({ settingsStore, loadSettingsForStartup = () => Promise.resolve
     }
   }
   const context = {
-    BrowserWindow, mainWindow: null, windows: new Set(), path, __dirname: path.dirname(filename),
+    BrowserWindow, mainWindow: null, windows: new Set(), localUiDialogs: null, localUiWorkspaces: null,
+    path, __dirname: path.dirname(filename),
     quitting: false, app: { getVersion: () => 'fixture' }, roxyPreview: true,
     windowIconPath() {}, windowBackground() {}, mainWindowBounds,
     pickWorkArea: () => ({ x: 0, y: 0, width: 1366, height: 768 }),
@@ -229,7 +232,7 @@ function fixture({ settingsStore, loadSettingsForStartup = () => Promise.resolve
     hideMainWindowToTray: win => { calls.hide++; win.hide(); },
     createWindowCloseHandler: (win, options) => createWindowCloseHandler(win, { ...options, platform: 'linux' }),
     attachShellNavigationGuard() {}, createShellNavigationPolicy() {},
-    setTimeout, clearTimeout,
+    loadMainWindowDocument,
     rebuildProtocol: { DOCUMENT: 'local-workbench-fixture' },
     isTrustedAppIndexUrl: value => value?.startsWith('local-workbench-fixture'),
   };
@@ -1256,19 +1259,16 @@ test('a failed tray setup leaves a restorable minimized window and allows tray r
     setContextMenu() { if (fail) throw Error('tray unavailable'); }
     destroy() { calls.push('destroy'); }
   }
-  const context = {
-    Tray, tray: null, nativeImage: {}, process: { platform: 'win32' },
-    Menu: { buildFromTemplate: items => items }, trayIconImage() {}, closeActionStrings: () => ({}),
-    console: { warn() {} },
-  };
-  context.ensureTray = mainFunction('ensureTray', context);
-  const hide = mainFunction('hideMainWindowToTray', context);
+  const { hide, destroy } = createWindowTray({
+    Tray, app: {}, platform: 'win32',
+    nativeImage: { createFromPath: () => ({ isEmpty: () => true }) },
+    Menu: { buildFromTemplate: items => items }, showMainWindow() {}, warn() {},
+  });
   const win = { hide: () => calls.push('hide'), minimize: () => calls.push('minimize') };
   hide(win);
   assert.deepEqual(calls, ['destroy', 'minimize']);
-  assert.equal(context.tray, null);
   fail = false;
   hide(win);
-  assert.ok(context.tray instanceof Tray);
-  assert.deepEqual(calls, ['destroy', 'minimize', 'hide']);
+  destroy();
+  assert.deepEqual(calls, ['destroy', 'minimize', 'hide', 'destroy']);
 });

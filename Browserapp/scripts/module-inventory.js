@@ -8,11 +8,12 @@ const workbenchEntries = require('../frontend/workbench-entries.json');
 const rendererSources = new Set(Object.values(workbenchEntries).map(entry =>
   typeof entry === 'string' ? entry : entry.source));
 const repo = path.resolve(__dirname, '../..');
+const appPrefix = 'Browserapp/';
 
 function classify(file) {
   if (file.startsWith('docs/rebuild/evidence/') || file.startsWith('docs/archive/')) return ['documentation-evidence', 'reference'];
   if (file.startsWith('docs/') || (!file.includes('/') && file.endsWith('.md'))) return ['documentation', 'reference'];
-  const relative = file.replace(/^Browserapp\//, '');
+  const relative = file.startsWith(appPrefix) ? file.slice(appPrefix.length) : file;
   if (/^(?:roxy-ui|frontend\/dist)\//.test(relative)) return ['generated-ui', 'generated'];
   // This tree is copied into the generated workbench, not maintained as source.
   if (relative.startsWith('frontend/workbench/')) return ['frontend-build-inputs', 'locked-input'];
@@ -48,7 +49,10 @@ function classify(file) {
   if (/^Browserapp\/automation\/(?:fingerprint|persona|device-persona|mobile-persona|user-agent|font|webgl|webgpu|worker|css-font|query-local-font|webrtc)/.test(file)) return ['fingerprint', 'supported'];
   if (/^Browserapp\/automation\/rpa/.test(file)) return ['rpa', 'supported'];
   if (/^Browserapp\/automation\/cloud/.test(file)) return ['cloud-backup', 'supported'];
-  if (/^Browserapp\/automation\/(?:[\w-]+-store(?:-sqlite)?\.js$|local-settings\.js$|coalesced-writer\.js$|storage-diagnostics\.js$)/.test(file)) return ['storage', 'supported'];
+  if (relative.startsWith('automation/profile-storage/') ||
+      /^automation\/(?:[\w-]+-store(?:-sqlite)?|local-settings|coalesced-writer|storage-diagnostics)\.js$/.test(relative)) {
+    return ['storage', 'supported'];
+  }
   if (/^Browserapp\/(?:native-[^/]+\.cs$|automation\/native-[^/]+\.js$)/.test(file)) return ['native-integration', 'supported'];
   if (relative === 'credential-crypto.js') return ['storage', 'supported'];
   if (relative.startsWith('automation/protocol/')) return ['protocol-contracts', 'supported'];
@@ -59,7 +63,7 @@ function classify(file) {
 
 function sourceLines(file) {
   const text = fs.readFileSync(file, 'utf8');
-  let lines = 1;
+  let lines = text.length && !text.endsWith('\n') ? 1 : 0;
   for (let i = text.indexOf('\n'); i !== -1; i = text.indexOf('\n', i + 1)) lines++;
   return lines;
 }
@@ -79,7 +83,7 @@ function inventory() {
     const source = /\.(?:js|mjs|cjs|vue|ts|tsx|rs|cs|css|html)$/.test(file);
     rows.push({ file, category, maintenance, bytes,
       lines: source ? sourceLines(absolute) : null,
-      shipped: file.startsWith('Browserapp/') ? isRuntimeResource(file.slice(11)) : false });
+      shipped: file.startsWith(appPrefix) && isRuntimeResource(file.slice(appPrefix.length)) });
   }
   const totals = {};
   for (const row of rows) {

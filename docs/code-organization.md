@@ -6,7 +6,7 @@
 | --- | --- | --- |
 | 默认工作台的页面、业务组件和表格 | `Browserapp/frontend/src/workbench/`；跨组件的表格请求规则见 `Browserapp/rebuild/workbench-table.mjs` | `Browserapp/frontend/workbench/` 的固定构建输入、`Browserapp/roxy-ui/` 的生成结果 |
 | 独立 Vue 界面及工作台内嵌的 Vue 页面 | `Browserapp/frontend/index.html`、`Browserapp/frontend/src/` 下的独立入口和业务目录、`Browserapp/frontend/build.mjs` | `Browserapp/frontend/dist/` 与 `Browserapp/roxy-ui/source-frontend/` 的生成结果 |
-| 桌面宿主窗口和原生界面资源 | `Browserapp/main.js` 负责 Electron 接线；窗口、托盘和 Dock 的图标及配色见 `Browserapp/main/desktop-chrome.js` | 不把界面策略混进 IPC 处理器，也不要在结构重构中顺便改变权限或启动顺序 |
+| 桌面宿主窗口和原生界面资源 | `Browserapp/main.js` 负责 Electron 接线，`main/window-document.js` 管理文档加载，`main/window-tray.js` 管理托盘和关闭弹窗，`main/desktop-chrome.js` 管理图标和配色 | 不把界面策略混进 IPC 处理器，也不要在结构重构中顺便改变权限或启动顺序 |
 | 旧版兼容界面 | `Browserapp/renderer.js` 与 `Browserapp/ui/` | 不把兼容层改动误当成默认工作台修复 |
 | Rust 命令和私有进程 I/O | `crates/openbrowser-core/src/main.rs` 负责命令分发，`cli_io.rs` 负责进程输入和输出 | 不在结构重构中改变控制协议、消息格式或退出行为 |
 | 代码分类及发布资源核对 | `Browserapp/scripts/module-inventory.js` 按路径分类，`runtime-manifest.js` 独立定义安装包资源资格 | `docs/rebuild/evidence/` 是历史验证记录，不是现行源码 |
@@ -16,6 +16,43 @@
 不表示该文件一定打包，也不能据此判断运行时可达性。精简代码时优先合并契约
 相同的纯逻辑；接口权限、默认值或失败处理不同的路径，先用测试记录差异再决定
 是否合并。
+
+## 基于 `55bbe00e` 的维护性审查
+
+基线包含 4,624 个 Git 跟踪文件。现有清单将默认工作台源码、固定构建输入、兼容界面、测试、安装资源和历史证据分开。默认工作台经 `frontend/build-workbench.cjs` 从源文件组装，独立 Vue 入口走 `frontend/build.mjs`，旧版界面由 `index.html` 按顺序加载脚本。三条入口都在桌面宿主内运行。工作台路由注册表已声明执行顺序和回滚范围，引擎已有原型方法归属检查。两处现有边界可用于继续拆分。
+
+| 优先级 | 审查发现 | 已实施 |
+| --- | --- | --- |
+| 高 | `main.js` 同时管理窗口创建、受信文档加载、导航重试和托盘状态。失败恢复分支与宿主接线紧密交织。 | 将加载重试和监听清理集中到 `main/window-document.js`。托盘和关闭弹窗由 `main/window-tray.js` 管理。现有测试覆盖加载被替换、关闭竞态、托盘失败后重试。 |
+| 高 | `engine.js` 混合内核发现、选择、下载与代理库关联。候选内核按路径重复扫描，代理长度上限维护了两份。 | 内核与代理库分别归入 `engine/kernel-api.js` 和 `engine/proxy-library.js`。候选列表用 Map 按路径保留首项。代理关联复用已有长度上限。与基线对照了引擎导出、165 个原型属性描述符及四轮环境同步输出。 |
+| 高 | SQLite 初始化、旧数据迁移和日常保存存在重复的建表、语句准备及写入映射。回收和恢复也各自更新专用列、加密数据和缓存。 | SQL 归入 `automation/profile-storage/sqlite-schema.js`。共享建表、记录写入和回收状态更新，覆盖迁移、崩溃恢复、差量保存及事务回滚。 |
+| 中 | 默认工作台环境表单将常规偏好、内核选项和不同引擎的字段可见性混在一个文件中。 | 将偏好字段和表单默认值移到 `profiles/fields/profile-preference-fields.mjs`，用字段名表达可见性规则。回归覆盖 Session Storage 开关、旧版配置和 Chrome 最新内核模式的 SQLite、JSON 持久化。 |
+| 中 | 旧界面的更新卡片、版本指示灯、下载进度均写入 `renderer.js` 的共享状态。 | 更新状态收进 `ui/ui-app-update.js`，版本结果共用同一判定函数。测试从旧界面脚本入口校验订阅顺序、未知状态和下载反馈。 |
+| 中 | 分类清单对每个以换行结尾的源文件多计一行，环境同步的基准快照还随采集时间变化。 | 修正行数统计并将 SQLite 子目录纳入存储分类。在基准夹具中固定时钟并为每轮推进时间，`--save` 与 `--compare` 可用于不同工作区。 |
+| 中 | 真实浏览器启动使图标渲染覆盖了安装资源目录中的 PNG，导致验证后出现 Git 二进制差异。 | 环境图标以临时文件为输入，打包 PNG 用于回退。测试检查生成图标时打包 PNG 的字节一致。 |
+
+| 入口文件 | 原行数 | 重构后 |
+| --- | ---: | ---: |
+| `main.js` | 1,208 | 1,101 |
+| `engine.js` | 1,547 | 1,114 |
+| `automation/profile-store-sqlite.js` | 1,188 | 914 |
+| `frontend/src/workbench/profiles/profile-inputs.mjs` | 1,967 | 1,656 |
+| `renderer.js` | 5,436 | 5,290 |
+
+上述行数使用 `wc -l`，用于观察入口规模。七个拆出模块共 1,038 行，合计这些生产文件减少 233 行。发布资源资格仍由 `scripts/runtime-manifest.js` 判断。默认工作台的偏好模块由构建清单生成到安装资源中。
+
+### 验证
+
+Linux 上通过 ESLint、渲染器类型检查、源码构建及空产物重建检查。Node 24.22.3 通过 59 项定向测试，Node 22.23.5 通过 50 项定向测试。Electron 43.8.8 分别运行默认工作台、独立 Vue 工作台及旧界面。默认工作台使用 Chrome for Testing 158 实测创建、启动、停止、编辑及回收站恢复。Rust 通过格式检查、Clippy 和 132 项工作区测试。
+
+对基线和重构分支分别运行 Linux 的 `npm run selftest:all -- --skip-native`，324 个条目的结果逐项一致。285 项通过，1 项部分执行，37 项跳过，1 项失败。
+
+### 剩余维护风险
+
+- 旧界面仍依赖多个经典脚本共享词法作用域。跨文件改动应使用实际加载顺序验证，因为 ESLint 只逐文件分析。
+- `profile-inputs.mjs` 仍承载基础字段及指纹字段的初始化，其中一部分依赖异步刷新。进一步拆分需要覆盖引擎切换期间的旧请求回写。
+- 私有 Rust 进程接口有独立的格式、静态分析和测试门禁。跨平台安装器及原生浏览器能力由 CI 的系统矩阵验证。
+- 基线的 `videoframecopy` 聚合用例在 Node 24.22.3 上报告跨上下文 ArrayBuffer 的断言失败。
 
 ### 列表热路径与维护边界
 

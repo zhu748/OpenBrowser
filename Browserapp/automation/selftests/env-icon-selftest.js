@@ -11,6 +11,8 @@ const { generateEnvIconPng } = require('../env-icon');
 async function main() {
   const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'openbrowser-env-icon-'));
   try {
+    const bundled = path.join(__dirname, '../../assets/logo-native.png');
+    const bundledBefore = await fsp.readFile(bundled);
     for (const size of [16, 32, 48, 128]) {
       const out = path.join(root, `icon-${size}.png`);
       generateEnvIconPng('12', size, out);
@@ -18,6 +20,7 @@ async function main() {
       assert.ok(bytes.length > 64);
       assert.strictEqual(bytes.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
     }
+    assert.deepStrictEqual(await fsp.readFile(bundled), bundledBefore, 'icon rendering must preserve bundled assets');
     const src = fs.readFileSync(path.join(__dirname, '../env-icon.js'), 'utf8');
     assert.ok(
       !src.includes('EXTRA+=(--no-proxy-server)'),

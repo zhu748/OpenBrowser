@@ -8,51 +8,19 @@ const { recordProfileLifecycle, profileLifecycle, recordProfileLaunchWarning, pr
   beginProfileStop, observeProfileStop, startCancelledError } = require('./engine/profile-lifecycle');
 const { profileWriteGuard } = require('./engine/profile-write-guard');
 const { allowGoogleLogin } = require('./automation/profile-defaults');
-const { compareKernelVersions } = require('./automation/kernel-versions');
-const { parseProxy, normalizeIpLookupChannel } = require('./network/proxy-config');
-const { isNoCredentialProxy } = require('./shared/proxy-redact');
-// Mirrors sanitizeProfile's guard (profile-sanitizer.js) so the direct field
-// rewrite in resolveStoredProxyProfile cannot smuggle a longer raw through.
-const MAX_PROFILE_PROXY_LENGTH = 64 * 1024;
-
-/** Field-level resubstitution for sanitizeProfile outputs: clones the profile
- * once and applies the given top-level and proxyMeta patches. Never used on
- * unsanitized input — callers pass only engine-stored or sanitize outputs. */
-function withAssociation(profile, proxyId, patch = {}) {
-  const { proxyMeta: patchMeta, ...rest } = patch;
-  return {
-    ...profile,
-    ...rest,
-    proxyId,
-    proxyMeta: { ...(profile.proxyMeta || {}), ...(patchMeta || {}), proxyId },
-  };
-}
 const { applyLanguagePreferences, applyDoNotTrackPreference, verifyLanguagePreferences, syncProfileLocalState } = require('./automation/profile-file-consistency');
 const { chromiumPreferencesPath, readChromiumLaunchPreferences, reportPreferencesReadError } = require('./engine/launch-preferences');
-function loadPreferencesForUpdate(engine, root, id) {
-  return readChromiumLaunchPreferences(root).catch((error) => {
-    reportPreferencesReadError(engine, id, error);
-    throw error;
-  });
-}
 const { preserveLegacySession, startupNavigationUrl, captureDeferredSessionUrls } = require('./engine/startup-session');
 const { platformPreflight } = require('./automation/platform-preflight');
 const { ensureStartPageServer } = require('./automation/start-page-server');
 const { killProcessTree } = require('./automation/protocol/cross-platform');
 const isolation = require('./automation/isolation');
-const { lockPath, isProfileLockOwner, releaseProfileLock, isPidAlive, auditIsolation, isSystemBrowserExecutable, validateDataRootIsolationSecure, assertProfileId, assertSafeProfileChild } = isolation;
+const { lockPath, isProfileLockOwner, releaseProfileLock, isPidAlive, auditIsolation, validateDataRootIsolationSecure, assertProfileId, assertSafeProfileChild } = isolation;
 const { BrowserKernelManager } = require('./automation/browser-kernel');
-const { isPathInsideRoot } = require('./automation/kernel/archive');
-const STOP_ALL_ITEM_TIMEOUT_MS = process.platform === 'win32' ? 22000 : 12000;
-
 const {
   isChildExited,
   removeSingletonFiles,
   lifecycleTimeout,
-  proxyHasCredentials,
-  sameProxyEndpoint,
-  profileProxyAssociation,
-  normalizedProxyAssociationId,
   managedBrowserKillOptions,
   systemBrowserCandidatesForPlatform,
   appendDiagnosticOutput,
@@ -61,55 +29,10 @@ const {
   stopIpcStubForWindow,
   writeRawAtomically,
   sanitizeProfile: sanitizeProfileData,
-} = require("./engine/index");
+} = require('./engine/index');
 const { sanitizeInjectionScript, installCdpHardening } = require('./engine/cdp-hardening');
-
-
-
-
-
-
-
-
-
 installCdpHardening(cdp);
 
-/**
- * Chromium 原生线缆层 HTTP 报头标准槽位序列 (Canonical Wire Header Order).
- *
- * 【背景与 JA4H / Akamai 指纹防御】：
- * JA4H (HTTP Client Fingerprinting) 与 Akamai Bot Manager 会依据线缆层请求头的名字序列（以及特定头的哈希）
- * 建立客户端指纹。原生 Chromium 在网络栈 (net::URLRequestHttpJob, ClientHints, NavigationLoader) 中
- * 按照固定的装配阶段构建报头流。若中间层重写器将 Client Hints (sec-ch-ua*) 或 User-Agent / Accept-Language
- * 错误 append 到末尾，会导致明显的顺序倒置特征（如 sec-ch-ua 跑到 user-agent 之后），被 WAF 判定为异常机器人。
- *
- * 【槽位排序原理与位置说明】：
- * 1. host: HTTP/1.1 规范要求的首个虚拟主机头，Chromium 网络栈最优先填充。
- * 2. connection: 传输层连接控制选项 (keep-alive, upgrade)，紧随 Host。
- * 3. cache-control / pragma: 条件请求/刷新时的缓存指令，由缓存层在较早阶段插入。
- * 4. sec-ch-ua 系列 (Client Hints): Chromium ClientHints 委托在请求构建极早期（before User-Agent）下发：
- *    - sec-ch-ua: 基础品牌版本列表 (GREASE + Chromium + Brand)。
- *    - sec-ch-ua-mobile: 是否移动端布尔标记 (?0 或 ?1)。
- *    - sec-ch-ua-platform: 操作系统平台名 (如 "Windows", "Android", "macOS")。
- *    - 高熵 Client Hints (当服务器通过 Accept-CH 明确请求时按标准次序出现):
- *      sec-ch-ua-arch, sec-ch-ua-bitness, sec-ch-ua-model, sec-ch-ua-platform-version,
- *      sec-ch-ua-full-version, sec-ch-ua-full-version-list, sec-ch-ua-form-factors, sec-ch-ua-wow64
- * 5. upgrade-insecure-requests: 页面导航层下发的升级请求标记，位于 User-Agent 之前。
- * 6. user-agent: 浏览器核心 UA 字符串，位于 Accept 之前。
- * 7. accept: 客户端内容协商偏好 (text/html, application/xhtml+xml, ...)。
- * 8. accept-language: 语言与区域偏好（含 RFC 9110 q-factor 权重），紧随 Accept，排在 sec-fetch-* 之前。
- * 9. sec-fetch-* 系列 (W3C Fetch Metadata): 紧随 Accept-Language 之后按规范排布：
- *    - sec-fetch-site: 请求源关系 (same-origin, cross-site, none 等)。
- *    - sec-fetch-mode: 请求模式 (navigate, cors, no-cors 等)。
- *    - sec-fetch-user: 用户手势标记 (?1)。
- *    - sec-fetch-dest: 请求目标资源类型 (document, script, empty 等)。
- *    - sec-fetch-storage-access: 存储访问权限标记。
- * 10. referer: 来源页 URL。
- * 11. origin: CORS 跨域请求的源标识。
- * 12. accept-encoding: 浏览器支持的内容编码 (gzip, deflate, br, zstd)，排在 Cookie 之前。
- * 13. cookie: 携带的持久化/会话 Cookie。
- * 14. priority: HTTP/2 与 HTTP/3 流优先级控制头。
- */
 const {
   RequestHeaderRewriter,
   backgroundNetworkFlagsForProfile,
@@ -121,7 +44,15 @@ const { TrackedProfileMap } = require('./engine/profile-revisions');
 const { assertProfileDataRootSettled, assertProfileNotMaintained } = require('./engine/profile-maintenance');
 const { assertProfileRestoreReady } = require('./automation/cloud/file-restore');
 
+const STOP_ALL_ITEM_TIMEOUT_MS = process.platform === 'win32' ? 22000 : 12000;
 const BROWSER_START_CONCURRENCY = 4;
+
+function loadPreferencesForUpdate(engine, root, id) {
+  return readChromiumLaunchPreferences(root).catch((error) => {
+    reportPreferencesReadError(engine, id, error);
+    throw error;
+  });
+}
 
 class BrowserEngine {
   constructor(app, options = {}) {
@@ -217,216 +148,6 @@ class BrowserEngine {
     return this.startPageServer;
   }
 
-  candidates() {
-    const list = [];
-    // 1) Independent kernels (integrated seed, per-version installs, custom) —
-    //    Chromium first, then Firefox, so the default selection keeps favoring
-    //    the platform's primary engine.
-    const independent = this.kernelManager.resolveInstalled();
-    if (independent) {
-      list.push({ name: independent.name, path: independent.path, independent: true, version: independent.version, source: independent.source, engine: independent.engine || 'chromium' });
-    }
-    if (independent?.engine === 'firefox') {
-      const chromium = this.kernelManager.resolveInstalled({ includeFirefoxPin: false });
-      if (chromium && chromium.engine !== 'firefox') list.push(chromium);
-    }
-    for (const kernel of this.kernelManager.listInstalledKernels()) {
-      if (kernel.path && !list.some((item) => item.path === kernel.path)) {
-        list.push({
-          name: kernel.name,
-          path: kernel.path,
-          independent: true,
-          version: kernel.version,
-          source: kernel.source,
-          engine: kernel.engine,
-        });
-      }
-    }
-
-    // 2) System browsers are exposed for explicit manual selection only.
-    for (const item of this.systemBrowserCandidates()) list.push({ ...item, independent: false, engine: 'chromium' });
-    return list.filter((item, index, all) => fs.existsSync(item.path) && all.findIndex((other) => other.path === item.path) === index);
-  }
-
-  systemBrowserCandidates() {
-    return systemBrowserCandidatesForPlatform();
-  }
-
-  /**
-   * Engine preference for one profile: 'firefox' | 'chromium'.
-   * The per-profile editor choice wins; without one, the pinned/installed
-   * default kernel decides.
-   */
-  profileEngine(profile) {
-    const engine = String(profile?.engine || '').trim().toLowerCase();
-    if (engine === 'firefox' || engine === 'chromium') return engine;
-    const installed = this.kernelManager.resolveInstalled();
-    return installed?.engine === 'firefox' ? 'firefox' : 'chromium';
-  }
-
-  resolveStoredProxyProfile(incoming) {
-    // All inputs to this method are sanitizeProfile outputs (or engine-stored
-    // profiles which were sanitized on entry), so the association, length and
-    // enum shape guarantees still hold. Resubstitution therefore rewrites the
-    // affected fields directly instead of re-sanitizing the whole profile:
-    // the sync path called this per profile, and the extra full sanitize was
-    // the dominant cost of large-fleet syncs.
-    const profile = incoming && typeof incoming === 'object' ? incoming : null;
-    if (!profile) return profile;
-    const direct = profile.networkMode === 'direct' || isNoCredentialProxy(profile.proxy);
-    const association = profileProxyAssociation(profile);
-    const proxyId = direct ? null : normalizedProxyAssociationId(association.value);
-    if (!proxyId) {
-      return withAssociation(profile, null);
-    }
-    if (!this.proxyStore) {
-      return withAssociation(profile, proxyId);
-    }
-    const item = this.proxyStore.get?.(proxyId);
-    if (!item?.raw) {
-      // A deleted library entry must not leave a ghost association that later
-      // overwrites Direct/manual proxy edits. Keep the last raw endpoint as a
-      // manual proxy and remove every accepted association alias via sanitize.
-      return withAssociation(profile, null);
-    }
-    // Store-sourced fields keep a minimal guard: raw is trimmed and length-
-    // capped exactly like sanitizeProfile would (MAX_PROFILE_PROXY_LENGTH),
-    // ipChannel is normalized through the same entry gate the store uses,
-    // refreshUrl keeps the same 1000-char cap. The golden equivalence runs
-    // (benchmark-profile-sync.js --compare) pin these outputs.
-    const raw = String(item.raw).trim();
-    if (raw.length > MAX_PROFILE_PROXY_LENGTH) {
-      throw new Error('Proxy URL is too long');
-    }
-    return withAssociation(profile, item.id, {
-      networkMode: 'proxy',
-      proxy: raw,
-      proxyMeta: {
-        ...(profile.proxyMeta || {}),
-        proxyId: item.id,
-        ipChannel: normalizeIpLookupChannel(item.ipChannel || profile.proxyMeta?.ipChannel || 'ip-api'),
-        refreshUrl: String(item.refreshUrl || profile.proxyMeta?.refreshUrl || '').slice(0, 1000),
-      },
-    });
-  }
-
-  async setProxyStore(proxyStore) {
-    this.proxyStore = proxyStore || null;
-    if (!this.proxyStore) return false;
-    let changed = false;
-    for (const [id, profile] of this.profiles) {
-      const next = this.resolveStoredProxyProfile(profile);
-      if (!next || next.proxy === profile.proxy
-        && next.proxyId === profile.proxyId
-        && next.proxyMeta?.ipChannel === profile.proxyMeta?.ipChannel
-        && next.proxyMeta?.refreshUrl === profile.proxyMeta?.refreshUrl) continue;
-      this.profiles.set(id, next);
-      this.invalidateStatusCache?.();
-      changed = true;
-    }
-    if (changed) await this.persist();
-    return changed;
-  }
-
-  kernelStatus() {
-    return this.kernelManager.status();
-  }
-
-  /**
-   * Compare the installed kernel tree against the record written at install
-   * time. Runs in the background on purpose: a missing or truncated file is
-   * worth reporting, but never worth delaying startup for.
-   */
-  kernelIntegrityCheck() {
-    if (typeof this.kernelManager.checkInstalledKernelIntegrity !== 'function') {
-      return Promise.resolve({ status: 'unsupported' });
-    }
-    return this.kernelManager.checkInstalledKernelIntegrity();
-  }
-
-  async ensureKernelBootstrap({ forChromium = false } = {}) {
-    const preferred = this.kernelStatus().kernel;
-    const installed = (!forChromium && preferred) || this.candidates()
-      .find(item => item.independent && (!forChromium || item.engine !== 'firefox'));
-    // Per-version downloads are usable before they are made the global
-    // default. Do not download Chrome again when either family is installed.
-    if (installed) return installed;
-    if (!this.kernelBootstrapPromise) {
-      this.emit({ type: 'kernel-progress', phase: 'bootstrap', message: '正在检查独立浏览器内核，未安装时将下载 Chrome Stable…' });
-      const download = forChromium && preferred?.engine === 'firefox'
-        ? this.downloadChromeStable(false) : this.ensureIndependentKernel(false);
-      this.kernelBootstrapPromise = download
-        .catch((error) => {
-          this.emit({ type: 'kernel-error', message: '独立内核准备失败：' + error.message });
-          throw error;
-        })
-        .finally(() => { this.kernelBootstrapPromise = null; });
-    }
-    return this.kernelBootstrapPromise;
-  }
-
-  /**
-   * Use an installed independent kernel, or download official Chrome Stable.
-   * Legacy kernels remain discoverable for existing installations.
-   */
-  async ensureIndependentKernel(force = false) {
-    const kernel = await this.kernelManager.ensureIntegrated(force);
-    this.emit({ type: 'kernel-ready', kernel });
-    return kernel;
-  }
-
-  async downloadChromeStable(force = false) {
-    await this.kernelManager.loadMeta();
-    const kernel = await this.kernelManager.downloadChromeStable(force);
-    this.emit({ type: 'kernel-ready', kernel });
-    return kernel;
-  }
-
-  async checkKernelUpdate() {
-    return this.kernelManager.checkUpdate();
-  }
-
-  async kernelDelete(engineFamily, version) {
-    const result = await this.kernelManager.deleteKernel({ engine: engineFamily, version });
-    this.emit({ type: 'kernel-progress', phase: 'done', message: `已删除 ${result.name}` });
-    return result;
-  }
-
-  async kernelCheck(engineFamily, version) {
-    return this.kernelManager.checkKernel({ engine: engineFamily, version });
-  }
-
-  async kernelCancelDownload() {
-    return this.kernelManager.cancelKernelDownload();
-  }
-
-  async setCustomKernel(binaryPath) {
-    const kernel = await this.kernelManager.setCustomBinary(binaryPath);
-    this.emit({ type: 'kernel-ready', kernel });
-    return kernel;
-  }
-
-  async setKernelPolicy({ preferIndependentKernel, allowSystemBrowserFallback, systemBrowserPath, autoUpdateKernel } = {}) {
-    if (typeof preferIndependentKernel === 'boolean') this.preferIndependentKernel = preferIndependentKernel;
-    if (typeof allowSystemBrowserFallback === 'boolean') this.allowSystemBrowserFallback = allowSystemBrowserFallback;
-    if (typeof autoUpdateKernel === 'boolean') await this.kernelManager.setAutoUpdateKernel(autoUpdateKernel);
-    if (systemBrowserPath !== undefined) {
-      const candidate = String(systemBrowserPath || '').trim();
-      if (candidate && !this.systemBrowserCandidates().some((item) => item.path === candidate)) {
-        throw new Error('所选本机浏览器不存在或不是支持的浏览器');
-      }
-      this.systemBrowserPath = candidate || null;
-    }
-    await this.persist();
-    return {
-      preferIndependentKernel: this.preferIndependentKernel,
-      allowSystemBrowserFallback: this.allowSystemBrowserFallback,
-      systemBrowserPath: this.systemBrowserPath,
-      autoUpdateKernel: this.kernelManager.meta.autoUpdateKernel !== false,
-      status: this.kernelStatus(),
-    };
-  }
-
   sanitizeProfile(value) {
     return sanitizeProfileData(value);
   }
@@ -494,129 +215,6 @@ class BrowserEngine {
   }
 
   profileRoot(id) { return path.join(this.profileDataRootPath, assertProfileId(id)); }
-
-  isKernelTreeInUse(tree) {
-    for (const task of this.starting.values()) {
-      if (task.kernelPath && isPathInsideRoot(task.kernelPath, tree)) return true;
-    }
-    for (const item of this.running.values()) {
-      const binary = item.browser?.path || item.launchBinary;
-      if (binary && isPathInsideRoot(binary, tree)) return true;
-    }
-    return false;
-  }
-
-  browserSelection(preferredEngine = null, preferredVersion = null) {
-    const list = this.candidates();
-    const wantEngine = preferredEngine === 'firefox' || preferredEngine === 'chromium' ? preferredEngine : null;
-    const scoped = wantEngine ? list.filter((item) => (item.engine || 'chromium') === wantEngine) : list;
-    const wantedVersion = String(preferredVersion || '').trim();
-    if (wantedVersion && wantedVersion !== 'latest') {
-      // A saved full version is exact. Older editor profiles stored a major
-      // only; keep those working by choosing the newest installed patch in
-      // that major, never a different major or a system-browser fallback.
-      const matches = scoped.filter((item) => item.independent && (
-        String(item.version) === wantedVersion
-        || (/^\d+$/.test(wantedVersion) && String(item.version).split('.')[0] === wantedVersion)
-      ));
-      matches.sort((a, b) => compareKernelVersions(b.version, a.version));
-      if (matches[0]) return { mode: 'independent', browser: matches[0] };
-      return {
-        mode: 'blocked', browser: null, code: 'KERNEL_VERSION_NOT_INSTALLED',
-        message: `未安装所选的 ${wantEngine === 'firefox' ? 'Firefox' : 'Chrome'} ${wantedVersion} 内核。请在「内核管理」下载该版本，或在环境设置中选择已安装的版本。`,
-      };
-    }
-    const independent = scoped.find((item) => item.independent);
-    if (this.allowSystemBrowserFallback && this.systemBrowserPath) {
-      const manual = scoped.find((item) => !item.independent && item.path === this.systemBrowserPath);
-      if (manual) return { mode: 'system-manual', browser: manual };
-    }
-    if (this.preferIndependentKernel) {
-      if (independent) return { mode: 'independent', browser: independent };
-      return {
-        mode: 'blocked',
-        browser: null,
-        message: wantEngine === 'firefox'
-          ? '未找到可用的 Firefox 内核。请在「内核管理」下载 Firefox。'
-          : '未找到可用的 Chrome 内核。请在「内核管理」下载 Chrome 或选择自定义内核。',
-      };
-    }
-    const browser = independent || scoped[0];
-    if (!browser) return { mode: 'blocked', browser: null, message: '未找到可用浏览器内核' };
-    if (!browser.independent && (!this.allowSystemBrowserFallback || browser.path !== this.systemBrowserPath)) {
-      return { mode: 'blocked', browser: null, message: '未找到内置独立浏览器内核。请确认安装包包含 kernels/，或在「本地设置」选择自定义内核。' };
-    }
-    return { mode: browser.independent ? 'independent' : 'system-manual', browser };
-  }
-
-  chooseBrowser(profile = null, preferredEngine = null, lifecycleGeneration = null) {
-    const engine = preferredEngine === 'firefox' || preferredEngine === 'chromium'
-      ? preferredEngine
-      : (profile ? this.profileEngine(profile) : null);
-    const selection = this.browserSelection(engine, profile?.engineVersion);
-    if (selection.browser) {
-      if (isSystemBrowserExecutable(selection.browser.path) && !this.allowSystemBrowserFallback) {
-        throw new Error('已阻止使用本机浏览器。请安装或选择独立 Chromium 内核。');
-      }
-      const task = lifecycleGeneration == null ? null : this.starting?.get(profile?.id);
-      if (task?.lifecycleGeneration === lifecycleGeneration) task.kernelPath = selection.browser.path;
-      if (selection.mode === 'system-manual') {
-        this.emit({ type: 'kernel-fallback', message: '用户已手动选择本机浏览器回退。', browser: selection.browser.path,
-          ...(lifecycleGeneration != null ? { id: profile?.id, lifecycleGeneration } : {}) });
-      }
-      return selection.browser;
-    }
-    throw Object.assign(new Error(selection.message), selection.code ? { code: selection.code } : {});
-  }
-
-  proxyConfig(value) { return parseProxy(value); }
-
-  /** Include running windows and starts that have acquired a launch slot. */
-  proxyConcurrencyUsage(profile, { cappedOnly = false } = {}) {
-    const association = profileProxyAssociation(profile);
-    const proxyId = normalizedProxyAssociationId(association.value);
-    if (!proxyId || !this.proxyStore) return null;
-    let item = null;
-    try { item = this.proxyStore.get?.(proxyId) || null; } catch (_) { return null; }
-    const limit = Number.isInteger(item?.maxConcurrency) ? item.maxConcurrency : 0;
-    if (!item || (cappedOnly && !limit)) return null;
-    const raw = String(item.raw || '').trim();
-    const running = [];
-    const seen = new Set([String(profile.id)]);
-    const consider = (candidate, fallbackId) => {
-      if (!candidate) return;
-      const candidateId = String(candidate.id || fallbackId || '');
-      if (!candidateId || seen.has(candidateId)) return;
-      const candidateAssociation = profileProxyAssociation(candidate);
-      const sameProxy = normalizedProxyAssociationId(candidateAssociation.value) === proxyId
-        || (raw && String(candidate.proxy || '').trim() === raw);
-      if (!sameProxy) return;
-      seen.add(candidateId);
-      running.push({ id: candidate.id || fallbackId, label: candidate.name || candidate.title || fallbackId });
-    };
-    for (const [runningId, runningItem] of this.running) {
-      if (runningItem?.cleanedUp || runningItem?.stopping) continue;
-      consider(runningItem?.profile, runningId);
-    }
-    for (const [id, { proxyReservation }] of this.starting) consider(proxyReservation, id);
-    return { item, limit, running };
-  }
-
-  /**
-   * Per-proxy window cap (issue #25). Enforced before any data directory, profile lock, proxy
-   * bridge or child process exists, so a blocked start leaves nothing behind to clean up.
-   */
-  assertProxyConcurrencyAvailable(profile) {
-    const usage = this.proxyConcurrencyUsage(profile, { cappedOnly: true });
-    if (!usage || !usage.limit) return;
-    if (usage.running.length < usage.limit) return;
-    const name = usage.item.name || `${usage.item.host}:${usage.item.port}`;
-    const holders = usage.running.slice(0, 3).map((entry) => entry.label).join('、');
-    const error = new Error(`代理「${name}」已达并发窗口上限（${usage.running.length}/${usage.limit}）。占用窗口：${holders}${usage.running.length > 3 ? ' 等' : ''}。请先关闭其中一个窗口，或调高该代理的并发上限。`);
-    error.code = 'ERR_PROXY_MAX_CONCURRENCY';
-    this.emit({ type: 'proxy-error', id: profile.id, code: 'proxy-max-concurrency', message: error.message, policy: 'block' });
-    throw error;
-  }
 
   async resetTabs(root) {
     const profile = path.join(root, 'Default');
@@ -1005,24 +603,6 @@ class BrowserEngine {
     });
   }
 
-  restoreStoredProxyCredentials(incoming, source = null) {
-    if (!incoming || incoming.networkMode === 'direct' || incoming.proxyId) return incoming;
-    if (String(source?.proxyAuthAction ?? source?.proxy_auth_action ?? '').trim().toLowerCase() === 'clear') {
-      return incoming;
-    }
-    const previous = this.profiles.get(incoming.id);
-    if (!previous) return incoming;
-    const nextProxy = String(incoming.proxy || '');
-    const prevProxy = String(previous.proxy || '');
-    const nextHasAuth = proxyHasCredentials(nextProxy);
-    const prevHasAuth = proxyHasCredentials(prevProxy);
-    if (!prevHasAuth || nextHasAuth) return incoming;
-    if (sameProxyEndpoint(prevProxy, nextProxy)) {
-      return this.sanitizeProfile({ ...incoming, networkMode: 'proxy', proxy: prevProxy });
-    }
-    return incoming;
-  }
-
   retainBlockedStartup(profile, resources, cause, generation, cleanupResult = {}) {
     const current = this.running.get(profile.id);
     if (current) return current;
@@ -1203,21 +783,6 @@ class BrowserEngine {
       if (this.starting.get(id) === task) this.starting.delete(id);
       this.invalidateStatusCache?.(id);
     }
-  }
-
-  /**
-   * True when a profile asks for the Firefox engine: the per-profile editor
-   * setting, or a Firefox default pin with no per-profile override.
-   */
-  profilePrefersFirefox(profile) {
-    const engine = String(profile?.engine || '').trim().toLowerCase();
-    if (engine === 'firefox') return true;
-    if (engine === 'chromium') return false;
-    // No per-profile choice: fall back to the pinned/installed default kernel.
-    // Guarded: unit harnesses build engines via Object.create(prototype)
-    // without a kernel manager; the default kernel choice is Chromium there.
-    const installed = this.kernelManager?.resolveInstalled?.();
-    return installed?.engine === 'firefox';
   }
 
   publicRunning(id) {
@@ -1519,6 +1084,8 @@ Object.defineProperty(BrowserEngine, 'methodOwners', {
     ['runtime-settings', require('./engine/runtime-settings')],
     ['start-page', require('./engine/start-page')],
     ['init', require('./engine/init')],
+    ['kernel-api', require('./engine/kernel-api'), { enumerable: false }],
+    ['proxy-library', require('./engine/proxy-library'), { enumerable: false }],
     ['profile-proxy', require('./engine/profile-proxy')],
     ['start', require('./engine/start')],
     ['start-firefox', require('./engine/start-firefox')],

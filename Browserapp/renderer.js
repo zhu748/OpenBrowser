@@ -41,162 +41,16 @@ function invalidateViewCache(views) {
   loadedViews.delete(views);
 }
 
-const appUpdateState = { status: 'idle', result: null, message: '', progress: null };
-
-function applyVersionTrafficLight(payload) {
-  const lightEl = document.getElementById('version-traffic-light');
-  const wrap = document.getElementById('app-version-wrap');
-  const versionEl = document.getElementById('app-version');
-  if (!lightEl || !wrap) return;
-  // Product: green = latest, red = update available. Never paint "latest" as yellow.
-  let light = payload?.light;
-  if (!light) {
-    if (payload?.status === 'checking') light = 'checking';
-    else if (payload?.upToDate === true) light = 'green';
-    else if (payload?.upToDate === false && payload?.remoteVersion) light = 'red';
-    else if (payload?.error) light = 'unknown';
-    else light = 'checking';
-  }
-  // Legacy / mistaken amber states → gray unknown (not "update available")
-  if (light === 'yellow' || light === 'amber' || light === 'orange') light = 'unknown';
-  // If backend already compared versions, force green/red even if light string is wrong
-  if (payload?.upToDate === true) light = 'green';
-  else if (payload?.upToDate === false && payload?.remoteVersion) light = 'red';
-  // An unparseable version pair is neither "latest" nor a confirmed update;
-  // keep it gray so the UI never offers a download from an unknown comparison.
-  if (payload?.updateStatus === 'unknown') light = 'unknown';
-  lightEl.dataset.state = light;
-  if (payload?.currentVersion && versionEl) versionEl.textContent = `v${payload.currentVersion}`;
-  let title = tf('footer.versionChecking') || '正在检查版本…';
-  if (light === 'green') {
-    title = tf('footer.versionLatest', { version: payload.currentVersion || '' }) || `已是最新版本 v${payload.currentVersion || ''}`;
-  } else if (light === 'red') {
-    title = tf('footer.versionUpdateAvailable', {
-      current: payload.currentVersion || '',
-      version: payload.remoteVersion || '',
-    }) || `有新版本 v${payload.remoteVersion}（当前 v${payload.currentVersion}），点击查看更新`;
-  } else if (light === 'unknown') {
-    title = payload?.error
-      ? (tf('footer.versionCheckFailed', { message: payload.error }) || `版本检查失败：${payload.error}`)
-      : (tf('footer.versionUnknown') || '无法判断是否为最新版本');
-  }
-  wrap.title = title;
-  wrap.setAttribute('aria-label', title);
-  wrap.classList.toggle('is-clickable', light === 'red');
-  wrap.dataset.light = light;
-  if (payload && (payload.upToDate != null || payload.remoteVersion || payload.supported != null)) {
-    appUpdateState.result = {
-      ...(appUpdateState.result || {}),
-      ...payload,
-      supported: payload.supported !== false,
-      upToDate: payload.upToDate,
-      currentVersion: payload.currentVersion,
-      remoteVersion: payload.remoteVersion,
-    };
-    if (appUpdateState.status === 'idle' || appUpdateState.status === 'checking' || appUpdateState.status === 'ready') {
-      if (payload.error && light === 'unknown') {
-        /* keep settings card free unless user opened it */
-      } else {
-        appUpdateState.status = 'ready';
-        appUpdateState.message = '';
-      }
-      renderAppUpdateState();
-    }
-  }
-}
-
-function openAppUpdatePanel() {
-  try {
-    switchView('system');
-    const card = document.getElementById('app-update-card');
-    if (card) card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  } catch (_) {}
-}
-
-
-function renderAppUpdateState() {
-  const status = document.getElementById('app-update-status');
-  const version = document.getElementById('app-update-version');
-  const check = document.getElementById('app-check-update');
-  const download = document.getElementById('app-download-update');
-  if (!status || !version || !check || !download) return;
-  const result = appUpdateState.result;
-  version.textContent = result?.remoteVersion ? `v${result.remoteVersion}` : '—';
-  check.disabled = appUpdateState.status === 'checking' || appUpdateState.status === 'downloading';
-  download.hidden = !(result && !result.upToDate && result.updateStatus !== 'unknown' && (result.canDownload !== false) && result.asset?.name && appUpdateState.status !== 'downloading');
-  download.disabled = appUpdateState.status === 'checking' || appUpdateState.status === 'downloading';
-  if (appUpdateState.message) {
-    status.textContent = appUpdateState.message;
-    return;
-  }
-  if (appUpdateState.status === 'checking') status.textContent = t('system.update.checking');
-  else if (appUpdateState.status === 'downloading') {
-    const progress = appUpdateState.progress;
-    if (progress?.percent != null) status.textContent = t('system.update.downloadingPercent', { percent: progress.percent });
-    else if (progress?.received && progress?.total) status.textContent = t('system.update.downloadingBytes', { received: formatBytes(progress.received), total: formatBytes(progress.total) });
-    else status.textContent = t('system.update.downloading');
-  }
-  else if (result?.supported && result.upToDate) status.textContent = t('system.update.latest', { version: result.currentVersion });
-  else if (result?.supported && !result.upToDate && result.updateStatus !== 'unknown') status.textContent = t('system.update.available', { current: result.currentVersion, version: result.remoteVersion });
-  else if (result && !result.supported) status.textContent = t('system.update.unsupported');
-  else status.textContent = t('system.update.idle');
-}
-
-async function checkAppUpdate() {
-  appUpdateState.status = 'checking'; appUpdateState.result = null; appUpdateState.message = ''; appUpdateState.progress = null;
-  applyVersionTrafficLight({ light: 'checking', currentVersion: document.getElementById('app-version')?.textContent?.replace(/^v/i, '') });
-  renderAppUpdateState();
-  try {
-    appUpdateState.result = await window.ops.checkAppUpdate();
-    appUpdateState.status = 'ready';
-    const result = appUpdateState.result || {};
-    let light = result.light;
-    if (result.upToDate === true) light = 'green';
-    else if (result.upToDate === false && result.remoteVersion) light = 'red';
-    else if (result.supported === false) light = 'unknown';
-    else if (!light) light = result.remoteVersion ? (result.upToDate ? 'green' : 'red') : 'unknown';
-    if (result.updateStatus === 'unknown') light = 'unknown';
-    applyVersionTrafficLight({ ...result, light });
-  } catch (error) {
-    appUpdateState.status = 'error';
-    appUpdateState.message = t('system.update.error', { message: error.message });
-    applyVersionTrafficLight({ light: 'unknown', error: error.message });
-  }
-  renderAppUpdateState();
-}
-
-async function downloadAppUpdate() {
-  appUpdateState.status = 'downloading'; appUpdateState.message = ''; appUpdateState.progress = null; renderAppUpdateState();
-  try {
-    const result = await window.ops.downloadAppUpdate();
-    appUpdateState.status = 'ready';
-    appUpdateState.message = result.upToDate
-      ? t('system.update.latest', { version: result.version })
-      : t('system.update.downloaded', { path: result.path });
-  } catch (error) {
-    appUpdateState.status = 'error';
-    appUpdateState.message = t('system.update.error', { message: error.message });
-  }
-  renderAppUpdateState();
-}
-
-function formatBytes(value) {
-  const bytes = Number(value) || 0;
-  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-}
+const {
+  applyStatus: applyVersionTrafficLight,
+  applyProgress: applyAppUpdateProgress,
+  render: renderAppUpdateState,
+} = window.OpenBrowserAppUpdate.createAppUpdate({ document, ops: window.ops, t, tf, openSettings: () => switchView('system') });
 
 document.getElementById('github-link')?.addEventListener('click', async (event) => {
   event.preventDefault();
   try { await window.ops.openGithub(); } catch (error) { toast(error.message); }
 });
-document.getElementById('app-version-wrap')?.addEventListener('click', () => {
-  const light = document.getElementById('app-version-wrap')?.dataset?.light;
-  if (light === 'red') openAppUpdatePanel();
-  else checkAppUpdate();
-});
-document.getElementById('app-check-update')?.addEventListener('click', () => checkAppUpdate());
-document.getElementById('app-download-update')?.addEventListener('click', () => downloadAppUpdate());
 
 function afterUiRender(root) {
   // Renderers always pass the view or card they just changed. Keeping i18n scoped
@@ -4702,7 +4556,7 @@ $('#open-profile-storage').addEventListener('click', async () => { try { await w
 // IPC 事件分发表：每种事件类型一个条目，替代原来 130 行的 if 链。
 // 每个分支只匹配自己的 type，互不依赖；新增事件类型 = 加一个条目。
 const ipcEventHandlers = {
-  'app-update-progress': (value) => { appUpdateState.progress = value; renderAppUpdateState(); },
+  'app-update-progress': applyAppUpdateProgress,
   'app-update-status': (value) => { applyVersionTrafficLight(value); },
   'profile-start-progress': (value) => {
     if (!value.id) return;

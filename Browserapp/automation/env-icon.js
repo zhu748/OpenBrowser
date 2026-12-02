@@ -186,28 +186,12 @@ function renderBrandIconSet(slots) {
 }
 
 /**
- * logo-native.svg — environment icons (Dock wrappers, marker extension) reuse the brand mark.
- */
-function renderNativeLogoPil(size, outPng) {
-  return renderBrandIconPil(size, outPng);
-}
-
-/**
- * logo-pixel.svg — the software shortcut icon reuses the brand mark.
- */
-function renderPixelLogoPil(size, outPng) {
-  return renderBrandIconPil(size, outPng);
-}
-
-
-/**
  * Rasterize SVG → PNG. Prefers exact Pillow redraw; qlmanage only as last resort (often padded).
  */
 function rasterizeSvg(svgPath, size, outPng) {
   if (!svgPath || !fs.existsSync(svgPath)) return false;
   const name = path.basename(svgPath).toLowerCase();
-  if (name.includes('native') && renderNativeLogoPil(size, outPng)) return true;
-  if (name.includes('pixel') && renderPixelLogoPil(size, outPng)) return true;
+  if ((name.includes('native') || name.includes('pixel')) && renderBrandIconPil(size, outPng)) return true;
   // Fallback: if a prebuilt PNG with same stem exists
   const stem = path.basename(svgPath, path.extname(svgPath));
   const fallback = path.join(path.dirname(svgPath), `${stem}.png`);
@@ -223,16 +207,11 @@ function rasterizeSvg(svgPath, size, outPng) {
 }
 
 function ensureBaseLogoPng(kind = 'pixel', size = 1024) {
-  const cache = kind === 'native' ? LOGO_NATIVE_PNG : LOGO_PIXEL_PNG;
+  const bundled = kind === 'native' ? LOGO_NATIVE_PNG : LOGO_PIXEL_PNG;
   const tmp = path.join(os.tmpdir(), `ob-${kind}-${size}.png`);
-  const ok = kind === 'native'
-    ? renderNativeLogoPil(size, tmp)
-    : renderPixelLogoPil(size, tmp);
-  if (ok) {
-    try { fs.copyFileSync(tmp, cache); } catch (_) { /* assets may be read-only */ }
-    return tmp;
-  }
-  if (fs.existsSync(cache)) return cache;
+  // Runtime icon rendering uses a temporary image. The bundled PNG is a fallback.
+  if (renderBrandIconPil(size, tmp)) return tmp;
+  if (fs.existsSync(bundled)) return bundled;
   if (kind === 'pixel' && fs.existsSync(LOGO_PNG)) return LOGO_PNG;
   return null;
 }

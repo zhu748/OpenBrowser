@@ -19,6 +19,7 @@ const path = require('path');
 
 const { BrowserKernelManager } = require('../browser-kernel');
 const { MANIFEST_FILENAME } = require('../asset-integrity');
+const { BrowserEngine } = require('../../engine');
 
 
 /** Every file under the wayfern_fonts directories, grouped by OS subdirectory. */
@@ -243,12 +244,20 @@ function newManager(events) {
     }
   });
 
-  check('the shipped sources call the check from the host process', () => {
+  await checkAsync('the host calls the engine integrity check and the engine delegates to its manager', async () => {
     const mainSource = fs.readFileSync(path.join(__dirname, '..', '../main.js'), 'utf8');
     assert.ok(/kernelIntegrityCheck\?\.\(\)/.test(mainSource), 'main.js does not run the check');
-    const engineSource = fs.readFileSync(path.join(__dirname, '..', '../engine.js'), 'utf8');
-    assert.ok(/kernelIntegrityCheck\(\)/.test(engineSource), 'engine does not expose the check');
-    assert.ok(/checkInstalledKernelIntegrity/.test(engineSource), 'engine does not delegate to the manager');
+    const engine = Object.create(BrowserEngine.prototype);
+    engine.kernelManager = {};
+    assert.deepStrictEqual(await engine.kernelIntegrityCheck(), { status: 'unsupported' });
+    const manager = newManager([]);
+    engine.kernelManager = manager;
+    const expected = { status: 'ok' };
+    manager.checkInstalledKernelIntegrity = async function () {
+      assert.strictEqual(this, manager);
+      return expected;
+    };
+    assert.strictEqual(await engine.kernelIntegrityCheck(), expected);
   });
 
   // ---- bundled font assets vs native font control ----

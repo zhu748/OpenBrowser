@@ -41,6 +41,12 @@ import {
   toProxyFields,
 } from './workbench-profile-proxy-inputs.js';
 
+import {
+  createProfilePreferenceFields,
+  defaultProfileSettings,
+  toggleOptions,
+} from './workbench-profile-preference-fields.js';
+
 const user = useUser();
 const latestKernel = '__useLatestCore__';
 const webGlFields = ['webGLManufacturer', 'webGLRender'];
@@ -176,10 +182,6 @@ function getSelectedEngine(fields) {
   return findField(fields, 'coreType')?.value?.value ?? browserEngine.Chrome;
 }
 
-function normalizeEngine(engine) {
-  return isFirefox(engine) ? browserEngine.Firefox : browserEngine.Chrome;
-}
-
 function isLatestKernel(option) {
   return option?.value === latestKernel;
 }
@@ -212,80 +214,53 @@ function savedKernelOption(options, profile) {
 }
 
 async function initializeProfileInputs(profile = {}, notify = () => {}, gate) {
-  let run = gate?.run ?? ((e2) => e2()),
-    isECommerceWorkspace =
-      useWorkspaceState().currentWorkspace?.workspaceType ===
-      workspaceType.ECommerce,
-    labels = getProfileLabels(isECommerceWorkspace),
-    proxyLabels = getProxyLabels(isECommerceWorkspace),
-    [settings, userConfig, searchResponse, kernels] = await run(() =>
-      Promise.all([
-        loadProfileSettings(),
-        user.getUserConfig(),
-        api.platform.userGetSearchEnginesList(),
-        globalThis.electronAPI.send('app:getCoreList'),
-      ]),
-    ),
-    { osVersion: osVersionRules, 'R-OS': osRules } = await run(() =>
-      loadOsRestrictions(),
-    ),
-    installedChrome = kernels
-      .filter((e2) => normalizeEngine(e2.coreType) === browserEngine.Chrome)
-      .map((e2) => e2.coreVersion),
-    installedFirefox = kernels
-      .filter((e2) => normalizeEngine(e2.coreType) === browserEngine.Firefox)
-      .map((e2) => e2.coreVersion),
-    osIcons = {
-      windows: 'platforms/rx_os_windows',
-      linux: 'platforms/rx_os_linux',
-      macos: 'platforms/rx_os_macOS',
-      android: 'platforms/rx_os_android',
-      ios: 'platforms/rx_os_iOS',
-    },
-    kernelOptionsFor = (e2, n2, r2) => {
-      if (isFirefox(e2))
-        return includeLatestKernel(
-          (settings.firefoxCoreVersion ?? []).filter((e3) =>
-            installedFirefox.includes(e3.value),
-          ),
-        );
-      let i2 = settings.coreVersion.filter((e3) =>
-          installedChrome.includes(e3.value),
-        ),
-        a3 =
-          n2?.toLocaleLowerCase() === 'windows' &&
-          ['7', '8'].includes(r2?.at(0) ?? '')
-            ? i2.filter((e3) => e3.value === '109')
-            : i2,
-        o2 = settings.coreVersion?.[0]?.value,
-        s2 = o2
-          ? $t('当前支持 Chrome {version} 内核。', { version: o2 })
-          : undefined,
-        c2 = a3.filter(
-          (n3) => !isOsBlockedForKernel(osRules, osVersionRules, e2, n3.value),
-        );
-      // A template can defer kernel selection even on a clean installation.
-      return includeLatestKernel(c2, s2);
-    },
-    osOptions = settings.os.map(({ label: e2, ...t2 }) => {
-      let n2 = settings[`osversion_${e2.toLocaleLowerCase()}`].map((n3) => ({
-        ...n3,
-        label: n3.value === 'all' ? $t('自动') : `${e2} ${n3.label}`,
-        _osValue: t2.value,
+  const run = gate?.run ?? (operation => operation());
+  const isECommerceWorkspace = useWorkspaceState().currentWorkspace?.workspaceType === workspaceType.ECommerce;
+  const labels = getProfileLabels(isECommerceWorkspace);
+  const proxyLabels = getProxyLabels(isECommerceWorkspace);
+  const [settings, userConfig, searchResponse, kernels] = await run(() =>
+    Promise.all([
+      loadProfileSettings(),
+      user.getUserConfig(),
+      api.platform.userGetSearchEnginesList(),
+      globalThis.electronAPI.send('app:getCoreList'),
+    ]),
+  );
+  const { osVersion: osVersionRules, 'R-OS': osRules } = await run(() => loadOsRestrictions());
+  const installedChrome = new Set(kernels.filter(kernel => !isFirefox(kernel.coreType)).map(kernel => kernel.coreVersion));
+  const installedFirefox = new Set(kernels.filter(kernel => isFirefox(kernel.coreType)).map(kernel => kernel.coreVersion));
+  const osIcons = {
+    windows: 'platforms/rx_os_windows',
+    linux: 'platforms/rx_os_linux',
+    macos: 'platforms/rx_os_macOS',
+    android: 'platforms/rx_os_android',
+    ios: 'platforms/rx_os_iOS',
+  };
+  function kernelOptionsFor(engine, os, osVersion) {
+    if (isFirefox(engine)) {
+      return includeLatestKernel((settings.firefoxCoreVersion ?? []).filter(option => installedFirefox.has(option.value)));
+    }
+    const legacyWindows = os?.toLocaleLowerCase() === 'windows' && ['7', '8'].includes(osVersion?.at(0) ?? '');
+    const latestVersion = settings.coreVersion?.[0]?.value;
+    const tooltip = latestVersion ? $t('当前支持 Chrome {version} 内核。', { version: latestVersion }) : undefined;
+    const supported = settings.coreVersion.filter(option => installedChrome.has(option.value)
+      && (!legacyWindows || option.value === '109')
+      && !isOsBlockedForKernel(osRules, osVersionRules, engine, option.value));
+    // A template can defer kernel selection even on a clean installation.
+    return includeLatestKernel(supported, tooltip);
+  }
+  const osOptions = settings.os.map(({ label, ...option }) => {
+    const name = label.toLocaleLowerCase();
+    const majorOnly = name === 'macos' || name === 'ios';
+    const versions = settings[`osversion_${name}`]
+      .filter(version => !majorOnly || !version.value?.includes('.'))
+      .map(version => ({
+        ...version,
+        label: version.value === 'all' ? $t('自动') : `${label} ${version.label}`,
+        _osValue: option.value,
       }));
-      return (
-        (e2.toLocaleLowerCase() === 'macos' ||
-          e2.toLocaleLowerCase() === 'ios') &&
-          (n2 = n2.filter((e3) => !e3.value?.includes('.'))),
-        {
-          ...t2,
-          label: e2,
-          tooltip: e2,
-          icon: osIcons[e2.toLocaleLowerCase()],
-          _versionOptions: n2,
-        }
-      );
-    });
+    return { ...option, label, tooltip: label, icon: osIcons[name], _versionOptions: versions };
+  });
   const desktopOs = detectDesktopOs().toLocaleLowerCase();
   const osName = String(profile.os || desktopOs).toLocaleLowerCase();
   const selectedOs = osOptions.find(option => option.value.toLocaleLowerCase() === osName)
@@ -1529,214 +1504,8 @@ Name=Value 未写 domain 时，将按行从平台账号的网址自动填充`),
       },
     },
   ]);
-  let preferenceFields = reactive([
-    {
-      type: 'selectButton',
-      label: $t('自定义书签'),
-      name: 'openBookmarks',
-      value: profile.openBookmarks ?? false,
-      options: toggleOptions(),
-    },
-    {
-      type: 'selectButton',
-      label: $t('同步书签'),
-      name: 'syncBookmark',
-      value: profile.syncBookmark ?? false,
-      options: toggleOptions(),
-    },
-    {
-      type: 'selectButton',
-      label: $t('同步历史记录'),
-      name: 'syncHistory',
-      value: profile.syncHistory ?? false,
-      options: toggleOptions(),
-    },
-    {
-      type: 'selectButton',
-      label: $t('同步标签页'),
-      name: 'syncTab',
-      value: profile.syncTab ?? true,
-      options: toggleOptions(),
-    },
-    {
-      type: 'selectButton',
-      label: $t('同步Cookie'),
-      name: 'syncCookie',
-      value: profile.syncCookie ?? true,
-      options: toggleOptions(),
-    },
-    {
-      type: 'selectButton',
-      label: labels.syncExtensionApps,
-      name: 'syncExtensions',
-      value: profile.syncExtensions ?? false,
-      options: toggleOptions(),
-      visible: !firefox,
-    },
-    {
-      type: 'selectButton',
-      label: $t('同步已保存的用户名密码'),
-      name: 'syncPassword',
-      value: profile.syncPassword ?? true,
-      options: toggleOptions(),
-    },
-    {
-      type: 'selectButton',
-      label: $t('同步IndexedDB'),
-      name: 'syncIndexedDb',
-      value: profile.syncIndexedDb ?? false,
-      options: toggleOptions(),
-    },
-    {
-      type: 'selectButton',
-      label: $t('同步Local Storage'),
-      name: 'syncLocalStorage',
-      value: profile.syncLocalStorage ?? true,
-      options: toggleOptions(),
-    },
-    {
-      type: 'selectButton',
-      label: $t('同步Session Storage'),
-      name: 'syncSessionStorage',
-      value: profile.syncSessionStorage ?? false,
-      options: toggleOptions(),
-      change(e2) {
-        setFieldVisibility(
-          preferenceFields,
-          'sessionStorages',
-          e2.value === true,
-        );
-      },
-    },
-    {
-      type: 'textarea',
-      label: ' ',
-      name: 'sessionStorages',
-      placeholder: $t(
-        `域名和键筛选示例
-{example}`,
-        {
-          example: `[
-	{"domain": "www.example1.com", "key": ["key1", "key2"]},
-	{"domain": "www.example2.com", "key": ["key1", "key2"]}
-]`,
-        },
-      ),
-      value: typeof profile?.sessionStorages === 'string' ? profile.sessionStorages
-        : profile?.sessionStorages == null ? '' : JSON.stringify(profile.sessionStorages, null, 2),
-      rows: 5,
-      // Keep invalid/nonempty input distinct from an unrestricted blank.
-      formatValue: (t2) => String(t2.value ?? '').trim(),
-      help: $t('磁盘备份无法恢复标签页的 Session Storage。开启后会跳过这一项，并把备份标记为不完整。'),
-      visible: equalsOrDefault(profile.syncSessionStorage, true, false),
-    },
-    {
-      type: 'selectButton',
-      label: $t('启动浏览器前删除缓存文件'),
-      name: 'clearCacheFile',
-      value: profile.clearCacheFile ?? false,
-      options: toggleOptions(),
-    },
-    {
-      type: 'selectButton',
-      label: $t('启动浏览器前删除Cookie'),
-      name: 'clearCookie',
-      value: profile.clearCookie ?? false,
-      options: toggleOptions(),
-    },
-    {
-      type: 'selectButton',
-      label: $t('启动浏览器前删除Local Storage'),
-      name: 'clearLocalStorage',
-      value: profile.clearLocalStorage ?? false,
-      options: toggleOptions(),
-    },
-    {
-      type: 'selectButton',
-      label: $t('启动浏览器时随机指纹'),
-      name: 'randomFingerprint',
-      value: profile.randomFingerprint ?? false,
-      options: toggleOptions(),
-    },
-    {
-      type: 'selectButton',
-      label: $t('弹出保存密码提示'),
-      name: 'forbidSavePassword',
-      value: profile.forbidSavePassword ?? true,
-      options: toggleOptions(),
-    },
-    {
-      type: 'selectButton',
-      label: $t('网络不通停止打开'),
-      name: 'stopOpenNet',
-      value: profile.stopOpenNet ?? false,
-      options: toggleOptions(),
-    },
-    {
-      type: 'selectButton',
-      label: $t('IP发生变化停止打开'),
-      name: 'stopOpenIP',
-      value: profile.stopOpenIP ?? false,
-      options: toggleOptions(),
-    },
-    {
-      type: 'selectButton',
-      label: $t('IP对应国家/地区发生改变停止打开'),
-      name: 'stopOpenPosition',
-      value: profile.stopOpenPosition ?? false,
-      options: toggleOptions(),
-    },
-    {
-      type: 'selectButton',
-      label: $t('打开工作台'),
-      name: 'openWorkbench',
-      value: profile.openWorkbench ?? 1,
-      options: [
-        { label: $t('开启'), value: 1 },
-        { label: $t('关闭'), value: 0 },
-        { label: $t('跟随软件设置'), value: 2 },
-      ],
-    },
-    {
-      type: 'selectButton',
-      label: $t('IP 变化提醒'),
-      name: 'ipChangeRemind',
-      value: profile.ipChangeRemind ?? 2,
-      options: [
-        { label: $t('开启'), value: 1 },
-        { label: $t('关闭'), value: 0 },
-        { label: $t('跟随软件设置'), value: 2 },
-      ],
-    },
-    {
-      type: 'selectButton',
-      label: $t('是否开启谷歌登录'),
-      name: 'enableGoogleLogin',
-      value: profile.enableGoogleLogin ?? 2,
-      visible: !firefox,
-      options: [
-        { label: $t('开启'), value: 1 },
-        { label: $t('关闭'), value: 0 },
-        { label: $t('跟随软件设置'), value: 2 },
-      ],
-    },
-    {
-      type: 'textarea',
-      label: $t('网址访问黑名单'),
-      name: 'blockDomainList',
-      value: profile.blockDomainList,
-      placeholder: $t('每行一个 URL，换行以添加多个'),
-      tooltip: $t('阻止访问列表中指定的网站或网络服务。'),
-    },
-    {
-      type: 'textarea',
-      label: $t('网址访问白名单'),
-      name: 'allowDomainList',
-      value: profile.allowDomainList,
-      placeholder: $t('每行一个 URL，换行以添加多个'),
-      tooltip: $t('仅允许访问列表中指定的网站或网络服务。'),
-    },
-  ]);
+  const preferenceFields = createProfilePreferenceFields(profile, { firefox, labels });
+
   function updatePlatformOptions() {
     const [os, kernel] = findFields(mainFields, ['os', 'coreType']);
     const mobile = isMobileSystem(os.value?.value);
@@ -1811,88 +1580,47 @@ Name=Value 未写 domain 时，将按行从平台账号的网址自动填充`),
     }
   }
 
-  async function updateEngineFields(e2, t2, r2) {
-    let i2 = isFirefox(e2),
-      a3 = findField(mainFields, 'browserVersion');
-    findFields(fingerprintFields, [
-      'webGpu',
-      'deviceInfo',
-      'deviceNameSwitch',
-      'macInfo',
-      'deviceMemory',
-    ]).forEach((e3) => {
-      e3.visible = !i2;
-    });
-    let s2 = findField(fingerprintFields, 'deviceName');
-    if (s2) {
-      let e3 = findField(fingerprintFields, 'deviceNameSwitch');
-      s2.visible = !i2 && e3?.value === true;
-    }
-    let c2 = findField(fingerprintFields, 'macAddr');
-    if (c2) {
-      let e3 = findField(fingerprintFields, 'macInfo');
-      c2.visible = !i2 && e3?.value === true;
-    }
-    let u2 = findField(basicFields, 'searchEngine');
-    u2 && (u2.visible = !i2);
-    let d2 = findField(fingerprintFields, 'sandboxPermission');
-    d2 && (d2.visible = !i2);
-    let f2 = findField(preferenceFields, 'enableGoogleLogin');
-    f2 && (f2.visible = !i2);
-    let p2 = findField(basicFields, 'windowOpenSize');
-    if (p2) {
-      let e3 = findField(basicFields, 'positionSwitch');
-      p2.visible = !i2 && e3?.value === true;
-    }
-    let m2 = findField(basicFields, 'windowRatioPosition');
-    if (m2) {
-      let e3 = findField(basicFields, 'positionSwitch');
-      m2.visible = !i2 && e3?.value === true;
-    }
-    let h3 = findField(fingerprintFields, 'disableSsl');
-    h3 && (h3.visible = !i2);
-    let g2 = findField(fingerprintFields, 'disableSslList');
-    g2 && (g2.visible = !i2 && h3?.value === true);
-    let _2 = findField(preferenceFields, 'syncExtensions');
-    if ((_2 && (_2.visible = !i2), a3)) {
-      let e3 = !i2 && userConfig?.uaModeSwitch === uaMode.close;
-      if (((a3.visible = e3), i2))
-        ((a3.value = []), (a3._oldValue = []), (a3.options = []));
-      else if (e3 && t2 && r2) {
-        let e4 = await fetchBrowserVersions({ os: t2, osVersion: r2 });
-        ((a3.options = e4),
-          (a3.value = e4.map((e5) => e5.value)),
-          (a3._oldValue = a3.value.slice()));
+  async function updateEngineFields(engine, os, osVersion) {
+    const chrome = !isFirefox(engine);
+    setFieldVisibility(fingerprintFields, [
+      'webGpu', 'deviceInfo', 'deviceNameSwitch', 'macInfo', 'deviceMemory', 'sandboxPermission', 'disableSsl',
+    ], chrome);
+    setFieldVisibility(fingerprintFields, 'deviceName', chrome && findField(fingerprintFields, 'deviceNameSwitch')?.value === true);
+    setFieldVisibility(fingerprintFields, 'macAddr', chrome && findField(fingerprintFields, 'macInfo')?.value === true);
+    setFieldVisibility(fingerprintFields, 'disableSslList', chrome && findField(fingerprintFields, 'disableSsl')?.value === true);
+    setFieldVisibility(basicFields, 'searchEngine', chrome);
+    setFieldVisibility(basicFields, ['windowOpenSize', 'windowRatioPosition'],
+      chrome && findField(basicFields, 'positionSwitch')?.value === true);
+    setFieldVisibility(preferenceFields, ['enableGoogleLogin', 'syncExtensions'], chrome);
+
+    const browserVersion = findField(mainFields, 'browserVersion');
+    if (browserVersion) {
+      browserVersion.visible = chrome && userConfig?.uaModeSwitch === uaMode.close;
+      if (!chrome) {
+        browserVersion.value = [];
+        browserVersion._oldValue = [];
+        browserVersion.options = [];
+      } else if (browserVersion.visible && os && osVersion) {
+        browserVersion.options = await fetchBrowserVersions({ os, osVersion });
+        browserVersion.value = browserVersion.options.map(option => option.value);
+        browserVersion._oldValue = browserVersion.value.slice();
       }
     }
+
     if (findField(fingerprintFields, 'speechVoices')?.value === true) {
-      let t3 = findField(mainFields, 'os'),
-        r3 = saved.os || t3?.value?.value,
-        { getSpeechSynthesis: i3 } = await globalThis.electronAPI.send(
-          'util:callRandomFingerprintFunc',
-          { getSpeechSynthesis: [r3, e2] },
-        );
-      Object.assign(saved, { speechVoicesValue: { enable: true, voices: i3 } });
+      const currentOs = saved.os || findField(mainFields, 'os')?.value?.value;
+      const { getSpeechSynthesis: voices } = await globalThis.electronAPI.send(
+        'util:callRandomFingerprintFunc', { getSpeechSynthesis: [currentOs, engine] },
+      );
+      Object.assign(saved, { speechVoicesValue: { enable: true, voices } });
     }
   }
-  return (
-    fieldGroups.push(
-      mainFields,
-      basicFields,
-      fingerprintFields,
-      preferenceFields,
-    ),
-    updatePlatformOptions(),
-    restoreFingerprintDraft(fieldGroups, profile),
-    await run(() =>
-      updateEngineFields(
-        selectedEngine,
-        selectedOs?.value,
-        selectedOsVersion?.value,
-      ),
-    ),
-    [fieldGroups, saved]
-  );
+
+  fieldGroups.push(mainFields, basicFields, fingerprintFields, preferenceFields);
+  updatePlatformOptions();
+  restoreFingerprintDraft(fieldGroups, profile);
+  await run(() => updateEngineFields(selectedEngine, selectedOs?.value, selectedOsVersion?.value));
+  return [fieldGroups, saved];
 }
 function updateMobileFields(e2, t2) {
   let n2 = findFields(e2, [
@@ -1907,45 +1635,6 @@ function updateMobileFields(e2, t2) {
     n2.forEach((e3) => {
       (Reflect.set(e3, 'visible', t2), e3.change?.(e3));
     });
-}
-function toggleOptions(e2) {
-  let {
-    trueText: t2,
-    falseText: n2,
-    trueValue: r2,
-    falseValue: i2,
-  } = {
-    trueText: $t('开启'),
-    falseText: $t('关闭'),
-    trueValue: true,
-    falseValue: false,
-    ...e2,
-  };
-  return [
-    { label: t2, value: r2 },
-    { label: n2, value: i2 },
-  ];
-}
-function defaultProfileSettings() {
-  return {
-    openMult: true,
-    clearHistory: false,
-    allowRunApplication: true,
-    ignoreHttpsError: false,
-    webGLMeta: true,
-    enablePlugin: false,
-    enablePluginList: [],
-    mediaDevice: false,
-    disableSsl: false,
-    disableSslList: [],
-    isPositionBaseIp: true,
-    webGpu: 'webgl',
-    deviceInfo: true,
-    deviceNameSwitch: true,
-    macInfo: true,
-    syncExtensions: false,
-    enableGoogleLogin: 2,
-  };
 }
 
 export {

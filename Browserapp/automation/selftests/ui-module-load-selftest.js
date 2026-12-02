@@ -33,7 +33,7 @@ const rendererIndex = scripts.indexOf('renderer.js');
 assert.ok(rendererIndex >= 0, 'index.html loads renderer.js');
 assert.ok(scripts.indexOf('ui/ui-groups.js') >= 0 && scripts.indexOf('ui/ui-groups.js') < rendererIndex,
   'group domain functions load before renderer wiring');
-const modelModules = ['ui/ui-profile-list.js', 'ui/ui-profile-rows.js', 'ui/ui-profile-batch.js', 'ui/ui-sync-text.js', 'shared/proxy-redact.js', 'ui/ui-profile-state.js', 'shared/ipc-result.js', 'shared/profile-values.js', 'ui/ui-state-store.js', 'ui/ui-profile-commands.js', 'ui/ui-refresh-scheduler.js', 'ui/ui-status-controller.js', 'ui/ui-session-controller.js'];
+const modelModules = ['ui/ui-profile-list.js', 'ui/ui-profile-rows.js', 'ui/ui-profile-batch.js', 'ui/ui-sync-text.js', 'shared/proxy-redact.js', 'ui/ui-profile-state.js', 'shared/ipc-result.js', 'shared/profile-values.js', 'ui/ui-state-store.js', 'ui/ui-profile-commands.js', 'ui/ui-refresh-scheduler.js', 'ui/ui-status-controller.js', 'ui/ui-session-controller.js', 'ui/ui-app-update.js'];
 for (const script of modelModules) {
   assert.ok(scripts.indexOf(script) >= 0 && scripts.indexOf(script) < rendererIndex,
     `${script} loads before the renderer consumes its API`);
@@ -194,4 +194,43 @@ new vm.Script(`
   if (typeof refreshCloudPanel !== 'function') throw new Error('renderer cannot resolve cloud export');
 `, { filename: 'renderer-module-consumer.js' }).runInContext(context);
 
-console.log('ui-module-load-selftest: all extracted browser scripts load in one global context.');
+async function checkUpdater() {
+  const ids = ['version-traffic-light', 'app-version-wrap', 'app-version', 'app-update-status',
+    'app-update-version', 'app-check-update', 'app-download-update'];
+  const nodes = new Map(ids.map(id => [id, nodeStub()]));
+  const clicks = new Map();
+  for (const [id, node] of nodes) node.addEventListener = (_, handler) => clicks.set(id, handler);
+  const download = Promise.withResolvers();
+  const { applyStatus, applyProgress } = context.OpenBrowserAppUpdate.createAppUpdate({
+    document: { getElementById: id => nodes.get(id) },
+    t: key => key, tf: () => '',
+    ops: {
+      checkAppUpdate: async () => ({ supported: true, upToDate: false, remoteVersion: '1.1', asset: { name: 'installer' } }),
+      downloadAppUpdate: () => download.promise,
+    },
+    openSettings: noop,
+  });
+  applyStatus({ light: 'red', upToDate: true, currentVersion: '1.0' });
+  assert.equal(nodes.get('version-traffic-light').dataset.state, 'green');
+  applyStatus({ updateStatus: 'unknown', upToDate: false, remoteVersion: '1.1' });
+  assert.equal(nodes.get('version-traffic-light').dataset.state, 'unknown');
+  assert.equal(nodes.get('app-download-update').hidden, true);
+
+  await clicks.get('app-check-update')();
+  assert.equal(nodes.get('version-traffic-light').dataset.state, 'red');
+  assert.equal(nodes.get('app-download-update').hidden, false);
+  const pending = clicks.get('app-download-update')();
+  applyProgress({ percent: 45 });
+  assert.equal(nodes.get('app-update-status').textContent, 'system.update.downloadingPercent');
+  assert.equal(nodes.get('app-check-update').disabled, true);
+  download.resolve({ path: '/test/installer' });
+  await pending;
+  assert.equal(nodes.get('app-update-status').textContent, 'system.update.downloaded');
+}
+
+checkUpdater().then(() => {
+  console.log('ui-module-load-selftest: all extracted browser scripts load in one global context.');
+}).catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

@@ -17,8 +17,10 @@ const { registerAppCenterIpc } = require('./main/app-center-ipc');
 const { registerSystemIpc } = require('./main/system-ipc');
 const { createProfileRootRecoveryProbe } = require('./main/profile-root-recovery');
 const { registerProxyIpc } = require('./main/proxy-ipc');
-const { applyDockIcon, applyWindowChrome, mainWindowBounds, trayIconImage, windowBackground, windowIconPath } = require('./main/desktop-chrome');
+const { applyDockIcon, applyWindowChrome, mainWindowBounds, windowBackground, windowIconPath } = require('./main/desktop-chrome');
 const { createWindowCloseHandler } = require('./main/window-close');
+const { loadMainWindowDocument } = require('./main/window-document');
+const { createWindowTray } = require('./main/window-tray');
 const { resolveUserDataRoot } = require('./main/user-data-path');
 const { LiveSyncController } = require('./live-sync-v5');
 const { createSyncSession } = require('./main/sync-session');
@@ -289,26 +291,20 @@ function confineWebContents(contents) {
 app.on('web-contents-created', (_event, contents) => confineWebContents(contents));
 let shortcutBridge = null;
 let shortcutFallbackRegistered = false;
-// Accelerators registered by the fallback bridge and by the text shortcuts,
-// so stopShortcutBridge can unregister exactly its own keys instead of
-// unregisterAll() (which would silently drop the text shortcuts if this ever
-// runs outside the quit path).
-let registeredShortcutAccelerators = [];
+// Track the fallback and text shortcuts owned by this application.
+const registeredShortcutAccelerators = new Set();
 
-function trackRegisteredShortcuts(shortcuts, registered) {
-  const successfullyRegistered = new Set(registeredShortcutAccelerators);
-  for (let index = 0; index < registered.length; index += 1) {
-    if (registered[index]?.registered) successfullyRegistered.add(registered[index].accelerator);
+function trackRegisteredShortcuts(results) {
+  for (const result of results) {
+    if (result?.registered) registeredShortcutAccelerators.add(result.accelerator);
   }
-  registeredShortcutAccelerators = [...successfullyRegistered];
-  void shortcuts;
 }
 
 function unregisterTrackedShortcuts() {
   for (const accelerator of registeredShortcutAccelerators) {
     try { globalShortcut.unregister(accelerator); } catch (_) {}
   }
-  registeredShortcutAccelerators = [];
+  registeredShortcutAccelerators.clear();
 }
 let shortcutActionInFlight = false;
 
@@ -354,66 +350,9 @@ function pickDisplayScaleFactor() {
   }
 }
 
-let tray = null;
-
-function closeActionStrings() {
-  const zh = /^zh/i.test(String(app.getLocale?.() || ''));
-  if (zh) {
-    return {
-      message: '最小化到托盘，还是退出程序？',
-      minimize: '最小化到托盘',
-      quit: '退出程序',
-      remember: '记住我的选择',
-      trayShow: '显示主窗口',
-      trayQuit: '退出 OpenBrowser',
-      trayTooltip: 'OpenBrowser 正在后台运行，点击恢复主窗口',
-    };
-  }
-  return {
-    message: 'Minimize to tray, or quit?',
-    minimize: 'Minimize to tray',
-    quit: 'Quit',
-    remember: 'Remember my choice',
-    trayShow: 'Show OpenBrowser',
-    trayQuit: 'Quit OpenBrowser',
-    trayTooltip: 'OpenBrowser is running in the background — click to restore',
-  };
-}
-
-function ensureTray() {
-  if (tray || process.platform === 'darwin') return;
-  const strings = closeActionStrings();
-  const candidate = new Tray(trayIconImage(nativeImage));
-  try {
-    candidate.setToolTip(strings.trayTooltip);
-    candidate.setContextMenu(Menu.buildFromTemplate([
-      { label: strings.trayShow, click: () => showMainWindow() },
-      { type: 'separator' },
-      { label: strings.trayQuit, click: () => app.quit() },
-    ]));
-    // Windows: left click restores the window, right click opens the menu.
-    candidate.on('click', () => showMainWindow());
-    tray = candidate;
-  } catch (error) {
-    try { candidate.destroy(); } catch (_) {}
-    throw error;
-  }
-}
-
-function destroyTray() {
-  try { tray?.destroy(); } catch (_) {}
-  tray = null;
-}
-
-function hideMainWindowToTray(win) {
-  try { ensureTray(); }
-  catch (error) {
-    console.warn('[OpenBrowser] tray setup failed; minimizing the window:', error?.message || error);
-    win.minimize();
-    return;
-  }
-  win.hide();
-}
+const { ask: askCloseAction, hide: hideMainWindowToTray, destroy: destroyTray } = createWindowTray({
+  app, dialog, Menu, nativeImage, Tray, showMainWindow,
+});
 
 function showMainWindow() {
   if (quitting) return;
@@ -425,21 +364,6 @@ function showMainWindow() {
   if (win.isMinimized()) win.restore();
   win.show();
   win.focus();
-}
-
-async function askCloseAction(win) {
-  const strings = closeActionStrings();
-  const { response, checkboxChecked } = await dialog.showMessageBox(win, {
-    type: 'question',
-    buttons: [strings.minimize, strings.quit],
-    defaultId: 0,
-    cancelId: 1,
-    message: strings.message,
-    checkboxLabel: strings.remember,
-    checkboxChecked: false,
-    noLink: true,
-  });
-  return { mode: response === 0 ? 'tray' : 'exit', remember: Boolean(checkboxChecked) };
 }
 
 function clampBoundsToWorkArea(bounds, work) {
@@ -688,7 +612,7 @@ function registerShortcutFallback() {
     accelerator,
     registered: globalShortcut.register(accelerator, () => runShortcut(action)),
   }));
-  trackRegisteredShortcuts(shortcuts, registered);
+  trackRegisteredShortcuts(registered);
   emit({ type: 'shortcut-status', mode: process.platform === 'darwin' ? 'macos-global' : 'host-fallback', registered });
 }
 
@@ -715,7 +639,7 @@ function registerTextShortcuts() {
     emit({ type: 'text-shortcut', action });
   };
   const registered = shortcuts.map(([accelerator, action]) => ({ accelerator, registered: globalShortcut.register(accelerator, gateTextShortcut(action)) }));
-  trackRegisteredShortcuts(shortcuts, registered);
+  trackRegisteredShortcuts(registered);
   emit({ type: 'text-shortcut-status', registered });
 }
 
@@ -764,8 +688,6 @@ function stopShortcutBridge() {
   const child = shortcutBridge;
   shortcutBridge = null;
   if (child && !child.killed) { try { child.kill(); } catch (_) {} }
-  // Unregister only what this module registered; unregisterAll() would also
-  // drop the text shortcuts (see registeredShortcutAccelerators).
   unregisterTrackedShortcuts();
   shortcutFallbackRegistered = false;
 }
@@ -780,23 +702,33 @@ async function createWindow() {
   /** @type {Record<string, any>} */
   const options = {
     ...mainWindowBounds(pickWorkArea()),
-    title: 'OpenBrowser',
+    title: `OpenBrowser v${app.getVersion()}`,
     icon: windowIconPath(),
     backgroundColor: windowBackground(),
     show: false,
     autoHideMenuBar: true,
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: true, spellcheck: false },
+    // Keep caption buttons above the workbench header and profile menu.
+    frame: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      backgroundThrottling: true,
+      spellcheck: false,
+    },
   };
-
-  // Keep a native drag/resize frame above the workbench on every platform.
-  // Caption buttons must not cover the application header or profile menu.
-  options.title = `OpenBrowser v${app.getVersion()}`;
-  options.frame = true;
 
   const win = new BrowserWindow(options);
   mainWindow = win;
   windows.add(win);
-  win.on('closed', () => { windows.delete(win); if (mainWindow === win) { localUiDialogs?.closeAll(); localUiWorkspaces?.closeAll(); mainWindow = null; } });
+  win.on('closed', () => {
+    windows.delete(win);
+    if (mainWindow !== win) return;
+    localUiDialogs?.closeAll();
+    localUiWorkspaces?.closeAll();
+    mainWindow = null;
+  });
   win.on('close', createWindowCloseHandler(win, {
     isQuitting: () => quitting,
     settingsReady: loadSettingsForStartup(),
@@ -828,52 +760,13 @@ async function createWindow() {
     policy: createShellNavigationPolicy({ localUi: roxyPreview }),
     onBlocked: ({ url, reason }) => console.warn('[shell] blocked navigation:', url, reason),
   });
-  const contents = win.webContents;
-  let trustedDocumentReady = false;
-  const resetDocument = (_event, _url, isSameDocument, isMainFrame) => {
-    if (isMainFrame && !isSameDocument) trustedDocumentReady = false;
-  };
-  const recordDocumentReady = () => { trustedDocumentReady = isTrustedAppIndexUrl(contents.getURL()); };
-  contents.on('did-start-navigation', resetDocument);
-  contents.on('dom-ready', recordDocumentReady);
-  const ready = () => !win.isDestroyed() && !contents.isCrashed()
-    && trustedDocumentReady && isTrustedAppIndexUrl(contents.getURL());
-  const waitForReplacement = () => new Promise((resolve) => {
-    const finish = (success) => {
-      clearTimeout(timer);
-      contents.removeListener('dom-ready', observe);
-      win.removeListener('closed', closed);
-      resolve(success);
-    };
-    const observe = () => { if (ready()) finish(true); };
-    const closed = () => finish(false);
-    const timer = setTimeout(() => finish(ready()), contents.isLoadingMainFrame() ? 1500 : 250);
-    contents.on('dom-ready', observe);
-    win.once('closed', closed);
+  const loaded = await loadMainWindowDocument(win, {
+    loadDocument: () => roxyPreview ? win.loadURL(rebuildProtocol.DOCUMENT) : win.loadFile('index.html'),
+    isQuitting: () => quitting,
+    isTrustedDocument: isTrustedAppIndexUrl,
   });
-  const loadDocument = () => roxyPreview ? win.loadURL(rebuildProtocol.DOCUMENT) : win.loadFile('index.html');
-  try {
-    await loadDocument();
-  } catch (error) {
-    const genericFailure = error?.code === 'ERR_FAILED' || error?.errno === -2;
-    const aborted = error?.code === 'ERR_ABORTED' || error?.errno === -3;
-    if (win.isDestroyed() || quitting) return;
-    if (aborted && !ready() && !await waitForReplacement()) {
-      if (win.isDestroyed() || quitting) return;
-      if (contents.isCrashed()) throw error;
-      try { await loadDocument(); }
-      catch (retryError) { if (!ready()) throw retryError; }
-    } else if (!aborted && (!genericFailure || !ready())) {
-      throw error;
-    }
-  } finally {
-    contents.removeListener('did-start-navigation', resetDocument);
-    contents.removeListener('dom-ready', recordDocumentReady);
-  }
-  if (quitting || win.isDestroyed()) return;
-  if (!ready()) throw new Error('OpenBrowser 工作台文档未完成加载');
-  // A paint event and a successful load are alternatives, not two restores.
-  present();
+  // A paint event and a successful load both use the same presentation guard.
+  if (loaded) present();
 }
 
 async function runLocalSyncShortcut(action, { windowAction, tabAction }) {
