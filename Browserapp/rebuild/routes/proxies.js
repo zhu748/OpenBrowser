@@ -57,7 +57,8 @@ function proxiesQuery(service, p) {
 
   const values = value => (Array.isArray(value) ? value : String(value ?? "").split(","))
     .map(value => String(value).trim().toLowerCase()).filter(Boolean);
-  const contains = (fields, query) => fields.some(field => String(field ?? "").toLowerCase().includes(query));
+  const lower = value => String(value ?? "").toLowerCase();
+  const contains = (fields, query) => fields.some(field => lower(field).includes(query));
   const protocols = values(p.proxyProtocol);
   const countries = values(p.proxyLastCountry);
   const providers = values(p.proxyProvider ?? p.providerType);
@@ -67,13 +68,13 @@ function proxiesQuery(service, p) {
   const host = String(p.proxyHost ?? "").trim().toLowerCase();
   const remark = String(p.proxyRemark ?? "").trim().toLowerCase();
   const query = String(p.queryValue ?? "").trim().toLowerCase();
+  const hasFilters = host || remark || query || [protocols, countries, providers, binding, sources, expiry]
+    .some(values => values.length > 0);
   const usage = service.profileIndex().proxyProfiles;
   const matches = row => {
-    const provider = String(row.vendor || "本地").toLowerCase();
-    const country = [row.lastCountry, row.lastCountryCode].map(value => String(value ?? "").toLowerCase());
     if (protocols.length && !protocols.includes(row.protocol)) return false;
-    if (countries.length && !countries.some(value => country.includes(value))) return false;
-    if (providers.length && !providers.includes(provider)) return false;
+    if (countries.length && !countries.includes(lower(row.lastCountry)) && !countries.includes(lower(row.lastCountryCode))) return false;
+    if (providers.length && !providers.includes(lower(row.vendor || "本地"))) return false;
     if (binding.length && !binding.includes(usage.get(row.id)?.length ? "1" : "0")) return false;
     if (sources.length && !sources.includes("0")) return false;
     if (expiry.length && !expiry.includes("1")) return false;
@@ -82,11 +83,11 @@ function proxiesQuery(service, p) {
     if (!query) return true;
     switch (p.queryKey) {
       case "proxyHost": return contains([row.host, `${row.host}:${row.port}`], query);
-      case "proxyLastCountry": return contains(country, query);
+      case "proxyLastCountry": return contains([row.lastCountry, row.lastCountryCode], query);
       case "username": return contains([row.username], query);
       case "proxyRemark": return contains([row.remark], query);
-      case "proxyProvider": return contains([provider], query);
-      default: return contains([row.name, row.host, row.port, row.protocol, row.remark, row.lastIp, row.lastCity, ...country], query);
+      case "proxyProvider": return lower(row.vendor || "本地").includes(query);
+      default: return contains([row.name, row.host, row.port, row.protocol, row.remark, row.lastIp, row.lastCity, row.lastCountry, row.lastCountryCode], query);
     }
   };
   const sortFields = { lastCountry: "lastCountry", createTime: "create_time", proxyProviderName: "vendor" };
@@ -95,7 +96,7 @@ function proxiesQuery(service, p) {
   const compare = field
     ? (a, b) => direction * String(a[field] ?? "").localeCompare(String(b[field] ?? "")) || a.id.localeCompare(b.id)
     : undefined;
-  const page = service.proxyStore().page(p, { matches, compare, ...bounds });
+  const page = service.proxyStore().page(p, { matches: hasFilters ? matches : undefined, compare, ...bounds });
   return { total: page.total, rows: page.rows.map(row => listRow(row, usage)) };
 }
 
@@ -113,12 +114,29 @@ function proxiesRandom(service) {
   return listRow(rows[Math.floor(Math.random() * rows.length)], service.profileIndex().proxyProfiles);
 }
 
-async function proxiesSummaries(service, p) {
+function proxySummaries(service, rows) {
+  if (!rows.length) return [];
   const usage = service.profileIndex().proxyProfiles;
-  return service.proxyStore().list(p).map(({ id, name, protocol, host, port, remark, lastCheckOk, lastIp }) => ({
-    id, name, protocol, host, port, remark, lastCheckOk, lastIp,
-    windowCount: usage.get(id)?.length || 0,
+  return rows.map(({ id, name, protocol, host, port, remark, lastCheckOk, lastIp }) => ({
+    id, name, protocol, host, port, remark, lastCheckOk, lastIp, windowCount: usage.get(id)?.length || 0,
   }));
+}
+
+function proxiesSummaries(service, p) {
+  return proxySummaries(service, service.proxyStore().list(p));
+}
+
+function proxiesSummaryPage(service, p) {
+  const bounds = pageBounds(p.page ?? 1, p.size ?? 20);
+  const query = String(p.query ?? "").trim().toLowerCase();
+  // Match the visible address, including brackets around IPv6 hosts.
+  const matches = query ? ({ name, host: value, port, remark, lastIp }) => {
+    const host = String(value ?? "");
+    const displayHost = host.includes(":") ? `[${host.replace(/^\[|\]$/g, "")}]` : host;
+    return [name, `${displayHost}:${port}`, remark, lastIp].some(text => String(text ?? "").toLowerCase().includes(query));
+  } : undefined;
+  const { rows, total } = service.proxyStore().page({ protocol: p.protocol }, { ...bounds, matches });
+  return { rows: proxySummaries(service, rows), total };
 }
 
 async function proxiesRead(service, p) {
@@ -242,6 +260,7 @@ module.exports = [
   ["proxies:options", proxiesOptions, "parallel", false],
   ["proxies:random", proxiesRandom, "parallel"],
   ["proxies:summaries", proxiesSummaries, "parallel"],
+  ["proxies:summaries-page", proxiesSummaryPage, "parallel"],
   ["proxies:read", proxiesRead, "parallel"],
   ["proxies:duplicates", proxiesDuplicates, "serial", []],
   ["proxies:create-many", proxiesCreateMany, "serial", []],

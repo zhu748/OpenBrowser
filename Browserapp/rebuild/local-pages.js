@@ -724,7 +724,9 @@ export const Skills = {
 export const Transfers = {
   setup() {
     const limit = 200;
+    const pageSize = 50;
     const rows = ref(null);
+    const page = ref(1);
     const selected = ref(new Set());
     const loading = ref(false);
     const listFailed = ref(false);
@@ -739,7 +741,7 @@ export const Transfers = {
       const request = ++listRequest;
       loading.value = true;
       try {
-        const next = await ipc("profiles:list");
+        const next = await ipc("transfer:roster");
         if (disposed || request !== listRequest) return;
         if (!Array.isArray(next)) throw Error("Invalid profile list");
         const ids = new Set();
@@ -752,6 +754,7 @@ export const Transfers = {
         activeIds = ids;
         selected.value = new Set([...selected.value].filter(id => ids.has(id)));
         rows.value = next;
+        page.value = Math.min(page.value, Math.max(1, Math.ceil(next.length / pageSize)));
         listFailed.value = false;
       } catch (_) {
         if (!disposed && request === listRequest) listFailed.value = true;
@@ -824,6 +827,9 @@ export const Transfers = {
     return () => {
       const roster = rows.value;
       const count = selected.value.size;
+      const pages = Math.max(1, Math.ceil((roster?.length ?? 0) / pageSize));
+      const first = (page.value - 1) * pageSize;
+      const visible = roster?.slice(first, first + pageSize) ?? [];
       return shell(tr("窗口文件交换"), [
         actionError.value ? h(Alert, { type: "error", content: tr(actionError.value), closable: false, role: "alert" }) : null,
         receipt.value ? h(Alert, {
@@ -852,9 +858,9 @@ export const Transfers = {
         !loading.value && !listFailed.value && roster?.length === 0
           ? h("p", { role: "status", class: "m-0" }, tr("暂无窗口"))
           : null,
-        roster?.length ? table(
+        visible.length ? table(
           [tr("选择"), tr("窗口名称"), tr("项目")],
-          roster.map(row => [
+          visible.map(row => [
             h("input", {
               type: "checkbox",
               "aria-label": tr("选择窗口：{name}", { name: row.windowName }),
@@ -869,8 +875,13 @@ export const Transfers = {
             row.windowName,
             row.projectName || tr("未指定项目"),
           ]),
-          (_cells, index) => roster[index].id,
+          (_cells, index) => visible[index].id,
         ) : null,
+        pages > 1 ? h("div", { class: "flex items-center gap-2" }, [
+          btn(tr("上一页"), () => { page.value--; }, { disabled: page.value === 1 }),
+          h("span", { "aria-live": "polite" }, tr("第 {page} / {pages} 页", { page: page.value, pages })),
+          btn(tr("下一页"), () => { page.value++; }, { disabled: page.value === pages }),
+        ]) : null,
       ]);
     };
   },

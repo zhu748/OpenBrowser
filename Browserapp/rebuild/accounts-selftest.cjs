@@ -12,6 +12,46 @@ const { BrowserEngine } = require("../engine"),
 const { spawnSync } = require("node:child_process");
 const { isEncrypted, decryptCredential } = require("../credential-crypto");
 const { restoreAccountProfiles } = require("./accounts");
+const { accountBindings } = require("./account-bindings");
+const { TrackedProfileMap } = require("../engine/profile-revisions");
+
+function checkBindingIndex() {
+  const profile = (id, number, accountIds, trashed = false) => ({
+    id, number, trashed, platform: { accounts: accountIds.map(accountId => ({ accountId })) },
+  });
+  const entries = [
+    ["first", profile("first", 10, ["account", "account", "other"])],
+    ["archived", profile("archived", 20, ["account"], true)],
+    ["last", profile("last", 30, ["account"])],
+  ];
+  const profiles = new TrackedProfileMap(entries);
+  const entriesIterator = profiles[Symbol.iterator].bind(profiles);
+  let scans = 0;
+  profiles[Symbol.iterator] = () => { scans++; return entriesIterator(); };
+  const original = accountBindings(profiles, ["account"]);
+  assert.deepEqual(original.get("account"), [{ id: "first", number: 10 }, { id: "last", number: 30 }]);
+  assert.deepEqual([...accountBindings(profiles, ["other"]).keys()], ["other"]);
+  assert.equal(accountBindings(profiles, []).size, 0);
+  assert.equal(scans, 1, "other pages reuse the same index");
+  profiles.set("first", { ...profiles.get("first"), name: "Updated title", note: "Updated note" });
+  assert.deepEqual(accountBindings(profiles, ["account"]).get("account"), original.get("account"));
+  assert.equal(scans, 1, "unrelated edits leave the index current");
+  profiles.set("first", profile("first", 11, ["other"]));
+  assert.deepEqual(accountBindings(profiles, ["other"]).get("other"), [{ id: "first", number: 11 }]);
+  assert.equal(scans, 2, "updated bindings and numbers rebuild the index");
+  profiles.set("archived", profile("archived", 20, ["account"]));
+  profiles.delete("last");
+  assert.deepEqual(accountBindings(profiles, ["account"]).get("account"), [{ id: "archived", number: 20 }]);
+  assert.deepEqual(accountBindings(profiles, ["other"]).get("other"), [{ id: "first", number: 11 }]);
+  profiles.clear();
+  assert.equal(accountBindings(profiles, ["account"]).size, 0);
+
+  const legacy = new Map(entries);
+  legacy.get("first").number = 12;
+  assert.deepEqual(accountBindings(legacy, ["other"]).get("other"), [{ id: "first", number: 12 }]);
+  legacy.get("first").number = 13;
+  assert.equal(accountBindings(legacy, ["other"]).get("other")[0].number, 13);
+}
 
 async function interruptAccountWrite(root, operation) {
   const engine = new BrowserEngine({ getPath: () => root });
@@ -69,9 +109,14 @@ async function checkInterruptedAccountWrite(root, operation) {
     store = new AccountStore(path.join(root, "platform-accounts.enc"));
   let service;
   try {
+    checkBindingIndex();
+    result.checks.push("账号绑定索引跨翻页复用，保留原有顺序，随编辑、恢复、删除和清空更新");
     await engine.init(null);
     await store.load();
     service = new LocalService({ engine, root, window: () => null, accountStore: () => store });
+    const list = store.list.bind(store);
+    let fullReads = 0;
+    store.list = () => { fullReads++; return list(); };
     const [account] = await service.request("accounts:create", {
       values: [
         {
@@ -83,6 +128,12 @@ async function checkInterruptedAccountWrite(root, operation) {
         },
       ],
     });
+    assert.equal(fullReads, 0, "creating via the workbench only returns the new account");
+    const [legacyRow] = await store.import([]);
+    assert.equal(legacyRow.id, account.id, "legacy imports still return the full list");
+    assert.equal(legacyRow.hasPassword, true);
+    assert.equal(legacyRow.password, undefined);
+    assert.equal(fullReads, 1);
     const rows = await service.request("accounts:list");
     assert.equal(rows.total, 1);
     assert.equal(rows.rows[0].platformPassword, undefined);

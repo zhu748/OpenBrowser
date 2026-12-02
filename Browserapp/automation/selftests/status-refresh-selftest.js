@@ -119,7 +119,10 @@ async function main() {
   const requests = [];
   const cursorClient = createStatusController({ getRows: () => current, setRows: (next) => { current = next; },
     fetchDelta: async (watermark) => { requests.push(watermark); return engine.statusDelta(watermark, { includeWatermark: false, includeCursor: true }); } });
-  await cursorClient.refresh(); await cursorClient.refresh();
+  await cursorClient.refresh();
+  current.map = () => { throw Error('a current cursor does not need to build a row watermark'); };
+  await cursorClient.refresh();
+  delete current.map;
   assert.equal(typeof requests[1], 'string', 'steady refresh sends one opaque cursor');
   const cursor = requests[1];
   engine.profiles.set('env-1', { id: 'env-1', name: 'cursor-change', cookies: 'private' });

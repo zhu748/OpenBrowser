@@ -29,6 +29,8 @@ function classify(file) {
   if (relative.startsWith('bundled-extension/')) return ['bundled-extension', 'supported'];
   if (relative.startsWith('rebuild/skills/')) return ['skill-packages', 'supported'];
   if (relative === 'automation/README.md' || relative === 'THIRD-PARTY-NOTICES.md') return ['documentation', 'reference'];
+  if ((relative.startsWith('frontend/src/') && !relative.startsWith('frontend/src/workbench/') && !rendererSources.has(relative))
+    || relative === 'frontend/index.html') return ['source-frontend', 'supported'];
   if (relative.startsWith('frontend/')) return ['workbench', 'supported'];
   if (DEVELOPMENT_MODULES.has(relative)) return ['experimental', 'development'];
   if (file.startsWith('crates/')) return ['rust-core', 'gated'];

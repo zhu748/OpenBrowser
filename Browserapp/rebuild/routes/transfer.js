@@ -10,6 +10,16 @@ const { maxProfileNumber } = require("../../shared/profile-values");
 const { buildProjectLookup, projectNameFor } = require("../profile-index");
 const limit = 20 * 1024 * 1024;
 
+function transferRoster({ engine, data }) {
+  const groupById = buildProjectLookup(data.groups);
+  const rows = [];
+  for (const profile of engine.profiles.values()) {
+    if (profile.trashed) continue;
+    rows.push({ id: profile.id, windowName: profile.name, projectName: projectNameFor(profile, groupById) });
+  }
+  return rows;
+}
+
 function activeExportProfile(engine, id) {
   const profile = engine.profiles.get(id);
   if (!profile)
@@ -163,6 +173,7 @@ async function commitImport(service, rows) {
 }
 
 module.exports = [
+  ["transfer:roster", transferRoster, "read"],
   ["transfer:export", transferExport, "parallel"],
   ["transfer:import", transferImport, "parallel", false],
 ];

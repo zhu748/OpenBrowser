@@ -1,6 +1,7 @@
 "use strict";
 const { isDeepStrictEqual } = require("node:util");
 const { pageBounds } = require("./page-bounds");
+const { accountBindings } = require("./account-bindings");
 const { normalizeAccount } = require("../automation/account-store");
 const { assertProfileId } = require("../automation/isolation");
 const { sanitizeProfile } = require("../engine/profile-sanitizer");
@@ -29,19 +30,6 @@ function linked(profile, id) {
   return profile.platform?.accounts?.some(
     (account) => account.accountId === id,
   );
-}
-function accountBindings(engine, ids) {
-  const bindings = new Map(ids.map(id => [id, []]));
-  if (!bindings.size) return bindings;
-  for (const profile of engine.profiles.values()) {
-    if (profile.trashed) continue;
-    for (const { accountId } of profile.platform?.accounts || []) {
-      const profiles = bindings.get(accountId);
-      // All links for this profile are visited together, including legacy duplicates.
-      if (profiles && profiles.at(-1)?.id !== profile.id) profiles.push({ id: profile.id, number: profile.number });
-    }
-  }
-  return bindings;
 }
 function dto(row, profiles = []) {
   return {
@@ -155,17 +143,13 @@ function withAccounts(profile, accounts) {
   const next = platform(profile, accounts);
   return { ...profile, startUrl: next.startUrl, platform: next };
 }
-function listAccounts(engine, store, payload) {
+function readAccountPage(store, payload) {
   if (payload.id) {
-    const account = store.get(String(payload.id));
-    const bindings = accountBindings(engine, [account.id]);
-    return { rows: [dto(account, bindings.get(account.id))], total: 1 };
+    return { rows: [store.get(String(payload.id))], total: 1 };
   }
   const bounds = pageBounds(payload.page_index ?? 1, payload.page_size ?? 200);
-  const { rows, total } = store.page({ ...bounds, platformUrl: payload.platformUrl,
+  return store.page({ ...bounds, platformUrl: payload.platformUrl,
     queryKey: payload.queryKey, queryValue: payload.queryValue });
-  const bindings = accountBindings(engine, rows.map(row => row.id));
-  return { rows: rows.map(row => dto(row, bindings.get(row.id))), total };
 }
 async function requestAccounts(service, method, payload) {
   const store = service.accountStore?.(),
@@ -183,10 +167,10 @@ async function requestAccounts(service, method, payload) {
     const includeCredentials = payload.includeCredentials === true;
     const records = await store.runExclusive(() => {
       const ids = payload.ids.map(String);
-      const bindings = payload.includeBindings ? accountBindings(engine, ids) : new Map();
+      const bindings = payload.includeBindings ? accountBindings(engine.profiles, ids) : null;
       return ids.map(id => {
         const { password, totpSecret, ...account } = store.get(id);
-        if (bindings.has(id)) account.boundWindows = bindings.get(id).map(profile => profile.number).join(", ");
+        if (bindings) account.boundWindows = bindings.get(id)?.map(profile => profile.number).join(", ") ?? "";
         return includeCredentials ? { ...account, password, totpSecret } : account;
       });
     });
@@ -194,13 +178,17 @@ async function requestAccounts(service, method, payload) {
       format: payload.format, includeCredentials, includeBindings: Boolean(payload.includeBindings),
     });
   }
-  if (method === "list") return store.runExclusive(() => listAccounts(engine, store, payload));
+  if (method === "list") return store.runExclusive(() => {
+    const { rows, total } = readAccountPage(store, payload);
+    const bindings = accountBindings(engine.profiles, rows.map(row => row.id));
+    return { rows: rows.map(row => dto(row, bindings.get(row.id))), total };
+  });
   if (method === "create") {
     const values = payload.values;
     if (!Array.isArray(values) || !values.length || values.length > 500)
       throw Error("一次可添加 1–500 个账号");
     const rows = values.map((value) => input(value));
-    await store.import(rows);
+    await store.import(rows, { includeList: false });
     return rows.map(row => dto(store.get(row.id)));
   }
   if (method === "bind") {
@@ -275,7 +263,7 @@ async function requestAccounts(service, method, payload) {
         });
       }
       return profileTransaction(engine, changes);
-    });
+    }, { includeList: false });
     return { changed: values.map((row) => String(row.id)) };
   }
   throw Error("未知平台账号操作");

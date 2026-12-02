@@ -188,7 +188,7 @@ function selectPage(rows, filters, start, end) {
 
 // Sorting and metadata filters use saved rows. Read runtime state only for
 // the page being returned, or when an explicit filter needs to count open rows.
-function queryProfiles(service, p = {}) {
+function queryProfiles(service, p = {}, projectRow) {
   const { offset, limit } = pageBounds(p.page_index ?? p.pageIndex ?? 1, p.page_size ?? p.pageSize ?? 10);
   const projection = service.profileIndex();
   const snapshot = projection.snapshot;
@@ -206,8 +206,21 @@ function queryProfiles(service, p = {}) {
   const { total, page } = selectPage(candidates, filters, offset, offset + limit);
   return { rows: page.map(row => {
     const profile = snapshot[row.position];
-    const view = projection.fromSavedProfiles ? engine.publicProfileView(profile, runtimeViews?.get(profile.id)) : profile;
+    const runtime = runtimeViews?.get(profile.id);
+    if (projectRow) {
+      return projectRow(profile, projection.fromSavedProfiles ? runtime ?? engine.publicRunning(profile.id) : undefined);
+    }
+    const view = projection.fromSavedProfiles ? engine.publicProfileView(profile, runtime) : profile;
     return service.decorate(view, projection);
   }), total };
 }
-module.exports = { queryProfiles };
+
+function queryProfileReferences(service, p) {
+  return queryProfiles(service, p, (profile, runtime) => ({
+    dirId: profile.id,
+    windowSortNum: profile.number,
+    coreType: (runtime?.engine ?? profile.engine) === "firefox" ? "Firefox" : "Chrome",
+  }));
+}
+
+module.exports = { queryProfiles, queryProfileReferences };

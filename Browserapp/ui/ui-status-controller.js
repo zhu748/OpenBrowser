@@ -41,22 +41,29 @@
     let watermark = null;
     let cursor = null;
     let cursorRows = null;
-    function refresh() {
-      if (pending) return pending;
-      const base = getRows();
+    function watermarkFor(base) {
       if (watermarkRows !== base) {
         watermarkRows = base;
         watermark = base.length ? Object.freeze(Object.fromEntries(base.map((row) => [row.id, row.statusRev ?? row.rev ?? 0]))) : null;
       }
+      return watermark;
+    }
+    function refresh() {
+      if (pending) return pending;
+      const base = getRows();
       pending = (async () => {
         const readFull = async () => validateStatusRows(await fetchFull());
         let next;
         if (typeof fetchDelta === 'function') {
-          const delta = await fetchDelta(cursorRows === base ? cursor : watermark);
+          const delta = await fetchDelta(cursorRows === base ? cursor : watermarkFor(base));
           let validDelta = false;
           try { next = mergeStatusDelta(base, delta); validDelta = true; }
           catch (_) { cursor = cursorRows = null; next = await readFull(); }
-          if (validDelta && getRows() === base && typeof delta?.cursor === 'string') { cursor = delta.cursor; cursorRows = next; }
+          if (validDelta && getRows() === base && typeof delta?.cursor === 'string') {
+            cursor = delta.cursor;
+            cursorRows = next;
+            watermark = watermarkRows = null;
+          }
         } else next = await readFull();
         if (getRows() !== base) return false;
         if (next !== base) setRows(next);

@@ -155,7 +155,7 @@ async function updateProfiles(accounts) {
   async function query(field, values) {
     const ids = [...new Set(values)];
     if (!ids.length) return [];
-    const { code, data, msg } = await requests.window.userGetWindowInfoListList({
+    const { code, data, msg } = await requests.window.userGetWindowReferences({
       page_index: 1, page_size: ids.length, [field]: ids, isDelete: 0,
     });
     if (code !== 0) throw Error(msg);

@@ -24,11 +24,15 @@ function fixture(stall, { platform = 'darwin', githubActions, runnerTemp, runner
   const stdout = { write: (text, callback) => { stdoutText.push(text); if (stall !== 'stdout') callback?.(); } };
   const stderr = { write: (text, callback) => { stderrText.push(text); if (stall !== 'stderr') callback?.(); } };
   let context;
-  const locator = { waitFor: async () => {}, count: async () => 1, fill: async () => {}, press: async () => {}, setChecked: async () => {} };
+  const locator = {
+    waitFor: async () => {}, count: async () => 1, fill: async () => {}, press: async () => {}, setChecked: async () => {},
+    locator: () => locator, filter: () => locator,
+  };
   const page = {
     on() {},
     url: () => 'obui://app/index.html',
     locator: () => locator,
+    getByTestId: () => locator,
     getByPlaceholder: () => locator,
     waitForFunction: async () => ({
       jsonValue: async () => ({ handlerMs: 0, observedAt: 0, paintedAt: 0 }), dispose: async () => {},
@@ -36,7 +40,8 @@ function fixture(stall, { platform = 'darwin', githubActions, runnerTemp, runner
     async evaluate(fn) {
       const body = String(fn);
       if (body.includes("'profiles:count'")) return vm.runInContext('({ count: 1 })', context);
-      if (body.includes('TextEncoder')) return 3;
+      if (body.includes('TextEncoder')) return { fullListPayloadBytes: 30, transferRosterPayloadBytes: 3,
+        fullQueryPayloadBytes: 30, profileReferencesPayloadBytes: 3 };
       return 0;
     },
   };
@@ -99,8 +104,9 @@ function fixture(stall, { platform = 'darwin', githubActions, runnerTemp, runner
       case 'node:fs/promises': return files;
       case 'node:path': return path;
       case 'node:os': return { tmpdir: () => '/synthetic' };
-      case 'playwright': return { _electron: { launch: async ({ env }) => {
+      case 'playwright': return { _electron: { launch: async ({ args, env }) => {
         assert.equal(env.OPENBROWSER_DEFER_KERNEL_BOOTSTRAP, '1');
+        if (platform === 'linux') assert.ok(args.includes('--ozone-override-screen-size=1366,768'));
         return app;
       } } };
       case 'electron': return '/synthetic/electron-not-executed';

@@ -162,6 +162,28 @@ async function checkStatusSnapshot(sqlite) {
     assert.equal(nextPage.total, 3);
     assert.equal(engine._statusCache, beforeCold[0], "pages never prepare the full status cache");
     assert.deepEqual(attempted, ["status-a", "status-b", "status-b", "status-a", "status-c"]);
+    const describeRunning = engine.publicRunning;
+    const publicProfileView = engine.publicProfileView;
+    const decorate = service.decorate;
+    engine.publicRunning = id => id === "status-c" ? { running: true, engine: "firefox" } : describeRunning(id);
+    engine.publicProfileView = () => { throw Error("reference reads do not copy full profiles"); };
+    service.decorate = () => { throw Error("reference reads do not build full DTOs"); };
+    try {
+      assert.deepEqual(await service.request("profiles:references", { dirIds: ["status-c", "status-a"] }), {
+        total: 2, rows: [
+          { dirId: "status-a", windowSortNum: 1, coreType: "Chrome" },
+          { dirId: "status-c", windowSortNum: 3, coreType: "Firefox" },
+        ],
+      });
+      assert.deepEqual(await service.request("profiles:references", { sortNums: [2] }), {
+        total: 1, rows: [{ dirId: "status-b", windowSortNum: 2, coreType: "Chrome" }],
+      });
+      assert.equal(engine._statusCache, beforeCold[0]);
+    } finally {
+      engine.publicRunning = describeRunning;
+      engine.publicProfileView = publicProfileView;
+      service.decorate = decorate;
+    }
     const warm = engine.status();
     assert.equal(engine.status(), warm, "subsequent status reads reuse the completed snapshot");
     assert.equal(service.profileIndex(), index, "ordered pages preserve the existing search projection");

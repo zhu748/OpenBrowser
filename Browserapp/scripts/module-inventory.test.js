@@ -11,6 +11,10 @@ const { classify } = require('./module-inventory');
 test('separates authored frontend source, build inputs and generated output', () => {
   const workbench = 'Browserapp/frontend/src/workbench/';
   assert.deepEqual(classify(workbench + 'profiles/ProfileList.vue'), ['workbench', 'supported']);
+  assert.deepEqual(classify('Browserapp/frontend/src/profiles/ProfilesPage.vue'), ['source-frontend', 'supported']);
+  assert.deepEqual(classify('Browserapp/frontend/src/management/mount.ts'), ['source-frontend', 'supported']);
+  assert.deepEqual(classify('Browserapp/frontend/index.html'), ['source-frontend', 'supported']);
+  assert.deepEqual(classify('Browserapp/renderer.js'), ['legacy-ui', 'compatibility']);
   assert.deepEqual(classify(workbench + 'icons/useIcon.mjs'), ['workbench', 'supported']);
   assert.deepEqual(classify(workbench + 'icons/icon.svg'), ['resources-data', 'supported']);
   assert.deepEqual(classify('Browserapp/frontend/workbench/assets/vendor-bundle.js'), ['frontend-build-inputs', 'locked-input']);

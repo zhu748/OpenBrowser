@@ -237,6 +237,7 @@ const methods = {
     const result = await request("profiles:query", p);
     return { ...result, rows: result.rows.map(row => ({ ...row, projectName: row.projectId ? row.projectName : globalThis.$t("默认项目") })) };
   },
+  userGetWindowReferences: (p) => request("profiles:references", p),
   userGetWindowInfoV2List: async (p) => {
     const ids = String(p.windowIds || p.id || p.windowId || "")
       .split(",")

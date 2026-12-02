@@ -211,11 +211,11 @@ const repo = path.resolve(__dirname, "../..");
     }, file);
     await page.evaluate(() => globalThis.__router.push("/browser/list"));
     await page.getByText("转移中", { exact: true }).click();
-    await page.getByLabel("选择 文件交换验收", { exact: true }).check();
+    await page.getByRole("checkbox", { name: "选择窗口：文件交换验收", exact: true }).check();
     await page
       .getByRole("button", { name: "导出所选窗口", exact: true })
       .click();
-    await page.getByText("已处理 1 个窗口", { exact: true }).waitFor();
+    await page.getByText("已导出 1 个窗口。", { exact: true }).waitFor();
     assert.ok(
       JSON.parse(await fs.readFile(file, "utf8")).profiles[0].cookies.includes(
         "exchange-cookie",
@@ -238,6 +238,19 @@ const repo = path.resolve(__dirname, "../..");
       "文件交换页面导出/导入真实 JSON 与 Cookie；自动测试固定原生文件选择返回路径",
     );
     await page.screenshot({ path: path.join(evidence, "file-exchange.png") });
+    phase = "file-exchange-paging";
+    await call("profiles:create-batch", { createCount: 49, windowNamePrefix: "分页验收", os: "Linux" });
+    await page.getByText("第 1 / 2 页", { exact: true }).waitFor();
+    const transferRows = page.getByRole("checkbox", { name: /^选择窗口：/ });
+    assert.equal(await transferRows.count(), 50);
+    await page.getByRole("button", { name: "下一页", exact: true }).click();
+    await page.getByText("第 2 / 2 页", { exact: true }).waitFor();
+    assert.equal(await transferRows.count(), 1);
+    await transferRows.first().check();
+    await page.getByText("已选择 2 / 200 个窗口", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "上一页", exact: true }).click();
+    assert.equal(await transferRows.first().isChecked(), true);
+    result.checks.push("文件交换每页最多渲染 50 行，跨页保留原选择和导出计数");
     assert.ok(profile.id);
     assert.deepEqual(result.errors, []);
     assert.deepEqual(result.externalRequests, []);

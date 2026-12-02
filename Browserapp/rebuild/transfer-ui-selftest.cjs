@@ -66,7 +66,7 @@ async function fixture(t, { sqlite, count = 2 }) {
   ]);
   const { LocalService } = await load("rebuild/local-service.js", {
     "./local-route-registry": { resolveLocalRoute: method => {
-      assert.ok(["profiles:list", "profiles:read", "profiles:update", "transfer:import", "transfer:export"].includes(method), method);
+      assert.ok(["transfer:roster", "profiles:read", "profiles:update", "transfer:import", "transfer:export"].includes(method), method);
       return method.startsWith("transfer:") ? transferRoutes.resolve(method) : resolveLocalRoute(method);
     } },
   });
@@ -133,7 +133,7 @@ async function fixture(t, { sqlite, count = 2 }) {
         async invoke(key, method, payload) {
           assert.equal(key, "rebuild:request");
           recorded.push([method, clone(payload)]);
-          const current = method === "profiles:list" ? gate : null;
+          const current = method === "transfer:roster" ? gate : null;
           if (current) gate = undefined;
           const reply = clone(await handlers.get(key)({}, method, clone(payload)));
           if (current) { current.arrived.resolve(reply); return await current.release.promise ?? reply; }
@@ -159,7 +159,7 @@ async function fixture(t, { sqlite, count = 2 }) {
       mount: () => started(), unmount: () => stopped(), render, button, box, part, locale: value => { locale = value; }, tr,
       click: key => button(key).props.onClick(), has: (key, values) => Boolean(part(tr(key, values))),
       checks: () => collect(render(), el => el.type === "input"), notices: () => collect(render(), el => el.type === Alert),
-      requests: (method = "profiles:list") => recorded.filter(([key]) => key === method),
+      requests: (method = "transfer:roster") => recorded.filter(([key]) => key === method),
       subscriptions, holdRead,
       rename: async (id, name) => {
         const api = context.__localApi.window;
@@ -347,18 +347,23 @@ test("visible 0/200/201 selection counts gate the exact host route; empty versus
   const f = await fixture(t, { sqlite: false, count: 201 });
   const view = f.client();
   await view.mount();
-  assert.equal(view.checks().length, 201);
+  assert.equal(view.checks().length, 50);
   assert.equal(view.has(SELECTED, { count: 0, limit: 200 }), true);
   assert.equal(view.button(EXPORT).props.disabled, true);
   await view.click(EXPORT);
   assert.equal(view.requests("transfer:export").length, 0);
-  view.checks().slice(0, 200).forEach(box => choose(box));
+  for (let page = 1; page <= 4; page++) {
+    assert.equal(view.has("第 {page} / {pages} 页", { page, pages: 5 }), true);
+    view.checks().forEach(box => choose(box));
+    await view.click("下一页");
+  }
+  assert.equal(view.checks().length, 1);
   assert.equal(view.has(SELECTED, { count: 200, limit: 200 }), true);
   assert.equal(view.button(EXPORT).props.disabled, false);
   f.save(async () => ({ canceled: true }));
   await view.click(EXPORT);
   assert.equal(f.calls.save, 1);
-  choose(view.checks()[200]);
+  choose(view.checks()[0]);
   assert.equal(view.has(SELECTED, { count: 201, limit: 200 }), true);
   assert.equal(view.button(EXPORT).props.disabled, true);
   await view.click(EXPORT);
@@ -366,9 +371,10 @@ test("visible 0/200/201 selection counts gate the exact host route; empty versus
   assert.equal(f.calls.save, 1);
   assert.equal(view.has("一次最多导出 {limit} 个窗口，请取消部分选择。", { limit: 200 }), true);
   const refresh = view.holdRead(), checking = view.click(REFRESH);
-  await refresh.arrived.promise;
+  const reply = await refresh.arrived.promise;
+  assert.deepEqual(reply.value[0], { id: "profile-1", windowName: "Local row 1", projectName: "" });
   try {
-    assert.equal(view.checks().length, 201, "keep last good results during a manual refresh");
+    assert.equal(view.checks().length, 1, "keep the last good visible page during a manual refresh");
     await f.engine.commitProfiles(Array.from(f.engine.profiles.values(), row => ({ ...row, trashed: true })));
     await settle();
     assert.equal((await f.persisted()).filter(row => !row.trashed).length, 0);

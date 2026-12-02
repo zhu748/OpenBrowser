@@ -5,12 +5,56 @@ const fs = require('fs/promises');
 const os = require('os');
 const path = require('path');
 const { ProxyStore } = require('../../automation/proxy-store');
+const { LocalService } = require('../../rebuild/local-service');
+
+async function checkPagedQueries(root) {
+  const store = new ProxyStore(path.join(root, 'paged-proxies.json'));
+  const service = new LocalService({ root, proxyStore: () => store,
+    engine: { profiles: new Map(), status: () => [] } });
+  const row = (id, protocol, date) => ({ id, raw: `${protocol}://${id}.test:8080`,
+    update_time: `2026-01-${date}T00:00:00.000Z`, create_time: `2026-02-${date}T00:00:00.000Z` });
+  await store.replaceAll([row('old', 'http', '01'), row('first', 'socks5', '03'), row('tie', 'http', '03')]);
+  const query = (params = {}) => service.request('proxies:query', params);
+  const first = await query({ page_size: 1 });
+  assert.strictEqual(first.total, 3);
+  assert.strictEqual(first.rows[0].id, 'first');
+  assert.strictEqual(first.rows[0].raw, undefined);
+  first.rows[0].name = 'returned copy';
+  assert.notStrictEqual((await query({ page_size: 1 })).rows[0].name, first.rows[0].name);
+  assert.strictEqual((await query({ page_size: 1, page_index: 2 })).rows[0].id, 'tie');
+  assert.deepStrictEqual((await query({ proxyProtocol: 'http' })).rows.map(item => item.id), ['tie', 'old']);
+  assert.deepStrictEqual((await query({ orderName: 'createTime' })).rows.map(item => item.id), ['old', 'first', 'tie']);
+  const summaries = (params = {}) => service.request('proxies:summaries-page', params);
+  const page = await summaries({ page: 2, size: 1 });
+  assert.strictEqual(page.total, 3);
+  assert.strictEqual(page.rows[0].id, 'tie');
+  assert.deepStrictEqual(page.rows[0], (await service.request('proxies:summaries'))[1]);
+  assert.strictEqual((await summaries({ query: 'TIE.TEST:8080', protocol: 'http' })).total, 1);
+  assert.strictEqual((await summaries({ query: 'tie', protocol: 'socks5' })).total, 0);
+  await store.markCheck('tie', { ip: '192.0.2.1', countryCode: 'US' });
+  assert.deepStrictEqual((await query({ proxyLastCountry: 'us', queryKey: 'proxyLastCountry', queryValue: 'US' })).rows.map(item => item.id), ['tie']);
+  await store.remove('first');
+  assert.deepStrictEqual((await query()).rows.map(item => item.id), ['tie', 'old']);
+  await store.replaceAll([row('replacement', 'http', '04')]);
+  assert.deepStrictEqual((await query()).rows.map(item => item.id), ['replacement']);
+  await store.create({ raw: 'http://user:password@[2001:db8::1]:8080', remark: 'IPv6 fixture' });
+  const ipv6 = await summaries({ query: '[2001:DB8::1]:8080' });
+  assert.strictEqual(ipv6.total, 1);
+  assert.strictEqual(ipv6.rows[0].password, undefined);
+  assert.notStrictEqual((await query()).rows[0].id, 'replacement');
+  store.data.items.find(item => item.id === 'replacement').update_time = '2099-01-01T00:00:00.000Z';
+  await store.save();
+  assert.strictEqual((await query()).rows[0].id, 'replacement');
+}
 
 async function main() {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'openbrowser-proxy-persistence-'));
   const filePath = path.join(directory, 'proxy-library.json');
 
   try {
+    const pages = path.join(directory, 'pages');
+    await fs.mkdir(pages);
+    await checkPagedQueries(pages);
     await fs.writeFile(filePath, JSON.stringify({
       version: 1,
       items: [
@@ -318,6 +362,18 @@ async function main() {
       assert.ok(changedStat.mtimeMs > beforeStat.mtimeMs, 'changed state must rewrite the file');
       const skipRestart = new ProxyStore(skipPath);
       await skipRestart.load();
+      assert.strictEqual(skipRestart.get('skip-item').name, 'renamed');
+      const backupFile = skipPath + '.bak';
+      await fs.copyFile(skipPath, backupFile);
+      await fs.unlink(skipPath);
+      await skipRestart.load();
+      assert.strictEqual(skipRestart.get('skip-item').name, 'renamed');
+      const original = await fs.readFile(skipPath);
+      const corrupt = Buffer.from(original);
+      corrupt[corrupt.length - 1] ^= 1;
+      await fs.writeFile(skipPath, corrupt);
+      await assert.rejects(skipRestart.update('skip-item', { name: 'rejected' }), /代理库/);
+      assert.deepStrictEqual(await fs.readFile(skipPath), corrupt);
       assert.strictEqual(skipRestart.get('skip-item').name, 'renamed');
     }
 

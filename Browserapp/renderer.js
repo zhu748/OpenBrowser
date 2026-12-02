@@ -3109,8 +3109,7 @@ const statusController = window.OpenBrowserStatusController.createStatusControll
     engineProfiles = rows;
     mergeEngineExitState(rows);
   },
-  fetchDelta: async (watermark) => profileAuthorityReady ? window.ops.profileStatusDelta(watermark)
-    : { full: true, rows: await window.ops.profileStatus() },
+  fetchDelta: (watermark) => window.ops.profileStatusDelta(profileAuthorityReady ? watermark : null),
   fetchFull: () => window.ops.profileStatus(),
 
 });

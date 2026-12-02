@@ -62,7 +62,7 @@ async function accountPageChecks() {
   };
   const page = await listPageFixture('frontend/src/workbench/accounts/AccountsWorkbench.vue', table, {
     './utils-BIWenCnY.js': { h: { platform: { userGetPlatformInfoV2List: p => defer(reads, p) },
-      window: { userGetWindowInfoListList: p => defer(lookups, p) } }, nn: () => ({ check: () => true }),
+      window: { userGetWindowReferences: p => defer(lookups, p) } }, nn: () => ({ check: () => true }),
       qt: { Firefox: 'Firefox' }, rn: {}, at: () => ({ isViewer: vue.ref(false) }), v: () => ({}), mt: () => ({}), yt: () => ({}) },
     './rich-html-link-VdBpR3Cm.js': { b: () => ({}) }, './simplePopup-D6H7ykCr.js': { t: () => ({}) },
     './useProxyFormDrawer-r-7UykRS.js': { o: () => ({}) }, './quick-CZrtqSCy.js': { a: () => [], s: {}, r: () => ({ columns: vue.ref([]) }) },

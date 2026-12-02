@@ -259,13 +259,25 @@ async function measure(page, count, rounds) {
   markProgress('profiles:count');
   const counter = await bounded(page.evaluate(() => globalThis.__localRequest('profiles:count')), 60000, 'profiles:count');
   assert.deepEqual(counter, { count });
-  markProgress('profiles:list');
-  const fullListBytes = await bounded(page.evaluate(async () => new TextEncoder().encode(JSON.stringify(await globalThis.__localRequest('profiles:list'))).byteLength), 60000, 'profiles:list');
+  const listPayloads = await bounded(page.evaluate(async () => {
+    const bytes = value => new TextEncoder().encode(JSON.stringify(value)).byteLength;
+    const full = await globalThis.__localRequest('profiles:list');
+    const roster = await globalThis.__localRequest('transfer:roster');
+    if (full.length !== roster.length || full.some((row, index) => row.id !== roster[index].id))
+      throw Error('Transfer roster does not match active profiles');
+    const filter = { page_size: 10, dirIds: roster.slice(0, 10).map(row => row.id) };
+    const page = await globalThis.__localRequest('profiles:query', filter);
+    const references = await globalThis.__localRequest('profiles:references', filter);
+    if (page.total !== references.total || page.rows.some((row, index) => row.dirId !== references.rows[index]?.dirId))
+      throw Error('Profile references do not match the full query');
+    return { fullListPayloadBytes: bytes(full), transferRosterPayloadBytes: bytes(roster),
+      fullQueryPayloadBytes: bytes(page), profileReferencesPayloadBytes: bytes(references) };
+  }), 60000, 'profile list payloads');
   const searchTimings = interactionP95(searchMs), pagination = interactionP95(pageMs);
   return { count, renderedRows: await bounded(page.locator('tbody tr').count(), 60000, 'renderedRows count'),
     searchP95Ms: searchTimings.totalMs, paginationP95Ms: pagination?.totalMs ?? null,
     interactionP95: { search: searchTimings, pagination },
-    selectionP95Ms: +p95(selectionMs).toFixed(1), countPayloadBytes: Buffer.byteLength(JSON.stringify(counter)), fullListPayloadBytes: fullListBytes };
+    selectionP95Ms: +p95(selectionMs).toFixed(1), countPayloadBytes: Buffer.byteLength(JSON.stringify(counter)), ...listPayloads };
 }
 
 async function benchmark(args, lifecycle) {
@@ -283,7 +295,9 @@ async function benchmark(args, lifecycle) {
     markProgress('launch Electron');
     app = await electron.launch({ executablePath: require('electron'),
       args: [
-        ...(process.platform === 'linux' ? ['--no-sandbox', '--ozone-platform=headless', '--disable-gpu'] : []),
+        ...(process.platform === 'linux'
+          ? ['--no-sandbox', '--ozone-platform=headless', '--disable-gpu', '--ozone-override-screen-size=1366,768']
+          : []),
         // CI hosts have no real display: Chromium's native occlusion detection
         // can flip the window to "occluded" mid-run and freeze the renderer /
         // let macOS App Nap suspend the tree — the observed wedge (all rounds
@@ -302,6 +316,10 @@ async function benchmark(args, lifecycle) {
     markProgress('first window');
     page = await app.firstWindow({ timeout: 30000 });
     page.on('pageerror', error => errors.push(error.message));
+    // The initial window can still be navigating to the workbench. Let its
+    // preload and router settle before requesting its Electron window handle.
+    markProgress('workbench router ready');
+    await page.waitForFunction(() => !!globalThis.__localRequest && !!globalThis.__localApi?.window && !!globalThis.__router, undefined, { timeout: 60000 });
     // A hosted desktop runner can occlude Electron even when its page is loaded.
     markProgress('browserWindow lookup');
     const window = await bounded(app.browserWindow(page), 60000, 'browserWindow lookup');
@@ -311,8 +329,6 @@ async function benchmark(args, lifecycle) {
       window.focus();
     }), 60000, 'window show/focus');
     await window.dispose();
-    markProgress('workbench router ready');
-    await page.waitForFunction(() => !!globalThis.__localRequest && !!globalThis.__localApi?.window && !!globalThis.__router, undefined, { timeout: 60000 });
     await page.getByPlaceholder(searchPlaceholder).waitFor();
     assert.ok(page.url().startsWith('obui://app/'), 'benchmark must exercise the default workbench');
     const startupMs = Math.round(performance.now() - start);

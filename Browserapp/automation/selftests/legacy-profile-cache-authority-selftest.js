@@ -61,7 +61,10 @@ function fixture(raw, { localError, status = [], locale = 'zh-CN' } = {}) {
       ops: {
         getInfo: async () => ({}), getSyncState: async () => ({}), getProfileStorage: async () => ({ warnings: [] }),
         async profileStatus() { statusCalls.push('full'); return structuredClone(await reply); },
-        async profileStatusDelta() { return { full: true, rows: structuredClone(await reply) }; },
+        async profileStatusDelta(cursor) {
+          statusCalls.push(cursor);
+          return { full: true, rows: structuredClone(await reply), cursor: 'fixture-status-cursor' };
+        },
         async syncProfiles(rows) { syncs.push(structuredClone(rows)); return rows; },
       },
     },
@@ -192,6 +195,9 @@ test('classic fresh empty and healthy matching history resume ordinary saving af
     status: [{ id: legacy.id, name: 'Authoritative', number: 7, rev: 1 }] });
   assert.equal(available.stored(), original);
   await available.start();
+  assert.deepEqual(available.statusCalls, [null]);
+  await available.evaluate('statusController.refresh()');
+  assert.deepEqual(available.statusCalls, [null, 'fixture-status-cursor']);
   assert.deepEqual(available.syncs, []);
   assert.equal(available.renders.at(-1), legacy.id);
   const [retained] = JSON.parse(available.stored()).profiles;

@@ -268,6 +268,12 @@ function decodeStoredData(raw, wasEncrypted = true) {
   };
 }
 
+const defaultProxyOrders = new WeakMap();
+
+function compareLastUpdated(a, b) {
+  return String(b.update_time || '').localeCompare(String(a.update_time || ''));
+}
+
 class ProxyStore {
   constructor(filePath, options = {}) {
     this.filePath = filePath;
@@ -315,8 +321,8 @@ class ProxyStore {
     return writeRawAtomically(targetPath, payload, 0o600, { maxAttempts: 1 });
   }
 
-  async _persistData(nextData, { allowCorruptReplace = false } = {}) {
-    const jsonString = JSON.stringify(nextData, null, 2);
+  async _persistData(nextData, { allowCorruptReplace = false, serialized } = {}) {
+    const jsonString = serialized ?? JSON.stringify(nextData, null, 2);
     // Compare plaintext, not the encrypted payload: encryption uses a fresh
     // random IV per call, so an identical state would otherwise never match
     // and the skip-write optimization would be permanently disabled.
@@ -325,9 +331,6 @@ class ProxyStore {
     const payload = shouldEncrypt
       ? credentialCrypto.encryptCredential(jsonString)
       : jsonString;
-    // An unchanged payload means the main file and its .bak already hold
-    // exactly this state; skip the whole read-validate-rewrite cycle.
-    if (payload === this._lastPersistedPayload) return;
     let current = { kind: 'missing', raw: null };
     try {
       const rawBuf = await fsp.readFile(this.filePath);
@@ -342,7 +345,11 @@ class ProxyStore {
       } else {
         rawText = rawBuf.toString('utf8');
       }
-      decodeStoredData(rawText, isEnc || !shouldEncrypt);
+      // Exact bytes have already passed format checks. A different file
+      // must be fully validated before it can replace the backup.
+      if (!this._lastPersistedBytes || !rawBuf.equals(this._lastPersistedBytes)) {
+        decodeStoredData(rawText, isEnc || !shouldEncrypt);
+      }
       current = { kind: 'valid', raw: rawBuf };
     } catch (error) {
       if (error.code === 'ENOENT') {
@@ -379,7 +386,7 @@ class ProxyStore {
       await this._writeAtomic(this.filePath + '.bak', backup);
     }
     await this._writeAtomic(this.filePath, payload);
-    this._lastPersistedPayload = payload;
+    this._lastPersistedBytes = Buffer.isBuffer(payload) ? payload : Buffer.from(payload);
     this._lastPersistedJson = jsonString;
     if (current.kind !== 'valid') {
       try {
@@ -464,6 +471,10 @@ class ProxyStore {
 
   async load() {
     return this._enqueueMutation(async () => {
+      // Reload discovers the disk's current state, including a missing main
+      // file that must be restored even if the backup has familiar content.
+      this._lastPersistedJson = undefined;
+      this._lastPersistedBytes = undefined;
       let main = null;
       let mainFailure = null;
       try {
@@ -479,12 +490,14 @@ class ProxyStore {
       }
 
       if (main) {
-        if (main.migrated) await this._persistData(main.data);
+        const json = JSON.stringify(main.data, null, 2);
+        if (main.migrated) await this._persistData(main.data, { serialized: json });
+        else this._lastPersistedBytes = main.raw;
         await this._protectLegacyBackup();
         this.data = main.data;
         // Seed the plaintext snapshot so a save() without changes skips the
         // rewrite even before any persist has run in this process.
-        this._lastPersistedJson = JSON.stringify(main.data, null, 2);
+        this._lastPersistedJson = json;
         this._reportBadRecords(main.badRecords);
         await this._cleanupRecoveryTemps();
         return cloneData(this.data);
@@ -495,7 +508,6 @@ class ProxyStore {
         await this._persistData(recovered.data, { allowCorruptReplace: mainFailure?.kind === 'corrupt' });
         await this._protectLegacyBackup();
         this.data = recovered.data;
-        this._lastPersistedJson = JSON.stringify(recovered.data, null, 2);
         this._reportBadRecords(recovered.badRecords);
         await this._cleanupRecoveryTemps();
         return cloneData(this.data);
@@ -517,17 +529,13 @@ class ProxyStore {
 
   async save() {
     return this._enqueueMutation(async () => {
-      // Skip the double deep-clone when nothing changed since the last
-      // persisted state (markCheck no-ops, redundant saves): _persistData's
-      // own comparison handles it with one stringify, and the caller gets a
-      // plain read-only view instead of a needless full-store copy.
-      if (this._lastPersistedJson && JSON.stringify(this.data, null, 2) === this._lastPersistedJson) {
-        await this._persistData(this.data);
-        return cloneData(this.data);
+      const data = this.data;
+      const json = JSON.stringify(data, null, 2);
+      if (json !== this._lastPersistedJson) {
+        await this._persistData(data, { serialized: json });
+        defaultProxyOrders.delete(data.items);
       }
-      const snapshot = cloneData(this.data);
-      await this._persistData(snapshot);
-      return cloneData(snapshot);
+      return JSON.parse(json);
     });
   }
 
@@ -557,13 +565,27 @@ class ProxyStore {
   page(filter, { matches, compare, offset = 0, limit = this.data.items.length } = {}) {
     const q = String(filter.q || filter.keyword || '').trim().toLowerCase();
     const protocol = filter.protocol ? String(filter.protocol).toLowerCase() : '';
-    const items = this.data.items.filter(item => {
-      if (protocol && item.protocol !== protocol) return false;
-      if (q && ![item.name, item.host, item.protocol, item.remark, item.lastIp, String(item.port)]
-        .join(' ').toLowerCase().includes(q)) return false;
-      return !matches || matches(item);
-    });
-    items.sort(compare || ((a, b) => String(b.update_time || '').localeCompare(String(a.update_time || ''))));
+    const source = this.data.items;
+    const ordered = !compare && defaultProxyOrders.get(source);
+    let items;
+    if (!q && !protocol && !matches && !compare) {
+      // Load, recovery, and successful mutations replace the published array.
+      items = ordered;
+      if (!items) {
+        items = source.slice().sort(compareLastUpdated);
+        defaultProxyOrders.set(source, items);
+      }
+    } else {
+      items = (ordered || source).filter(item => {
+        if (protocol && item.protocol !== protocol) return false;
+        if (q && ![item.name, item.host, item.protocol, item.remark, item.lastIp, String(item.port)]
+          .join(' ').toLowerCase().includes(q)) return false;
+        return !matches || matches(item);
+      });
+      // A cold filtered read sorts only its matches. Once the default order
+      // is cached, filtering preserves that order, including stable ties.
+      if (!ordered) items.sort(compare || compareLastUpdated);
+    }
     return { total: items.length, rows: items.slice(offset, offset + limit).map(item => ({ ...item })) };
   }
 

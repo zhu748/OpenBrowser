@@ -575,6 +575,7 @@ module.exports = [
   ["profiles:analyse-import", profilesAnalyseImport, "serial", []],
   ["profiles:import", profilesAnalyseImport, "serial", []],
   ["profiles:list", profilesList, "parallel"],
+  ["profiles:references", (service, p) => require("../profile-query").queryProfileReferences(service, p), "parallel"],
   ["profiles:selection-status", profilesSelectionStatus, "parallel", false],
   ["profiles:open-rows", profilesOpenRows, "parallel"],
   ["profiles:lifecycle-rows", profilesLifecycleRows, "parallel", false],

@@ -132,12 +132,11 @@ class AccountStore {
     return operation;
   }
 
-  mutate(change) {
+  mutate(change, { includeList = true } = {}) {
     return this.runExclusive(async () => {
       const next = new Map(this.accounts);
       const transaction = await change(next);
       if (next.size > MAX_ACCOUNTS) throw new Error('账号数量超过 5000 条');
-      const previous = { version: 1, accounts: [...this.accounts.values()] };
       const journalFile = this.file;
       if (this.checkFirstWrite) {
         // Load may have admitted a virgin library well before the first save.
@@ -145,6 +144,7 @@ class AccountStore {
         try { await confirmAbsentAccountStore(journalFile); }
         catch (cause) { this.loadError = unavailable(cause); throw this.loadError; }
       }
+      const previous = transaction && { version: 1, accounts: [...this.accounts.values()] };
       if (transaction) {
         // One atomic replacement later commits the new account rows and removes this journal.
         await writeJsonAtomically(journalFile, { ...previous, pendingProfileChanges: transaction.journal });
@@ -175,11 +175,11 @@ class AccountStore {
       }
       this.accounts = next;
       this.checkFirstWrite = false;
-      return this.list();
+      if (includeList) return this.list();
     });
   }
 
-  import(values) {
+  import(values, options) {
     if (!Array.isArray(values) || values.length > MAX_ACCOUNTS) return Promise.reject(new Error('账号列表无效或超过 5000 条'));
     // Clone and validate before queuing: callers cannot mutate a pending write.
     const accounts = values.map(normalizeAccount);
@@ -192,7 +192,7 @@ class AccountStore {
         if (existing && JSON.stringify(existing) !== JSON.stringify(account)) throw new Error('账号 ID 冲突：' + account.id);
         next.set(account.id, account);
       }
-    });
+    }, options);
   }
 
   remove(id) { return this.mutate((next) => { next.delete(String(id)); }); }

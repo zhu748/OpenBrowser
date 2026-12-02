@@ -267,6 +267,24 @@ async function exerciseProxies(app, page, call, data) {
   await button('确认删除').click();
   await row('源码代理').waitFor({ state: 'detached' });
   assert.equal((await call('proxies:summaries')).length, 2);
+
+  await call('proxies:create-many', { items: Array.from({ length: 19 }, (_, index) => ({
+    raw: `http://page-${index}.example.test:8080`,
+  })) });
+  await button('刷新列表').click();
+  await page.getByText('1 / 2', { exact: true }).waitFor();
+  await button('下一页').click();
+  await page.getByText('2 / 2', { exact: true }).waitFor();
+  assert.equal(await page.locator('.proxy-list > li').count(), 1);
+  await button('删除').click();
+  await button('确认删除').click();
+  await page.getByText('代理已删除', { exact: true }).waitFor();
+  await waitUntil(async () => (await page.locator('.proxy-list > li').count()) === 20);
+  assert.equal(await button('下一页').count(), 0);
+  const search = page.getByLabel('搜索代理', { exact: true });
+  await search.fill('page-4.example.test:8080');
+  await row('page-4.example.test:8080').waitFor();
+  await waitUntil(async () => (await page.locator('.proxy-list > li').count()) === 1);
 }
 
 async function exerciseSourceWorkbench(appRoot) {

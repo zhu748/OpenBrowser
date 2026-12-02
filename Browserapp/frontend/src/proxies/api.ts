@@ -27,6 +27,10 @@ export function listProxies() {
   return request<ProxySummary[]>('proxies:summaries');
 }
 
+export function queryProxySummaries(page: number, size: number, query: string, protocol: string) {
+  return request<{ rows: ProxySummary[]; total: number }>('proxies:summaries-page', { page, size, query, protocol });
+}
+
 export function proxyAddress(value: { host: string; port: number }) {
   const host = value.host.includes(':') ? `[${value.host.replace(/^\[|\]$/g, '')}]` : value.host;
   return `${host}:${value.port}`;
