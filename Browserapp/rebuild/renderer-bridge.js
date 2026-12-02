@@ -562,7 +562,7 @@ const sends = {
   },
   "app:getMacAddress": () => request("host:mac"),
   "proxy:detect": (p) => request("proxies:detect", p),
-  "proxy:detectNetwork": (mode) => request("host:network", { probe: true, mode }),
+  "proxy:detectNetwork": (mode, { cached = false } = {}) => request("host:network", { probe: true, mode, cached }),
   "proxy:refreshUrl": (url) => request("proxies:refresh", { url }),
   "proxy:refreshSaved": (id) => request("proxies:refresh", { id }),
   "proxy:extract": (url) => request("proxies:extract", { url }),

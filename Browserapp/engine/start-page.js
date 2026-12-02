@@ -14,6 +14,7 @@ const { resolveProfileLanguage, resolveProfileTimezone } = require('../automatio
 const { toFileUrl } = require('../automation/protocol/cross-platform');
 const fs = require('fs');
 const fsp = require('fs/promises');
+const { isIP } = require('node:net');
 const path = require('path');
 const { setTimeout: delay } = require('node:timers/promises');
 const { profileWriteGuard } = require('./profile-write-guard');
@@ -132,12 +133,17 @@ module.exports = {
     const geoMode = privacy.geoMode || 'ip';
     return langMode === 'ip' || tzMode === 'ip' || geoMode === 'ip' || geoMode === 'allow';
   },
-  lookupSystemNetwork() {
+  async lookupSystemNetwork({ preferredFamily = 4, includeRisk = false } = {}) {
     if (!this.requestSystemNetwork) throw Error('当前环境无法读取系统网络');
-    this.systemNetworkProbe ||= lookupNetworkCountry(this.requestSystemNetwork)
-      .then(result => ({ ...result, protocol: 'system', route: 'system', checkedAt: new Date().toISOString() }))
-      .finally(() => { this.systemNetworkProbe = null; });
-    return this.systemNetworkProbe;
+    // Scope sharing to callers that need the same address family and data.
+    const probes = this.systemNetworkProbes ||= new Map();
+    const key = preferredFamily + ':' + includeRisk;
+    if (!probes.has(key)) {
+      const probe = lookupNetworkCountry(this.requestSystemNetwork, { preferredFamily, includeRisk })
+        .finally(() => { probes.delete(key); });
+      probes.set(key, probe);
+    }
+    return { ...await probes.get(key), protocol: 'system', route: 'system', checkedAt: new Date().toISOString() };
   },
   async ensureExitNetworkForLocale(profile, options = {}) {
     options.signal?.throwIfAborted();
@@ -153,13 +159,18 @@ module.exports = {
     }
     const previousNetwork = network;
     try {
+      // Existing IP-change policies compare the saved IP. Prefer its family
+      // so a dual-stack uplink doesn't report a change solely due to the new default.
+      const comparePrevious = profile.advanced?.stopOpenIPChange || profile.advanced?.stopOpenIPCountryChange
+        || profile.advanced?.ipChangePolicy === 'stop';
+      const preferredFamily = (comparePrevious && isIP(String(profile.exitIp || '').trim())) || 4;
       if (route === 'proxy') {
         network = await this.testProxy(profile, { allowExtract: false, force: Boolean(options.force) });
       } else if (route === 'system') {
-        network = await this.lookupSystemNetwork();
+        network = await this.lookupSystemNetwork({ preferredFamily });
       } else {
         // Local direct exit: geo lookup is best-effort for language/timezone only.
-        network = await lookupDirectCountry({ force: Boolean(options.force) });
+        network = await lookupDirectCountry({ force: Boolean(options.force), preferredFamily });
       }
       options.signal?.throwIfAborted();
       assertCurrent();

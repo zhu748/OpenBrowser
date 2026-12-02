@@ -1009,37 +1009,6 @@ async function enrichWithIpPure(network, lookup) {
   }
 }
 
-async function raceSettledValues(tasks, { minWaitMs = 0, maxWaitMs = 10000 } = {}) {
-  const started = Date.now();
-  const results = [];
-  const errors = [];
-  await Promise.all(tasks.map(async (task) => {
-    let timer = null;
-    try {
-      const timeoutErr = new Error('lookup timed out');
-      timeoutErr.code = 'probe-unavailable';
-      timeoutErr.probeUnavailable = true;
-      const value = await Promise.race([
-        task(),
-        new Promise((_, reject) => { timer = setTimeout(() => reject(timeoutErr), maxWaitMs); if (timer.unref) timer.unref(); }),
-      ]);
-      if (value) results.push(value);
-    } catch (err) {
-      errors.push(err);
-    } finally {
-      // Losing the race must not leave the maxWait timer alive: six orphaned
-      // 11s timers per lookup keep the loop busy for nothing.
-      clearTimeout(timer);
-    }
-  }));
-  const elapsed = Date.now() - started;
-  if (minWaitMs > elapsed) {
-    await new Promise((resolve) => setTimeout(resolve, minWaitMs - elapsed));
-  }
-  results.errors = errors;
-  return results;
-}
-
 function extractProxyStrings(text) {
   const raw = String(text || '').trim();
   if (!raw) return [];
@@ -1266,7 +1235,8 @@ async function lookupProxyCountry(config, options = {}) {
   const started = Date.now();
   const ipChannel = normalizeIpLookupChannel(options.ipChannel || options.channel);
   const bypassCache = Boolean(options.force || options.refresh);
-  const cacheKey = getProbeCacheKey(config, ipChannel);
+  const preferredFamily = options.preferredFamily;
+  const cacheKey = getProbeCacheKey(config, ipChannel) + (preferredFamily ? '#family=' + preferredFamily : '');
   const ttlMs = resolveProbeCacheTtl(options);
 
   if (!bypassCache) {
@@ -1438,7 +1408,7 @@ async function lookupProxyCountry(config, options = {}) {
       throw err;
     }
 
-    const result = mergeNetworkLookups(parts);
+    const result = mergeNetworkLookups(parts, { preferredFamily });
     const latencyMs = Date.now() - started;
     let enriched = {
       ...result,
@@ -1484,45 +1454,48 @@ async function lookupProxyCountry(config, options = {}) {
 const IP_API_FIELDS = 'status,message,country,countryCode,regionName,city,zip,timezone,lat,lon,isp,org,as,asname,mobile,proxy,hosting,query';
 
 async function lookupDirectIpApi(requestText) {
-  const { status, body } = await requestText(`http://ip-api.com/json/?fields=${IP_API_FIELDS}`, { timeout: 10000 });
+  const { status, body } = await requestText(`http://ip-api.com/json/?fields=${IP_API_FIELDS}`);
   if (status !== 200) throw new Error('HTTP ' + status);
   return normalizeIpApiResult(JSON.parse(body));
 }
 
-async function lookupDirectIpWho(requestText) {
+async function lookupDirectIpWho(requestText, signal) {
   const errors = [];
   for (const url of ['https://ipwho.is/', 'http://ipwho.is/']) {
     try {
-      const { status, body } = await requestText(url, { timeout: 10000 });
+      const { status, body } = await requestText(url);
       if (status !== 200) throw new Error('HTTP ' + status);
       return normalizeIpWhoResult(JSON.parse(body));
     } catch (error) {
+      signal.throwIfAborted();
       errors.push(String(error.message || error));
     }
   }
   throw new Error(errors[0] || 'ipwho lookup failed');
 }
 
-async function lookupDirectIpInfo(requestText) {
-  const { status, body } = await requestText('https://ipinfo.io/json', { timeout: 10000 });
+async function lookupDirectIpInfo(requestText, preferredFamily) {
+  // Dedicated hostnames select the family without changing proxy or DNS settings.
+  const url = preferredFamily === 6 ? 'https://v6.ipinfo.io/json' : 'https://ipinfo.io/json';
+  const { status, body } = await requestText(url);
   if (status !== 200) throw new Error('HTTP ' + status);
   return normalizeIpInfoResult(JSON.parse(body));
 }
 
 async function lookupDirectIpWhoisApp(requestText) {
-  const { status, body } = await requestText('https://ipwhois.app/json/', { timeout: 10000 });
+  const { status, body } = await requestText('https://ipwhois.app/json/');
   if (status !== 200) throw new Error('HTTP ' + status);
   return normalizeIpWhoisAppResult(JSON.parse(body));
 }
 
 async function lookupDirectFreeIpApi(requestText) {
-  const { status, body } = await requestText('https://freeipapi.com/api/json', { timeout: 10000 });
+  const { status, body } = await requestText('https://freeipapi.com/api/json');
   if (status !== 200) throw new Error('HTTP ' + status);
   return normalizeFreeIpApiResult(JSON.parse(body));
 }
 
 async function lookupDirectCloudflareTrace(requestText) {
-  const { status, body } = await requestText('https://www.cloudflare.com/cdn-cgi/trace', { timeout: 10000 });
+  const { status, body } = await requestText('https://www.cloudflare.com/cdn-cgi/trace');
   if (status !== 200) throw new Error('HTTP ' + status);
   return parseCloudflareTrace(body);
 }
@@ -1533,38 +1506,75 @@ async function lookupDirectCloudflareTrace(requestText) {
 // the full 6-provider fan-out again (and the start-page server does its own),
 // doubling the public-source traffic and rate-limit exposure per launch.
 const DIRECT_LOOKUP_CACHE_TTL_MS = 10 * 60 * 1000;
-let directLookupCache = null;
-let directLookupInFlight = null;
+const DIRECT_LOOKUP_TIMEOUT_MS = 3500;
+const DIRECT_LOOKUP_GRACE_MS = 750;
+const directLookupCache = new Map();
+const directLookupInFlight = new Map();
 
-async function lookupDirectCountry(options = {}) {
-  const force = Boolean(options.force || options.refresh);
-  if (!force && directLookupCache && Date.now() - directLookupCache.at < DIRECT_LOOKUP_CACHE_TTL_MS) {
-    return { ...directLookupCache.value, cached: true, fromCache: true };
+async function lookupDirectCountry({ force, refresh, preferredFamily = 4, includeRisk = false } = {}) {
+  const cached = directLookupCache.get(preferredFamily);
+  let result;
+  if (!force && !refresh && cached && Date.now() - cached.at < DIRECT_LOOKUP_CACHE_TTL_MS) {
+    result = { ...cloneLookupResult(cached.value), cached: true, fromCache: true };
+  } else {
+    if (!directLookupInFlight.has(preferredFamily)) {
+      const lookup = lookupNetworkCountry(fetchUrlText, { preferredFamily }).then(value => {
+        directLookupCache.set(preferredFamily, { at: Date.now(), value });
+        return value;
+      }).finally(() => { directLookupInFlight.delete(preferredFamily); });
+      directLookupInFlight.set(preferredFamily, lookup);
+    }
+    result = cloneLookupResult(await directLookupInFlight.get(preferredFamily));
   }
-  directLookupInFlight ||= lookupNetworkCountry(fetchUrlText).then(result => {
-    directLookupCache = { at: Date.now(), value: result };
-    return result;
-  }).finally(() => { directLookupInFlight = null; });
-  return { ...await directLookupInFlight };
+  return includeRisk ? enrichWithIpPure(result, () => lookupIpPureDirect(fetchUrlText)) : result;
 }
 
-async function lookupNetworkCountry(requestText) {
-  const parts = (await raceSettledValues([
+async function lookupNetworkCountry(requestText, { preferredFamily = 4, includeRisk = false } = {}) {
+  const controller = new AbortController();
+  const { signal } = controller;
+  const probeRequest = url => {
+    signal.throwIfAborted();
+    return requestText(url, { timeout: DIRECT_LOOKUP_TIMEOUT_MS, signal });
+  };
+  const parts = [];
+  let graceTimer;
+  const { promise: enoughData, resolve: finish } = Promise.withResolvers();
+  const deadline = setTimeout(finish, DIRECT_LOOKUP_TIMEOUT_MS);
+  const probes = [
+    request => lookupDirectIpInfo(request, preferredFamily),
     lookupDirectIpApi,
     lookupDirectIpWho,
-    lookupDirectIpInfo,
     lookupDirectIpWhoisApp,
     lookupDirectFreeIpApi,
     lookupDirectCloudflareTrace,
-  ].map(lookup => () => lookup(requestText)), { maxWaitMs: 11000 })).filter(part => net.isIP(part.ip));
+  ].map(async lookup => {
+    const part = await lookup(probeRequest, signal);
+    const family = net.isIP(part.ip);
+    if (signal.aborted || !family) return;
+    if (family === preferredFamily && part.timezone) {
+      parts.unshift(part);
+      finish();
+    } else {
+      parts.push(part);
+      graceTimer ||= setTimeout(finish, DIRECT_LOOKUP_GRACE_MS);
+    }
+  });
+  try {
+    await Promise.race([Promise.allSettled(probes), enoughData]);
+  } finally {
+    clearTimeout(graceTimer);
+    clearTimeout(deadline);
+    controller.abort();
+  }
   if (!parts.length) throw new Error('出口 IP 查询失败：公开检测服务未返回可用地址');
-  const merged = mergeNetworkLookups(parts);
-  return enrichWithIpPure({
+  const merged = mergeNetworkLookups(parts, { preferredFamily });
+  const network = {
     ...merged,
     latencyMs: null,
     networkType: networkTypeFromLookup(merged),
     protocol: 'direct',
-  }, () => lookupIpPureDirect(requestText));
+  };
+  return includeRisk ? enrichWithIpPure(network, () => lookupIpPureDirect(requestText)) : network;
 }
 
 /**

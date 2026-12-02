@@ -40,24 +40,27 @@ const repo = path.resolve(__dirname, "../..");
     await page
       .getByRole("button", { name: "刷新网络定位", exact: true })
       .click();
-    await waitUntil(
-      () =>
-        page.evaluate(() =>
-          globalThis.__localRequest("host:network").then((row) => !!row.ip),
-        ),
-      { timeout: 60000 },
-    );
-    result.host = await page.evaluate(() =>
-      globalThis.__localRequest("host:network"),
-    );
+    const header = page.getByTestId("workbench-header");
+    // A rotating proxy can return a new IP while the button refresh is in flight.
+    result.host = await waitUntil(async () => {
+      const row = await page.evaluate(() => globalThis.__localRequest("host:network"));
+      if (row.ip && await header.getByText("(" + row.ip + ")", { exact: true }).isVisible()) return row;
+    }, { timeout: 60000, message: "工作台未显示最近一次公网出口检测结果" });
     assert.ok(net.isIP(result.host.ip));
-    await page
-      .getByTestId("workbench-header")
-      .getByText("(" + result.host.ip + ")", { exact: true })
-      .waitFor();
     result.checks.push(
       "真实点击定位按钮：原后端完成公网探测，显示实际返回地址，未使用固定截图数据",
     );
+    const openEditor = () => page.locator("#NEW_PROFILE").click();
+    const returnToList = async () => {
+      await page.evaluate(() => globalThis.__router.push("/browser/list"));
+      await page.getByText("暂无窗口", { exact: true }).waitFor();
+    };
+    const localNetwork = page.getByTestId("profile-local-network");
+    await openEditor();
+    await localNetwork.getByText(result.host.ip, { exact: true }).waitFor();
+    await returnToList();
+    result.checks.push("打开创建窗口表单会自动显示工作台近期检测到的公网出口");
+
     let systemIp = '198.51.100.24';
     let systemRequests = 0;
     systemProxy = http.createServer((request, response) => {
@@ -86,6 +89,42 @@ const repo = path.resolve(__dirname, "../..");
     assert.ok(systemRequests >= 2);
     assert.equal((await page.evaluate(() => globalThis.__localRequest('host:network'))).ip, result.host.ip);
     result.checks.push('系统代理检测通过独立 Electron 会话发出请求，重复检测读取新出口，工具栏缓存未被覆盖');
+    await page.evaluate(() => globalThis.__localRequest('settings:set', { networkMode: 'system' }));
+    systemIp = '198.51.100.26';
+    await openEditor();
+    await localNetwork.getByText(systemIp, { exact: true }).waitFor();
+    systemIp = '198.51.100.27';
+    await localNetwork.getByRole('button', { name: '重新检测', exact: true }).click();
+    await localNetwork.getByText(systemIp, { exact: true }).waitFor();
+    await returnToList();
+    result.checks.push('创建窗口表单按系统代理设置自动检测，手动刷新会读取新出口');
+
+    await page.evaluate(() => {
+      const send = globalThis.electronAPI.send;
+      globalThis.electronAPI.send = async (channel, ...args) => {
+        const result = await send(channel, ...args);
+        if (channel === 'proxy:detectNetwork' && args[0] === 'system') {
+          globalThis.electronAPI.send = send;
+          await new Promise(resolve => { globalThis.releaseFormProbe = resolve; });
+        }
+        return result;
+      };
+    });
+    systemIp = '198.51.100.28';
+    await openEditor();
+    await page.waitForFunction(() => typeof globalThis.releaseFormProbe === 'function');
+    await returnToList();
+    await page.evaluate(() => globalThis.__localRequest('settings:set', { networkMode: null }));
+    await openEditor();
+    await localNetwork.getByText(result.host.ip, { exact: true }).waitFor();
+    await page.evaluate(async () => {
+      globalThis.releaseFormProbe();
+      await new Promise(resolve => requestAnimationFrame(resolve));
+    });
+    assert.ok(await localNetwork.getByText(result.host.ip, { exact: true }).isVisible());
+    await returnToList();
+    result.checks.push('旧表单的延迟检测响应不会覆盖重新打开的表单');
+
     if (process.env.OPENBROWSER_TEST_KERNEL_BINARY) {
       const runtime = await page.evaluate(async () => {
         const row = await globalThis.__localRequest('profiles:create', {
@@ -113,17 +152,13 @@ const repo = path.resolve(__dirname, "../..");
       result.checks.push('真实 Chrome 启动页显示跟随系统设置，点击检测更新出口 IP，失败时标注上次结果');
       await browser.close();
       browser = null;
+      await page.evaluate(id => globalThis.__localRequest('profiles:stop', { id }), runtime.id);
       systemIp = '198.51.100.26';
     }
-    const proxy = new URL(
-      process.env.HTTPS_PROXY || process.env.HTTP_PROXY || "",
-    );
     const proxyInfo = {
-      host: proxy.hostname,
-      port: Number(proxy.port || 80),
-      protocol: proxy.protocol.slice(0, -1),
-      proxyUserName: decodeURIComponent(proxy.username),
-      proxyPassword: decodeURIComponent(proxy.password),
+      host: "127.0.0.1",
+      port: systemProxy.address().port,
+      protocol: "http",
     };
     await page.evaluate(() => (globalThis.__localRequests = []));
     const row = await page.evaluate(
@@ -163,7 +198,7 @@ const repo = path.resolve(__dirname, "../..");
           })),
       row.id,
     );
-    assert.ok(net.isIP(result.profile.lastIp));
+    assert.equal(result.profile.lastIp, systemIp);
     assert.equal(result.profile.checkStatus, 1);
     result.checks.push(
       "原列表“测试全部代理 IP”走实际探测及结果写回，刷新后检查时间、IP 与成功状态仍在",

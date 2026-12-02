@@ -36,11 +36,11 @@ function assertSafeOutboundUrl(url, options = {}) {
   return parsed;
 }
 
-async function fetchUrlText(url, { timeout = 15000, method = 'GET', allowPrivate, maxRedirects = 3 } = {}) {
+async function fetchUrlText(url, { timeout = 15000, method = 'GET', allowPrivate, maxRedirects = 3, signal } = {}) {
   const options = { allowPrivate };
   const parsed = assertSafeOutboundUrl(url, options);
   const { status, buffer, headers } = await requestBuffer(parsed.toString(), {
-    method, timeoutMs: timeout, maxBytes: 2 * 1024 * 1024,
+    method, timeoutMs: timeout, maxBytes: 2 * 1024 * 1024, signal,
     headers: { Accept: 'text/plain, application/json, */*', 'User-Agent': 'OpenBrowser/2.0' },
     lookup: createPolicyLookup({ allowPrivate: resolveAllowPrivateOutbound(options) }),
     validateUrl: (target) => assertSafeOutboundUrl(target, options),

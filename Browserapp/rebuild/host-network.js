@@ -14,7 +14,7 @@ async function probeHostNetwork({ mode, lookupSystemNetwork, environment = proce
     try { config = parseProxy(configured); }
     catch (_) { throw Error('环境代理配置无效，请检查 HTTPS_PROXY / HTTP_PROXY'); }
     if (!config) throw Error('环境代理配置无效，请检查 HTTPS_PROXY / HTTP_PROXY');
-    return { ...await lookupProxyCountry(config, { force: true }), route: 'environment-proxy', routeLabel: '公网出口（环境变量代理）' };
+    return { ...await lookupProxyCountry(config, { force: true, preferredFamily: 4 }), route: 'environment-proxy', routeLabel: '公网出口（环境变量代理）' };
   }
   return { ...await lookupDirectCountry({ force: true }), route: 'direct', routeLabel: '公网出口（直连检测）' };
 }

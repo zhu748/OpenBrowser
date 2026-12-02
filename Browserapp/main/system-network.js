@@ -4,7 +4,7 @@ const { assertSafeOutboundUrl } = require('../network/outbound');
 
 function createSystemNetworkRequester(session) {
   let ready;
-  return async (url, { timeout = 10000, maxBytes = 2 * 1024 * 1024 } = {}) => {
+  return async (url, { timeout = 10000, maxBytes = 2 * 1024 * 1024, signal } = {}) => {
     // Only internal probe endpoints reach this transport. Do not follow redirects to other hosts.
     const target = assertSafeOutboundUrl(url, { allowPrivate: false });
     const networkSession = session.fromPartition('openbrowser-system-network');
@@ -13,8 +13,10 @@ function createSystemNetworkRequester(session) {
       throw error;
     });
     await ready;
+    const timeoutSignal = AbortSignal.timeout(timeout);
     const response = await networkSession.fetch(target.href, {
-      credentials: 'omit', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(timeout),
+      credentials: 'omit', redirect: 'error', cache: 'no-store',
+      signal: signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal,
     });
     const chunks = [];
     let received = 0;

@@ -7,6 +7,7 @@ const { createRequire } = require('node:module');
 
 const {
   lookupProxyCountry,
+  lookupNetworkCountry,
   normalizeIpWhoisAppResult,
   normalizeFreeIpApiResult,
   recordProviderRateLimit,
@@ -35,7 +36,7 @@ async function run() {
   let directRequests = 0;
   const requestedUrls = new Set();
   vm.runInNewContext(fs.readFileSync(proxyFile, 'utf8'), {
-    module: isolated, process, console, Buffer, setTimeout, clearTimeout,
+    module: isolated, process, console, Buffer, AbortController, setTimeout, clearTimeout,
     require: name => name === './network/outbound' ? {
       ...requireProxy(name),
       async fetchUrlText(url) {
@@ -58,6 +59,51 @@ async function run() {
   assert.strictEqual(cached.countryCode, fresh.countryCode);
   assert.strictEqual(cached.cached, true);
   assert.strictEqual(directRequests, requestCount);
+  assert.ok(!requestedUrls.has('https://my.ippure.com/v1/info'), 'startup geo probes skip the optional risk lookup');
+
+  const ipv4 = '198.51.100.24';
+  const ipv6 = '2001:db8::24';
+  const ipInfo = (ip, country) => ({
+    status: 200,
+    body: JSON.stringify({ ip, country, timezone: 'Europe/London' }),
+  });
+  const trace = { status: 200, body: 'ip=' + ipv6 + '\nloc=DE\n' };
+  let cancelled = 0;
+  const stallUntilCancelled = signal => new Promise((_resolve, reject) => {
+    signal.addEventListener('abort', () => {
+      cancelled++;
+      reject(signal.reason);
+    }, { once: true });
+  });
+  const dualStack = await lookupNetworkCountry(async (url, { signal }) => {
+    if (url.includes('/cdn-cgi/trace')) return trace;
+    if (url === 'https://ipinfo.io/json') {
+      await new Promise(setImmediate);
+      return ipInfo(ipv4, 'GB');
+    }
+    return stallUntilCancelled(signal);
+  });
+  assert.strictEqual(dualStack.ip, ipv4, 'prefer measured IPv4 even when IPv6 replies first');
+  assert.strictEqual(dualStack.countryCode, 'GB', 'geo fields follow the selected address');
+  assert.strictEqual(cancelled, 4, 'successful detection cancels outstanding providers');
+
+  const fallback = await lookupNetworkCountry(async (url, { signal }) => {
+    if (url.includes('/cdn-cgi/trace')) return trace;
+    return stallUntilCancelled(signal);
+  });
+  assert.strictEqual(fallback.ip, ipv6, 'preserve a usable IPv6 result when IPv4 providers stall');
+  assert.strictEqual(cancelled, 9, 'IPv6 fallback also cancels outstanding providers');
+
+  const ipv6Preferred = await lookupNetworkCountry(async url => {
+    if (url === 'https://v6.ipinfo.io/json') return ipInfo(ipv6, 'GB');
+    if (url === 'https://my.ippure.com/v1/info') {
+      return { status: 200, body: JSON.stringify({ ip: ipv6, fraudScore: 12 }) };
+    }
+    throw Error('fixture unavailable');
+  }, { preferredFamily: 6, includeRisk: true });
+  assert.strictEqual(ipv6Preferred.ip, ipv6);
+  assert.strictEqual(ipv6Preferred.riskIntel.fraudScore, 12, 'manual refresh can query risk for the selected address');
+  await assert.rejects(lookupNetworkCountry(async () => ({ status: 200, body: '{}' })), /未返回可用地址/);
 
   // =========================================================================
   // Test 1: Normalizer shapes and field validation

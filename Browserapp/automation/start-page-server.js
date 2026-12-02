@@ -1181,8 +1181,8 @@ class StartPageServer {
       if (route === 'proxy' && !proxy) throw new Error('Missing active proxy');
       const network = await (route === 'proxy'
         ? this.engine.testProxy(profile, { proxy, allowExtract: false })
-        : route === 'system' ? this.engine.lookupSystemNetwork()
-          : this.lookupDirectNetwork({ force }));
+        : route === 'system' ? this.engine.lookupSystemNetwork({ includeRisk: force })
+          : this.lookupDirectNetwork({ force, includeRisk: force }));
       if (this.getSession(session.pid || session.serial) !== session) return null;
       const stale = network?.stale === true || network?.probeUnavailable === true;
       if (!network?.ip || (stale && session.network?.ip)) throw new Error(PROBE_ERROR);

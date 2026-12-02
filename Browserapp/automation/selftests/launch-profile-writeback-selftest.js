@@ -97,16 +97,19 @@ function fixture(extra = {}) {
   {
     // Direct lookup has no proxy check to guard it: deletion must still win.
     const filename = require.resolve('../../engine/start-page'), realRequire = createRequire(filename), isolated = { exports: {} };
-    const gate = deferred(); let forced;
+    const gate = deferred(); let probeOptions;
     vm.runInNewContext(fs.readFileSync(filename, 'utf8'), { module: isolated, console,
-      require: (name) => name === '../proxy-forwarder' ? { lookupDirectCountry: (options) => { forced = options.force; return gate.promise; } } : realRequire(name),
+      require: (name) => name === '../proxy-forwarder' ? { lookupDirectCountry: (options) => { probeOptions = options; return gate.promise; } } : realRequire(name),
     }, { filename });
-    const host = fixture({ networkMode: 'direct', proxy: 'Direct' });
+    const host = fixture({
+      networkMode: 'direct', proxy: 'Direct', exitIp: '2001:db8::24', advanced: { stopOpenIPChange: true },
+    });
     const original = host.profiles.get('launch-race');
     const operation = isolated.exports.ensureExitNetworkForLocale.call(host, original, { force: true });
     const rejection = assert.rejects(operation, { code: 'PROFILE_STALE_REV' });
     host.profiles.delete(original.id);gate.resolve(network);await rejection;
-    assert.equal(forced, true);
+    assert.equal(probeOptions.force, true);
+    assert.equal(probeOptions.preferredFamily, 6, 'an IP-change guard keeps the saved address family preferred');
     assert.equal(host.profiles.size, 0);
     checks++;
   }

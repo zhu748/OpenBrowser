@@ -179,8 +179,10 @@ function firstFilled(...values) {
  * - registry sources prefer WHOIS/registration-facing geo
  * Conflicts like "registered GB / used HK" become countryNote + geoConflict.
  */
-function mergeNetworkLookups(parts = []) {
-  const list = (Array.isArray(parts) ? parts : []).filter((item) => item && item.ip);
+function mergeNetworkLookups(parts = [], { preferredFamily } = {}) {
+  const available = (Array.isArray(parts) ? parts : []).filter((item) => item && item.ip);
+  const preferred = preferredFamily ? available.filter(item => net.isIP(item.ip) === preferredFamily) : [];
+  const list = preferred.length ? preferred : available;
   if (!list.length) throw new Error('exit lookup produced no usable result');
 
   // Prefer the most common IP; ties keep first.
