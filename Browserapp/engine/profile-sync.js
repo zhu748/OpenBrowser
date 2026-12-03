@@ -26,7 +26,7 @@ function extensionInheritance(engine) {
   return { globallyEnabled, builtInIds, managedIds, projectExtensions };
 }
 
-function prepareProfileSync(engine, values, { maintenanceToken, checkRevisions = false, preserveTimestamps = false } = {}) {
+function prepareProfileSync(engine, values, { maintenanceToken, checkRevisions = false, createOnly = false, preserveTimestamps = false } = {}) {
   const profiles = new Map();
   const assignments = new Map();
   const networkInvalidations = new Set();
@@ -42,6 +42,9 @@ function prepareProfileSync(engine, values, { maintenanceToken, checkRevisions =
     assertProfileNotMaintained(engine, sanitized.id, maintenanceToken);
     if (engine.deletingProfiles?.has(sanitized.id)) throw Object.assign(new Error('Profile is being deleted: ' + sanitized.id), { code: 'PROFILE_DELETING' });
     const previous = (profiles.get(sanitized.id) || engine.profiles.get(sanitized.id));
+    if (createOnly && previous) {
+      throw Object.assign(new Error('环境 ID 已存在或重复：' + sanitized.id), { code: 'PROFILE_ALREADY_EXISTS' });
+    }
     // A row excluded during startup decode is absent from memory, not from
     // storage. Do not let a stale renderer snapshot recreate it under this key.
     if (!previous && engine.sqliteStore?.hasProfile?.(sanitized.id)) {

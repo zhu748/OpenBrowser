@@ -356,6 +356,25 @@ async function runApiWriteCase(root, sqlite) {
       : (await readEngineStateCandidate(engine.stateFile)).saved.profiles;
     assert.deepEqual(new Set(durable.map(profile => profile.id)), new Set(["status-fault", id, copied.data.profile_id]));
     assert.equal(durable.find(profile => profile.id === id).name, "Later");
+
+    failNotification = true;
+    const classic = { ...original, id: "classic-create" };
+    const [receipt] = await engine.syncProfiles([classic], { createOnly: true, checkRevisions: true });
+    assert.equal(receipt.id, classic.id);
+    assert.equal(receipt.rev, engine.profiles.revisionOf(classic.id));
+    assert.equal(receipt.cookies, "");
+    assert.equal(receipt.platform.accounts[0].password, "");
+    receipt.advanced.startUrls = "receipt-only value";
+    assert.notEqual(engine.profiles.get(classic.id).advanced.startUrls, receipt.advanced.startUrls);
+    const newProfile = { ...classic, id: "classic-new" };
+    await assert.rejects(engine.syncProfiles([newProfile, { ...classic, rev: receipt.rev }], {
+      createOnly: true, checkRevisions: true,
+    }), { code: "PROFILE_ALREADY_EXISTS" });
+    assert.equal(engine.profiles.has(newProfile.id), false);
+    engine.persist = async () => { throw Error("fixture disk write failed"); };
+    await assert.rejects(engine.syncProfiles([newProfile], { createOnly: true }), /fixture disk write failed/);
+    assert.equal(engine.profiles.has(newProfile.id), false);
+    assert.equal(statusCalls, 0, "classic creation does not query unrelated status rows");
   } finally {
     engine.persist = persist;
     engine.sqliteStore?.close();

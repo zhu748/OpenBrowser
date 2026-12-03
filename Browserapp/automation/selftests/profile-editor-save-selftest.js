@@ -24,7 +24,11 @@ function harness({ apply, linkProxy = false, latest = { id: 'a', name: 'A', note
     switchView() { state.switched += 1; }, tx: (value) => value, toast: (value) => state.toasts.push(value), log() {},
     console: { warn() {} },
     window: { OpenBrowserProfileCommands: commands, OpenBrowserIpcResult: ipc, ops: {
-      async applyProfileCommands(batch) { state.calls.push(batch); return apply ? apply(batch) : ipc.captureIpcResult(() => [{ id: 'a', rev: state.calls.length + 1 }]); },
+      async applyProfileCommands(batch, options) {
+        assert.deepEqual(options, { delta: true });
+        state.calls.push(batch);
+        return apply ? apply(batch) : ipc.captureIpcResult(() => [{ id: 'a', rev: state.calls.length + 1 }]);
+      },
       profileForEdit: async () => ipc.captureIpcResult(() => ({ profile: latest, rev: 2 })),
       profileStatus: async () => [{ id: 'a', rev: 2 }],
       proxyCreate: async () => ({ id: 'library' }),

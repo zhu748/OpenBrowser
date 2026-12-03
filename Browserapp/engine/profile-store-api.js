@@ -20,10 +20,22 @@ async function commitProfileSync(engine, values, options, prepareReply) {
   // Build an optional receipt from the detached snapshot that this write owns,
   // before any formatting error could turn a successful write into a failure.
   const reply = prepareReply?.(structuredClone([...staged.profiles.values()]));
+  // Creation receipts belong to the staged rows. Projection failures in
+  // unrelated windows must not change the result of a persisted creation.
+  const created = options.createOnly
+    ? [...staged.profiles.values()].map(profile => structuredClone(engine.publicProfileView(profile)))
+    : null;
   // Do not drop unknown profiles here: deletion has its own explicit path.
   // persist() coalesces the write and propagates persistence failures.
-  await persistProfileSync(engine, staged);
-  return { staged, reply };
+  const writing = persistProfileSync(engine, staged);
+  if (created) {
+    for (const row of created) {
+      row.rev = engine.profiles.revisionOf(row.id);
+      row.assignedExtensions = [...(engine.assignments.get(row.id) || [])];
+    }
+  }
+  await writing;
+  return { staged, reply, created };
 }
 
 function notifyProfileCommit(engine, profiles) {
@@ -112,7 +124,11 @@ module.exports = {
   },
 
   async syncProfiles(values, options = {}) {
-    const { staged } = await commitProfileSync(this, values, options);
+    const { staged, created } = await commitProfileSync(this, values, options);
+    if (created) {
+      notifyProfileCommit(this, staged.profiles);
+      return created;
+    }
     emitProfileWriteStatus(this, 'profiles-update', staged.profiles.keys());
     const rows = this.status();
     return options.delta === true ? rows.filter((row) => staged.profiles.has(row.id)) : rows;

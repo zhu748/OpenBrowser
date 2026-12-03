@@ -12,7 +12,9 @@ function registerProfileIpc({ registerTrustedIpc, engine, sanitizeIds, beforeRem
     return ids;
   }
   registerWrite('profiles:sync', (profiles, options) => engine.syncProfiles(profiles, {
-    checkRevisions: true, ...(options?.delta === true ? { delta: true } : {}),
+    checkRevisions: true,
+    ...(options?.createOnly === true ? { createOnly: true } : {}),
+    ...(options?.delta === true ? { delta: true } : {}),
   }));
   registerTrustedIpc('profiles:apply-commands', (_event, commands, options) =>
     captureIpcResult(() => requests.run(() => engine.applyProfileCommands(commands, options))));

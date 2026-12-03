@@ -33,6 +33,20 @@ async function checkPagedQueries(root) {
   assert.strictEqual((await summaries({ query: 'tie', protocol: 'socks5' })).total, 0);
   await store.markCheck('tie', { ip: '192.0.2.1', countryCode: 'US' });
   assert.deepStrictEqual((await query({ proxyLastCountry: 'us', queryKey: 'proxyLastCountry', queryValue: 'US' })).rows.map(item => item.id), ['tie']);
+  const previous = store.get('tie');
+  const accepted = await store.update('tie', { raw: 'http://updated.test:8080' });
+  const published = store.data;
+  const persist = store._persistData;
+  store._persistData = async () => { throw Error('rejected check attempted to persist'); };
+  try {
+    await Promise.all([
+      assert.rejects(store.markCheck('tie', { ip: '192.0.2.99' }, previous),
+        { code: 'PROXY_CHECK_STALE' }),
+      assert.rejects(store.markCheckError('removed', Error('obsolete fixture')), /代理不存在/),
+    ]);
+    assert.strictEqual(store.data, published, 'a rejected batch retains the published snapshot');
+    assert.deepStrictEqual(store.get('tie'), accepted);
+  } finally { store._persistData = persist; }
   await store.remove('first');
   assert.deepStrictEqual((await query()).rows.map(item => item.id), ['tie', 'old']);
   await store.replaceAll([row('replacement', 'http', '04')]);

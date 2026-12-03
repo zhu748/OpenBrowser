@@ -19,7 +19,7 @@ function section(start, end) {
 const beforeInit = new vm.Script([
   'const UI_KEY = "openbrowser-ui-state";',
   section('function createGroupId()', '\nfunction normalizeOptionalWebUrl'),
-  section('function invalidateRemovedProfiles(', '\nasync function createUiProfiles('),
+  section('function invalidateRemovedProfiles(', '\nasync function saveEditorDraftForCloud('),
   section('const uiStateStore =', '\nfunction normalizeGroup'),
   section('function normalizeGroup(', '\nlet profileSort'),
   section('function save()', '\nfunction textDelayRange'),
@@ -51,7 +51,7 @@ function fixture(raw, { localError, status = [], locale = 'zh-CN' } = {}) {
   }
   for (const id of ['group-edit-id', 'group-name', 'group-note', 'group-color', 'group-dialog-title']) nodes.set('#' + id, { value: '', addEventListener: noop });
   nodes.set('#group-dialog', { open: false, showModal() { this.open = true; }, close() { this.open = false; } });
-  let timer = 0, failure = localError, reply = status, confirm, writeError;
+  let timer = 0, failure = localError, reply = status, confirm, writeError, sync = rows => rows;
   const context = vm.createContext({
     window: {
       OpenBrowserUiState, OpenBrowserProfileState, OpenBrowserStatusController,
@@ -66,7 +66,7 @@ function fixture(raw, { localError, status = [], locale = 'zh-CN' } = {}) {
           const value = structuredClone(await reply);
           return Array.isArray(value) ? { full: true, rows: value, cursor: 'fixture-status-cursor' } : value;
         },
-        async syncProfiles(rows) { syncs.push(structuredClone(rows)); return rows; },
+        async syncProfiles(rows, options) { syncs.push(structuredClone(rows)); return sync(rows, options); },
       },
     },
     document: { getElementById: id => nodes.get('#' + id) ?? null, querySelector: () => null, createElement },
@@ -130,7 +130,7 @@ function fixture(raw, { localError, status = [], locale = 'zh-CN' } = {}) {
     decide: next => { confirm = next; },
     failWrites: () => { writeError = Error('fixture write failure'); },
     get groupDialogOpen() { return nodes.get('#group-dialog').open; },
-    stored: () => raw, reply: next => { reply = next; },
+    stored: () => raw, reply: next => { reply = next; }, syncWith: next => { sync = next; },
     exerciseWrites() {
       evaluate('save(); uiStateStore.request();');
       for (const [id, callback] of timers) { timers.delete(id); callback(); }
@@ -244,6 +244,54 @@ test('classic applies host deltas, removes missed deletions and ignores an older
   view.reply([]);
   await view.evaluate('statusController.refresh()');
   assert.equal(view.evaluate('ui.profiles.map(row => row.id).join(",")'), 'local-create-pending');
+});
+
+test('classic creation waits for a complete receipt and retains unrelated concurrent rows on failure', async () => {
+  const view = fixture(null, { status: [other] });
+  await view.start();
+  const delayed = Promise.withResolvers();
+  view.syncWith((rows, options) => {
+    assert.equal(options.createOnly, true);
+    if (rows[0].id === 'failing') return delayed.promise;
+    return rows.map(row => ({ ...row, rev: 1 }));
+  });
+  const pending = view.evaluate('createUiProfiles([{ id: "failing", number: 10 }])');
+  await assert.rejects(view.evaluate('createUiProfiles([{ id: "failing", number: 10 }])'), /已存在或重复/);
+  view.reply([other, { id: 'failing', number: 10, rev: 1 }]);
+  await view.evaluate('statusController.refresh()');
+  view.evaluate('mergeEngineExitState(engineProfiles)');
+  view.exerciseWrites();
+  assert.ok(!JSON.parse(view.stored()).profiles.some(row => row.id === 'failing'));
+  await view.evaluate('createUiProfiles([{ id: "success", number: 11 }])');
+  const stale = Promise.withResolvers();
+  view.reply(stale.promise);
+  const reading = view.evaluate('readUiProfiles()');
+  const rejected = assert.rejects(pending, /disk fixture/);
+  delayed.reject(Error('disk fixture'));
+  await rejected;
+  stale.resolve([other, { id: 'failing', number: 10, rev: 1 }]);
+  await reading;
+  assert.equal(view.evaluate('ui.profiles.map(row => row.id).join(",")'), 'different,success');
+  view.reply([other, { id: 'success', number: 11, rev: 1 }]);
+  await view.evaluate('statusController.refresh()');
+  assert.equal(view.evaluate('ui.profiles.map(row => row.id).join(",")'), 'different,success');
+  assert.equal(view.evaluate('ui.nextProfileNumber'), 12);
+
+  view.syncWith(rows => [{ ...rows[0], rev: 1 }, { ...rows[0], rev: 1 }]);
+  await assert.rejects(view.evaluate('createUiProfiles([{ id: "malformed", number: 12 }])'), /未得到完整确认/);
+  assert.equal(view.evaluate('ui.profiles.length'), 2);
+});
+
+test('classic direct refresh keeps deletions newer than its read', async () => {
+  const view = fixture(null, { status: [other] });
+  await view.start();
+  const delayed = Promise.withResolvers();
+  view.reply(delayed.promise);
+  const reading = view.evaluate('readUiProfiles()');
+  view.evaluate(`handleProfileEvent({ action: "delete", ids: ["${other.id}"] })`);
+  delayed.resolve([other]);
+  await reading;
+  assert.equal(view.evaluate('ui.profiles.length + engineProfiles.length'), 0);
 });
 
 test('protected classic group actions and adjacent local changes report the block before side effects', async () => {

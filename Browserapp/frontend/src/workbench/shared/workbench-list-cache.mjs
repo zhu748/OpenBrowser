@@ -8,80 +8,87 @@ const MAX_RECENT_PROJECTS = 5;
 const buildScopeKey = query => JSON.stringify(Object.fromEntries(Object.keys(query).sort().map(key => [key, query[key]])));
 const isProjectDetailScope = ({ projectId }) => projectId != null && String(projectId) !== '';
 const tracksProjects = (list, query) => (list === keys.BROWSER_LIST || list === keys.ECOMMERCE_ACCOUNT_LIST) && isProjectDetailScope(query);
-const workspaceKey = (list, workspace) => `${list}:${workspace}`;
-const cacheKey = (list, workspace, query) => `${workspaceKey(list, workspace)}:${buildScopeKey(query)}`;
+const workspaceKey = (list, workspace) => JSON.stringify([list, String(workspace)]);
+
 const useListCache = defineStore('listCache', () => {
-  const rows = ref(new Map());
-  const recentProjects = ref(new Map());
-  const scroll = ref(new Map());
+  const workspaces = ref(new Map());
+  function bucket(list, workspace, create = false) {
+    if (!workspace) return;
+    const key = workspaceKey(list, workspace);
+    if (create && !workspaces.value.has(key)) {
+      workspaces.value.set(key, { scopes: new Map(), recentProjects: new Set() });
+    }
+    return workspaces.value.get(key);
+  }
+
+  function remember({ scopes, recentProjects }, list, query, key) {
+    if (!tracksProjects(list, query)) return;
+    recentProjects.delete(key);
+    recentProjects.add(key);
+    if (recentProjects.size > MAX_RECENT_PROJECTS) {
+      const oldest = recentProjects.values().next().value;
+      recentProjects.delete(oldest);
+      scopes.delete(oldest);
+    }
+  }
+
+  function update(list, workspace, query, part, value) {
+    const current = bucket(list, workspace, true);
+    if (!current) return;
+    const key = buildScopeKey(query);
+    const scope = current.scopes.get(key);
+    if (scope) scope[part] = value;
+    else current.scopes.set(key, { [part]: value });
+    remember(current, list, query, key);
+  }
+
   function get(list, workspace, query) {
-    if (!workspace) return null;
-    const entry = rows.value.get(cacheKey(list, workspace, query));
+    const entry = bucket(list, workspace)?.scopes.get(buildScopeKey(query))?.rows;
     return entry?.version === listCacheVersion(list) ? entry ?? null : null;
   }
-  function remember(list, workspace, key) {
-    const bucket = workspaceKey(list, workspace);
-    const order = (recentProjects.value.get(bucket) ?? []).filter(value => value !== key);
-    order.push(key);
-    while (order.length > MAX_RECENT_PROJECTS) {
-      const evicted = order.shift();
-      rows.value.delete(evicted);
-      scroll.value.delete(evicted);
-    }
-    recentProjects.value.set(bucket, order);
-  }
-  function pruneRecentProjects(bucket) {
-    const order = recentProjects.value.get(bucket);
-    if (!order) return;
-    // Row invalidation intentionally retains scroll; that scope still owns an LRU slot.
-    const remaining = order.filter(key => rows.value.has(key) || scroll.value.has(key));
-    if (!remaining.length) recentProjects.value.delete(bucket);
-    else if (remaining.length !== order.length) recentProjects.value.set(bucket, remaining);
-  }
+
   function touch(list, workspace, query) {
-    const key = cacheKey(list, workspace, query);
-    const entry = rows.value.get(key);
-    if (!entry) return;
-    entry.lastAccessedAt = Date.now();
-    if (tracksProjects(list, query)) remember(list, workspace, key);
+    const current = bucket(list, workspace);
+    if (!current) return;
+    const key = buildScopeKey(query);
+    const rows = current.scopes.get(key)?.rows;
+    if (!rows) return;
+    rows.lastAccessedAt = Date.now();
+    remember(current, list, query, key);
   }
-  function set(list, workspace, query, data) {
-    if (!workspace) return;
-    const key = cacheKey(list, workspace, query);
-    rows.value.set(key, { ...data, lastAccessedAt: Date.now(), version: listCacheVersion(list) });
-    if (tracksProjects(list, query)) remember(list, workspace, key);
-  }
-  function invalidate(list, workspace, query) {
-    if (!workspace) return;
-    const bucket = workspaceKey(list, workspace);
-    if (query) {
-      rows.value.delete(cacheKey(list, workspace, query));
-    } else {
-      for (const key of rows.value.keys()) if (key.startsWith(bucket + ':')) rows.value.delete(key);
+
+  function clearPart(list, workspace, query, part) {
+    const current = bucket(list, workspace);
+    if (!current) return;
+    const { scopes, recentProjects } = current;
+    const keys = query ? [buildScopeKey(query)] : scopes.keys();
+    for (const key of keys) {
+      const scope = scopes.get(key);
+      if (!scope) continue;
+      delete scope[part];
+      if (!Object.hasOwn(scope, 'rows') && !Object.hasOwn(scope, 'scroll')) {
+        scopes.delete(key);
+        recentProjects.delete(key);
+      }
     }
-    pruneRecentProjects(bucket);
+    if (!scopes.size) workspaces.value.delete(workspaceKey(list, workspace));
   }
-  function clearAll() { rows.value.clear(); recentProjects.value.clear(); scroll.value.clear(); }
-  function setScrollOffset(list, workspace, query, value) {
-    if (!workspace) return;
-    const key = cacheKey(list, workspace, query);
-    scroll.value.set(key, value);
-    if (tracksProjects(list, query)) remember(list, workspace, key);
-  }
-  function peekScrollOffset(list, workspace, query) {
-    if (!workspace) return null;
-    const key = cacheKey(list, workspace, query);
-    return scroll.value.has(key) ? scroll.value.get(key) ?? 0 : null;
-  }
-  function clearScrollOffset(list, workspace, query) {
-    if (!workspace) return;
-    const bucket = workspaceKey(list, workspace);
-    if (query) scroll.value.delete(cacheKey(list, workspace, query));
-    else for (const key of scroll.value.keys()) if (key.startsWith(bucket + ':')) scroll.value.delete(key);
-    pruneRecentProjects(bucket);
-  }
-  return { get, set, touch, hasValid: (...args) => get(...args) !== null, invalidate, clearAll,
-    setScrollOffset, peekScrollOffset, clearScrollOffset, buildScopeKey, isProjectDetailScope };
+
+  return {
+    get,
+    set: (list, workspace, query, data) => update(list, workspace, query, 'rows', {
+      ...data, lastAccessedAt: Date.now(), version: listCacheVersion(list),
+    }),
+    touch,
+    hasValid: (...args) => get(...args) !== null,
+    invalidate: (list, workspace, query) => clearPart(list, workspace, query, 'rows'),
+    clearAll: () => workspaces.value.clear(),
+    setScrollOffset: (list, workspace, query, value) => update(list, workspace, query, 'scroll', value ?? 0),
+    peekScrollOffset: (list, workspace, query) => bucket(list, workspace)?.scopes.get(buildScopeKey(query))?.scroll ?? null,
+    clearScrollOffset: (list, workspace, query) => clearPart(list, workspace, query, 'scroll'),
+    buildScopeKey,
+    isProjectDetailScope,
+  };
 });
 function useListInvalidation() {
   const cache = useListCache();

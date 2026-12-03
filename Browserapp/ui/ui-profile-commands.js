@@ -112,7 +112,7 @@
     const payload = { ...profile, credentialsAction: 'replace' };
     const rows = unwrapIpcResult(await applyCommands([{
       kind: 'modify', id: profile.id, baseRev, profile: payload,
-    }]));
+    }], { delta: true }));
     const accepted = Array.isArray(rows) ? rows.filter((row) => row?.id === profile.id) : [];
     if (accepted.length !== 1 || !Number.isSafeInteger(accepted[0].rev) || accepted[0].rev < 1
       || !Number.isSafeInteger(baseRev) || baseRev < 1 || accepted[0].rev < baseRev) {
@@ -164,7 +164,7 @@
    * revision of a newer background refresh for an older draft.
    */
   function createProfileEditorSubmit({ getSession, getProfiles, readDraft, ops, publish, setRows,
-    normalize, saveProxy, afterProxy, onSaved, onError, onConflict, onWarning }) {
+    refreshProfiles, normalize, saveProxy, afterProxy, onSaved, onError, onConflict, onWarning }) {
     let saving = false;
     return async (event) => {
       event.preventDefault();
@@ -176,7 +176,7 @@
       saving = true;
       if (form) form.dataset.saving = '1';
       const commit = (profile, baseRev) => commitProfileEdit({ profile, baseRev,
-        applyCommands: (commands) => ops.applyProfileCommands(commands),
+        applyCommands: (commands, options) => ops.applyProfileCommands(commands, options),
         commit: (accepted, rows) => { publish(accepted); setRows(rows); },
       });
       try {
@@ -206,7 +206,8 @@
           try {
             const current = unwrapIpcResult(await ops.profileForEdit(session.id));
             publish(normalize(current.profile));
-            setRows(await ops.profileStatus());
+            if (refreshProfiles) await refreshProfiles();
+            else setRows(await ops.profileStatus());
           } catch (refreshError) { onWarning(refreshError); }
           // Refresh the row, but do not grant the still-open draft a new revision.
           onConflict(error);

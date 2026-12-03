@@ -58,7 +58,18 @@ async function main() {
     leave(projects[7], 107);
     assert.equal(cache.get(list, 'primary', projects[2]), null);
     assert.equal(peek(projects[2]), null, 'normal LRU eviction clears both row and scroll entries');
-    console.log('WORKBENCH_LIST_CACHE_SELFTEST OK (five-project budget, row invalidation, workspace isolation and cleanup)');
+
+    cache.clearAll();
+    leave(projects[0], 300);
+    cache.set(list, 'primary:child', projects[0], { rows: [{ id: 'child' }] });
+    cache.setScrollOffset(list, 'primary:child', projects[0], 400);
+    cache.invalidate(list, 'primary');
+    cache.clearScrollOffset(list, 'primary');
+    assert.equal(cache.get(list, 'primary', projects[0]), null);
+    assert.equal(peek(projects[0]), null);
+    assert.deepEqual(cache.get(list, 'primary:child', projects[0]).rows, [{ id: 'child' }]);
+    assert.equal(cache.peekScrollOffset(list, 'primary:child', projects[0]), 400);
+    console.log('WORKBENCH_LIST_CACHE_SELFTEST OK (five-project budget, row invalidation, exact workspace keys and cleanup)');
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }

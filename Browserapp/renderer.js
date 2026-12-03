@@ -213,8 +213,14 @@ function invalidateRemovedProfiles(ids) {
   scheduleSessionRefresh();
 }
 
+const pendingProfileCreations = new Set();
+function visibleProfileRows(rows) {
+  // The host can expose staged rows before its persistence barrier settles.
+  return pendingProfileCreations.size && Array.isArray(rows) ? rows.filter(row => !pendingProfileCreations.has(row?.id)) : rows;
+}
+
 function mergeEngineExitState(values, change = {}) {
-  const result = window.OpenBrowserProfileState.mergeExitState({ ...change, profiles: ui.profiles, engineProfiles: values,
+  const result = window.OpenBrowserProfileState.mergeExitState({ ...change, profiles: ui.profiles, engineProfiles: visibleProfileRows(values),
     normalizeProfile: normalizeProfileSettings,
     hasCredentials: proxyHasCredentials,
     restoreProxy(proxy, proxyId) {
@@ -230,40 +236,70 @@ function mergeEngineExitState(values, change = {}) {
   return result.changed;
 }
 
-// Publish acknowledged revisions before the next UI command can reuse a row.
-async function syncUiProfiles(profiles) {
-  const rows = await window.ops.syncProfiles(profiles, { delta: true });
-  engineProfiles = window.OpenBrowserStatusController.mergeStatusDelta(engineProfiles, { full: false, rows, removed: [] });
+function publishProfileReceipt(rows) {
+  engineProfiles = window.OpenBrowserStatusController.mergeStatusDelta(engineProfiles, { full: false, rows });
   mergeEngineExitState(rows);
   return engineProfiles;
 }
 
-async function createUiProfiles(profiles) {
-  if (!Array.isArray(profiles) || profiles.length === 0 || profiles.length > 5000) throw new Error('创建数量必须在 1–5000 之间');
+// Publish acknowledged revisions before the next UI command can reuse a row.
+async function syncUiProfiles(profiles) {
+  return publishProfileReceipt(await window.ops.syncProfiles(profiles, { delta: true }));
+}
+
+async function createUiProfiles(profiles, { maxCount = 5000 } = {}) {
+  if (!Array.isArray(profiles) || profiles.length === 0 || profiles.length > maxCount) {
+    throw new Error(`创建数量必须在 1–${maxCount} 之间`);
+  }
+  const ids = new Set(profiles.map(profile => profile.id));
   const existingIds = new Set(ui.profiles.map((profile) => profile.id));
-  if (new Set(profiles.map((profile) => profile.id)).size !== profiles.length
-    || profiles.some((profile) => existingIds.has(profile.id))) throw new Error('环境 ID 已存在或重复');
-  // Engine publication is atomic. Nothing enters local UI storage before its
-  // persistence barrier confirms the entire submitted set.
-  const rows = await window.ops.syncProfiles(profiles, { delta: true });
-  const accepted = new Map(Array.isArray(rows) ? rows.map((profile) => [profile.id, profile]) : []);
-  if (accepted.size !== profiles.length || profiles.some((profile) => !accepted.has(profile.id))) throw new Error('创建结果未得到完整确认，请刷新环境列表');
-  engineProfiles = window.OpenBrowserStatusController.mergeStatusDelta(engineProfiles, { full: false, rows, removed: [] });
-  // Status events may already have published these IDs while IPC was pending.
-  ui.profiles = ui.profiles.filter((profile) => !accepted.has(profile.id));
-  ui.profiles.push(...profiles.map((profile) => ({ ...profile, rev: accepted.get(profile.id)?.rev })));
+  if (ids.size !== profiles.length || profiles.some(({ id }) => existingIds.has(id) || pendingProfileCreations.has(id))) {
+    throw new Error('环境 ID 已存在或重复');
+  }
+  for (const id of ids) pendingProfileCreations.add(id);
+  let rows, accepted;
+  try {
+    rows = await window.ops.syncProfiles(profiles, { createOnly: true });
+    accepted = new Map(Array.isArray(rows) ? rows.map(row => [row?.id, row?.rev]) : []);
+    if (rows?.length !== ids.size || accepted.size !== ids.size || profiles.some(({ id }) =>
+      !Number.isSafeInteger(accepted.get(id)) || accepted.get(id) < 1)) {
+      throw new Error('创建结果未得到完整确认，请刷新环境列表');
+    }
+    engineProfiles = window.OpenBrowserStatusController.mergeStatusDelta(engineProfiles, { full: false, rows });
+  } catch (error) {
+    // Supersede any reads that may have captured the failed staged rows.
+    engineProfiles = engineProfiles.filter(row => !ids.has(row.id));
+    throw error;
+  } finally {
+    for (const id of ids) pendingProfileCreations.delete(id);
+    scheduleStatusRefresh();
+  }
+  ui.profiles = ui.profiles.filter(profile => !ids.has(profile.id))
+    .concat(profiles.map(profile => ({ ...profile, rev: accepted.get(profile.id) })));
   mergeEngineExitState(rows);
-  ui.nextProfileNumber = Math.max(ui.nextProfileNumber || 1, ...profiles.map((profile) => Number(profile.number) + 1));
+  ui.nextProfileNumber = profiles.reduce((next, profile) => Math.max(next, Number(profile.number) + 1), ui.nextProfileNumber || 1);
   save();
   invalidateViewCache(['profiles', 'groups', 'sync', 'extensions', 'proxies']);
   renderProfiles();
   return profiles;
 }
 
+function publishProfileStatus(rows, change) {
+  if (!profileAuthorityReady) return acceptInitialProfileRows(visibleProfileRows(rows));
+  const previousEngineProfiles = engineProfiles;
+  engineProfiles = rows;
+  mergeEngineExitState(change.rows, change.full ? { previousEngineProfiles } : { removed: change.removed ?? [] });
+}
+
 async function readUiProfiles() {
+  const base = engineProfiles;
   const rows = await window.ops.profileStatus();
-  mergeEngineExitState(rows);
-  return rows;
+  if (engineProfiles !== base) {
+    scheduleStatusRefresh();
+    return;
+  }
+  const change = { full: true, rows };
+  publishProfileStatus(window.OpenBrowserStatusController.mergeStatusDelta(base, change), change);
 }
 
 async function saveEditorDraftForCloud() {
@@ -273,14 +309,13 @@ async function saveEditorDraftForCloud() {
   const baseRev = editingProfileBaseRev;
   return window.OpenBrowserProfileCommands.commitProfileEdit({
     profile: { ...local, ...editorDraft(true), id }, baseRev,
-    applyCommands: (commands) => window.ops.applyProfileCommands(commands),
+    applyCommands: (commands, options) => window.ops.applyProfileCommands(commands, options),
     commit(profile, rows) {
       const accepted = rows.find((row) => row.id === id);
       const index = ui.profiles.findIndex((row) => row.id === id);
       if (index >= 0) ui.profiles[index] = { ...profile, rev: accepted.rev };
       if (editingProfileId === id && editingProfileBaseRev === baseRev) editingProfileBaseRev = accepted.rev;
-      engineProfiles = rows;
-      mergeEngineExitState(rows);
+      publishProfileReceipt(rows);
       save(); invalidateViewCache(['profiles', 'groups', 'sync', 'proxies']); renderProfiles();
     },
   });
@@ -1989,18 +2024,11 @@ async function cloneProfile(id) {
     exitLatencyMs: '',
     exitNetworkType: '',
   });
-  ui.profiles.push(cloned);
-  ui.nextProfileNumber = number + 1;
-  save();
-  invalidateViewCache(['profiles', 'groups', 'sync', 'extensions', 'proxies']);
   try {
-    engineProfiles = await syncUiProfiles([cloned]);
-    renderProfiles();
+    await createUiProfiles([cloned]);
     toast(tx(`已克隆环境 #${displayProfileNumber(target)} 到 #${number}`));
     log('Profile', `克隆环境 #${displayProfileNumber(target)} 到 #${number}`);
   } catch (error) {
-    ui.profiles = ui.profiles.filter((p) => p.id !== newId);
-    save();
     toast(tx('克隆失败：' + error.message));
   }
 }
@@ -2015,7 +2043,7 @@ async function restoreProfile(id) {
     }
     save();
     invalidateViewCache(['profiles', 'groups', 'sync']);
-    engineProfiles = await readUiProfiles();
+    await readUiProfiles();
     renderProfiles();
     toast(t('trash.restored'));
   } catch (error) {
@@ -2041,7 +2069,7 @@ async function purgeProfile(id) {
     selectedSessions.delete(id);
     save();
     invalidateViewCache(['profiles', 'groups', 'sync', 'extensions', 'proxies']);
-    engineProfiles = await readUiProfiles();
+    await readUiProfiles();
     renderProfiles();
     toast(t('trash.purged'));
   } catch (error) {
@@ -2306,7 +2334,7 @@ async function trashProfile(id) {
     selectedSessions.delete(id);
     save();
     invalidateViewCache(['profiles', 'groups', 'sync']);
-    engineProfiles = await readUiProfiles();
+    await readUiProfiles();
     renderProfiles();
     toast(tf('trash.trashed') || '已移入回收站');
   } catch (error) {
@@ -2969,12 +2997,7 @@ function scheduleProxySearchRender() {
 // The controller owns IPC serialization and derives watermarks from actual rows.
 const statusController = window.OpenBrowserStatusController.createStatusController({
   getRows: () => engineProfiles,
-  setRows: (rows, change) => {
-    if (!profileAuthorityReady) return acceptInitialProfileRows(rows);
-    const previousEngineProfiles = engineProfiles;
-    engineProfiles = rows;
-    mergeEngineExitState(change.rows, change.full ? { previousEngineProfiles } : { removed: change.removed ?? [] });
-  },
+  setRows: publishProfileStatus,
   fetchDelta: (watermark) => window.ops.profileStatusDelta(profileAuthorityReady ? watermark : null),
   fetchFull: () => window.ops.profileStatus(),
 
@@ -3701,7 +3724,7 @@ document.getElementById('batch-assign-group-btn')?.addEventListener('click', asy
 });
 $('#profile-form').addEventListener('submit', async (event) => {
   event.preventDefault(); if (event.submitter?.value === 'cancel') return $('#profile-dialog').close();
-  const form = event.currentTarget; const data = new FormData(form); const number = nextProfileNumber(); const previousNext = ui.nextProfileNumber;
+  const form = event.currentTarget; const data = new FormData(form); const number = nextProfileNumber();
   const groupId = String(data.get('groupId') || $('#profile-create-group')?.value || UNGROUPED_ID);
   let startUrl = '';
   try { startUrl = normalizeOptionalWebUrl(data.get('startUrl')); }
@@ -3769,10 +3792,8 @@ $('#profile-form').addEventListener('submit', async (event) => {
   };
   const shouldSaveToLib = Boolean($('#create-proxy-save-to-library')?.checked);
   const submitter = event.submitter; if (submitter && submitter.value !== 'cancel') submitter.disabled = true;
-  ui.profiles.push(profile); ui.nextProfileNumber = number + 1; save();
-  invalidateViewCache(['profiles', 'groups', 'sync', 'extensions', 'proxies']);
   try {
-    await syncUiProfiles([profile]); $('#profile-dialog').close(); form.reset();
+    await createUiProfiles([profile]); $('#profile-dialog').close(); form.reset();
     if (shouldSaveToLib && !isDirectProxy(proxy)) {
       try {
         const parsed = parseProxyInputForUi(proxy, $('#create-proxy-type')?.value || 'socks5');
@@ -3787,10 +3808,10 @@ $('#profile-form').addEventListener('submit', async (event) => {
             raw: parsed.raw || proxy,
             remark: `由环境${number}创建时自动保存`,
           });
-          if (createdLib?.id) {
-            profile.proxyId = createdLib.id;
-            profile.proxyMeta = { ...(profile.proxyMeta || {}), proxyId: createdLib.id };
-            save();
+          const current = ui.profiles.find(item => item.id === profile.id);
+          if (createdLib?.id && current?.proxy === profile.proxy) {
+            await syncUiProfiles([{ ...current, proxyId: createdLib.id,
+              proxyMeta: { ...(current.proxyMeta || {}), proxyId: createdLib.id } }]);
           }
           await refreshProxies();
         }
@@ -3801,10 +3822,10 @@ $('#profile-form').addEventListener('submit', async (event) => {
     const directRadio = document.querySelector('input[name="create-network"][value="direct"]');
     if (directRadio) directRadio.checked = true;
     const fields = $('#create-proxy-fields'); if (fields) fields.hidden = true;
-    await refreshStatus(); log('Profile', '创建环境 ' + number + ' · ' + (isDirectProxy(proxy) ? '本地直连' : '代理'));
+    log('Profile', '创建环境 ' + number + ' · ' + (isDirectProxy(proxy) ? '本地直连' : '代理'));
     toast(isDirectProxy(proxy) && networkMode === 'proxy' ? tx('未填写代理，已自动切换为本地直连') : (isDirectProxy(proxy) ? tx('已创建（本地直连）') : tx('已创建（代理模式）')));
   } catch (error) {
-    ui.profiles = ui.profiles.filter((item) => item.id !== profile.id); ui.nextProfileNumber = previousNext; save(); toast(tx('创建失败：') + error.message);
+    toast(tx('创建失败：') + error.message);
   } finally { if (submitter) submitter.disabled = false; }
 });
 
@@ -3974,7 +3995,8 @@ const __baseEditorSubmitHandler = window.OpenBrowserProfileCommands.createProfil
     invalidateViewCache(['profiles', 'groups', 'sync', 'extensions', 'proxies']);
     renderProfiles();
   },
-  setRows: (rows) => { engineProfiles = rows; mergeEngineExitState(rows); },
+  setRows: publishProfileReceipt,
+  refreshProfiles: readUiProfiles,
   normalize: normalizeProfileSettings,
   async saveProxy(draft, session) {
     if (!session.saveProxy || isDirectProxy(draft.proxy)) return null;
@@ -4082,7 +4104,7 @@ $('#batch-add').addEventListener('click', () => {
 });
 $('#batch-add-form').addEventListener('submit', async (event) => {
   event.preventDefault(); if (event.submitter?.value === 'cancel') return $('#batch-add-dialog').close();
-  const count = Number.parseInt($('#batch-add-count').value, 10); const start = nextProfileNumber(); const previousNext = ui.nextProfileNumber;
+  const count = Number.parseInt($('#batch-add-count').value, 10); const start = nextProfileNumber();
   if (!Number.isInteger(count) || count < 1 || count > 200) return toast(tx('新增数量必须为 1-200'));
   const language = $('#batch-add-language').value; const tag = $('#batch-add-tag').value.trim() || '批量创建';
   const groupId = $('#batch-add-group')?.value || UNGROUPED_ID;
@@ -4167,13 +4189,14 @@ $('#batch-add-form').addEventListener('submit', async (event) => {
       const result = verified[index]; if (!result) return;
       profile.exitIp = result.ip; profile.exitCountryCode = result.countryCode; profile.exitTimezone = result.timezone || ''; profile.exitLatitude = result.latitude; profile.exitLongitude = result.longitude; profile.exitCheckedAt = result.checkedAt;
     });
-    ui.profiles.push(...created); ui.nextProfileNumber = start + created.length; save(); invalidateViewCache(['profiles', 'groups', 'sync', 'extensions', 'proxies']); engineProfiles = await syncUiProfiles(created);
+    await createUiProfiles(created);
     selectedProfiles = new Set(created.map((item) => item.id)); $('#select-all-profiles').checked = false; $('#batch-add-dialog').close(); $('#batch-add-proxies').value = '';
-    await refreshStatus(); await refreshExtensions();
+    await refreshExtensions().catch(error => log('Error', error.message));
+    renderProfiles();
     log('Batch', '批量新增 ' + created.length + ' 个环境 · ' + (networkMode === 'direct' ? '本地直连' : '代理'));
     toast(tx('已批量创建 ') + created.length + tx(' 个环境（') + (networkMode === 'direct' ? tx('本地直连') : tx('代理模式')) + tx('）'));
   } catch (error) {
-    ui.profiles = window.OpenBrowserProfileBatch.removeProfilesById(ui.profiles, created.map((item) => item.id)); ui.nextProfileNumber = previousNext; save(); toast(tx('批量新增失败：') + error.message);
+    toast(tx('批量新增失败：') + error.message);
   } finally { if (submitter) submitter.disabled = false; }
 });
 $('#delete-selected').addEventListener('click', async () => {
@@ -4238,7 +4261,7 @@ $('#batch-delete-form').addEventListener('submit', async (event) => {
     save(); $('#select-all-profiles').checked = false;
     invalidateViewCache(['profiles', 'groups', 'sync', 'extensions', 'proxies']);
     await refreshStatus(); await refreshSessions(); await refreshExtensions();
-    engineProfiles = await readUiProfiles();
+    await readUiProfiles();
     renderProfiles();
     if (inTrash || deleteData) {
       log('Batch', '彻底删除 ' + (result.deleted ?? ids.length) + ' 个环境');
@@ -4262,7 +4285,7 @@ $('#restore-selected')?.addEventListener('click', async () => {
     for (const id of ids) selectedProfiles.delete(id);
     save();
     invalidateViewCache(['profiles', 'groups', 'sync']);
-    engineProfiles = await readUiProfiles();
+    await readUiProfiles();
     renderGroupFilterChips();
     updateProfileSelectionUi();
     renderProfiles();
@@ -4288,7 +4311,7 @@ $('#empty-trash-btn')?.addEventListener('click', async () => {
     for (const id of selectedProfiles) if (!remainingIds.has(id)) selectedProfiles.delete(id);
     save();
     invalidateViewCache(['profiles', 'groups', 'sync', 'extensions', 'proxies']);
-    engineProfiles = await readUiProfiles();
+    await readUiProfiles();
     renderProfiles();
     toast(t('trash.emptied'));
   } catch (err) {
@@ -4303,12 +4326,12 @@ $('#copy-selected')?.addEventListener('click', async () => {
   // nextProfileNumber() recomputes from the live list: ui.nextProfileNumber
   // goes stale after initialize() appends engine-only profiles or a cloud
   // restore replaces the list, which produced duplicate environment numbers.
-  const previousNext = nextProfileNumber();
+  const start = nextProfileNumber();
   const used = new Set(ui.profiles.map((item) => item.id));
   const created = sources.map((local, index) => {
     const engineProfile = profileEngine(local.id);
     const source = normalizeProfileSettings(engineProfile?.id ? { ...local, ...engineProfile } : local);
-    const number = previousNext + index;
+    const number = start + index;
     const id = createInternalProfileId(number, used); used.add(id);
     const clone = normalizeProfileSettings({
       ...source,
@@ -4323,24 +4346,35 @@ $('#copy-selected')?.addEventListener('click', async () => {
     });
     return clone;
   });
+  let committed = false;
   try {
-    ui.profiles.push(...created); ui.nextProfileNumber = previousNext + created.length; save();
-    invalidateViewCache(['profiles', 'groups', 'sync', 'extensions', 'proxies']);
-    engineProfiles = await syncUiProfiles(created);
+    await createUiProfiles(created, { maxCount: sources.length });
+    committed = true;
     for (let index = 0; index < sources.length; index += 1) {
       const extensionIds = profileEngine(sources[index].id).assignedExtensions || [];
       for (const extensionId of extensionIds) await window.ops.assignExtension(extensionId, [created[index].id], true);
     }
-    await refreshExtensions();
-    await refreshStatus();
+    await refreshExtensions().catch(error => log('Error', error.message));
+    scheduleStatusRefresh();
     selectedProfiles = new Set(created.map((item) => item.id));
     renderProfiles();
     log('Batch', `复制 ${created.length} 个环境配置`);
     toast(tx('已复制 ') + created.length + tx(' 个环境配置（未复制 Cookie 和账号密码）'));
   } catch (error) {
-    await window.ops.deleteProfiles(created.map((item) => item.id), false).catch(() => {});
-    ui.profiles = window.OpenBrowserProfileBatch.removeProfilesById(ui.profiles, created.map((item) => item.id));
-    ui.nextProfileNumber = previousNext; save(); toast(tx('复制环境失败：') + error.message);
+    if (committed) {
+      try {
+        for (let offset = 0; offset < created.length; offset += 200) {
+          await window.ops.deleteProfiles(created.slice(offset, offset + 200).map(item => item.id), false);
+        }
+        await readUiProfiles();
+        renderProfiles();
+      } catch (rollback) {
+        scheduleStatusRefresh();
+        toast(tx('复制失败，部分副本未能删除：') + rollback.message);
+        return;
+      }
+    }
+    toast(tx('复制环境失败：') + error.message);
   }
 });
 $('#renumber-profiles')?.addEventListener('click', async () => {
@@ -4971,17 +5005,17 @@ function parseImportedProfiles(text, extension) {
 $('#batch-import').addEventListener('click', () => $('#batch-import-file').click());
 $('#batch-import-file').addEventListener('change', async (event) => {
   const file = event.target.files[0]; if (!file) return;
-  const previousLength = ui.profiles.length; const previousNext = ui.nextProfileNumber;
   try {
     const extension = file.name.toLowerCase().endsWith('.json') ? 'json' : 'csv'; const parsed = parseImportedProfiles(await file.text(), extension);
     const imported = parsed.rows;
     const start = nextProfileNumber(); const used = new Set(ui.profiles.map((item) => item.id));
     const normalized = imported.map((item, index) => { const number = start + index; const id = createInternalProfileId(number, used); used.add(id); return { id, fingerprintVersion: window.OpenBrowserProfileValues.CURRENT_FINGERPRINT_VERSION, number, name: String(number), browser: 'Google Chrome', language: String(item.language || 'en-US'), proxy: String(item.proxy || item.ip || 'Direct'), proxyType: String(item.proxyType || item.proxytype || ''), exitIp: String(item.exitIp || item.ip || ''), exitCountryCode: String(item.exitCountryCode || item.countrycode || ''), tag: String(item.tag || item.group || 'Imported'), os: 'Windows', location: String(item.location || 'Local') }; });
-    ui.profiles.push(...normalized); ui.nextProfileNumber = start + normalized.length; save(); invalidateViewCache(['profiles', 'groups', 'sync', 'extensions', 'proxies']); engineProfiles = await syncUiProfiles(normalized); renderProfiles(); log('Import', '\u6279\u91cf\u5bfc\u5165 ' + normalized.length + ' \u4e2a\u73af\u5883');
+    if (normalized.length) await createUiProfiles(normalized, { maxCount: IMPORT_ROW_CAP });
+    log('Import', '\u6279\u91cf\u5bfc\u5165 ' + normalized.length + ' \u4e2a\u73af\u5883');
     // 截断必须用户可见（沿用既有 toast 约定），否则用户以为全量导入成功。
     if (parsed.truncated) toast('\u5df2\u5bfc\u5165 ' + normalized.length + ' \u4e2a\u73af\u5883\uff08\u8d85\u51fa\u4e0a\u9650\uff0c\u5df2\u622a\u65ad\u4e3a\u524d ' + normalized.length + ' \u884c\uff09');
     else toast('\u5df2\u5bfc\u5165 ' + normalized.length + ' \u4e2a\u73af\u5883');
-  } catch (error) { ui.profiles = ui.profiles.slice(0, previousLength); ui.nextProfileNumber = previousNext; save(); toast('\u5bfc\u5165\u5931\u8d25\uff1a' + error.message); }
+  } catch (error) { toast('\u5bfc\u5165\u5931\u8d25\uff1a' + error.message); }
   event.target.value = '';
 });
 
@@ -5281,7 +5315,7 @@ $('#batch-preferences-form')?.addEventListener('submit', async (event) => {
 
     save();
     invalidateViewCache(['profiles', 'groups', 'sync', 'extensions', 'proxies']);
-    engineProfiles = await syncUiProfiles(sources);
+    await syncUiProfiles(sources);
     $('#batch-preferences-dialog')?.close();
     renderProfiles();
     log('Batch', `已批量更新 ${sources.length} 个环境的偏好设置`);

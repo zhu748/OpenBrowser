@@ -547,13 +547,15 @@ class ProxyStore {
     return { token, release: () => { if (this._maintenance === token) this._maintenance = null; } };
   }
 
-  _commitMutation(mutator, maintenanceToken) {
+  _commitMutation(mutator, { maintenanceToken, hasChanges = () => true } = {}) {
     return this._enqueueMutation(async () => {
       if (this._maintenance && this._maintenance !== maintenanceToken) throw Object.assign(new Error('Proxy library is being restored'), { code: 'PROXY_MAINTENANCE' });
       const draft = cloneData(this.data);
       const result = await mutator(draft);
-      await this._persistData(draft);
-      this.data = draft;
+      if (hasChanges(result)) {
+        await this._persistData(draft);
+        this.data = draft;
+      }
       return cloneData(result);
     });
   }
@@ -668,7 +670,7 @@ class ProxyStore {
       draft.version = 2;
       draft.items = items;
       return items;
-    }, maintenanceToken);
+    }, { maintenanceToken });
   }
 
   /**
@@ -722,7 +724,7 @@ class ProxyStore {
         item.update_time = item.lastCheck;
         return { item: { ...item } };
       });
-    }).then((outcomes) => {
+    }, { hasChanges: outcomes => outcomes.some(outcome => outcome.item) }).then((outcomes) => {
       entries.forEach((pending, index) => {
         const outcome = outcomes[index];
         if (Object.hasOwn(outcome, 'missing')) pending.reject(new Error('代理不存在: ' + outcome.missing));
