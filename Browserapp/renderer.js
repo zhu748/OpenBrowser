@@ -203,8 +203,18 @@ function cloneProfilePreferences(profile) {
   };
 }
 
-function mergeEngineExitState(values) {
-  const result = window.OpenBrowserProfileState.mergeExitState({ profiles: ui.profiles, engineProfiles: values,
+function invalidateRemovedProfiles(ids) {
+  for (const id of ids) {
+    selectedProfiles.delete(id);
+    selectedSessions.delete(id);
+  }
+  if (!ui.profiles.length) ui.nextProfileNumber = 1;
+  invalidateViewCache(['profiles', 'groups', 'sync', 'extensions', 'proxies']);
+  scheduleSessionRefresh();
+}
+
+function mergeEngineExitState(values, change = {}) {
+  const result = window.OpenBrowserProfileState.mergeExitState({ ...change, profiles: ui.profiles, engineProfiles: values,
     normalizeProfile: normalizeProfileSettings,
     hasCredentials: proxyHasCredentials,
     restoreProxy(proxy, proxyId) {
@@ -214,6 +224,7 @@ function mergeEngineExitState(values) {
   });
   if (result.changed) {
     ui.profiles = result.profiles;
+    if (result.removed.length) invalidateRemovedProfiles(result.removed);
     uiStateStore.request();
   }
   return result.changed;
@@ -2958,10 +2969,11 @@ function scheduleProxySearchRender() {
 // The controller owns IPC serialization and derives watermarks from actual rows.
 const statusController = window.OpenBrowserStatusController.createStatusController({
   getRows: () => engineProfiles,
-  setRows: (rows) => {
+  setRows: (rows, change) => {
     if (!profileAuthorityReady) return acceptInitialProfileRows(rows);
+    const previousEngineProfiles = engineProfiles;
     engineProfiles = rows;
-    mergeEngineExitState(rows);
+    mergeEngineExitState(change.rows, change.full ? { previousEngineProfiles } : { removed: change.removed ?? [] });
   },
   fetchDelta: (watermark) => window.ops.profileStatusDelta(profileAuthorityReady ? watermark : null),
   fetchFull: () => window.ops.profileStatus(),
@@ -3046,7 +3058,10 @@ const __statusRefresher = window.OpenBrowserRefreshScheduler.createRefreshSchedu
   isPaused: () => document.hidden,
   refresh: async () => {
     const previous = engineProfiles;
-    await statusController.refresh();
+    if (!await statusController.refresh()) {
+      __statusRefresher.request();
+      return;
+    }
     if (engineProfiles === previous) return;
     scheduleRenderProfiles();
     if (document.querySelector('#view-proxies.view.active')) scheduleProxySearchRender();
@@ -4620,18 +4635,14 @@ const ipcEventHandlers = {
   'profiles': (value) => {
     if (value.action !== 'delete' || !Array.isArray(value.ids) || !value.ids.length) return;
     const deletedSet = new Set(value.ids);
+    // Supersede an IPC response captured before this committed deletion.
+    engineProfiles = engineProfiles.filter(row => !deletedSet.has(row.id));
     const prevLen = ui.profiles.length;
     ui.profiles = ui.profiles.filter((item) => !deletedSet.has(item.id));
-    for (const id of value.ids) {
-      selectedProfiles.delete(id);
-      selectedSessions.delete(id);
-    }
-    if (!ui.profiles.length) ui.nextProfileNumber = 1;
+    invalidateRemovedProfiles(value.ids);
+    scheduleStatusRefresh();
     if (ui.profiles.length !== prevLen) {
       save();
-      invalidateViewCache(['profiles', 'groups', 'sync', 'extensions', 'proxies']);
-      scheduleStatusRefresh();
-      scheduleSessionRefresh();
       scheduleRenderProfiles();
     }
   },

@@ -300,9 +300,7 @@ export function useBrowserTable(props, columns, attrs, root, dataTable) {
   async function reload(invalidate = false) {
     const scope = activation;
     if (invalidate && props.listCacheKey) invalidateCache(true);
-    await props.beforeRefresh?.();
-    if (scope !== activation) return;
-    await loader.load();
+    await loader.load(false, { before: props.beforeRefresh });
     if (scope === activation) await props.afterRefresh?.();
   }
   async function refresh(params = {}, reset = true) {

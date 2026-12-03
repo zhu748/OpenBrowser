@@ -83,6 +83,32 @@ try {
   Date.parse = parse;
 }
 
+{
+  const projectIndex = buildProfileIndex({
+    snapshot: [
+      { id: "default" }, { id: "a1", groupId: "A", name: "Zulu" },
+      { id: "b", groupId: "B", name: "Bravo" }, { id: "comma", groupId: "A,B" },
+      { id: "a2", groupId: "A", name: "Alpha" }, { id: "recycled", groupId: "A", trashed: true },
+    ],
+    groups: [], labels: [],
+  });
+  const { activeRows, deletedRows } = projectIndex;
+  for (const key of ["activeRows", "deletedRows"]) {
+    Object.defineProperty(projectIndex, key, {
+      configurable: true, get() { throw Error("single-project queries use the project index"); },
+    });
+  }
+  const scoped = params => queryProfiles({ ...service, profileIndex: () => projectIndex }, params);
+  assert.deepEqual(scoped({ projectIds: "A,A", orderName: "windowName", pageSize: 1 }), { rows: ["a2"], total: 2 });
+  assert.deepEqual(scoped({ projectId: "A", dirIds: ["b", "a2", "a1"] }), { rows: ["a1", "a2"], total: 2 });
+  assert.deepEqual(scoped({ projectId: "local-default" }), { rows: ["default"], total: 1 });
+  assert.deepEqual(scoped({ projectId: "A", isDelete: 1 }), { rows: ["recycled"], total: 1 });
+  assert.deepEqual(scoped({ scopeProjectId: "A,B" }), { rows: ["comma"], total: 1 });
+  assert.deepEqual(scoped({ scopeProjectId: "A,B", projectIds: "A,B" }), { rows: [], total: 0 });
+  Object.defineProperties(projectIndex, { activeRows: { value: activeRows }, deletedRows: { value: deletedRows } });
+  assert.deepEqual(scoped({ projectIds: "A,B", orderName: "windowName" }), { rows: ["a2", "b", "a1"], total: 3 });
+}
+
 async function checkStatusSnapshot(sqlite) {
   const fs = require("node:fs/promises");
   const os = require("node:os");

@@ -52,21 +52,29 @@
       if (pending) return pending;
       const base = getRows();
       pending = (async () => {
-        const readFull = async () => validateStatusRows(await fetchFull());
-        let next;
+        const readFull = async () => ({ full: true, rows: validateStatusRows(await fetchFull()) });
+        let next, change;
         if (typeof fetchDelta === 'function') {
           const delta = await fetchDelta(cursorRows === base ? cursor : watermarkFor(base));
-          let validDelta = false;
-          try { next = mergeStatusDelta(base, delta); validDelta = true; }
-          catch (_) { cursor = cursorRows = null; next = await readFull(); }
-          if (validDelta && getRows() === base && typeof delta?.cursor === 'string') {
+          try {
+            next = mergeStatusDelta(base, delta);
+            change = delta;
+          } catch (_) {
+            cursor = cursorRows = null;
+            change = await readFull();
+            next = change.rows;
+          }
+          if (change === delta && getRows() === base && typeof delta.cursor === 'string') {
             cursor = delta.cursor;
             cursorRows = next;
             watermark = watermarkRows = null;
           }
-        } else next = await readFull();
+        } else {
+          change = await readFull();
+          next = change.rows;
+        }
         if (getRows() !== base) return false;
-        if (next !== base) setRows(next);
+        if (next !== base || change.full) setRows(next, change);
         onRows(next);
         return true;
       })().finally(() => { pending = null; });

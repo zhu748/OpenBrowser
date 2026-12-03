@@ -19,7 +19,7 @@ function section(start, end) {
 const beforeInit = new vm.Script([
   'const UI_KEY = "openbrowser-ui-state";',
   section('function createGroupId()', '\nfunction normalizeOptionalWebUrl'),
-  section('function mergeEngineExitState(', '\nasync function createUiProfiles('),
+  section('function invalidateRemovedProfiles(', '\nasync function createUiProfiles('),
   section('const uiStateStore =', '\nfunction normalizeGroup'),
   section('function normalizeGroup(', '\nlet profileSort'),
   section('function save()', '\nfunction textDelayRange'),
@@ -63,7 +63,8 @@ function fixture(raw, { localError, status = [], locale = 'zh-CN' } = {}) {
         async profileStatus() { statusCalls.push('full'); return structuredClone(await reply); },
         async profileStatusDelta(cursor) {
           statusCalls.push(cursor);
-          return { full: true, rows: structuredClone(await reply), cursor: 'fixture-status-cursor' };
+          const value = structuredClone(await reply);
+          return Array.isArray(value) ? { full: true, rows: value, cursor: 'fixture-status-cursor' } : value;
         },
         async syncProfiles(rows) { syncs.push(structuredClone(rows)); return rows; },
       },
@@ -93,7 +94,9 @@ function fixture(raw, { localError, status = [], locale = 'zh-CN' } = {}) {
       }
     },
     profileListCache: { invalidate: noop }, notifyStorageQuotaExceeded: noop, console: { warn: noop, error: noop },
-    engineProfiles: [], syncSettings: {}, syncState: {}, preferredMasterId: null, editingProfileId: null, openCreateProfileDialog: noop,
+    engineProfiles: [], selectedProfiles: new Set(), selectedSessions: new Set(),
+    scheduleStatusRefresh: noop, scheduleSessionRefresh: noop, scheduleRenderProfiles: noop,
+    syncSettings: {}, syncState: {}, preferredMasterId: null, editingProfileId: null, openCreateProfileDialog: noop,
     refreshLocaleChrome: noop, applyVersionTrafficLight: noop, updateEngineBadge: noop, renderRuntimeInfo: noop,
     applySyncSettings: noop, fillSyncSettingsForm: noop, refreshProxies: async () => {},
     refreshSessions: async () => {}, refreshExtensions: async () => {},
@@ -107,6 +110,8 @@ function fixture(raw, { localError, status = [], locale = 'zh-CN' } = {}) {
   });
   groupsController.runInContext(context);
   beforeInit.runInContext(context);
+  vm.runInContext('const handleProfileEvent = ' +
+    section("'profiles': (value) => {", "\n  'extensions':").trim().slice("'profiles': ".length, -1), context);
   vm.runInContext(section("$('#create-profile').addEventListener(", '\n// group filter chips'), context);
   vm.runInContext(section('// groups page actions', "\ndocument.getElementById('batch-assign-group-btn')"), context);
   vm.runInContext(section('async function toggleProfileFavorite(', '\nfunction exportProfile'), context);
@@ -206,6 +211,39 @@ test('classic fresh empty and healthy matching history resume ordinary saving af
   assert.deepEqual(JSON.parse(available.stored()).logs, [legacyLog], 'recovered log metadata survives the first authorized save');
   available.exerciseWrites();
   assert.ok(available.writes.length > 1, 'healthy source and authority do not leave the cache permanently blocked');
+});
+
+test('classic applies host deltas, removes missed deletions and ignores an older snapshot after a delete event', async () => {
+  const view = fixture(original, { status: [legacy, other] });
+  await view.start();
+  const unchanged = view.evaluate('ui.profiles[1]');
+  view.reply({ full: false, rows: [{ ...legacy, rev: 2, name: 'Edited' }], removed: [], cursor: 'updated' });
+  await view.evaluate('statusController.refresh()');
+  assert.equal(view.evaluate('ui.profiles[0].name'), 'Edited');
+  assert.equal(view.evaluate('ui.profiles[1]'), unchanged);
+
+  view.evaluate(`selectedProfiles.add("${legacy.id}"); selectedSessions.add("${legacy.id}");`);
+  view.reply({ full: false, rows: [], removed: [legacy.id], cursor: 'deleted' });
+  await view.evaluate('statusController.refresh()');
+  assert.equal(view.evaluate('ui.profiles[0]'), unchanged);
+  assert.equal(view.evaluate('selectedProfiles.size + selectedSessions.size'), 0);
+
+  const stale = Promise.withResolvers();
+  view.reply(stale.promise);
+  const inFlight = view.evaluate('statusController.refresh()');
+  await view.evaluate(`handleProfileEvent({ action: 'delete', ids: ["${other.id}"] })`);
+  stale.resolve([other]);
+  assert.equal(await inFlight, false);
+  assert.equal(view.evaluate('ui.profiles.length + engineProfiles.length'), 0);
+  assert.equal(view.evaluate('ui.nextProfileNumber'), 1);
+
+  view.reply([other]);
+  await view.evaluate('statusController.refresh()');
+  assert.equal(view.evaluate('ui.profiles[0].id'), other.id);
+  view.evaluate('ui.profiles.push({ id: "local-create-pending" })');
+  view.reply([]);
+  await view.evaluate('statusController.refresh()');
+  assert.equal(view.evaluate('ui.profiles.map(row => row.id).join(",")'), 'local-create-pending');
 });
 
 test('protected classic group actions and adjacent local changes report the block before side effects', async () => {

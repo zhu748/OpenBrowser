@@ -2,7 +2,7 @@ import { computed, nextTick, onBeforeMount, onBeforeUnmount, onMounted, reactive
 import { Dr as parseJson, o as readFilters } from './utils-BIWenCnY.js';
 import { y as useRoute } from './rich-html-link-VdBpR3Cm.js';
 import { t as usePreventMask } from './usePreventMask-Cud6gNnu.js';
-import { buildTableQuery } from './workbench-table.js';
+import { buildTableQuery, createTableLoader } from './workbench-table.js';
 
 const rememberedTables = new Map();
 const maxRememberedTables = 24;
@@ -218,7 +218,6 @@ export function useCompactTable(props, attrs, providedSelection, controlled, roo
   }
 
   let initialization;
-  let loadRevision = 0;
   let scrollRevision = 0;
   let disposed = false;
   function getParams() {
@@ -274,31 +273,27 @@ export function useCompactTable(props, attrs, providedSelection, controlled, roo
       await new Promise(resolve => requestAnimationFrame(resolve));
     }
   }
-  async function load() {
-    if (disposed) return;
-    const revision = ++loadRevision;
-    const current = () => !disposed && revision === loadRevision;
-    loading.value = true;
-    try {
-      await initialization;
-      if (!current()) return;
-      const response = await props.tableRequest(getParams());
-      if (!current()) return;
+  const loader = createTableLoader({
+    wait: () => initialization,
+    params: getParams,
+    read: query => props.tableRequest(query),
+    busy: value => { loading.value = value; },
+    failed: error => globalThis.__localUiError?.(error?.message || String(error)),
+    decode(response) {
       if (typeof response?.code === 'number' && response.code !== 0) {
         throw new Error(response.msg || response.message || '列表读取失败');
       }
       const data = response?.data ?? response;
-      resultRows.value = data?.rows ?? [];
-      page.total = data?.total ?? 0;
+      return { rows: data?.rows ?? [], total: data?.total ?? 0 };
+    },
+    apply({ rows: items, total }) {
+      resultRows.value = items;
+      page.total = total;
       if (!controlled) clearSelection();
       if (props.dataList === undefined) rememberResults();
-      return true;
-    } catch (error) {
-      if (current()) globalThis.__localUiError?.(error?.message || String(error));
-    } finally {
-      if (current()) loading.value = false;
-    }
-  }
+    },
+  });
+  const { load } = loader;
   function onFilterChange() {
     page.first = 0;
     return load();
@@ -312,15 +307,17 @@ export function useCompactTable(props, attrs, providedSelection, controlled, roo
   }
   async function reload(dropCache = false) {
     if (dropCache && props.remember) rememberedTables.delete(props.remember);
-    await props.beforeRefresh?.();
-    if (await load()) await props.afterRefresh?.();
+    await load(false, { before: props.beforeRefresh, after: props.afterRefresh });
   }
   function refresh(nextParams = {}, reset = true) {
     if (reset) page.first = 0;
     params.value = nextParams;
     return reload();
   }
-  function update(data) { resultRows.value = data ?? []; }
+  function update(data) {
+    loader.invalidate();
+    resultRows.value = data ?? [];
+  }
   onBeforeMount(async () => {
     initialization = Promise.all([props.tableFilters(), props.tableSort?.()]).then(([initialFilters, initialSort]) => {
       filters.value = initialFilters;
@@ -330,7 +327,7 @@ export function useCompactTable(props, attrs, providedSelection, controlled, roo
     });
     try {
       await initialization;
-      if (!restoreResults() && props.immediate && props.dataList === undefined) await load();
+      if (!disposed && !restoreResults() && props.immediate && props.dataList === undefined) await load();
     } finally {
       ready.value = true;
     }
@@ -339,6 +336,7 @@ export function useCompactTable(props, attrs, providedSelection, controlled, roo
   watch(rows, restoreScroll);
   onBeforeUnmount(() => {
     disposed = true;
+    loader.dispose();
     const saved = props.remember && rememberedTables.get(props.remember);
     const scrollTop = scroller()?.scrollTop;
     if (saved && scrollTop != null) remember(props.remember, { ...saved, scrollTop });

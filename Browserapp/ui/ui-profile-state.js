@@ -80,45 +80,54 @@
     return current;
   }
 
-  /** Merge polling data without changing references for unchanged profiles. */
-  function mergeExitState({ profiles, engineProfiles, hasCredentials, restoreProxy = (proxy) => proxy, normalizeProfile = (profile) => profile }) {
-    if (!Array.isArray(engineProfiles) || !engineProfiles.length) return { profiles, changed: false };
-    const byId = new Map(engineProfiles.filter(Boolean).map((item) => [item.id, item]));
-    const exitFields = ['exitIp', 'exitCountryCode', 'exitTimezone', 'exitLatitude', 'exitLongitude', 'exitCheckedAt', 'exitLatencyMs', 'exitNetworkType'];
-    let result = profiles;
-    const localIds = new Set();
-    profiles.forEach((local, index) => {
-      localIds.add(local.id);
-      const remote = byId.get(local.id);
-      if (!remote) return;
-      let next = local;
-      if (Number.isSafeInteger(remote.rev) && remote.rev > 0 && remote.rev !== local.rev) {
-        // An API/cloud edit moves configuration as well as runtime state.
-        // Old cached secrets cannot prove ownership of the new revision.
-        next = normalizeProfile({ ...local, ...remote });
-      }
-      if (Object.hasOwn(remote, 'exitIp') && remote.exitIp !== undefined) {
-        for (const field of exitFields) if (remote[field] !== undefined) next = withField(next, local, field, remote[field]);
-      }
-      if (remote.proxy && hasCredentials(remote.proxy) && !hasCredentials(next.proxy)) next = withField(next, local, 'proxy', remote.proxy);
-      if (remote.proxyId && !next.proxyId) next = withField(next, local, 'proxyId', remote.proxyId);
-      const proxyId = next.proxyId || remote.proxyId;
-      if (proxyId && !hasCredentials(next.proxy)) {
-        const restored = restoreProxy(next.proxy, proxyId);
-        if (restored && hasCredentials(restored)) next = withField(next, local, 'proxy', restored);
-      }
-      if (next !== local) {
-        if (result === profiles) result = profiles.slice();
-        result[index] = next;
-      }
-    });
-    for (const remote of engineProfiles) {
-      if (!remote || localIds.has(remote.id)) continue;
-      if (result === profiles) result = profiles.slice();
-      result.push(normalizeProfile(remote));
-      localIds.add(remote.id);
+  /** Reconcile a host change while retaining locally staged rows awaiting acknowledgment. */
+  function mergeExitState({ profiles, engineProfiles, previousEngineProfiles = [], removed = [],
+    hasCredentials, restoreProxy = (proxy) => proxy, normalizeProfile = (profile) => profile }) {
+    if (!Array.isArray(engineProfiles) || (!previousEngineProfiles.length && !engineProfiles.length && !removed.length)) {
+      return { profiles, changed: false, removed: [] };
     }
-    return { profiles: result, changed: result !== profiles };
+    const byId = new Map();
+    for (const row of engineProfiles) if (row) byId.set(row.id, row);
+    const deleted = new Set(removed);
+    // On a full response only previously acknowledged IDs can disappear.
+    for (const row of previousEngineProfiles) if (!byId.has(row.id)) deleted.add(row.id);
+    const exitFields = ['exitIp', 'exitCountryCode', 'exitTimezone', 'exitLatitude', 'exitLongitude', 'exitCheckedAt', 'exitLatencyMs', 'exitNetworkType'];
+    let result = null;
+    const removedLocalIds = [];
+    profiles.forEach((local, index) => {
+      const remote = byId.get(local.id);
+      if (deleted.has(local.id)) {
+        result ??= profiles.slice(0, index);
+        removedLocalIds.push(local.id);
+        return;
+      }
+      let next = local;
+      if (remote) {
+        byId.delete(local.id);
+        if (Number.isSafeInteger(remote.rev) && remote.rev > 0 && remote.rev !== local.rev) {
+          // A configuration revision owns the new persisted fields.
+          next = normalizeProfile({ ...local, ...remote });
+        }
+        if (Object.hasOwn(remote, 'exitIp') && remote.exitIp !== undefined) {
+          for (const field of exitFields) if (remote[field] !== undefined) next = withField(next, local, field, remote[field]);
+        }
+        if (remote.proxy && hasCredentials(remote.proxy) && !hasCredentials(next.proxy)) next = withField(next, local, 'proxy', remote.proxy);
+        if (remote.proxyId && !next.proxyId) next = withField(next, local, 'proxyId', remote.proxyId);
+        const proxyId = next.proxyId || remote.proxyId;
+        if (proxyId && !hasCredentials(next.proxy)) {
+          const restored = restoreProxy(next.proxy, proxyId);
+          if (restored && hasCredentials(restored)) next = withField(next, local, 'proxy', restored);
+        }
+      }
+      if (next !== local) result ??= profiles.slice(0, index);
+      if (result) result.push(next);
+    });
+    for (const remote of byId.values()) {
+      if (deleted.has(remote.id)) continue;
+      result ??= profiles.slice();
+      result.push(normalizeProfile(remote));
+    }
+    return { profiles: result ?? profiles, changed: result !== null, removed: removedLocalIds };
   }
 
   const api = { reconcileProfiles, mergeExitState };

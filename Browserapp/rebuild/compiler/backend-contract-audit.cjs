@@ -40,6 +40,13 @@ for (const [file, prefix] of [
 ]) {
   const code = fs.readFileSync(path.join(base, file), "utf8");
   walk.simple(parse(code), {
+    SwitchStatement(node) {
+      if (node.discriminant.type !== "Identifier" || !["method", "action"].includes(node.discriminant.name)) return;
+      for (const branch of node.cases) {
+        const method = literal(branch.test);
+        if (typeof method === "string") add(prefix + method, file, branch.loc.start.line);
+      }
+    },
     BinaryExpression(node) {
       if (!["===", "=="].includes(node.operator)) return;
       for (const [a, b] of [[node.left, node.right], [node.right, node.left]])

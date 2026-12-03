@@ -82,10 +82,10 @@ function pageData(response) {
   return { total: Number(data?.total) || 0, rows: Array.isArray(data?.rows) ? data.rows : [] };
 }
 
-export function createTableLoader({ wait, params, read, apply, busy, failed, paginate, version }) {
+export function createTableLoader({ wait, params, read, apply, busy, failed, paginate = () => false, version, decode = pageData }) {
   let revision = 0, activation = 0, disposed = false, pending, dirty = false;
   let foregroundPending = false;
-  async function load(background = false) {
+  async function load(background = false, { before, after } = {}) {
     if (disposed) return;
     const ticket = ++revision;
     if (!background) {
@@ -98,19 +98,25 @@ export function createTableLoader({ wait, params, read, apply, busy, failed, pag
     try {
       await wait();
       if (!latest()) return;
+      if (before) {
+        await before();
+        if (!latest()) return;
+      }
       // A notification during IPC invalidates the response even if the
       // coalesced follow-up hasn't started yet. Never cache it as current.
       readVersion = version?.();
       const query = params();
       let page = query.page_index;
-      let result = pageData(await read(query, current));
+      const response = await read(query, current);
       if (!current()) return;
+      let result = decode(response);
       if (paginate() && result.rows.length === 0 && page > 1) {
         const lastPage = Math.max(1, Math.ceil(result.total / query.page_size));
         if (lastPage < page) {
           page = lastPage;
-          result = pageData(await read({ ...query, page_index: page }, current));
+          const fallback = await read({ ...query, page_index: page }, current);
           if (!current()) return;
+          result = decode(fallback);
         }
       }
       // A profile-change read can replace a manual read, but must still apply it as a manual refresh.
@@ -120,6 +126,7 @@ export function createTableLoader({ wait, params, read, apply, busy, failed, pag
       });
     } catch (error) {
       if (current()) failed(error);
+      return;
     } finally {
       // Keep foreground selection semantics and the loading state if an
       // invalidation already queued a replacement for this obsolete read.
@@ -127,6 +134,10 @@ export function createTableLoader({ wait, params, read, apply, busy, failed, pag
         foregroundPending = false;
         busy(false);
       }
+    }
+    if (current()) {
+      if (after) await after();
+      return true;
     }
   }
   function refresh() {

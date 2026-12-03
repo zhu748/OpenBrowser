@@ -838,7 +838,7 @@ async function compactTableChecks() {
     ]);
     const { useCompactTable } = await import(pathToFileURL(path.join(root, 'compact.js')).href);
     const row = { id: 'saved-row' };
-    let response = { code: 0, data: { rows: [row], total: '1' } }, refreshed = 0;
+    let response = { code: 0, data: { rows: [row], total: '1' } }, refreshed = 0, beforeRefresh;
     const queries = [];
     const table = useCompactTable({
       columns: [], pageSize: 10, dataKey: 'id', selectionMode: 'multiple',
@@ -847,6 +847,7 @@ async function compactTableChecks() {
         if (response instanceof Error) throw response;
         return response;
       },
+      beforeRefresh: () => beforeRefresh?.(),
       afterRefresh: () => { refreshed += 1; },
     }, {}, null, false, {}, {});
     await table.reload();
@@ -878,6 +879,32 @@ async function compactTableChecks() {
     assert.equal(refreshed, 2);
     assert.deepEqual(errors, ['list could not be read', 'desktop disconnected'], 'obsolete failures remain silent');
     assert.deepEqual(queries.map(query => query.page_index), [3, 3, 3, 3, 3], 'compact tables do not retry a smaller page');
+
+    const prepare = Promise.withResolvers();
+    beforeRefresh = () => prepare.promise;
+    const preparing = table.reload();
+    await tick();
+    beforeRefresh = undefined;
+    response = { rows: [row], total: 1 };
+    await table.reload();
+    response = { rows: [], total: 0 };
+    prepare.resolve();
+    await preparing;
+    assert.deepEqual(table.rows.value, [row], 'an older refresh waiting on its hook cannot overwrite the newest rows');
+    assert.equal(queries.length, 6);
+    assert.equal(refreshed, 3);
+
+    const delayed = Promise.withResolvers();
+    response = delayed.promise;
+    const reading = table.reload();
+    await tick();
+    const supplied = [{ id: 'provided-locally' }];
+    table.update(supplied);
+    delayed.resolve({ rows: [row], total: 1 });
+    await reading;
+    assert.deepEqual(table.rows.value, supplied, 'an explicit rows update cancels the outstanding read');
+    assert.equal(table.loading.value, false);
+    assert.equal(refreshed, 3);
   } finally {
     if (previousStorage) Object.defineProperty(globalThis, 'localStorage', previousStorage);
     else delete globalThis.localStorage;
