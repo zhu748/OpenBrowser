@@ -1,5 +1,5 @@
 <script setup>
-import { useAttrs, useTemplateRef } from './workbench-vue.js';
+import { computed, useAttrs, useTemplateRef } from './workbench-vue.js';
 import { yr as sortIcon } from './utils-BIWenCnY.js';
 import { a as Column, i as Select, o as DataTable } from './contextmenu-BBjizTDn.js';
 import { t as Paginator } from './paginator-vnwyVxKC.js';
@@ -14,6 +14,7 @@ import TableFilters from './workbench-table-filters.js';
 import TableRefresh from './workbench-table-refresh.js';
 import SelectionToolbar from './workbench-selection-toolbar.js';
 import { useBrowserTable } from './workbench-browser-table-state.js';
+import { columnSlotDetails } from './workbench-table.js';
 
 defineOptions({ inheritAttrs: false });
 const props = defineProps({
@@ -36,11 +37,20 @@ const root = useTemplateRef('rootEl');
 const table = useTemplateRef('dataTable');
 const attrs = useAttrs();
 const {
-  loaded, loading, showLoadError, retry, rows, visibleColumns, filters, sort, selection, selectionData, contextSelection, page, pageSizeOptions,
-  pageLabel, bindings, tableParts, cellParts, columnClasses, columnProps, columnDetails, onFilterChange, onSort, onPageSize,
+  loaded, loading, showLoadError, retry, rows, filters, sort, selection, selectionData, contextSelection, page, pageSizeOptions,
+  pageLabel, bindings, tableParts, cellParts, columnClasses, onFilterChange, onSort, onPageSize,
   load, reload, refresh, clearSelection, updateDataList, getParams, restoreFromCache, getCachedEntry, operations, showMenu,
   onContextMenu, batchOperation,
-} = useBrowserTable(props, columns, attrs, root, table);
+} = useBrowserTable(props, attrs, root, table);
+
+const renderedColumns = computed(() => columns.value.filter(column => column._visible ?? true).map(column => {
+  const { key, style, alignFrozen, pt, ...details } = columnSlotDetails(column);
+  return {
+    column,
+    slotDetails: { key, style, alignFrozen, pt, ...details },
+    columnBindings: { field: key, headerStyle: style, frozen: !!alignFrozen, alignFrozen, pt: { ...cellParts, ...pt }, ...details },
+  };
+}));
 
 defineExpose({
   rootElRef: root, selectionData, refresh, clearSelection, updateDataList, getDataList: () => rows.value,
@@ -84,20 +94,20 @@ defineExpose({
               <Icon v-show="checked" name="base/rx_ic_checkmark" color="#ffffff" />
             </template>
           </Column>
-          <Column v-for="column in visibleColumns" :key="column.key" v-bind="columnProps(column)">
+          <Column v-for="{ column, slotDetails, columnBindings } in renderedColumns" :key="column.key" v-bind="columnBindings">
             <template #header>
               <div :class="columnClasses.columntitle">
-                <slot :name="column.headerSlot" :column="columnDetails(column)">
-                  <component v-if="column.headerRender" :is="column.headerRender" :column="columnDetails(column)" />
+                <slot :name="column.headerSlot" :column="slotDetails">
+                  <component v-if="column.headerRender" :is="column.headerRender" :column="slotDetails" />
                   <template v-else>{{ column.title }}</template>
                 </slot>
               </div>
             </template>
             <template #body="{ data, index }">
-              <slot :name="column.slot" :data="data" :index="index" :column="columnDetails(column)">
+              <slot :name="column.slot" :data="data" :index="index" :column="slotDetails">
                 <Skeleton v-if="column.skeleton && !data.id" v-bind="column.skeleton" />
                 <component v-else-if="column.render" :is="column.render" :data="data" :index="index"
-                  :column="columnDetails(column)" :class="column.classes" />
+                  :column="slotDetails" :class="column.classes" />
                 <div v-else :style="{ width: column.width ? column.width + 'px' : undefined }" :class="column.classes"
                   :title="column.getText?.(data) || data[column.key]">{{ column.getText?.(data) || data[column.key] }}</div>
               </slot>

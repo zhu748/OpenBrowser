@@ -93,7 +93,7 @@ async function fixture() {
   const adapters = vm.runInNewContext(extract(ops, ['useProfileTableRows', 'parseAutoOpen']) + '\nuseProfileTableRows', {
     ...tableModule, ref: vue.ref, watch: vue.watch, useRoute: () => route,
     useRouter: () => ({ replace() { assert.fail('automatic navigation is not part of this fixture'); } }),
-    useWorkspace: () => workspace, useAutoOpen: () => ({}),
+    useWorkspace: () => workspace,
     filterParams: filterValues, readFilters: readFields, isEmpty: obj => !Object.keys(obj).length,
     api: bridge.__localApi, events: { emit: (_event, rows) => publications.push(ids(rows)) }, $t: tr,
   })({
@@ -133,7 +133,7 @@ async function fixture() {
     tableSort: () => ({ data: { sortField: 'windowSortNum', sortOrder: 1 } }), tableFilters: () => [],
     operationHandler: (_action, rows) => selectedActions.push(ids(rows)),
     tableRequest: adapters.tableRequest,
-  }, vue.ref([]), {}, vue.ref(), vue.ref());
+  }, {}, vue.ref(), vue.ref());
   return { service, route, table, profile, adapters, requests, publications, selectedActions, errors, menu,
     poisonReply: () => { invalidReply = true; },
     start: () => beforeMount(),
@@ -156,6 +156,7 @@ test('Project A ignores conflicting incoming aliases and publishes/selects only 
   assert.deepEqual(f.publications.at(-1), ['a-1', 'a-2']);
   for (const key of ['projectId', 'projectIds']) assert.equal(Object.hasOwn(f.requests.at(-1), key), false);
   assert.equal(f.requests.at(-1).scopeProjectId, 'A');
+  assert.equal(f.requests.at(-1).projection, 'table');
   f.table.selection.value = [f.table.rows.value[0]];
   await f.table.batchOperation({ name: 'inert only' });
   assert.deepEqual(f.selectedActions, [['a-1']]);

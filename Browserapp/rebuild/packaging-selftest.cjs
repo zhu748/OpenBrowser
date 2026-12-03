@@ -91,6 +91,7 @@ async function main() {
         "--no-sandbox",
         "--ozone-platform=headless",
         "--disable-gpu",
+        "--ozone-override-screen-size=1366,768",
         root,
       ],
       env: {

@@ -12,7 +12,7 @@ const { BrowserEngine } = require("../engine"),
 const { spawnSync } = require("node:child_process");
 const { isEncrypted, decryptCredential } = require("../credential-crypto");
 const { restoreAccountProfiles } = require("./accounts");
-const { accountBindings } = require("./account-bindings");
+const { accountBindings, accountProfileTargets } = require("./account-bindings");
 const { TrackedProfileMap } = require("../engine/profile-revisions");
 
 function checkBindingIndex() {
@@ -23,6 +23,7 @@ function checkBindingIndex() {
     ["first", profile("first", 10, ["account", "account", "other"])],
     ["archived", profile("archived", 20, ["account"], true)],
     ["last", profile("last", 30, ["account"])],
+    ["unbound", profile("unbound", 40, [])],
   ];
   const profiles = new TrackedProfileMap(entries);
   const entriesIterator = profiles[Symbol.iterator].bind(profiles);
@@ -32,7 +33,9 @@ function checkBindingIndex() {
   assert.deepEqual(original.get("account"), [{ id: "first", number: 10 }, { id: "last", number: 30 }]);
   assert.deepEqual([...accountBindings(profiles, ["other"]).keys()], ["other"]);
   assert.equal(accountBindings(profiles, []).size, 0);
-  assert.equal(scans, 1, "other pages reuse the same index");
+  assert.deepEqual(accountProfileTargets(profiles, ["other", "account"], ["unbound", "last"]).map(row => row.id),
+    ["first", "archived", "last", "unbound"]);
+  assert.equal(scans, 1, "other pages and mutation candidates reuse the same index");
   profiles.set("first", { ...profiles.get("first"), name: "Updated title", note: "Updated note" });
   assert.deepEqual(accountBindings(profiles, ["account"]).get("account"), original.get("account"));
   assert.equal(scans, 1, "unrelated edits leave the index current");
@@ -51,6 +54,7 @@ function checkBindingIndex() {
   assert.deepEqual(accountBindings(legacy, ["other"]).get("other"), [{ id: "first", number: 12 }]);
   legacy.get("first").number = 13;
   assert.equal(accountBindings(legacy, ["other"]).get("other")[0].number, 13);
+  assert.deepEqual(accountProfileTargets(legacy, ["account"]).map(row => row.id), ["first", "archived", "last"]);
 }
 
 async function interruptAccountWrite(root, operation) {

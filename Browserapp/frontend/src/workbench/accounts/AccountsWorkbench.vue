@@ -196,7 +196,7 @@ async function openWindow(account) {
   opening[id] = true;
   try {
     const { code, data, msg } = await requests.window.userGetWindowInfoListList({
-      page_index: 1, page_size: 1, ...(profileId ? { dirIds: [profileId] } : { sortNums: [number] }), isDelete: 0,
+      page_index: 1, page_size: 1, ...(profileId ? { dirIds: [profileId] } : { sortNums: [number] }), isDelete: 0, projection: 'table',
     });
     if (code !== 0) return showStatus(code, msg);
     const profile = data.rows.find(row => profileId ? row.dirId === profileId : row.windowSortNum === number);

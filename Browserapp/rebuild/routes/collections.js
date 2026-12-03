@@ -119,7 +119,7 @@ async function labelsSave(service, p) {
     ? Number(p.id)
     : nextRecordId(service.data, "labels", [
         ...service.data.filters.flatMap((row) => row.labelIds || []),
-        ...e.status().flatMap((profile) => labelIdsOf(profile)),
+        ...Array.from(e.profiles.values()).flatMap(labelIdsOf),
       ]);
   if (!Number.isSafeInteger(id) || id <= 0) throw Error("Invalid label ID");
   if (p.id && !service.data.labels.some((row) => row.id === id))

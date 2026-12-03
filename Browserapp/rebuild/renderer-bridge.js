@@ -235,7 +235,8 @@ const methods = {
   userImportWindowInfoV2Create: (p) => request("profiles:import", p),
   userGetWindowInfoListList: async (p = {}) => {
     const result = await request("profiles:query", p);
-    return { ...result, rows: result.rows.map(row => ({ ...row, projectName: row.projectId ? row.projectName : globalThis.$t("默认项目") })) };
+    for (const row of result.rows) if (!row.projectId) row.projectName = globalThis.$t("默认项目");
+    return result;
   },
   userGetWindowReferences: (p) => request("profiles:references", p),
   userGetWindowInfoV2List: async (p) => {

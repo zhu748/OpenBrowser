@@ -1,7 +1,8 @@
 "use strict";
 
 const { pageBounds } = require("./page-bounds");
-const { projectNameFor } = require("./profile-index");
+const { decorateProfile, projectNameFor } = require("./profile-index");
+const { toProfileTableRow } = require("./profile-dto");
 
 const QUERY_FIELDS = { name: "windowName", remark: "windowRemark", note: "windowRemark", sortNum: "windowSortNum", id: "windowSortNum" };
 const ORDER_FIELDS = {
@@ -12,6 +13,20 @@ const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 const DATE_ORDER_FIELDS = new Set(["createdAt", "updatedAt", "openTime", "trashedAt"]);
 const MAX_SORT_ORDERS = 4;
 const values = value => (Array.isArray(value) ? value : String(value ?? "").split(",")).map(String).filter(Boolean);
+const byPosition = (a, b) => a.position - b.position;
+
+const normalizeProjectId = id => id === "local-default" ? "" : id;
+
+function projectScope(p) {
+  const requested = p.projectId || p.projectIds;
+  const ids = requested ? new Set(String(requested).split(",").map(normalizeProjectId)) : null;
+  if (!Object.hasOwn(p, "scopeProjectId")) {
+    return { id: ids?.size === 1 ? ids.values().next().value : null, ids };
+  }
+  // Detail routes use one opaque ID, which may contain commas.
+  if (typeof p.scopeProjectId !== "string" || !p.scopeProjectId.length) throw Error("项目范围无效");
+  return { id: normalizeProjectId(p.scopeProjectId), ids };
+}
 
 function dateBoundary(value, end, calendar) {
   if (value == null || value === "") return null;
@@ -24,14 +39,12 @@ function dateBoundary(value, end, calendar) {
   return date.getTime();
 }
 
-const timestampsByProjection = new WeakMap();
-
 function timestampsFor(index, key) {
-  let byField = timestampsByProjection.get(index);
-  if (!byField) timestampsByProjection.set(index, byField = {});
   // Allocate per used field. NaN is unparsed; missing and invalid dates sort
   // before known dates in ascending order and are excluded from date filters.
-  return byField[key] ??= new Float64Array(index.snapshot.length).fill(NaN);
+  let timestamps = index.timestamps.get(key);
+  if (!timestamps) index.timestamps.set(key, timestamps = new Float64Array(index.snapshot.length).fill(NaN));
+  return timestamps;
 }
 
 function timestampAt(timestamps, row, key) {
@@ -57,16 +70,12 @@ function dateFilter(index, key, start, end, calendar) {
   };
 }
 
-function compileFilters(p, index, runtimeFor) {
-  const { snapshot } = index;
+function compileFilter(p, index, runtimeFor, projects) {
+  const { snapshot, lookups } = index;
   const filters = [];
   if (p.windowName) filters.push(row => row.windowName.includes(p.windowName));
-  if (p.openStatus) filters.push(row => runtimeFor(row)?.running);
   if (p.isOften) filters.push(row => row.isOften);
-  if (p.projectId || p.projectIds) {
-    const ids = new Set(String(p.projectId || p.projectIds).split(",").map(id => id === "local-default" ? "" : id));
-    filters.push(row => ids.has(row.projectId));
-  }
+  if (projects) filters.push(row => projects.has(row.projectId));
   const query = String(p.queryValue || "").toLowerCase();
   if (query) {
     if (!p.queryKey || p.queryKey === "name_remark") filters.push(row => row.searchText.includes(query));
@@ -75,12 +84,12 @@ function compileFilters(p, index, runtimeFor) {
       filters.push(row => String(row[field]).toLowerCase().includes(query));
     } else if (p.queryKey === "tag") {
       const matching = new Set();
-      for (const [id, label] of index.labelById) {
+      for (const [id, label] of lookups.labelById) {
         if (String(label.name ?? "").toLowerCase().includes(query)) matching.add(id);
       }
       filters.push(row => row.labelIds.some(id => matching.has(id)));
     } else if (p.queryKey === "project_name") {
-      filters.push(row => String(projectNameFor(snapshot[row.position], index.groupById)).toLowerCase().includes(query));
+      filters.push(row => String(projectNameFor(snapshot[row.position], lookups.groupById)).toLowerCase().includes(query));
     }
   }
   if (p.sortNums) {
@@ -90,13 +99,6 @@ function compileFilters(p, index, runtimeFor) {
   if (p.osList?.length) {
     const selected = new Set(values(p.osList));
     filters.push(row => selected.has(row.os));
-  }
-  if (p.coreType?.length) {
-    const selected = new Set(values(p.coreType));
-    filters.push(row => {
-      const engine = runtimeFor(row)?.engine;
-      return selected.has(engine ? (engine === "firefox" ? "Firefox" : "Chrome") : row.coreType);
-    });
   }
   if (p.labelIds?.length) {
     const selected = new Set(values(p.labelIds));
@@ -117,7 +119,19 @@ function compileFilters(p, index, runtimeFor) {
   const updatedFilter = dateFilter(index, "updatedAt", p.startUpdateDate ?? updated[0], p.endUpdateDate ?? updated[1], true);
   if (createdFilter) filters.push(createdFilter);
   if (updatedFilter) filters.push(updatedFilter);
-  return filters;
+  if (p.openStatus) filters.push(row => runtimeFor(row)?.running);
+  if (p.coreType?.length) {
+    const selected = new Set(values(p.coreType));
+    filters.push(row => {
+      const engine = runtimeFor(row)?.engine;
+      return selected.has(engine ? (engine === "firefox" ? "Firefox" : "Chrome") : row.coreType);
+    });
+  }
+  if (filters.length < 2) return filters[0];
+  return row => {
+    for (const matches of filters) if (!matches(row)) return false;
+    return true;
+  };
 }
 
 function sortBy(rows, index, field, direction) {
@@ -138,48 +152,51 @@ function sortBy(rows, index, field, direction) {
   });
 }
 
-function orderedCandidates(index, p, trashed, filters) {
+function orderedCandidates(index, p, trashed, project, running, matches) {
   const field = p.orderName === "updateTime" && trashed ? "trashedAt"
     : Object.hasOwn(ORDER_FIELDS, p.orderName) ? ORDER_FIELDS[p.orderName] : null;
   const direction = /desc|^-1$/i.test(String(p.orderType)) ? -1 : 1;
-  // A detail route scopes to one opaque project ID, including IDs containing commas.
-  let project = null;
-  if (Object.hasOwn(p, "scopeProjectId")) {
-    if (typeof p.scopeProjectId !== "string" || !p.scopeProjectId.length) throw Error("项目范围无效");
-    project = p.scopeProjectId === "local-default" ? "" : p.scopeProjectId;
-  }
-  if (p.dirIds) {
-    const selected = [...new Set(values(p.dirIds))]
-      .map(id => index.summariesById.get(id))
-      .filter(row => row?.trashed === trashed && (project === null || row.projectId === project) && filters.every(matches => matches(row)));
-    return [field ? sortBy(selected, index, field, direction) : selected.sort((a, b) => a.position - b.position), []];
-  }
   const all = trashed ? index.deletedRows : index.activeRows;
   const byProject = trashed ? index.deletedByProject : index.activeByProject;
   const rows = project === null ? all : byProject.get(project) ?? [];
-  if (!field) return [rows, filters];
+  const runningIds = running && running.size < rows.length ? running.keys() : null;
+  const ids = p.dirIds ? new Set(values(p.dirIds)) : runningIds;
+  if (ids) {
+    const selected = [];
+    for (const id of ids) {
+      const row = index.summariesById.get(String(id));
+      if (row?.trashed === trashed && (project === null || row.projectId === project)) selected.push(row);
+    }
+    // Running sessions are recorded in launch order. Read their runtime state
+    // in profile order, as when filtering the original project or fleet.
+    if (!p.dirIds) selected.sort(byPosition);
+    const matching = matches ? selected.filter(matches) : selected;
+    if (field) sortBy(matching, index, field, direction);
+    else if (p.dirIds) matching.sort(byPosition);
+    return [matching, null];
+  }
+  if (!field) return [rows, matches];
   const key = JSON.stringify([trashed, field, direction, project]);
   const orders = index.sortOrders;
   const cached = orders.get(key);
-  if (!cached && filters.length) {
+  if (!cached && matches) {
     // A selective cold search should only sort its matches. An unfiltered
     // request can populate the reusable order for later pages and filters.
-    const selected = rows.filter(row => filters.every(matches => matches(row)));
-    return [sortBy(selected, index, field, direction), []];
+    return [sortBy(rows.filter(matches), index, field, direction), null];
   }
-  const order = cached || sortBy(rows.slice(), index, field, direction);
+  const order = cached || { field, rows: sortBy(rows.slice(), index, field, direction) };
   orders.delete(key);
   orders.set(key, order);
   if (orders.size > MAX_SORT_ORDERS) orders.delete(orders.keys().next().value);
-  return [order, filters];
+  return [order.rows, matches];
 }
 
-function selectPage(rows, filters, start, end) {
-  if (!filters.length) return { total: rows.length, page: rows.slice(start, end) };
+function selectPage(rows, matches, start, end) {
+  if (!matches) return { total: rows.length, page: rows.slice(start, end) };
   const page = [];
   let total = 0;
   for (const row of rows) {
-    if (!filters.every(matches => matches(row))) continue;
+    if (!matches(row)) continue;
     if (total >= start && total < end) page.push(row);
     total++;
   }
@@ -190,6 +207,8 @@ function selectPage(rows, filters, start, end) {
 // the page being returned, or when an explicit filter needs to count open rows.
 function queryProfiles(service, p = {}, projectRow) {
   const { offset, limit } = pageBounds(p.page_index ?? p.pageIndex ?? 1, p.page_size ?? p.pageSize ?? 10);
+  const { id: project, ids: projects } = projectScope(p);
+  if (project !== null && projects && !projects.has(project)) return { rows: [], total: 0 };
   const projection = service.profileIndex();
   const snapshot = projection.snapshot;
   const { engine } = service;
@@ -202,8 +221,11 @@ function queryProfiles(service, p = {}, projectRow) {
     return runtimeViews.get(profile.id);
   };
   const trashed = p.isDelete === true || p.isDelete === 1 || p.isDelete === "1" || p.isDelete === "true";
-  const [candidates, filters] = orderedCandidates(projection, p, trashed, compileFilters(p, projection, runtimeFor));
-  const { total, page } = selectPage(candidates, filters, offset, offset + limit);
+  const running = projection.fromSavedProfiles && p.openStatus ? engine.running : null;
+  const filter = compileFilter(p, projection, runtimeFor, project === null ? projects : null);
+  const [candidates, matches] = orderedCandidates(projection, p, trashed, project, running, filter);
+  const { total, page } = selectPage(candidates, matches, offset, offset + limit);
+  const table = p.projection === "table";
   return { rows: page.map(row => {
     const profile = snapshot[row.position];
     const runtime = runtimeViews?.get(profile.id);
@@ -211,7 +233,7 @@ function queryProfiles(service, p = {}, projectRow) {
       return projectRow(profile, projection.fromSavedProfiles ? runtime ?? engine.publicRunning(profile.id) : undefined);
     }
     const view = projection.fromSavedProfiles ? engine.publicProfileView(profile, runtime) : profile;
-    return service.decorate(view, projection);
+    return table ? decorateProfile(view, projection.lookups, toProfileTableRow) : service.decorate(view, projection.lookups);
   }), total };
 }
 

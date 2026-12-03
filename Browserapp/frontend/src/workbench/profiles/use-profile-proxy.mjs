@@ -18,7 +18,7 @@ const checkFields = ['checkStatus', 'lastIp', 'lastCity', 'lastCountry', 'timezo
 const transportFields = ['proxyRules', 'proxyCategory', 'checkChannel', 'protocol'];
 const profileProxyFields = ['moduleId', 'proxyMethod', ...checkFields, ...endpointFields, ...transportFields,
   'country', 'proxyNetwork', 'buyProxyType', 'isDirect', 'isEncryptProxy', 'proxyEncryptInfo'];
-const accountFields = ['id', '_tempId', 'platformEfa', 'platformName', 'platformIcon', 'platformIconDark', 'platformPassword',
+const accountFields = ['id', '_tempId', 'platformName', 'platformIcon', 'platformIconDark',
   'platformUrl', 'platformUserName', 'platformRemarks'];
 
 const pick = (value, keys) => Object.fromEntries(keys.filter(key => Object.hasOwn(value, key)).map(key => [key, value[key]]));

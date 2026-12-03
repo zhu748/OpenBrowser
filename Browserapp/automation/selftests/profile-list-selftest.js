@@ -130,7 +130,8 @@ test('legacy startup retains trash at every age; only confirmed permanent deleti
   let answer, reportedSave = 0;
   const mock = vm.createContext({
     Date: { now: () => now, parse: Date.parse },
-    loadedUi: {}, migratedUi: { profiles: rows }, migratedGroups: [],
+    loadUi: () => ({ source: 'healthy', state: { profiles: rows, groups: [] } }),
+    migrateGroups: groups => groups, verifiedRows: rows,
     setTimeout: (callback, delay) => timers.push({ callback, delay }),
     window: {
       ops: {
@@ -153,11 +154,14 @@ test('legacy startup retains trash at every age; only confirmed permanent deleti
     setConfirmation(answerPromise) { answer = answerPromise; },
     confirmAction: options => { confirmations.push(options); return answer; },
     save() { reportedSave++; }, invalidateViewCache() {}, renderProfiles() {}, log() {}, toast() {},
-    refreshStatus: async () => {}, refreshSessions: async () => {}, refreshExtensions: async () => {}, readUiProfiles: async () => rows,
+    refreshStatus: async () => {}, refreshSessions: async () => {}, refreshExtensions: async () => {},
+    statusController: { refreshAfterWrite: async () => {} },
     t: key => key,
   });
   const read = code => vm.runInContext(code, mock, { filename });
-  read(section('let ui = { ...loadedUi', '\nlet activeGroupFilter'));
+  read(section('let ui;\nconst loadedUiSource', '\nlet activeGroupFilter'));
+  assert.equal(read('ui.profiles.length'), 0, 'cached rows are held back until the host responds');
+  read('ui.profiles = verifiedRows');
   for (const { callback } of timers) await callback();
   assert.deepStrictEqual(calls, [], 'opening the legacy renderer does not request permanent deletion, even past seven days');
   assert.deepStrictEqual(read('ui.profiles'), original);
@@ -261,10 +265,10 @@ test('legacy tab and group changes invalidate batch confirmations without losing
       renderProfiles() {}, toast: message => notices.push(message), t: key => key, tx: key => key,
       visibleProfilePageIds: () => paginate(scopeRows(), mock.profilePage, 1).items.map(row => row.id),
       window: { ops: {
-        profileStatus() {
-          const result = heldStatus ?? Promise.resolve(rows);
+        profileRunningIds(ids) {
+          const result = heldStatus ?? Promise.resolve([]);
           heldStatus = undefined;
-          return result;
+          return result.then(running => running.filter(id => ids.includes(id)));
         },
         trashProfiles: ids => inertDelete('recycle', ids),
         purgeProfiles: (ids, flag) => inertDelete('permanent', ids, flag),
@@ -286,7 +290,7 @@ test('legacy tab and group changes invalidate batch confirmations without losing
       deferStatus() {
         const gate = Promise.withResolvers();
         heldStatus = gate.promise;
-        return error => error ? gate.reject(error) : gate.resolve(rows);
+        return error => error ? gate.reject(error) : gate.resolve([]);
       },
       open: () => click('#delete-selected'),
       submit: value => handlers.get('#batch-delete-form:submit')({ preventDefault() {}, submitter: { value } }),

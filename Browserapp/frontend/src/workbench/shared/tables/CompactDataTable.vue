@@ -14,6 +14,7 @@ import TableRefresh from './workbench-table-refresh.js';
 import RowActions from './workbench-compact-row-actions.js';
 import SelectionBar from './workbench-compact-selection-bar.js';
 import { isSkeleton, useCompactTable } from './workbench-compact-table-state.js';
+import { columnSlotDetails } from './workbench-table.js';
 
 defineOptions({ inheritAttrs: false });
 const props = defineProps({
@@ -44,6 +45,10 @@ function cellParts(column) {
     bodycell: { class: [checkboxParts.bodycell, '_body_text_yncx7_8'], ...column?.cellProps },
   };
 }
+const actionCellParts = cellParts();
+const renderedColumns = computed(() => visibleColumns.value.map(column => ({
+  column, slotDetails: columnSlotDetails(column), parts: cellParts(column),
+})));
 const tableParts = computed(() => ({
   root: '_tableroot_yncx7_15',
   table: ['_table_yncx7_15', { 'flex-1 !h-full': !displayedRows.value?.length }],
@@ -55,8 +60,6 @@ const tableParts = computed(() => ({
     dataRowId: rowData?.[props.dataKey],
   }),
 }));
-function columnDetails({ headerRender, headerSlot, render, slot, ...column }) { return column; }
-
 defineExpose({ getParams, getColumns: () => columns.value, getRows: () => rows.value ?? [], clearSelection, refresh, update });
 </script>
 
@@ -92,18 +95,18 @@ defineExpose({ getParams, getColumns: () => columns.value, getRows: () => rows.v
               <Icon v-show="checked" name="base/rx_ic_checkmark" color="#ffffff" />
             </template>
           </Column>
-          <Column v-for="column in visibleColumns" :key="column.field" v-bind="column.props" :field="column.field" :pt="cellParts(column)">
+          <Column v-for="{ column, slotDetails, parts } in renderedColumns" :key="column.field" v-bind="column.props" :field="column.field" :pt="parts">
             <template #header>
-              <component :is="column.headerRender" v-if="column.headerRender" :column="columnDetails(column)" />
-              <slot v-else :name="column.headerSlot" :column="columnDetails(column)">{{ column.header }}</slot>
+              <component :is="column.headerRender" v-if="column.headerRender" :column="slotDetails" />
+              <slot v-else :name="column.headerSlot" :column="slotDetails">{{ column.header }}</slot>
             </template>
             <template #body="{ data, index }">
               <template v-if="isSkeleton(data)">
                 <Skeleton v-if="column.skeleton" v-bind="column.skeleton" />
                 <Skeleton v-else width="60%" height="1rem" />
               </template>
-              <component :is="column.render" v-else-if="column.render" :column="columnDetails(column)" :data="data" :index="index" />
-              <slot v-else :name="column.slot" :column="columnDetails(column)" :data="data" :index="index">
+              <component :is="column.render" v-else-if="column.render" :column="slotDetails" :data="data" :index="index" />
+              <slot v-else :name="column.slot" :column="slotDetails" :data="data" :index="index">
                 {{ column.getText?.(data) || data[column.field] }}
               </slot>
             </template>
@@ -114,7 +117,7 @@ defineExpose({ getParams, getColumns: () => columns.value, getRows: () => rows.v
           <Column v-if="showActions" field="actions" :header="$t('操作')" :frozen="actionsPinned"
             :align-frozen="actionsPinned ? 'right' : undefined"
             header-style="width: 0; min-width: max-content; white-space: nowrap"
-            body-style="width: 0; min-width: max-content; white-space: nowrap" :pt="cellParts()">
+            body-style="width: 0; min-width: max-content; white-space: nowrap" :pt="actionCellParts">
             <template #body="{ data, index }">
               <Skeleton v-if="isSkeleton(data)" width="4rem" height="1rem" />
               <slot v-else name="actions" :data="data" :index="index" :is-pending="isPending" :model="actionsFor({ row: data })"

@@ -1,5 +1,6 @@
-// One count request in flight, with at most one trailing refresh after a burst.
-// No full profile DTOs, and no updates after the owning component unmounts.
+// Coalesce profile events into one in-flight count request and a trailing refresh.
+const validCount = value => Number.isSafeInteger(value) && value >= 0;
+
 export function createUsageCounter({ read, update, onError }) {
   let active, dirty = false, disposed = false;
   async function drain() {
@@ -7,8 +8,9 @@ export function createUsageCounter({ read, update, onError }) {
       dirty = false;
       try {
         const value = await read();
-        if (!Number.isSafeInteger(value?.count) || value.count < 0) throw Error("窗口用量响应无效");
-        if (!disposed) update(value.count);
+        if (!validCount(value?.total) || !validCount(value.running) || value.running > value.total)
+          throw Error("窗口用量响应无效");
+        if (!disposed) update(value);
       } catch (error) { if (!disposed) onError(error); }
     }
   }

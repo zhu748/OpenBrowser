@@ -1480,13 +1480,16 @@ class BrowserEngine {
   // signal for the status() snapshot cache. This one hook covers start/stop,
   // proxy checks, fingerprint-verification outcomes — anything that reports
   // itself as a status change.
-  emit(value) {
+  // Profile commits pass the affected IDs through this same hook.
+  emit(value, affectedProfileIds) {
     if (!recordProfileLifecycle(this, value)) return;
     const launchWarning = recordProfileLaunchWarning(this, value);
     if (launchWarning === false) return;
     const ready = value?.type === 'profile-start-progress' && value.phase === 'ready';
     if (launchWarning || value?.type === 'status' || /^(profile-start|profile-stop|profile-sync)-progress$/.test(value?.type || '')) {
-      this.invalidateStatusCache(value.id);
+      if (affectedProfileIds) {
+        for (const id of affectedProfileIds) this.invalidateStatusCache(id);
+      } else this.invalidateStatusCache(value.id);
       if (value.id) value = { ...value, lifecycle: profileLifecycle(this, value.id) };
     }
     if ((ready || launchWarning) && value.id && this.running.has(value.id)) {

@@ -21,24 +21,14 @@ export const SidebarFooter = {
     const running = ref(0);
     let dispose;
 
-    const totalUsage = createUsageCounter({
-      read: () => ipc("profiles:count"),
-      update: (value) => {
-        count.value = value;
+    const usage = createUsageCounter({
+      read: () => ipc("profiles:usage"),
+      update: ({ total, running: open }) => {
+        count.value = total;
+        running.value = open;
       },
       onError: (error) => console.error(error),
     });
-
-    const runningUsage = createUsageCounter({
-      read: () => ipc("profiles:running-count"),
-      update: (value) => {
-        running.value = value;
-      },
-      onError: (error) => console.error(error),
-    });
-
-    const refreshAll = () =>
-      Promise.all([totalUsage.refresh(), runningUsage.refresh()]);
 
     const openProfilesTab = (activeTabId) => {
       void globalThis.__router?.push({
@@ -47,19 +37,17 @@ export const SidebarFooter = {
       });
     };
 
-    onMounted(async () => {
+    onMounted(() => {
       dispose = globalThis.ops.onEvent((event) => {
         const profilesChanged = ["profiles", "profile-delta"].includes(event.type) ||
           ["profiles-update", "profile-write-rollback"].includes(event.action);
-        if (profilesChanged) void totalUsage.refresh();
-        if (profilesChanged || (event.type === "status" && typeof event.running === "boolean")) void runningUsage.refresh();
+        if (profilesChanged || (event.type === "status" && typeof event.running === "boolean")) void usage.refresh();
       });
-      await refreshAll();
+      void usage.refresh();
     });
 
     onBeforeUnmount(() => {
-      totalUsage.dispose();
-      runningUsage.dispose();
+      usage.dispose();
       dispose?.();
     });
 

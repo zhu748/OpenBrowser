@@ -757,9 +757,9 @@ const handleProxyHostChange = () => {
 };
 
 async function applySelectedNetworkMode(mode, { proxies = null, restart = true } = {}) {
-  const ids = ui.profiles.filter((profile) => selectedProfiles.has(profile.id)).map((profile) => profile.id);
+  const profiles = ui.profiles.filter((profile) => selectedProfiles.has(profile.id));
+  const ids = profiles.map((profile) => profile.id);
   if (!ids.length) throw new Error(tx('请先选择环境'));
-  const profiles = ids.map((id) => ui.profiles.find((profile) => profile.id === id));
   const direct = mode === 'direct';
   let list; let verified;
   if (direct) {
@@ -770,9 +770,8 @@ async function applySelectedNetworkMode(mode, { proxies = null, restart = true }
     if (!list || list.length !== profiles.length) throw new Error(tx('代理数量必须与所选环境数量一致'));
     verified = await verifyProxyAssignments(profiles, list);
   }
-  const status = await window.ops.profileStatus();
-  const runningBefore = new Set(status.filter((item) => item.running && ids.includes(item.id)).map((item) => item.id));
-  if (restart) for (const id of runningBefore) await window.ops.stopProfile(id);
+  const runningBefore = restart ? await window.ops.profileRunningIds(ids) : [];
+  for (const id of runningBefore) await window.ops.stopProfile(id);
   // Snapshot so a failure in syncProfiles/restart leaves the renderer state
   // as it was instead of half-applied (proxy fields set, engine unchanged).
   const snapshot = profiles.map((profile) => ({

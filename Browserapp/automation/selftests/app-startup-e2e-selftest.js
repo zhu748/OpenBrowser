@@ -66,6 +66,7 @@ async function main() {
         for(let i=0;i<150&&window.OpenBrowserApp.ui.profiles.length<before+2;i++)await new Promise(r=>setTimeout(r,20));
         const uiIds=window.OpenBrowserApp.ui.profiles.map(p=>p.id);
         const durableIds=new Set((await window.ops.profileStatus()).map(p=>p.id));
+        const runningIds=await window.ops.profileRunningIds(uiIds);
         const uiBatchCreated=uiIds.length-before;
         const uiBatchPersisted=uiIds.every(id=>durableIds.has(id));
         const created = await window.ops.syncProfiles([{id:'startup-test',name:'Startup test',number:999}],{delta:true});
@@ -75,6 +76,13 @@ async function main() {
         try { await window.ops.syncProfiles([row],{delta:true}); } catch (_) { staleRejected=true; }
         const first=await window.ops.profileStatusDelta(null);
         const idle=await window.ops.profileStatusDelta(first.cursor);
+        await window.ops.trashProfiles([row.id]);
+        await statusController.refreshAfterWrite();
+        const trashed=engineProfiles.find(item=>item.id===row.id)?.trashed===true
+          &&window.OpenBrowserApp.ui.profiles.find(item=>item.id===row.id)?.trashed===true;
+        await window.ops.restoreProfiles([row.id]);
+        await statusController.refreshAfterWrite();
+        const restored=window.OpenBrowserApp.ui.profiles.some(item=>item.id===row.id&&!item.trashed);
         await window.refreshApiMcpPage();
         const apiInfo=await window.ops.localApiInfo(),mcp=JSON.parse(document.getElementById('mcp-config-json').textContent);
         const apiConfigConsistent=Number(mcp.mcpServers['openbrowser-local-api'].env.OPENBROWSER_API_PORT)===apiInfo.port
@@ -84,7 +92,7 @@ async function main() {
         const transfers=await window.ops.transferImport([{id:'startup-transfer',transferCode:'OBTRF1:STARTUP_TRANSFER_SENTINEL',status:'pending',createdAt:new Date().toISOString()}]);
         for(let i=0;i<50&&!window.OpenBrowserApp.ui.profiles.some(p=>p.id==='startup-test'&&p.title==='Saved after boot');i++)await new Promise(r=>setTimeout(r,20));
         return {ready,created:created.length,staleRejected,cursor:typeof first.cursor,idleRows:idle.rows.length,apiConfigConsistent,
-          uiBatchCreated,uiBatchPersisted,uiUnique:new Set(uiIds).size===uiIds.length,
+          uiBatchCreated,uiBatchPersisted,runningIds,trashed,restored,uiUnique:new Set(uiIds).size===uiIds.length,
           accountRoundTrip:accounts.length===1&&!('password' in accounts[0])&&accounts[0].hasPassword&&revealed.password==='STARTUP_PASSWORD_SENTINEL',
           transferRoundTrip:transfers.length===1&&transfers[0].id==='startup-transfer',
           visible:window.OpenBrowserApp.ui.profiles.some(p=>p.id==='startup-test'&&p.title==='Saved after boot')};
@@ -92,7 +100,7 @@ async function main() {
     }, { timeout: 30000 });
     assert.equal(evaluated.exceptionDetails, undefined, JSON.stringify(evaluated.exceptionDetails));
     assert.deepEqual(evaluated.result.value, { ready: true, created: 1, staleRejected: true, cursor: 'string', idleRows: 0, apiConfigConsistent: true,
-      uiBatchCreated: 2, uiBatchPersisted: true, uiUnique: true,
+      uiBatchCreated: 2, uiBatchPersisted: true, runningIds: [], trashed: true, restored: true, uiUnique: true,
       accountRoundTrip: true, transferRoundTrip: true, visible: true });
     await delay(300);
     await connection.command('Runtime.evaluate', { expression: `uiStateStore.flush();localStorage.setItem('openbrowser-ui-state',JSON.stringify({

@@ -40,6 +40,8 @@ function classify(file) {
   if (/^Browserapp\/engine(?:\/|\.js)/.test(file)) return ['browser-engine', 'supported'];
   if (/^Browserapp\/rebuild\/sync(?:-service|-batch-text)\.js$/.test(file)) return ['window-sync', 'supported'];
   if (rendererSources.has(relative) || relative === 'rebuild/workbench-chrome.css') return ['workbench', 'supported'];
+  if (relative === 'rebuild/local-store.js') return ['storage', 'supported'];
+  if (/^rebuild\/(?:agent-[^/]+|context-window|skill-packages)\.js$/.test(relative)) return ['agent-services', 'supported'];
   if (file.startsWith('Browserapp/rebuild/')) return ['workbench-services', 'supported'];
   if (/^Browserapp\/(?:network\/|proxy-forwarder\.js|cdp\.js)/.test(file)) return ['network-protocol', 'supported'];
   if (/^Browserapp\/live-sync-/.test(file) || file.startsWith('Browserapp/automation/sync/')) return ['window-sync', 'supported'];

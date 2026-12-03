@@ -37,6 +37,7 @@
    * An edit replacing those rows while IPC waits wins over the stale reply. */
   function createStatusController({ getRows, setRows, fetchDelta, fetchFull, onRows = () => {} }) {
     let pending = null;
+    let readGeneration = 0;
     let watermarkRows = null;
     let watermark = null;
     let cursor = null;
@@ -51,28 +52,39 @@
     function refresh() {
       if (pending) return pending;
       const base = getRows();
+      const generation = readGeneration;
+      const isCurrent = () => generation === readGeneration && getRows() === base;
       pending = (async () => {
         const readFull = async () => validateStatusRows(await fetchFull());
-        let next;
+        let next, changed;
         if (typeof fetchDelta === 'function') {
           const delta = await fetchDelta(cursorRows === base ? cursor : watermarkFor(base));
-          let validDelta = false;
-          try { next = mergeStatusDelta(base, delta); validDelta = true; }
+          if (!isCurrent()) return false;
+          try { next = mergeStatusDelta(base, delta); changed = delta.rows; }
           catch (_) { cursor = cursorRows = null; next = await readFull(); }
-          if (validDelta && getRows() === base && typeof delta?.cursor === 'string') {
+          if (changed && typeof delta.cursor === 'string') {
             cursor = delta.cursor;
             cursorRows = next;
             watermark = watermarkRows = null;
           }
         } else next = await readFull();
-        if (getRows() !== base) return false;
-        if (next !== base) setRows(next);
+        if (!isCurrent()) return false;
+        if (next !== base) setRows(next, changed ?? next);
         onRows(next);
         return true;
       })().finally(() => { pending = null; });
       return pending;
     }
-    return { refresh };
+    async function refreshAfterWrite() {
+      if (pending) {
+        // Discard a pre-commit reply before it can restore a row just removed.
+        readGeneration++;
+        await pending.catch(() => {});
+      }
+      // A concurrent editor can replace the base while the delta is in flight.
+      while (!(await refresh())) { /* Read against the latest published base. */ }
+    }
+    return { refresh, refreshAfterWrite };
   }
 
   const api = { mergeStatusDelta, createStatusController };

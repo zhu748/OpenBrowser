@@ -3,6 +3,7 @@
   const { redactProxyCredentials } = typeof module === 'object' && module.exports
     ? require('../shared/proxy-redact') : globalThis.OpenBrowserProxyRedact;
   const backupKey = (proxy) => redactProxyCredentials(proxy).replace(/#.*$/, '');
+  const exitFields = ['exitIp', 'exitCountryCode', 'exitTimezone', 'exitLatitude', 'exitLongitude', 'exitCheckedAt', 'exitLatencyMs', 'exitNetworkType'];
 
   /** Restore only credentials for the same saved backup endpoint. */
   function restoreBackupProxies(localMeta, remoteMeta, mergeProxy) {
@@ -83,14 +84,14 @@
   /** Merge polling data without changing references for unchanged profiles. */
   function mergeExitState({ profiles, engineProfiles, hasCredentials, restoreProxy = (proxy) => proxy, normalizeProfile = (profile) => profile }) {
     if (!Array.isArray(engineProfiles) || !engineProfiles.length) return { profiles, changed: false };
-    const byId = new Map(engineProfiles.filter(Boolean).map((item) => [item.id, item]));
-    const exitFields = ['exitIp', 'exitCountryCode', 'exitTimezone', 'exitLatitude', 'exitLongitude', 'exitCheckedAt', 'exitLatencyMs', 'exitNetworkType'];
+    const byId = new Map();
+    for (const remote of engineProfiles) if (remote) byId.set(remote.id, remote);
+    const additions = new Set(byId.keys());
     let result = profiles;
-    const localIds = new Set();
     profiles.forEach((local, index) => {
-      localIds.add(local.id);
       const remote = byId.get(local.id);
       if (!remote) return;
+      additions.delete(local.id);
       let next = local;
       if (Number.isSafeInteger(remote.rev) && remote.rev > 0 && remote.rev !== local.rev) {
         // An API/cloud edit moves configuration as well as runtime state.
@@ -112,11 +113,9 @@
         result[index] = next;
       }
     });
-    for (const remote of engineProfiles) {
-      if (!remote || localIds.has(remote.id)) continue;
+    if (additions.size) {
       if (result === profiles) result = profiles.slice();
-      result.push(normalizeProfile(remote));
-      localIds.add(remote.id);
+      for (const remote of engineProfiles) if (remote && additions.delete(remote.id)) result.push(normalizeProfile(remote));
     }
     return { profiles: result, changed: result !== profiles };
   }

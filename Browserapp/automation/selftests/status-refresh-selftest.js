@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const { BrowserEngine } = require('../../engine');
+const { emitProfileWriteStatus, persistProfileSync } = require('../../engine/profile-publication');
 const { TrackedProfileMap } = require('../../engine/profile-revisions');
 const { createStatusController, mergeStatusDelta } = require('../../ui/ui-status-controller');
 
@@ -75,6 +76,39 @@ async function main() {
   assert.equal(projected.length, 1000, 'fall back to a full computation when history expires');
   assert.deepEqual(afterHistory.rows.map(row => [row.id, row.name]), [['row-4', '139']]);
 
+  const untouchedFleetRow = fleet.status()[1];
+  fleet.listeners = new Set();
+  fleet.running = new Map();
+  fleet.assignments.set('row-4', new Set(['previous']));
+  fleet.networkInfo.set('row-4', { ip: '192.0.2.4' });
+  fleet.invalidateStatusCache('row-4');
+  fleet.status();
+  const pendingWrite = Promise.withResolvers();
+  fleet.persist = () => pendingWrite.promise;
+  const write = persistProfileSync(fleet, {
+    profiles: new Map([['row-4', { id: 'row-4', name: 'provisional' }]]),
+    assignments: new Map([['row-4', new Set(['changed'])]]),
+    networkInvalidations: new Set(['row-4']),
+  });
+  projected.length = 0;
+  const provisional = fleet.status();
+  assert.deepEqual(projected, ['row-4']);
+  assert.deepEqual(provisional[4].assignedExtensions, ['changed']);
+  assert.equal(provisional[4].network, null);
+  pendingWrite.reject(Error('fixture write failed'));
+  await assert.rejects(write, /fixture write failed/);
+  projected.length = 0;
+  const rolledBack = fleet.status();
+  assert.deepEqual(projected, ['row-4'], 'rollback only reprojects the affected status');
+  assert.equal(rolledBack[1], untouchedFleetRow);
+  assert.equal(rolledBack[4].name, '139');
+  assert.equal(rolledBack[4].network.ip, '192.0.2.4');
+  assert.deepEqual(rolledBack[4].assignedExtensions, ['previous']);
+  emitProfileWriteStatus(fleet, 'profiles-update', ['row-4']);
+  projected.length = 0;
+  assert.equal(fleet.status()[1], untouchedFleetRow);
+  assert.deepEqual(projected, ['row-4'], 'write notifications keep the partial invalidation');
+
   let reads = 0;
   const rows = Array.from({ length: 10000 }, (_, id) => ({ get id() { reads += 1; return String(id); } }));
   const delta = { full: false, rows: Array.from({ length: 1000 }, (_, i) => ({ id: String(10000 + i) })), removed: [] };
@@ -99,6 +133,30 @@ async function main() {
   resolve({ full: true, rows: [{ id: 'stale' }] });
   assert.equal(await stale, false);
   assert.equal(current[0].id, 'edited', 'an in-flight old reply cannot overwrite a newer editor result');
+
+  const beforeCommit = [{ id: 'purged' }, { id: 'updated' }, { id: 'unchanged' }];
+  const afterCommit = [{ id: 'updated', rev: 2 }];
+  const oldRead = Promise.withResolvers(), commitReads = [], publications = [];
+  current = [];
+  const commitClient = createStatusController({
+    getRows: () => current,
+    setRows(next, changedRows) { current = next; publications.push(changedRows); },
+    fetchDelta(watermark) {
+      commitReads.push(watermark);
+      if (commitReads.length === 1) return { full: true, rows: beforeCommit, cursor: 'warm' };
+      if (commitReads.length === 2) return oldRead.promise;
+      return { full: false, rows: afterCommit, removed: ['purged'], cursor: 'committed' };
+    },
+  });
+  await commitClient.refresh();
+  const oldRefresh = commitClient.refresh();
+  const committedRefresh = commitClient.refreshAfterWrite();
+  oldRead.resolve({ full: true, rows: beforeCommit.slice(), cursor: 'outdated' });
+  assert.equal(await oldRefresh, false, 'a pre-commit reply must not publish a purged row');
+  await committedRefresh;
+  assert.deepEqual(commitReads, [null, 'warm', 'warm'], 'the committed read uses the last published cursor');
+  assert.deepEqual(publications, [beforeCommit, afterCommit], 'only changed live rows need renderer reconciliation');
+  assert.deepEqual(current, [afterCommit[0], beforeCommit[2]]);
 
   let previousWatermark;
   let projections = 0;

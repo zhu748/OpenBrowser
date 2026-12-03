@@ -94,8 +94,10 @@ module.exports = {
         snapshot.profiles = snapshot.profiles.map((profile) => changed.get(profile.id) || profile);
         await writeJsonAtomically(this.stateFile, JSON.stringify(snapshot, null, 2));
       }
-      for (const [id, profile] of changed) this.profiles.set(id, profile);
-      this.invalidateStatusCache?.();
+      for (const [id, profile] of changed) {
+        this.profiles.set(id, profile);
+        this.invalidateStatusCache?.(id);
+      }
       return [...changed.keys()];
     });
   },

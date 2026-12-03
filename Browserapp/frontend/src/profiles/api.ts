@@ -20,7 +20,7 @@ export type ProfileAction = 'start' | 'stop' | 'delete' | 'restore' | 'purge';
 
 type ProfileRoutes = {
   'profiles:query': {
-    input: { page_index: number; page_size: number; queryValue: string; isDelete: boolean; projectId?: string };
+    input: { page_index: number; page_size: number; queryValue: string; isDelete: boolean; projection: 'table'; projectId?: string };
     output: { rows: ProfileRow[]; total: number };
   };
   'profiles:read': { input: { id: string }; output: ProfileRow & { rev: number } };
@@ -45,7 +45,7 @@ const requestProfile: <K extends keyof ProfileRoutes>(method: K, payload: Profil
 
 export function queryProfiles(page: number, size: number, search: string, trash: boolean, projectId?: string) {
   return requestProfile('profiles:query', {
-    page_index: page, page_size: size, queryValue: search, isDelete: trash, ...(projectId && { projectId }),
+    page_index: page, page_size: size, queryValue: search, isDelete: trash, projection: 'table', ...(projectId && { projectId }),
   });
 }
 

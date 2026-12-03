@@ -223,10 +223,11 @@ async function proxiesSaveResults(service, p) {
 async function proxiesDelete(service, p) {
   const e = service.engine;
   const ids = new Set(p.ids.map(String));
-  const bound = e.status().filter((row) => ids.has(row.proxyId));
-  if (bound.length)
+  let bound = 0;
+  for (const profile of e.profiles.values()) if (ids.has(profile.proxyId)) bound++;
+  if (bound)
     throw Error(
-      "代理仍关联 " + bound.length + " 个窗口（含回收站），请先解除关联",
+      "代理仍关联 " + bound + " 个窗口（含回收站），请先解除关联",
     );
   return service.proxyStore().remove(p.ids);
 }

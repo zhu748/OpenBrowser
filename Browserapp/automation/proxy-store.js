@@ -269,6 +269,26 @@ function decodeStoredData(raw, wasEncrypted = true) {
 }
 
 const defaultProxyOrders = new WeakMap();
+const proxyPositions = new WeakMap();
+
+function firstProxyPositions(items) {
+  const cached = proxyPositions.get(items);
+  if (cached) return cached;
+  const positions = new Map();
+  // Some legacy files contain duplicate IDs. Read and update the first one.
+  for (const [index, item] of items.entries()) {
+    if (item && !positions.has(item.id)) positions.set(item.id, index);
+  }
+  proxyPositions.set(items, positions);
+  return positions;
+}
+
+function positionsForRecordUpdates(previous, items) {
+  const positions = firstProxyPositions(previous);
+  // Replacing records preserves positions until an update repairs an old ID.
+  proxyPositions.set(items, positions);
+  return positions;
+}
 
 function compareLastUpdated(a, b) {
   return String(b.update_time || '').localeCompare(String(a.update_time || ''));
@@ -532,6 +552,7 @@ class ProxyStore {
       const data = this.data;
       const json = JSON.stringify(data, null, 2);
       if (json !== this._lastPersistedJson) {
+        proxyPositions.delete(data.items);
         await this._persistData(data, { serialized: json });
         defaultProxyOrders.delete(data.items);
       }
@@ -550,8 +571,11 @@ class ProxyStore {
   _commitMutation(mutator, maintenanceToken) {
     return this._enqueueMutation(async () => {
       if (this._maintenance && this._maintenance !== maintenanceToken) throw Object.assign(new Error('Proxy library is being restored'), { code: 'PROXY_MAINTENANCE' });
-      const draft = cloneData(this.data);
-      const result = await mutator(draft);
+      // Mutations replace records in the draft. Share the rest of the snapshot
+      // until the new file is durable, then publish the draft in one step.
+      const previous = this.data.items;
+      const draft = { ...this.data, items: previous.slice() };
+      const result = await mutator(draft, previous);
       await this._persistData(draft);
       this.data = draft;
       return cloneData(result);
@@ -566,31 +590,40 @@ class ProxyStore {
     const q = String(filter.q || filter.keyword || '').trim().toLowerCase();
     const protocol = filter.protocol ? String(filter.protocol).toLowerCase() : '';
     const source = this.data.items;
-    const ordered = !compare && defaultProxyOrders.get(source);
-    let items;
-    if (!q && !protocol && !matches && !compare) {
-      // Load, recovery, and successful mutations replace the published array.
-      items = ordered;
-      if (!items) {
-        items = source.slice().sort(compareLastUpdated);
-        defaultProxyOrders.set(source, items);
+    let ordered = compare ? undefined : defaultProxyOrders.get(source);
+    if (!q && !protocol && !matches) {
+      if (!ordered) {
+        ordered = source.slice().sort(compare || compareLastUpdated);
+        if (!compare) defaultProxyOrders.set(source, ordered);
       }
-    } else {
-      items = (ordered || source).filter(item => {
-        if (protocol && item.protocol !== protocol) return false;
-        if (q && ![item.name, item.host, item.protocol, item.remark, item.lastIp, String(item.port)]
-          .join(' ').toLowerCase().includes(q)) return false;
-        return !matches || matches(item);
-      });
-      // A cold filtered read sorts only its matches. Once the default order
-      // is cached, filtering preserves that order, including stable ties.
-      if (!ordered) items.sort(compare || compareLastUpdated);
+      return { total: ordered.length, rows: ordered.slice(offset, offset + limit).map(item => ({ ...item })) };
     }
+    const accepts = item => {
+      if (protocol && item.protocol !== protocol) return false;
+      if (q && ![item.name, item.host, item.protocol, item.remark, item.lastIp, String(item.port)]
+        .join(' ').toLowerCase().includes(q)) return false;
+      return !matches || matches(item);
+    };
+    if (ordered && Number.isInteger(offset) && offset >= 0 && Number.isInteger(limit) && limit >= 0) {
+      const rows = [];
+      let total = 0;
+      const end = offset + limit;
+      for (const item of ordered) {
+        if (!accepts(item)) continue;
+        if (total >= offset && total < end) rows.push({ ...item });
+        total++;
+      }
+      return { total, rows };
+    }
+    // A cold filtered read only sorts its matches, including stable ties.
+    const items = (ordered || source).filter(accepts);
+    if (!ordered) items.sort(compare || compareLastUpdated);
     return { total: items.length, rows: items.slice(offset, offset + limit).map(item => ({ ...item })) };
   }
 
   get(id) {
-    const item = this.data.items.find((entry) => entry.id === id);
+    const items = this.data.items;
+    const item = items[firstProxyPositions(items).get(id)];
     return item ? cloneData(item) : null;
   }
 
@@ -631,9 +664,8 @@ class ProxyStore {
     if (!Array.isArray(inputs) || inputs.length > 500) throw Error('单次最多修改 500 条代理');
     if (!inputs.length) return [];
     const updates = structuredClone(inputs);
-    return this._commitMutation(draft => {
-      const positions = new Map();
-      for (const [index, item] of draft.items.entries()) if (!positions.has(item.id)) positions.set(item.id, index);
+    return this._commitMutation((draft, previous) => {
+      const positions = positionsForRecordUpdates(previous, draft.items);
       const seen = new Set();
       return updates.map(input => {
         const id = input?.id;
@@ -641,7 +673,10 @@ class ProxyStore {
         if (seen.has(id)) throw Error('批量修改代理 ID 重复: ' + id);
         seen.add(id);
         const index = positions.get(id);
-        return (draft.items[index] = normalizeProxyRecord(input, draft.items[index]));
+        const record = normalizeProxyRecord(input, draft.items[index]);
+        draft.items[index] = record;
+        if (record.id !== id) proxyPositions.delete(draft.items);
+        return record;
       });
     });
   }
@@ -673,8 +708,8 @@ class ProxyStore {
 
   /**
    * Coalesce check writes: multiple markCheck/markCheckError calls landing in
-   * the same event-loop turn are applied as ONE mutation — one clone, one
-   * normalize pass, one .bak write, one main-file write. The external API
+   * the same event-loop turn are applied in one draft and persisted together
+   * with one backup and one main-file write. The external API
    * (names, arguments, resolved record) is unchanged; each caller still gets
    * its own record back (or its own rejection for a missing id).
    */
@@ -693,16 +728,14 @@ class ProxyStore {
     if (!this._checkEntries?.length) return;
     const entries = this._checkEntries;
     this._checkEntries = [];
-    this._commitMutation((draft) => {
-      // Index once per batch instead of scanning all proxies for each check.
-      // Preserve first-match behavior for duplicate IDs in legacy files.
-      const byId = new Map();
-      for (const item of draft.items) if (!byId.has(item.id)) byId.set(item.id, item);
+    this._commitMutation((draft, previousItems) => {
+      const positions = positionsForRecordUpdates(previousItems, draft.items);
       return entries.map((pending) => {
-        const item = byId.get(pending.id);
-        if (!item) return { missing: pending.id };
-        if (pending.expected && !sameProbeTarget(item, pending.expected)) return { stale: true };
-        item.lastCheck = new Date().toISOString();
+        const position = positions.get(pending.id);
+        if (position === undefined) return { missing: pending.id };
+        const previous = draft.items[position];
+        if (pending.expected && !sameProbeTarget(previous, pending.expected)) return { stale: true };
+        const item = { ...previous, lastCheck: new Date().toISOString() };
         if (pending.kind === 'error') {
           item.lastLatencyMs = Number.isFinite(Number(pending.error?.latencyMs)) ? Number(pending.error.latencyMs) : null;
           item.lastErrorClass = String(pending.error?.errorClass || pending.error?.code || 'unknown');
@@ -720,7 +753,8 @@ class ProxyStore {
           item.lastCheckOk = !pending.result?.errorClass && Boolean(pending.result?.ip);
         }
         item.update_time = item.lastCheck;
-        return { item: { ...item } };
+        draft.items[position] = item;
+        return { item };
       });
     }).then((outcomes) => {
       entries.forEach((pending, index) => {

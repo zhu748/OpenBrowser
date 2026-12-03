@@ -53,40 +53,33 @@ function useAccountMenu(e2) {
           o2('Profiles_edit_platform_outside') &&
           (e3.windowPlatformList?.length ?? 0) > 0,
         command: async () => {
-          ((e3.windowPlatformList = (
-            await globalThis.__localRequest('profiles:read', { id: e3.id })
-          ).windowPlatformList),
-            await r2.showDrawer({
-              title: $t('为[{workspaceName}-{uid}]编辑平台账号', {
-                workspaceName: l3,
-                uid: e3.windowSortNum,
+          const { windowPlatformList } = await globalThis.__localRequest('profiles:read', { id: e3.id });
+          await r2.showDrawer({
+            title: $t('为[{workspaceName}-{uid}]编辑平台账号', {
+              workspaceName: l3,
+              uid: e3.windowSortNum,
+            }),
+            dismissable: false,
+            slots: {
+              container: () => h(BatchAccountEditor, {
+                datas: windowPlatformList,
+                onConfirm: async ({ platformUrlIds, windowPlatformList: accounts }) => {
+                  const { code, msg } = await api.window.userMdfWindowDataBatchCreate({
+                    type: editKind.PlatformEdit,
+                    requestType: requestType.EditPlatform,
+                    ids: [e3.id],
+                    paramList: { platformUrlIds, windowPlatformList: accounts },
+                  });
+                  r2.hideDrawer();
+                  i2(code, msg);
+                  if (code === 0) {
+                    updateAccountRow(e3, accounts);
+                    u2();
+                  }
+                },
               }),
-              dismissable: false,
-              slots: {
-                container: () =>
-                  h(BatchAccountEditor, {
-                    datas: e3.windowPlatformList,
-                    onConfirm: async ({
-                      platformUrlIds: t3,
-                      windowPlatformList: n3,
-                    }) => {
-                      let { code: o3, msg: s3 } =
-                        await api.window.userMdfWindowDataBatchCreate({
-                          type: editKind.PlatformEdit,
-                          requestType: requestType.EditPlatform,
-                          ids: [e3.id],
-                          paramList: {
-                            platformUrlIds: t3,
-                            windowPlatformList: n3,
-                          },
-                        });
-                      (r2.hideDrawer(),
-                        i2(o3, s3),
-                        o3 === 0 && (updateAccountRow(e3, n3), u2()));
-                    },
-                  }),
-              },
-            }));
+            },
+          });
         },
       },
       {

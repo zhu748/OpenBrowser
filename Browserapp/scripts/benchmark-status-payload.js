@@ -32,8 +32,9 @@ function scenario(size) {
       privacy: { cores: 8, memory: 8 }, advanced: {}, networkMode: 'direct',
     })];
   }));
-  const engine = { ...statusApi, profiles, networkInfo: new Map(), assignments: new Map(),
-    publicRunning: () => ({ running: false, starting: false, port: 0 }) };
+  const running = new Map([['profile-0', {}], ['profile-4', {}], ['profile-5', {}]]);
+  const engine = { ...statusApi, profiles, running, networkInfo: new Map(), assignments: new Map(),
+    publicRunning: id => ({ running: running.has(id), starting: false, port: 0 }) };
   const handlers = new Map();
   registerProfileIpc({ engine, registerTrustedIpc: (name, handler) => handlers.set(name, handler) });
   const compact = (watermark) => handlers.get('profiles:status-delta')(null, watermark);
@@ -52,6 +53,10 @@ function scenario(size) {
   const requestBytes = bytes(full.watermark);
   const cursorFirst = compact(null);
   const cursorIdle = compact(cursorFirst.cursor);
+  const ids = ['profile-4', 'profile-0', 'profile-1'];
+  const fullStatus = handlers.get('profiles:status')();
+  const selectedRunning = handlers.get('profiles:running-ids')(null, ids);
+  assert.deepEqual(selectedRunning, fullStatus.filter(row => row.running && ids.includes(row.id)).map(row => row.id));
   return { profiles: size, requestBytes,
     cursorRequestBytes: bytes(cursorFirst.cursor),
     cursorIdleRoundTripBytes: bytes(cursorFirst.cursor) + bytes(cursorIdle),
@@ -60,6 +65,7 @@ function scenario(size) {
       beforeSerializeMedianMs: medianSerializationMs(idleBefore), afterSerializeMedianMs: medianSerializationMs(idleAfter) },
     idleRoundTrip: { beforeBytes: requestBytes + bytes(idleBefore), afterBytes: requestBytes + bytes(idleAfter) },
     oneChangedReply: { beforeBytes: bytes(changedBefore), afterBytes: bytes(changedAfter) },
+    selectedRunningReply: { beforeBytes: bytes(fullStatus), afterBytes: bytes(selectedRunning) },
   };
 }
 

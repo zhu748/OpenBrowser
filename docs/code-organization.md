@@ -17,6 +17,149 @@
 相同的纯逻辑；接口权限、默认值或失败处理不同的路径，先用测试记录差异再决定
 是否合并。
 
+### 窗口选择器、列表并发与代理查询复审（2026-12-03）
+
+| 维护范围 | 入口 | 本轮改动 |
+| --- | --- | --- |
+| 账号与代理的关联窗口选择 | `frontend/src/workbench/profiles/ProfilePicker.vue`、`frontend/src/workbench/accounts/AccountsWorkbench.vue` | 显示页使用表格投影，恢复已关联的选择时通过 `profiles:references` 批量读取窗口引用。确认绑定按 ID 提交，沿用原窗口顺序和跨页选择。 |
+| 表格请求与筛选 | `rebuild/workbench-table.mjs`、`rebuild/profile-query.js` | 同一视图和数据版本下，标量或列表参数完全相同且重叠的读取共用一次 IPC。前台读取加入后沿用前台的加载和选择处理。每次搜索编译一个筛选函数，候选排序和分页共用该函数。 |
+| 代理记录定位 | `automation/proxy-store.js` | 已发布的代理快照按 ID 缓存记录位置。更新详情和保存检测结果时可以复用位置，增删、重新加载及修复旧 ID 时按当前快照建立索引。旧记录 ID 重复时按文件顺序读取第一条。 |
+
+以本轮开始前的工作区为基线。Linux x86-64 上使用 Node 24.22.3 测量 5,000 条合成记录，预热 4 批后取 7 批单次耗时中位数。窗口选择器通过真实 Electron 43.8.8 和 IPC 读取相同的一组窗口 ID，响应大小按 UTF-8 JSON 计算。
+
+| 操作 | 基线 | 优化后 |
+| --- | ---: | ---: |
+| 恢复 500 个已选窗口的响应 | 2,991,270 B | 44,414 B |
+| 同一版本下重叠的自动刷新与手动查询，夹具中的实际读取次数 | 2 次 | 1 次 |
+| 代理索引预热后按 ID 读取一条记录 | 0.0259 ms | 0.0014 ms |
+| 按关键词和标签联合筛选窗口页 | 0.3662 ms | 0.3416 ms |
+
+代理库换用新快照后，首次按 ID 读取包含建索引时间，本次从 0.0477 ms 到 0.5554 ms。代理位置缓存的收益主要来自同一快照内的重复查找。
+
+Linux 上通过 ESLint、Vue 类型检查、工作台构建、账号和代理管理、项目与回收站、独立 Vue 工作台、打包目录启动以及兼容界面验收。默认工作台在 10、100、1,000 条环境下各通过 7 轮交互门槛。千条环境的搜索、翻页和选择 P95 分别从 300.0、283.9、119.8 ms 到 244.1、345.7、197.3 ms。千条环境单独各跑 20 轮时，三个值分别从 324.9、320.9、171.4 ms 到 250.0、328.5、167.5 ms。
+
+324 项无内核聚合自测中，285 项通过、1 项部分执行、37 项跳过、1 项失败。唯一失败项 `videoframecopy` 在本轮改动前的工作区复现了同一跨上下文缓冲区断言。
+
+```sh
+cd Browserapp
+node scripts/benchmark-workbench-lists.js /path/to/baseline/Browserapp
+node scripts/benchmark-workbench-lists.js
+node scripts/benchmark-workbench.js --sizes 10,100,1000 --rounds 7
+node scripts/benchmark-workbench.js --sizes 1000 --rounds 20
+```
+
+### 窗口状态发布与账号库复审（2026-12-03）
+
+| 维护范围 | 入口 | 本轮改动 |
+| --- | --- | --- |
+| 窗口保存与状态缓存 | `engine/profile-publication.js`、`engine/persistence.js`、`engine/status-api.js` | 保存、回收状态变更和回滚按受影响的 ID 刷新缓存。窗口集合或顺序变化时，按版本历史重建状态快照。写入通知将 ID 交给同一缓存入口。 |
+| 兼容界面 | `ui/ui-status-controller.js`、`ui/ui-profile-state.js`、`renderer.js` | 回收、恢复和清空回收站通过现有游标读取状态。写入前发出的请求失去发布资格，写入后的读取基于最后一次已发布的游标更新列表。局部回复仅合并变化窗口。启动阶段提取界面元数据后释放第一次解析的旧窗口缓存，等待主进程确认窗口数据。 |
+| 账号库与窗口关联 | `rebuild/account-bindings.js`、`rebuild/accounts.js`、`automation/account-store.js` | 列表和写入共享反向关联索引。绑定使用活动窗口，账号修改和删除处理关联的活动与回收站窗口。按原窗口顺序去重处理。启动读取加密账号库时逐条校验并填入 Map，在完成恢复后发布。 |
+
+以本轮开始前的工作区为基线，使用 Linux x86-64、Node 24.22.3 和 Electron 43.8.8 对照。兼容界面在真实 IPC 和 SQLite 上将同一窗口移入回收站并恢复。字节按 UTF-8 JSON 计算，处理耗时是两次主进程状态处理函数耗时之和。账号场景含 5,000 条合成记录，预热 4 批后取 7 批耗时的中位数。
+
+| 操作 | 基线 | 优化后 |
+| --- | ---: | ---: |
+| 千条环境中回收并恢复一个窗口，共两次状态响应 | 7,460,603 B | 7,730 B |
+| 上述两次主进程状态处理 | 3.970 ms | 0.124 ms |
+| 5,000 条记录中重新确认一个现有账号绑定 | 0.1228 ms | 0.0035 ms |
+| 打开含 5,000 条记录的加密账号库 | 10.0924 ms | 9.2034 ms |
+
+10 条与 100 条环境的回收和恢复响应均约为 7.7 KB。10 条环境的主进程处理从 0.135 ms 到 0.593 ms，小样本耗时有波动。兼容界面的首次授权读取和游标失效恢复可返回完整状态。
+
+Linux 上通过 ESLint、Vue 类型检查、工作台构建和打包运行目录启动测试。默认和兼容界面均通过 10、100、1,000 条环境的 Electron 性能门槛。定向回归覆盖写入前的旧状态回复晚到、关联窗口去重、账号恢复日志，以及状态回滚后其他窗口继续复用缓存。
+
+324 项无内核聚合自测中，285 项通过、1 项部分执行、37 项跳过、1 项失败。唯一失败项 `videoframecopy` 在本轮基线和优化后的工作区复现了相同的跨上下文缓冲区断言。
+
+对照兼容界面时，两份工作区使用同一份 `scripts/benchmark-real-render.js`。
+
+```sh
+cd Browserapp
+node scripts/benchmark-workbench-lists.js /path/to/baseline/Browserapp
+node scripts/benchmark-workbench-lists.js
+OPENBROWSER_DEFER_KERNEL_BOOTSTRAP=1 node_modules/.bin/electron --no-sandbox --disable-gpu \
+  --ozone-override-screen-size=1440,900 scripts/benchmark-real-render.js \
+  --headless --skip-kernel --sizes 10,100,1000 --render-budget-ms 350 --json
+```
+
+### 窗口表格、兼容界面与代理写入复审（2026-12-03）
+
+| 维护范围 | 入口 | 本轮改动 |
+| --- | --- | --- |
+| 窗口查询和列表数据 | `rebuild/profile-query.js`、`rebuild/profile-dto.js`、`rebuild/profile-index.js` | 默认窗口表格、项目详情、回收站和独立 Vue 窗口页使用 `projection: table`。投影沿用同一套筛选、排序、标签和项目名称映射，提供行操作需要的字段及回收站复核所需的版本。编辑和导出按需读取完整配置。 |
+| 表格渲染和状态 | `frontend/src/workbench/shared/tables/`、`frontend/src/workbench/profiles/operations/profile-operations.mjs` | 列配置变化时更新插槽参数，单元格复用这些参数。列表加载复用本次 IPC 返回的行，项目作用域与请求代次检查先于数据发布。账号编辑器持有本次读取的详情，列表行只接收可展示的账号字段。 |
+| 兼容界面的运行状态 | `main/profile-ipc.js`、`renderer.js`、`ui/ui-proxy.js` | 批量删除确认、需要重启的批量网络切换按所选 ID 查询运行状态，并沿用已保存环境的顺序。回收站确认和无需重启的网络切换省去这次状态查询。 |
+| 代理库查询和持久化 | `automation/proxy-store.js` | 热缓存的默认排序筛选在计算总数时只收集当前页。代理写入复制记录数组和变化记录，完成加密持久化后发布新快照。同批对同一记录的检测按提交顺序处理，每次返回各自的结果。 |
+
+同一台 Linux x86-64 主机使用 Node 24.22.3 和 Electron 43.8.8，以本轮开始前的工作区为基线。数据量按 UTF-8 JSON 计算。
+
+| 查询 | 基线 | 优化后 |
+| --- | ---: | ---: |
+| 默认工作台 10 个窗口的分页响应 | 59,727 B | 8,866 B |
+| 兼容界面从 1,000 个窗口中读取所选的两个运行 ID | 3,689,462 B | 25 B |
+
+默认工作台的 10、100、1,000 个窗口均通过 7 轮性能门槛。另以 1,000 个窗口对照运行 20 轮，搜索 P95 从 246.4 ms 降到 198.1 ms，翻页从 311.6 ms 降到 272.0 ms，选择从 184.9 ms 降到 149.3 ms。7 轮对照中，1,000 个窗口的搜索 P95 从 192.8 ms 到 197.7 ms，单次桌面对照受渲染和主机负载波动影响。
+
+代理库使用 5,000 条合成记录。各操作预热 4 批，取 7 批耗时的中位数。下表为两次对照中的复测，写入时间包含本机临时文件的加密持久化。
+
+| 操作 | 基线（毫秒） | 优化后（毫秒） |
+| --- | ---: | ---: |
+| 默认排序下读取筛选页 | 0.1132 | 0.0830 |
+| 加密更新一条代理 | 39.10 | 35.78 |
+| 合并写入 100 条检测结果 | 40.24 | 31.76 |
+
+兼容界面冷启动仍依赖完整窗口配置。默认工作台全量窗口接口在千条夹具中的响应约为 6.02 MB，适用于需要完整配置的调用方。分页数据大小与桌面交互延迟分别测量。
+
+Linux 上通过 ESLint、Vue 类型检查和源码可复现构建。Electron 验收覆盖默认和独立工作台、项目范围、账号和代理管理、兼容界面预加载 IPC，以及打包运行目录启动。代理持久化自测覆盖同一 ID 的并发检测、响应隔离、写入失败回滚与备份恢复。
+
+324 项无内核聚合自测中，285 项通过、1 项部分执行、37 项跳过、1 项失败。唯一失败的 `videoframecopy` 在本轮改动前的工作区和本轮工作区均复现。Node 24.22.3 上跨上下文缓冲区断言实际返回 50，期望值为 51。
+
+```sh
+cd Browserapp
+node scripts/benchmark-workbench-lists.js /path/to/baseline/Browserapp
+node scripts/benchmark-workbench-lists.js
+node scripts/benchmark-workbench.js --sizes 10,100,1000 --rounds 7
+node scripts/benchmark-workbench.js --sizes 1000 --rounds 20
+node scripts/benchmark-status-payload.js
+```
+
+### 工作台窗口查询与桌面启动审查（2026-12-03）
+
+| 维护范围 | 入口 | 本轮结论 |
+| --- | --- | --- |
+| 默认工作台、独立 Vue 界面 | `frontend/src/workbench/`、`frontend/src/` | 侧栏一次读取总窗口数和运行数，并合并连续事件。真实 Electron 的列表交互仍主要消耗在渲染和交互等待上。 |
+| 窗口查询、目录与本地存储 | `rebuild/profile-index.js`、`rebuild/profile-query.js`、`rebuild/local-service.js` | 窗口索引、项目和标签目录、关联映射按各自的数据变化更新。持久化读写由 `rebuild/local-store.js`、`automation/profile-store-sqlite.js`、`automation/account-store.js`、`automation/proxy-store.js` 负责。 |
+| 桌面宿主 | `main.js`、`main/startup.js`、`main/window-tray.js` | 托盘、关闭提示和托盘实例生命周期集中在 `window-tray.js`。浏览器引擎与同步控制器在创建主窗口后进入初始化，自动化服务在 API 配置就绪时加载。 |
+| Agent 后端与兼容界面 | `rebuild/agent-*.js`、`renderer.js`、`ui/` | 盘点将 Agent 后端归入 `agent-services`，渲染器入口清单引用的模块归入 `workbench`。兼容界面在千条窗口下首次全量回复约 3.69 MB，后续空闲的增量往返为 105 字节。 |
+| 浏览器引擎、Rust 核心与发布工具 | `engine/`、`crates/openbrowser-core/`、`scripts/runtime-manifest.js` | 已核对运行时与发布边界。路径分类用于源码导航，安装包资源仍由发布清单决定。 |
+
+`LocalService` 对已保存窗口使用 `TrackedProfileMap` 的更新历史。已有窗口修改时，只替换变更行，排序按字段失效，日期只重新解析变更位置。项目移动、回收状态变化、成员增删或历史过期时重建行索引。项目和标签改名只更新目录。代理、标签和平台网址的关联映射按需构建，备注等与关联无关的编辑可以继续复用已构建的映射。
+
+单项目筛选直接读取项目索引。运行窗口数量较少时，从运行记录提取候选项，再按原窗口顺序或显式排序返回。详情读取直接查询项目和标签目录。新建标签和删除代理使用已保存字段核对，并计入回收站中的窗口。独立调用方可分别使用 `profiles:count` 和 `profiles:running-count`。
+
+在 Linux x86-64、Node 24.22.3 下用同一脚本对照 `55bbe00e`。5,000 个合成窗口分布在 100 个项目，运行列表包含 3 个打开窗口。预热 4 批后，取 7 批单次操作平均耗时的中位数。下表测量的是后端查询与数据组装。
+
+| 操作 | 基线（毫秒） | 优化后（毫秒） |
+| --- | ---: | ---: |
+| 编辑备注和更新时间后首次读取按编号排序的页面 | 4.2499 | 0.0154 |
+| 单项目筛选后读取第二页 | 0.0679 | 0.0011 |
+| 查询运行中的窗口 | 0.1505 | 0.0035 |
+| 首次打开编辑器时组装单条窗口数据 | 3.9054 | 0.0234 |
+
+真实 Electron 43.8.8 通过 10、100、1,000 条记录的 7 轮交互性能门槛。单独以 1,000 条记录复测 20 轮，搜索中位数从 173.6 ms 降到 162.1 ms，翻页从 230.2 ms 升到 278.6 ms，选择从 134.0 ms 到 133.1 ms。搜索、翻页和选择的 P95 分别从 241.9、292.6、167.5 ms 到 257.0、313.1、167.8 ms。该次后台查询处理时间 P95 不超过 0.6 ms，桌面渲染与交互等待占主要开销。
+
+仍需区分全量接口的传输成本与分页查询的执行成本。真实 Electron 的全量窗口列表在千条夹具中约为 6.02 MB。兼容界面冷启动、全量列表调用以及账号和代理频繁写入有独立的数据和恢复约束，适合按对应负载继续测量。
+
+Linux 上完成源码构建及复用检查、ESLint、Vue 类型检查、默认和兼容界面的 Electron 验收、运行目录打包启动验证、Rust 格式检查、Clippy 和 132 项 Rust 测试。324 项无内核聚合自测中，285 项通过、1 项部分执行、37 项跳过、1 项失败。失败项 `videoframecopy` 在基线 `55bbe00e` 上出现相同的跨上下文缓冲区断言。桌面交互与打包测试使用与性能基准一致的 Linux 无头屏幕尺寸。
+
+```sh
+cd Browserapp
+npm run inventory:modules
+node scripts/benchmark-workbench-lists.js /path/to/baseline/Browserapp
+node scripts/benchmark-workbench-lists.js
+node scripts/benchmark-workbench.js --sizes 10,100,1000 --rounds 7
+```
+
 ### 列表热路径与维护边界
 
 | 分类 | 维护入口 | 审查结果 |

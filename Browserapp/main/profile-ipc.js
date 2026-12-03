@@ -30,6 +30,16 @@ function registerProfileIpc({ registerTrustedIpc, engine, sanitizeIds, beforeRem
   registerWrite('profiles:stop', (id) => engine.stop(id));
   registerWrite('profiles:clear-cache-cookies', (id) => engine.clearProfileCacheAndCookies(id));
   registerTrustedIpc('profiles:status', () => engine.status());
+  registerTrustedIpc('profiles:running-ids', (_event, ids) => {
+    if (!Array.isArray(ids)) throw new Error('Invalid profile selection');
+    if (!ids.length || !engine.running.size) return [];
+    const wanted = new Set(ids);
+    const running = [];
+    for (const id of engine.profiles.keys()) {
+      if (wanted.has(id) && engine.running.has(id) && engine.publicRunning(id).running) running.push(id);
+    }
+    return running;
+  });
   registerTrustedIpc('profiles:status-delta', (_event, watermark) => engine.statusDelta(watermark, { includeWatermark: false, includeCursor: true }));
   registerTrustedIpc('profiles:test-proxy', (_event, profile) => engine.testProxy(profile));
   registerWrite('profiles:check-proxy', (profile) => engine.checkProxy(profile, { persist: true }));

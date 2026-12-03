@@ -39,7 +39,7 @@ const filters = [
 ];
 
 function getRows(params) {
-  return requests.window.userGetWindowInfoListList({ ...params, isDelete: 1, requestType: requestType.Recycle });
+  return requests.window.userGetWindowInfoListList({ ...params, isDelete: 1, projection: 'table', requestType: requestType.Recycle });
 }
 function search({ key, value } = {}) {
   table.value?.refresh({ queryKey: value && (key || 'name_remark'), queryValue: value }, true);

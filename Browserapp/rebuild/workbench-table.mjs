@@ -61,6 +61,10 @@ export function sortDirection(value) {
   return value ? { 1: 'asc', '-1': 'desc', asc: 1, desc: -1 }[String(value)] : undefined;
 }
 
+export function columnSlotDetails({ headerSlot, slot, headerRender, render, ...details }) {
+  return details;
+}
+
 export function buildTableQuery({ first, pageSize, filters, tableParams, runtimeParams, sortField, sortOrder }) {
   const query = {
     page_index: Math.ceil(first / pageSize) + 1, page_size: pageSize,
@@ -82,50 +86,87 @@ function pageData(response) {
   return { total: Number(data?.total) || 0, rows: Array.isArray(data?.rows) ? data.rows : [] };
 }
 
+const queryScalar = value => value == null || typeof value === 'string'
+  || typeof value === 'number' || typeof value === 'boolean';
+
+function matchTableQuery(query) {
+  const fields = Object.entries(query);
+  for (const entry of fields) {
+    const value = entry[1];
+    if (queryScalar(value)) continue;
+    if (!Array.isArray(value)) return null;
+    const copy = value.slice();
+    if (Object.keys(copy).length !== copy.length || !copy.every(queryScalar)) return null;
+    entry[1] = copy;
+  }
+  return other => Object.keys(other).length === fields.length && fields.every(([key, value]) => {
+    if (!Object.hasOwn(other, key)) return false;
+    const next = other[key];
+    return Array.isArray(value) ? Array.isArray(next) && next.length === value.length
+      && value.every((item, i) => Object.hasOwn(next, i) && Object.is(item, next[i]))
+      : Object.is(value, next);
+  });
+}
+
 export function createTableLoader({ wait, params, read, apply, busy, failed, paginate, version }) {
   let revision = 0, activation = 0, disposed = false, pending, dirty = false;
   let foregroundPending = false;
+  let flight;
   async function load(background = false) {
     if (disposed) return;
-    const ticket = ++revision;
     if (!background) {
       foregroundPending = true;
       busy(true);
     }
+    // Preserve the active read's publication guard when a notification and
+    // a foreground request need the same page at the same data version.
+    if (flight?.current()) {
+      try { if (flight.matches(params())) return flight.done; }
+      catch (_) { /* The normal load reports invalid query inputs. */ }
+    }
+    const ticket = ++revision;
     const latest = () => !disposed && revision === ticket;
     let readVersion = version?.();
     const current = () => latest() && readVersion === version?.();
-    try {
-      await wait();
-      if (!latest()) return;
-      // A notification during IPC invalidates the response even if the
-      // coalesced follow-up hasn't started yet. Never cache it as current.
-      readVersion = version?.();
-      const query = params();
-      let page = query.page_index;
-      let result = pageData(await read(query, current));
-      if (!current()) return;
-      if (paginate() && result.rows.length === 0 && page > 1) {
-        const lastPage = Math.max(1, Math.ceil(result.total / query.page_size));
-        if (lastPage < page) {
-          page = lastPage;
-          result = pageData(await read({ ...query, page_index: page }, current));
-          if (!current()) return;
+    const done = readPage();
+    return done;
+
+    async function readPage() {
+      try {
+        await wait();
+        if (!latest()) return;
+        // A notification during IPC invalidates the response even if the
+        // coalesced follow-up hasn't started yet. Never cache it as current.
+        readVersion = version?.();
+        const query = params();
+        const matches = readVersion === undefined ? null : matchTableQuery(query);
+        if (matches) flight = { ticket, current, matches, done };
+        let page = query.page_index;
+        let result = pageData(await read(query, current));
+        if (!current()) return;
+        if (paginate() && result.rows.length === 0 && page > 1) {
+          const lastPage = Math.max(1, Math.ceil(result.total / query.page_size));
+          if (lastPage < page) {
+            page = lastPage;
+            result = pageData(await read({ ...query, page_index: page }, current));
+            if (!current()) return;
+          }
         }
-      }
-      // A profile-change read can replace a manual read, but must still apply it as a manual refresh.
-      apply(result, {
-        background: !foregroundPending,
-        first: page !== query.page_index ? (page - 1) * query.page_size : undefined,
-      });
-    } catch (error) {
-      if (current()) failed(error);
-    } finally {
-      // Keep foreground selection semantics and the loading state if an
-      // invalidation already queued a replacement for this obsolete read.
-      if (latest() && (readVersion === version?.() || !dirty)) {
-        foregroundPending = false;
-        busy(false);
+        // A profile-change read can replace a manual read, but must still apply it as a manual refresh.
+        apply(result, {
+          background: !foregroundPending,
+          first: page !== query.page_index ? (page - 1) * query.page_size : undefined,
+        });
+      } catch (error) {
+        if (current()) failed(error);
+      } finally {
+        if (flight?.ticket === ticket) flight = null;
+        // Keep foreground selection semantics and the loading state if an
+        // invalidation already queued a replacement for this obsolete read.
+        if (latest() && (readVersion === version?.() || !dirty)) {
+          foregroundPending = false;
+          busy(false);
+        }
       }
     }
   }
@@ -151,6 +192,7 @@ export function createTableLoader({ wait, params, read, apply, busy, failed, pag
     // Give a new scope its own background lane, even if the old IPC stalls.
     revision++;
     activation++;
+    flight = null;
     pending = null;
     dirty = false;
     foregroundPending = false;

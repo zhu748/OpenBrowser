@@ -215,7 +215,7 @@ test('an unchanged row action requires no checkbox and batch/single confirmation
     assert.equal(await done, true);
     assert.deepEqual(f.reads, [0, 1].map(() => ({
       queryKey: 'name', queryValue: 'Alpha', page_index: 1, page_size: expected.length,
-      scopeProjectId: f.group, dirIds: expected, isDelete: 0,
+      scopeProjectId: f.group, dirIds: expected, isDelete: 0, projection: 'table',
     })), 'both reads use the exact opaque project and normal filter contract, rather than broadening the search');
     assert.deepEqual(f.removals, [[method, { ids: expected }]]);
     assert.equal(f.dialog(), null);

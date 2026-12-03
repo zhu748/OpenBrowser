@@ -43,6 +43,7 @@ if (HEADLESS && process.platform === 'linux') app.commandLine.appendSwitch('ozon
 
 // Same trusted-sender contract as main.js (window + exact index.html URL).
 let win = null;
+let statusReads = null;
 function assertTrustedIpcSender(event) {
   if (!win || win.isDestroyed() || event?.sender !== win.webContents) {
     throw new Error('untrusted IPC sender');
@@ -58,7 +59,13 @@ function registerTrustedIpc(channel, handler) {
   if (!ipcMain?.handle) throw new Error('benchmark-real-render must run under the Electron runtime (electron cli.js), not plain node');
   ipcMain.handle(channel, (event, ...args) => {
     assertTrustedIpcSender(event);
-    return handler(event, ...args);
+    const capture = statusReads && (channel === 'profiles:status' || channel === 'profiles:status-delta');
+    const start = capture ? performance.now() : 0;
+    const result = handler(event, ...args);
+    if (capture) {
+      statusReads.push({ channel, handlerMs: performance.now() - start, bytes: Buffer.byteLength(JSON.stringify(result)) });
+    }
+    return result;
   });
 }
 
@@ -287,6 +294,34 @@ const RENDERER_MEASURE = `(async (size) => {
   return out;
 })`;
 
+async function measureLifecycleRefresh() {
+  await win.webContents.executeJavaScript('refreshStatus()', true);
+  statusReads = [];
+  try {
+    // Exercise both legacy UI actions against the synthetic SQLite fixture.
+    await win.webContents.executeJavaScript(`(async () => {
+      const id = 'render-0';
+      const row = () => ui.profiles.find(profile => profile.id === id);
+      const confirm = confirmAction;
+      confirmAction = async () => true;
+      try {
+        await trashProfile(id);
+        if (!row()?.trashed || !profileEngine(id).trashed) throw new Error('Trash state was not published');
+        await restoreProfile(id);
+        if (!row() || row().trashed || profileEngine(id).trashed) throw new Error('Restore state was not published');
+      } finally { confirmAction = confirm; }
+    })()`, true);
+    return {
+      fullReads: statusReads.filter(read => read.channel === 'profiles:status').length,
+      deltaReads: statusReads.filter(read => read.channel === 'profiles:status-delta').length,
+      responseBytes: statusReads.reduce((total, read) => total + read.bytes, 0),
+      handlerMs: +statusReads.reduce((total, read) => total + read.handlerMs, 0).toFixed(3),
+    };
+  } finally {
+    statusReads = null;
+  }
+}
+
 async function measureSize(size) {
   const engine = state._engine;
   // Per-size isolation through distinct ids: the engine, store and caches are
@@ -295,6 +330,7 @@ async function measureSize(size) {
   const loop = new LoopMonitor().start();
   const result = await win.webContents.executeJavaScript(`(${RENDERER_MEASURE})(${size})`, true);
   const loopStats = loop.stop();
+  const lifecycleRefresh = await measureLifecycleRefresh();
   await engine.flushPersistence();
   // Blink-side JS heap when available; otherwise the renderer process RSS from
   // the process metrics Electron exposes to the main process.
@@ -304,6 +340,7 @@ async function measureSize(size) {
     : +((rendererMetrics?.memory?.workingSetSize || 0) / 1024).toFixed(1);
   return {
     ...result,
+    lifecycleRefresh,
     mainLoop: loopStats,
   };
 }
@@ -503,6 +540,8 @@ async function main() {
         if (pl.error) console.log(`     poll-lane: ERROR ${pl.error}`);
         else console.log(`     poll-lane: full ${pl.fullBytes}B, delta-first ${pl.deltaFirstBytes}B, steady ${pl.steadyBytes}B`);
       }
+      const refresh = r.lifecycleRefresh;
+      console.log(`     trash and restore: ${refresh.responseBytes}B across ${refresh.fullReads} full and ${refresh.deltaReads} delta reads`);
     }
     if (kernel) {
       if (kernel.error) console.log(`kernel-sessions: ERROR ${kernel.error}`);

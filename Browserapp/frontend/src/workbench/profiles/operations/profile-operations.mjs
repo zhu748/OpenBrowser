@@ -192,115 +192,85 @@ function useProfileCookieActions() {
   }
   return { editCookieByProfile: o2, startCookieRobot: s2 };
 }
-function parseAutoOpen(e2) {
-  if (e2 == null || e2 === '') return null;
-  let t2 = typeof e2 == 'string' ? e2 : String(e2);
+function parseAutoOpen(value) {
+  if (value == null || value === '') return null;
   try {
-    return JSON.parse(t2);
+    return JSON.parse(String(value));
   } catch {
     return null;
   }
 }
-function useAutoOpen(e2) {
-  let t2 = new Set();
-  function n2(e3) {
-    t2.add(String(e3));
+function useProfileTableRows({ tableRef, filtersMenu, getCurrentFilterParams, openBrowserBefore }) {
+  const route = useRoute();
+  const router = useRouter();
+  const workspace = useWorkspace();
+  const dataList = ref([]);
+  const hasFiltered = ref(false);
+  const hasTempProfile = ref(false);
+  const pendingAutoOpen = new Set();
+  const currentFilters = () => filterParams(readFilters(filtersMenu.value));
+
+  function onRefreshTable(params = {}, reset = false) {
+    const filters = profileTableParams({ ...getCurrentFilterParams(), ...params, ...currentFilters() }, projectDetailId(route));
+    hasFiltered.value = !isEmpty(filters);
+    tableRef.value?.refresh(filters, reset);
   }
-  function r2(e3) {
-    t2.delete(String(e3));
+  watch(() => workspace.currentWorkspace, (next, previous) => {
+    if (next?.workspaceName !== previous?.workspaceName) onRefreshTable();
+  });
+
+  function openFromRoute(rows) {
+    const intent = parseAutoOpen(route.query.browser);
+    if (!intent?.openBrowser) return;
+    const row = rows.find(row => row.id === intent.windowId);
+    router.replace({ name: route.name });
+    if (row) {
+      pendingAutoOpen.add(String(row.dirId));
+      openBrowserBefore(row);
+    }
   }
-  async function i2(n3) {
-    let r3 = String(n3);
-    if (!t2.delete(r3)) return;
-    let i3 = await globalThis.electronAPI.send('browser:getOpenedBrowser'),
-      a2 = proxyUpdateDefaults(
-        i3.find((e3) => String(e3.dirId) === r3)?.$proxyInfo,
-      );
-    if (!a2) return;
-    let o2 = e2.value.find((e3) => String(e3.dirId) === r3);
-    o2 && updateProxyRow(o2, a2, { replaceProxy: false });
+  async function syncOpenedProxyToRow(id) {
+    const key = String(id);
+    if (!pendingAutoOpen.delete(key)) return;
+    const opened = await globalThis.electronAPI.send('browser:getOpenedBrowser');
+    const proxy = proxyUpdateDefaults(opened.find(row => String(row.dirId) === key)?.$proxyInfo);
+    if (!proxy) return;
+    const row = dataList.value.find(row => String(row.dirId) === key);
+    if (row) updateProxyRow(row, proxy, { replaceProxy: false });
   }
-  return {
-    markRouteAutoOpen: n2,
-    clearPendingAutoOpen: r2,
-    syncOpenedProxyToRow: i2,
-  };
-}
-function useProfileTableRows(e2) {
-  let t2 = useRoute(),
-    n2 = useRouter(),
-    r2 = useWorkspace(),
-    i2 = ref(false),
-    o2 = ref(false),
-    s2 = ref([]),
-    {
-      markRouteAutoOpen: u2,
-      clearPendingAutoOpen: f2,
-      syncOpenedProxyToRow: p2,
-    } = useAutoOpen(s2);
-  watch(
-    () => r2.currentWorkspace,
-    (e3, t3) => {
-      e3?.workspaceName !== t3?.workspaceName && m2();
-    },
-  );
-  function m2(t3 = {}, n3 = false) {
-    const r3 = profileTableParams({
-      ...e2.getCurrentFilterParams(),
-      ...t3,
-      ...filterParams(readFilters(e2.filtersMenu.value)),
-    }, projectDetailId(t2));
-    ((i2.value = !isEmpty(r3)), e2.tableRef.value?.refresh(r3, n3));
-  }
-  function g2() {
-    let r3 = parseAutoOpen(t2.query.browser);
-    if (!r3?.openBrowser) return;
-    let i3 = s2.value.find((e3) => e3.id === r3.windowId);
-    (n2.replace({ name: t2.name }),
-      i3 && (u2(i3.dirId), e2.openBrowserBefore(i3)));
-  }
-  async function _2(e3, current = () => true) {
-    const projectId = projectDetailId(t2);
+
+  async function tableRequest(params, current = () => true) {
+    const projectId = projectDetailId(route);
     if (projectId === '') throw Error($t('项目不存在'));
-    const n3 = await api.window.userGetWindowInfoListList({
-      ...profileTableParams(e3, projectId),
+    const result = await api.window.userGetWindowInfoListList({
+      ...profileTableParams(params, projectId),
       ...(projectId === undefined ? {} : { scopeProjectId: projectId }),
       isDelete: 0,
+      projection: 'table',
     });
     // This adapter also publishes profile state, before the table applies rows.
-    if (!current() || projectId !== projectDetailId(t2) || n3.code !== 0) return n3;
-    if (projectId !== undefined && !profileRowsInProject(n3.data?.rows, projectId)) throw Error($t('列表读取失败'));
-    const rows = n3.data.rows.map(row => ({
-      ...row, projectName: row.projectName === '无项目' ? $t('默认项目') : row.projectName,
-    }));
-    s2.value = n3.data.rows = rows;
-    o2.value = rows.some(row => row.isTemporary);
-    if (rows.length) g2();
+    if (!current() || projectId !== projectDetailId(route) || result.code !== 0) return result;
+    if (projectId !== undefined && !profileRowsInProject(result.data?.rows, projectId)) throw Error($t('列表读取失败'));
+    const { rows } = result.data;
+    for (const row of rows) if (row.projectName === '无项目') row.projectName = $t('默认项目');
+    dataList.value = rows;
+    hasTempProfile.value = rows.some(row => row.isTemporary);
+    if (rows.length) openFromRoute(dataList.value);
     events.emit('updateProfileList', rows);
-    return n3;
+    return result;
   }
-  function v2(t3) {
-    const projectId = projectDetailId(t2);
-    if (projectId !== undefined && !canRestoreProjectProfileCache(t3, projectId)) return;
-    let n3 = t3.rows;
-    ((s2.value = n3),
-      (o2.value = n3.some((e3) => e3.isTemporary)),
-      t3.meta?.filtersMenu && (e2.filtersMenu.value = t3.meta.filtersMenu));
-    let r3 = {
-      ...t3.outerParams,
-      ...filterParams(readFilters(e2.filtersMenu.value)),
-    };
-    ((i2.value = !isEmpty(r3)), events.emit('updateProfileList', n3));
+  function syncFromCacheEntry(entry) {
+    const projectId = projectDetailId(route);
+    if (projectId !== undefined && !canRestoreProjectProfileCache(entry, projectId)) return;
+    dataList.value = entry.rows;
+    hasTempProfile.value = entry.rows.some(row => row.isTemporary);
+    if (entry.meta?.filtersMenu) filtersMenu.value = entry.meta.filtersMenu;
+    hasFiltered.value = !isEmpty({ ...entry.outerParams, ...currentFilters() });
+    events.emit('updateProfileList', entry.rows);
   }
   return {
-    dataList: s2,
-    hasFiltered: i2,
-    hasTempProfile: o2,
-    clearPendingAutoOpen: f2,
-    syncOpenedProxyToRow: p2,
-    onRefreshTable: m2,
-    tableRequest: _2,
-    syncFromCacheEntry: v2,
+    dataList, hasFiltered, hasTempProfile, syncOpenedProxyToRow, onRefreshTable, tableRequest, syncFromCacheEntry,
+    clearPendingAutoOpen(id) { pendingAutoOpen.delete(String(id)); },
   };
 }
 function useProfileUpdates(e2) {

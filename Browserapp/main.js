@@ -7,8 +7,6 @@ if (roxyPreview) rebuildProtocol.registerUiScheme(require('./host-bridge').proto
 const fs = require('fs');
 const { pathToFileURL } = require('url');
 const { spawn } = require('child_process');
-const cdp = require('./cdp');
-const { BrowserEngine } = require('./engine');
 const { registerExtensionIpc } = require('./main/extensions-ipc');
 const { registerKernelIpc } = require('./main/kernel-ipc');
 const { registerProfileIpc } = require('./main/profile-ipc');
@@ -17,10 +15,10 @@ const { registerAppCenterIpc } = require('./main/app-center-ipc');
 const { registerSystemIpc } = require('./main/system-ipc');
 const { createProfileRootRecoveryProbe } = require('./main/profile-root-recovery');
 const { registerProxyIpc } = require('./main/proxy-ipc');
-const { applyDockIcon, applyWindowChrome, mainWindowBounds, trayIconImage, windowBackground, windowIconPath } = require('./main/desktop-chrome');
+const { applyDockIcon, applyWindowChrome, mainWindowBounds, windowBackground, windowIconPath } = require('./main/desktop-chrome');
 const { createWindowCloseHandler } = require('./main/window-close');
+const { createWindowTray } = require('./main/window-tray');
 const { resolveUserDataRoot } = require('./main/user-data-path');
-const { LiveSyncController } = require('./live-sync-v5');
 const { createSyncSession } = require('./main/sync-session');
 const { createSyncActions, registerSyncIpc } = require('./main/sync-ipc');
 const { createDesktopStartup } = require('./main/startup');
@@ -55,7 +53,6 @@ try {
 const { planGridFor, minHeightFor } = require('./automation/window-arrangement');
 const { attachShellNavigationGuard, createShellNavigationPolicy } = require('./automation/shell-guard');
 const { fetchStorePackage, fetchChromeStoreIcon, fetchChromeStoreMetadata } = require('./main/chrome-store-metadata');
-const { startAutomation } = require('./automation');
 
 const { ensureDataRootIsolationSecure, sanitizeIds } = require('./automation/isolation');
 const { createCrashHandler, buildHelperProcessGoneReport } = require('./automation/crash-report');
@@ -354,66 +351,9 @@ function pickDisplayScaleFactor() {
   }
 }
 
-let tray = null;
-
-function closeActionStrings() {
-  const zh = /^zh/i.test(String(app.getLocale?.() || ''));
-  if (zh) {
-    return {
-      message: '最小化到托盘，还是退出程序？',
-      minimize: '最小化到托盘',
-      quit: '退出程序',
-      remember: '记住我的选择',
-      trayShow: '显示主窗口',
-      trayQuit: '退出 OpenBrowser',
-      trayTooltip: 'OpenBrowser 正在后台运行，点击恢复主窗口',
-    };
-  }
-  return {
-    message: 'Minimize to tray, or quit?',
-    minimize: 'Minimize to tray',
-    quit: 'Quit',
-    remember: 'Remember my choice',
-    trayShow: 'Show OpenBrowser',
-    trayQuit: 'Quit OpenBrowser',
-    trayTooltip: 'OpenBrowser is running in the background — click to restore',
-  };
-}
-
-function ensureTray() {
-  if (tray || process.platform === 'darwin') return;
-  const strings = closeActionStrings();
-  const candidate = new Tray(trayIconImage(nativeImage));
-  try {
-    candidate.setToolTip(strings.trayTooltip);
-    candidate.setContextMenu(Menu.buildFromTemplate([
-      { label: strings.trayShow, click: () => showMainWindow() },
-      { type: 'separator' },
-      { label: strings.trayQuit, click: () => app.quit() },
-    ]));
-    // Windows: left click restores the window, right click opens the menu.
-    candidate.on('click', () => showMainWindow());
-    tray = candidate;
-  } catch (error) {
-    try { candidate.destroy(); } catch (_) {}
-    throw error;
-  }
-}
-
-function destroyTray() {
-  try { tray?.destroy(); } catch (_) {}
-  tray = null;
-}
-
-function hideMainWindowToTray(win) {
-  try { ensureTray(); }
-  catch (error) {
-    console.warn('[OpenBrowser] tray setup failed; minimizing the window:', error?.message || error);
-    win.minimize();
-    return;
-  }
-  win.hide();
-}
+const { askCloseAction, hideMainWindowToTray, destroyTray } = createWindowTray({
+  app, Tray, Menu, nativeImage, dialog, showMainWindow,
+});
 
 function showMainWindow() {
   if (quitting) return;
@@ -425,21 +365,6 @@ function showMainWindow() {
   if (win.isMinimized()) win.restore();
   win.show();
   win.focus();
-}
-
-async function askCloseAction(win) {
-  const strings = closeActionStrings();
-  const { response, checkboxChecked } = await dialog.showMessageBox(win, {
-    type: 'question',
-    buttons: [strings.minimize, strings.quit],
-    defaultId: 0,
-    cancelId: 1,
-    message: strings.message,
-    checkboxLabel: strings.remember,
-    checkboxChecked: false,
-    noLink: true,
-  });
-  return { mode: response === 0 ? 'tray' : 'exit', remember: Boolean(checkboxChecked) };
 }
 
 function clampBoundsToWorkArea(bounds, work) {
@@ -465,6 +390,7 @@ function normalizeBounds(bounds) {
 async function tile(ids, cascade = false, matrix = null) {
   const entries = engine.runningWithCdp(sanitizeIds(ids));
   if (!entries.length) throw new Error('No selected browser has a CDP session');
+  const cdp = require('./cdp');
   const work = pickWorkArea();
   // Pause geometry mirroring while we rearrange so live-sync does not fight tile layout.
   let cols = 1;
@@ -595,6 +521,7 @@ const { canMirrorTabUrl, canDomLiveSyncTabUrl } = createTabUrlPolicy({ isEnviron
 async function syncTabsFromMaster(ids) {
   const entries = engine.runningWithCdp(sanitizeIds(ids));
   if (entries.length < 2) throw new Error('Select at least two running browser environments');
+  const cdp = require('./cdp');
   const masterEntry = entries[0];
   const slaveEntries = entries.slice(1);
 
@@ -967,6 +894,8 @@ function getLocalService() {
 }
 
 async function initializeDesktop(localSettings, isPending) {
+  const { BrowserEngine } = require('./engine');
+  const { LiveSyncController } = require('./live-sync-v5');
   engine = new BrowserEngine(app, {
     profileDataRoot: localSettings.profileDataRoot,
     getHostScaleFactor: pickDisplayScaleFactor,
@@ -1059,6 +988,7 @@ async function initializeAutomation(apiConfigReady, isPending) {
   try {
     const apiConfig = await apiConfigReady;
     if (!isPending()) return;
+    const { startAutomation } = require('./automation');
     const mounted = await startAutomation({
       canStartApi: isPending,
       beforeApiStart: (proxyStore) => cloudOps.recoverPendingRestore({ proxyStore }),

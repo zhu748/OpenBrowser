@@ -10,7 +10,6 @@ const { buildFingerprint, assertFingerprintConsistency } = require("../../automa
 const { createFingerprintSeed } = require("../../automation/fingerprint/generation");
 const { buildFirefoxFingerprint } = require("../../automation/firefox-fingerprint");
 const { fromRoxy, toRoxy } = require("../profile-dto");
-const { buildProfileLookups, decorateProfile } = require("../profile-index");
 const { profileFromPreview, savePreviewProfiles } = require('../fingerprint-draft');
 const { profileLifecycle } = require('../../engine/profile-lifecycle');
 const { hostScreenSummary } = require('../../engine/launch-display');
@@ -24,24 +23,24 @@ async function profilesQuery(service, p) {
 
 const activeProfileCounts = new WeakMap();
 
-function profilesCount({ engine }) {
+function activeProfileCount(engine) {
   const profiles = engine.profiles;
   const version = profiles.version;
   const cached = version === undefined ? undefined : activeProfileCounts.get(profiles);
-  if (cached && cached.version === version) return { count: cached.count };
+  if (cached && cached.version === version) return cached.count;
   let count = 0;
   for (const profile of profiles.values()) if (!profile.trashed) count++;
   if (version !== undefined) activeProfileCounts.set(profiles, { version, count });
-  return { count };
+  return count;
 }
 
-function profilesRunningCount({ engine }) {
+function runningProfileCount(engine) {
   let count = 0;
   for (const id of engine.running.keys()) {
     const profile = engine.profiles.get(id);
     if (profile && !profile.trashed && engine.publicRunning(id).running) count++;
   }
-  return { count };
+  return count;
 }
 
 async function profilesClearCache(service, p) {
@@ -109,15 +108,9 @@ async function profilesReadImport(service) {
 }
 
 async function profilesList(service) {
-  const snapshot = service.engine.status();
-  let projection;
-  const rows = [];
-  for (const profile of snapshot) {
-    if (profile.trashed) continue;
-    projection ??= service.profileIndex(snapshot);
-    rows.push(service.decorate(profile, projection));
-  }
-  return rows;
+  const lookups = service.profileLookups();
+  return service.engine.status().filter(profile => !profile.trashed)
+    .map(profile => service.decorate(profile, lookups));
 }
 
 function profilesSelectionStatus(service, p) {
@@ -140,7 +133,6 @@ function profilesOpenRows(service, p) {
   const ids = p.ids == null ? null : new Set(p.ids.map(String));
   const candidates = ids ?? engine.running;
   if (!candidates.size) return [];
-  let lookups;
   const rows = [];
   // Keep profile order and only build public views for matching windows.
   for (const id of engine.profiles.keys()) {
@@ -149,8 +141,7 @@ function profilesOpenRows(service, p) {
     if (profile.trashed) continue;
     const runtime = engine.publicRunning(id);
     if (!ids && !runtime.running) continue;
-    lookups ??= buildProfileLookups(service.data.groups, service.data.labels);
-    rows.push(decorateProfile(engine.publicProfileView(profile, runtime), lookups));
+    rows.push(service.decorate(engine.publicProfileView(profile, runtime)));
   }
   return rows;
 }
@@ -270,7 +261,7 @@ async function profilesUpdate(service, p) {
   return e.commitProfileCommand({
     kind: "modify", id, baseRev: rev,
     profile: { ...profile, credentialsAction: "replace", proxyAuthAction: "clear" },
-  }, updated => decorateProfile(updated, buildProfileLookups(service.data.groups, service.data.labels)));
+  }, updated => service.decorate(updated));
 }
 
 async function profilesStart(service, p, method) {
@@ -566,8 +557,9 @@ async function profilesProxyResults(service, p) {
 }
 
 module.exports = [
-  ["profiles:count", profilesCount, "parallel", false],
-  ["profiles:running-count", profilesRunningCount, "parallel", false],
+  ["profiles:count", ({ engine }) => ({ count: activeProfileCount(engine) }), "parallel", false],
+  ["profiles:running-count", ({ engine }) => ({ count: runningProfileCount(engine) }), "parallel", false],
+  ["profiles:usage", ({ engine }) => ({ total: activeProfileCount(engine), running: runningProfileCount(engine) }), "parallel", false],
   ["profiles:query", profilesQuery, "parallel"],
   ["profiles:clear-cache", profilesClearCache, "serial", []],
   ["profiles:choose-import", profilesChooseImport, "parallel"],

@@ -395,12 +395,6 @@ async function createUiProfiles(profiles) {
   return profiles;
 }
 
-async function readUiProfiles() {
-  const rows = await window.ops.profileStatus();
-  mergeEngineExitState(rows);
-  return rows;
-}
-
 async function saveEditorDraftForCloud() {
   const id = editingProfileId;
   const local = ui.profiles.find((profile) => profile.id === id);
@@ -499,15 +493,17 @@ function migrateProfileNumbers(profiles, savedNextNumber) {
   return { profiles: migrated, nextProfileNumber: profiles.length ? Math.max(positiveProfileNumber(savedNextNumber), maximum + 1, 1) : 1 };
 }
 
-const { source: loadedUiSource, state: loadedUi } = loadUi();
-// A degraded snapshot (quota fallback) only preserved display fields; its
-// profiles must never be merged back over the engine's authoritative state.
-if (loadedUi.degraded) {
-  console.warn('[OpenBrowser Storage] Degraded UI snapshot detected after a quota incident; restoring profiles from engine state.');
-}
-const migratedUi = migrateProfileNumbers([], loadedUi.nextProfileNumber);
-const migratedGroups = migrateGroups(loadedUi.groups, migratedUi.profiles);
-let ui = { ...loadedUi, ...migratedUi, groups: migratedGroups };
+let ui;
+const loadedUiSource = (() => {
+  const { source, state } = loadUi();
+  if (state.degraded) {
+    console.warn('[OpenBrowser Storage] Degraded UI snapshot detected after a quota incident; restoring profiles from engine state.');
+  }
+  // Only the host read can authorize cached profiles. Release this first parse
+  // after taking the metadata needed before the authoritative response.
+  ui = { ...state, profiles: [], nextProfileNumber: 1, groups: migrateGroups(state.groups, []) };
+  return source;
+})();
 let profileSort = { key: '', dir: 1 };
 // Like the workbench, the legacy UI retains trash until explicitly deleted.
 function captureTrashSelection(profiles) {
@@ -2150,7 +2146,7 @@ async function restoreProfile(id) {
     }
     save();
     invalidateViewCache(['profiles', 'groups', 'sync']);
-    engineProfiles = await readUiProfiles();
+    await statusController.refreshAfterWrite();
     renderProfiles();
     toast(t('trash.restored'));
   } catch (error) {
@@ -2176,7 +2172,7 @@ async function purgeProfile(id) {
     selectedSessions.delete(id);
     save();
     invalidateViewCache(['profiles', 'groups', 'sync', 'extensions', 'proxies']);
-    engineProfiles = await readUiProfiles();
+    await statusController.refreshAfterWrite();
     renderProfiles();
     toast(t('trash.purged'));
   } catch (error) {
@@ -2441,7 +2437,7 @@ async function trashProfile(id) {
     selectedSessions.delete(id);
     save();
     invalidateViewCache(['profiles', 'groups', 'sync']);
-    engineProfiles = await readUiProfiles();
+    await statusController.refreshAfterWrite();
     renderProfiles();
     toast(tf('trash.trashed') || '已移入回收站');
   } catch (error) {
@@ -3102,16 +3098,24 @@ function scheduleProxySearchRender() {
   }, 120);
 }
 // The controller owns IPC serialization and derives watermarks from actual rows.
+let proxyLibraryAtStatusRefresh;
 const statusController = window.OpenBrowserStatusController.createStatusController({
   getRows: () => engineProfiles,
-  setRows: (rows) => {
-    if (!profileAuthorityReady) return acceptInitialProfileRows(rows);
-    engineProfiles = rows;
-    mergeEngineExitState(rows);
+  setRows: (rows, changed) => {
+    if (!profileAuthorityReady) acceptInitialProfileRows(rows);
+    else {
+      engineProfiles = rows;
+      mergeEngineExitState(proxyLibraryAtStatusRefresh === proxyLibrary ? changed : rows);
+    }
+    proxyLibraryAtStatusRefresh = proxyLibrary;
   },
   fetchDelta: (watermark) => window.ops.profileStatusDelta(profileAuthorityReady ? watermark : null),
   fetchFull: () => window.ops.profileStatus(),
-
+  onRows: (rows) => {
+    if (!profileAuthorityReady || proxyLibraryAtStatusRefresh === proxyLibrary) return;
+    mergeEngineExitState(rows);
+    proxyLibraryAtStatusRefresh = proxyLibrary;
+  },
 });
 function acceptInitialProfileRows(rows) {
   // Re-read after the host response; an unavailable first read isn't evidence
@@ -4318,11 +4322,9 @@ $('#delete-selected').addEventListener('click', async () => {
   const inTrash = activeGroupFilter === 'trash';
   const trashSelection = inTrash ? captureTrashSelection(selected) : null;
   try {
-    const status = await window.ops.profileStatus();
+    const running = inTrash ? 0 : (await window.ops.profileRunningIds(ids)).length;
     // Until the dialog opens, navigation can invalidate this pending selection.
     if (revision !== profileDeleteRevision || !profileDeleteTargetsCurrent(ids)) return;
-    const pendingIds = new Set(ids);
-    const running = status.filter((item) => item.running && pendingIds.has(item.id)).length;
     if (inTrash) {
       $('#batch-delete-title').textContent = t('trash.purge');
       $('#batch-delete-summary').textContent = t('trash.purgeSummary', { count: ids.length });
@@ -4368,8 +4370,8 @@ $('#batch-delete-form').addEventListener('submit', async (event) => {
     if (pending === pendingProfileDelete) cancelPendingProfileDelete();
     save(); $('#select-all-profiles').checked = false;
     invalidateViewCache(['profiles', 'groups', 'sync', 'extensions', 'proxies']);
-    await refreshStatus(); await refreshSessions(); await refreshExtensions();
-    engineProfiles = await readUiProfiles();
+    await statusController.refreshAfterWrite();
+    await refreshSessions(); await refreshExtensions();
     renderProfiles();
     if (inTrash || deleteData) {
       log('Batch', '彻底删除 ' + (result.deleted ?? ids.length) + ' 个环境');
@@ -4393,7 +4395,7 @@ $('#restore-selected')?.addEventListener('click', async () => {
     for (const id of ids) selectedProfiles.delete(id);
     save();
     invalidateViewCache(['profiles', 'groups', 'sync']);
-    engineProfiles = await readUiProfiles();
+    await statusController.refreshAfterWrite();
     renderGroupFilterChips();
     updateProfileSelectionUi();
     renderProfiles();
@@ -4419,7 +4421,7 @@ $('#empty-trash-btn')?.addEventListener('click', async () => {
     for (const id of selectedProfiles) if (!remainingIds.has(id)) selectedProfiles.delete(id);
     save();
     invalidateViewCache(['profiles', 'groups', 'sync', 'extensions', 'proxies']);
-    engineProfiles = await readUiProfiles();
+    await statusController.refreshAfterWrite();
     renderProfiles();
     toast(t('trash.emptied'));
   } catch (err) {

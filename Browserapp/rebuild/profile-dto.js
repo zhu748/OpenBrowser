@@ -367,9 +367,7 @@ function fromRoxy(v, base = {}) {
     mapped.privacy.searchEngine = String(v.searchEngine).toLowerCase();
   return sanitizeProfile(mapped);
 }
-function toRoxy(p) {
-  const device = resolveFingerprintDeviceSettings(p.privacy);
-  const surfaces = resolveFingerprintSurfaceModes(p.privacy);
+function proxyFields(p) {
   let proxy = {};
   if (p.networkMode === "proxy" && p.proxy) {
     try {
@@ -399,8 +397,11 @@ function toRoxy(p) {
       };
     }
   }
+  return proxy;
+}
+
+function profileListFields(p, proxy) {
   return {
-    ...p,
     id: p.id,
     windowId: p.id,
     dirId: p.id,
@@ -422,13 +423,7 @@ function toRoxy(p) {
     coreType: p.engine === "firefox" ? "Firefox" : "Chrome",
     coreVersion: p.engineVersion || "",
     useLatestCore: p.engineVersion === "latest",
-    disableSsl: !!p.privacy?.fingerprint?.sslBlacklist,
-    disableSslList: (p.privacy?.fingerprint?.sslBlacklist || "")
-      .split(",")
-      .filter(Boolean),
     os: p.os,
-    userAgent: p.privacy?.fingerprint?.userAgent || p.userAgent || '',
-    cookie: p.cookies,
     windowPlatformList: (
       p.platform?.accounts || (p.platform ? [p.platform] : [])
     ).map((a) => ({
@@ -449,17 +444,47 @@ function toRoxy(p) {
     email: "本地",
     updateTime: p.updatedAt || "",
     trashedAt: p.trashedAt ?? null,
-    ...(p.trashed && Number.isSafeInteger(p.rev) && { rev: p.rev }),
+    ...(Number.isSafeInteger(p.rev) && { rev: p.rev }),
     remaining: "永久保留",
     sortNum: p.number,
     name: p.name,
     isOften: !!p.favorite,
     proxyCategory: p.networkMode === "proxy" ? proxy.proxyCategory : "noproxy",
+    ...proxy,
+  };
+}
+
+// Table rows retain the fields used by row actions and the recycle-bin guard.
+// Full configuration fields belong to the editor and export reads.
+function toProfileTableRow(p) {
+  return {
+    ...profileListFields(p, proxyFields(p)),
+    osVersion: p.osVersion,
+    trashed: p.trashed,
+    transferUserName: p.transferUserName,
+    isTemporary: p.isTemporary,
+    expireTime: p.expireTime,
+    maxWindowSort: p.maxWindowSort,
+  };
+}
+
+function toRoxy(p) {
+  const device = resolveFingerprintDeviceSettings(p.privacy);
+  const surfaces = resolveFingerprintSurfaceModes(p.privacy);
+  const proxy = proxyFields(p);
+  return {
+    ...p,
+    ...profileListFields(p, proxy),
+    disableSsl: !!p.privacy?.fingerprint?.sslBlacklist,
+    disableSslList: (p.privacy?.fingerprint?.sslBlacklist || "")
+      .split(",")
+      .filter(Boolean),
+    userAgent: p.privacy?.fingerprint?.userAgent || p.userAgent || '',
+    cookie: p.cookies,
     proxyInfoList:
       p.networkMode === "proxy"
         ? [{ ...proxy, id: p.proxyId, raw: p.proxy, proxyUrl: p.proxy }]
         : [],
-    ...proxy,
     defaultOpenUrl: String(p.advanced?.startUrls || p.startUrl || "")
       .split("\n")
       .filter(Boolean),
@@ -549,4 +574,4 @@ function toRoxy(p) {
   };
 }
 
-module.exports = { fromRoxy, toRoxy };
+module.exports = { fromRoxy, toRoxy, toProfileTableRow };

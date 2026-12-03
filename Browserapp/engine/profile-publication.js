@@ -7,19 +7,21 @@ const pending = new WeakMap();
 const { publishMapChanges } = require('./map-publication');
 
 function emitProfileWriteStatus(engine, action, ids) {
+  const affected = [...ids];
   const launchReceiptIds = [];
-  for (const id of ids) {
+  for (const id of affected) {
     if (engine.running?.has(id)) launchReceiptIds.push(id);
   }
-  engine.emit?.({ type: 'status', action, launchReceiptIds });
+  engine.emit?.({ type: 'status', action, launchReceiptIds }, affected);
 }
 
 async function persistProfileSync(engine, staged) {
   let entries = pending.get(engine);
   if (!entries) { entries = new Map(); pending.set(engine, entries); }
   const changes = [];
-  engine.invalidateStatusCache?.();
+  // The staged assignment and network changes are keyed by these same profiles.
   for (const [id, profile] of staged.profiles) {
+    engine.invalidateStatusCache?.(id);
     const before = engine.profiles.get(id);
     const predecessor = entries.get(id);
     const entry = { id, profile, before,
@@ -50,7 +52,7 @@ async function persistProfileSync(engine, staged) {
       else entries.delete(entry.id);
     }
     assignments.rollback();
-    engine.invalidateStatusCache?.();
+    for (const { id } of changes) engine.invalidateStatusCache?.(id);
     try { emitProfileWriteStatus(engine, 'profile-write-rollback', restored); }
     catch (_) { /* preserve the original write error */ }
     throw error;

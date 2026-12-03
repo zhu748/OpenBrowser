@@ -164,6 +164,15 @@ async function checkLabelProjection() {
   const again = await service.request('labels:list');
   assert.equal(statusCalls, 2);
   assert.deepEqual(again[0].bindWindowIds, ['first', 'second'], 'returned lists must not edit the cached index');
+
+  service.data.filters = [{ labelIds: [2000] }];
+  service.engine.profiles = new Map([['trashed', { id: 'trashed', trashed: true, tag: '3000', proxyId: 'recycled-proxy' }]]);
+  service.engine.status = () => assert.fail('label allocation and proxy deletion only need saved profiles');
+  service.save = async () => {};
+  service.proxyStore = () => ({ remove: ids => ids });
+  assert.equal((await service.request('labels:save', { name: 'New label' })).id, 3001);
+  await assert.rejects(service.request('proxies:delete', { ids: ['recycled-proxy'] }), /1 个窗口（含回收站）/);
+  assert.deepEqual(await service.request('proxies:delete', { ids: ['unbound-proxy'] }), ['unbound-proxy']);
 }
 
 async function checkBatchAssociations() {

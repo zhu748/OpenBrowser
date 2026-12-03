@@ -20,7 +20,7 @@ async function main() {
     async beforeRemove(ids) { before.push(ids); if (removalBarrier) await removalBarrier; },
   });
   const invoke = (action, value, options) => handlers.get(`profiles:${action}`)(null, value, options);
-  assert.equal(handlers.size, 16);
+  assert.equal(handlers.size, 17);
   assert.deepEqual(await invoke('apply-commands', [{ kind: 'modify', id: 'a', baseRev: 1 }]), { ipcResult: 1, ok: true, value: 'applyProfileCommands' });
   assert.deepEqual(calls.at(-1), ['applyProfileCommands', [{ kind: 'modify', id: 'a', baseRev: 1 }], undefined]);
   await invoke('apply-commands', [{ kind: 'patch', id: 'a', baseRev: 1, patch: { note: 'n' } }], { delta: true });
@@ -52,6 +52,18 @@ async function main() {
     assert.equal(invoke(action, 'value'), method); assert.deepEqual(calls.at(-1), [method, 'value']);
   }
   assert.equal(invoke('status'), 'status');
+  engine.profiles = new Map(['a', 'b', 'starting', 'stopping', 'idle', 'unselected'].map(id => [id, { id }]));
+  engine.running = new Map(['unselected', 'missing', 'b', 'a', 'starting', 'stopping'].map(id => [id, {}]));
+  const reads = [];
+  engine.publicRunning = id => {
+    reads.push(id);
+    return { running: id !== 'starting' && id !== 'stopping' };
+  };
+  assert.throws(() => invoke('running-ids', 'a'), /Invalid profile selection/);
+  assert.deepEqual(invoke('running-ids', []), []);
+  assert.deepEqual(invoke('running-ids', ['b', 'a', 'a', 'missing', 'idle', 'stopping', 'starting']), ['a', 'b']);
+  assert.deepEqual(reads, ['a', 'b', 'starting', 'stopping'], 'reads runtime state only for selected saved running records');
+  assert.deepEqual(calls.at(-1), ['status'], 'selection does not build a full status snapshot');
   invoke('check-proxy', { id: 'a' }); assert.deepEqual(calls.at(-1), ['checkProxy', { id: 'a' }, { persist: true }]);
   let release;removalBarrier = new Promise(resolve => { release = resolve; });
   const priorCalls = calls.length,pending = invoke('delete', { ids: ['held'] });
@@ -59,7 +71,7 @@ async function main() {
   removalBarrier = Promise.reject(Error('native cleanup failed'));await assert.rejects(invoke('delete', { ids: ['failed'] }), /native cleanup failed/);assert.equal(calls.length, priorCalls + 1, 'failed cleanup cannot delete a live master profile');removalBarrier = null;
   engine.start = async () => { throw new Error('start failed'); };
   await assert.rejects(invoke('start'), /start failed/);
-  console.log('PROFILE_IPC_SELFTEST OK (trusted registration, 16 channels, validation, selection, errors)');
+  console.log('PROFILE_IPC_SELFTEST OK (trusted registration, 17 channels, validation, selection, errors)');
 }
 
 main().catch((error) => { console.error(error); process.exitCode = 1; });

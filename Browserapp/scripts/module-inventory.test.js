@@ -35,8 +35,15 @@ test('distinguishes tests, fixtures, resources, and historical evidence', () => 
   assert.deepEqual(classify('docs/rebuild/evidence/acceptance/run.log'), ['documentation-evidence', 'reference']);
 });
 
-test('classifies local services separately from assembled renderer modules and packaged skills', () => {
+test('records workbench, Agent and storage ownership independently of assembled renderer modules', () => {
   assert.deepEqual(classify('Browserapp/rebuild/routes/collections.js'), ['workbench-services', 'supported']);
+  assert.deepEqual(classify('Browserapp/rebuild/profile-index.js'), ['workbench-services', 'supported']);
+  assert.deepEqual(classify('Browserapp/main/window-tray.js'), ['desktop-host', 'supported']);
+  assert.deepEqual(classify('Browserapp/rebuild/local-store.js'), ['storage', 'supported']);
+  assert.deepEqual(classify('Browserapp/rebuild/agent-service.js'), ['agent-services', 'supported']);
+  assert.deepEqual(classify('Browserapp/rebuild/agent-history.js'), ['agent-services', 'supported']);
+  assert.deepEqual(classify('Browserapp/rebuild/agent-channel.js'), ['workbench', 'supported']);
+  assert.deepEqual(classify('Browserapp/rebuild/agent-task-history.mjs'), ['workbench', 'supported']);
   assert.deepEqual(classify('Browserapp/rebuild/workbench-table.mjs'), ['workbench', 'supported']);
   assert.deepEqual(classify('Browserapp/rebuild/skills/automation-script-writing/SKILL.md'), ['skill-packages', 'supported']);
   assert.deepEqual(classify('Browserapp/automation/protocol/event-map.js'), ['protocol-contracts', 'supported']);

@@ -2,6 +2,8 @@
 const assert = require("node:assert/strict");
 const { buildProfileIndex } = require("./profile-index");
 const { queryProfiles } = require("./profile-query");
+const { LocalService } = require("./local-service");
+const { TrackedProfileMap } = require("../engine/profile-revisions");
 
 process.env.TZ = "America/New_York";
 const start = "2026-03-08T00:00:00-05:00", end = "2026-03-09T00:00:00-04:00";
@@ -83,6 +85,127 @@ try {
   Date.parse = parse;
 }
 
+function checkProfileIndexRefresh() {
+  const records = [
+    { id: "a", name: "Bravo", number: 1, groupId: "project,one", updatedAt: earlier,
+      proxyId: "proxy", tag: "1", platform: { startUrl: "https://old.example.test/" } },
+    { id: "b", name: "Alpha", number: 2, groupId: "project,one", updatedAt: later },
+    { id: "c", name: "Charlie", number: 3 },
+  ];
+  const profiles = new TrackedProfileMap(records.map(row => [row.id, row]));
+  const running = new Map([["b", { running: true, engine: "firefox" }], ["a", { running: true }], ["absent", {}]]);
+  const runtimeReads = [];
+  const local = Object.assign(Object.create(LocalService.prototype), {
+    engine: {
+      profiles, running,
+      publicRunning(id) { runtimeReads.push(id); return running.get(id); },
+      publicProfileView(profile, runtime) { return { ...profile, ...runtime }; },
+    },
+    data: { groups: [{ id: "project,one", projectName: "Original" }], labels: [{ id: 1, name: "Old", color: "#aaaaaa" }] },
+  });
+  assert.equal(local.decorate(records[0]).projectName, "Original");
+  assert.equal(local.profileProjection, undefined, "one editor row only needs catalog lookups");
+
+  const ids = params => queryProfiles(local, params).rows.map(row => row.id);
+  const nameOrder = { orderName: "windowName" };
+  const updateOrder = { orderName: "updateTime" };
+  assert.deepEqual(ids(nameOrder), ["b", "a", "c"]);
+  assert.deepEqual(ids(updateOrder), ["c", "a", "b"]);
+  assert.deepEqual(ids({ ...nameOrder, scopeProjectId: "project,one" }), ["b", "a"]);
+  assert.deepEqual(ids({ scopeProjectId: "project,one", projectIds: ["local-default"] }), []);
+  assert.deepEqual(ids({ projectIds: ["local-default"] }), ["c"]);
+  runtimeReads.length = 0;
+  assert.deepEqual(ids({ openStatus: true, queryValue: "Bravo" }), ["a"]);
+  assert.deepEqual(runtimeReads, ["a"], "metadata predicates run before browser state reads");
+  runtimeReads.length = 0;
+  assert.deepEqual(ids({ openStatus: true, coreType: ["Firefox"] }), ["b"]);
+  assert.deepEqual(ids({ openStatus: true }), ["a", "b"], "open results retain saved order");
+
+  const index = local.profileIndex();
+  const labels = index.labelProfiles;
+  const cachedOrders = [...index.sortOrders.values()];
+  profiles.set("b", { ...profiles.get("b"), note: "edited remark" });
+  assert.equal(local.profileIndex(), index);
+  assert.equal(index.labelProfiles, labels);
+  assert.deepEqual([...index.sortOrders.values()], cachedOrders);
+  assert.deepEqual(ids({ queryValue: "edited remark" }), ["b"]);
+
+  // TrackedProfileMap also detects existing-object mutations once published.
+  const first = profiles.get("a");
+  Object.assign(first, { name: "Aardvark", updatedAt: "2026-06-02T06:00:00.000Z", tag: "2", proxyId: "new-proxy" });
+  first.platform.startUrl = "https://new.example.test/";
+  profiles.set("a", first);
+  local.data.groups = [{ id: "project,one", projectName: "Renamed" }];
+  local.data.labels = [{ id: 2, name: "Fresh", color: "#bbbbbb" }];
+  assert.equal(local.profileIndex(), index);
+  assert.deepEqual(ids(nameOrder), ["a", "b", "c"]);
+  assert.deepEqual(ids(updateOrder), ["c", "b", "a"]);
+  assert.deepEqual(ids({ startUpdateDate: "2026-06-02", endUpdateDate: "2026-06-02" }), ["a"]);
+  assert.deepEqual(ids({ queryKey: "tag", queryValue: "fresh" }), ["a"]);
+  assert.deepEqual(ids({ queryKey: "project_name", queryValue: "renamed" }), ["a", "b"]);
+  assert.equal(index.proxyProfiles.has("proxy"), false);
+  assert.deepEqual(index.proxyProfiles.get("new-proxy"), [{ id: "a", windowName: "Aardvark", windowSortNum: 1 }]);
+  assert.deepEqual([...index.labelProfiles], [[2, ["a"]]]);
+  assert.deepEqual([...index.platformUrls], ["https://new.example.test/"]);
+
+  profiles.set("b", { ...profiles.get("b"), name: "Uncommitted index change" });
+  profiles.set("a", { ...first, trashed: true });
+  assert.deepEqual(ids({ isDelete: true, scopeProjectId: "project,one" }), ["a"]);
+  assert.notEqual(local.profileIndex(), index);
+  assert.equal(index.snapshot[1].name, "Alpha", "an unusable incremental batch must not partially update its index");
+  const beforeGap = local.profileIndex();
+  for (let i = 0; i <= 128; i++) profiles.set("c", { ...profiles.get("c"), note: String(i) });
+  assert.deepEqual(ids({ queryValue: "128" }), ["c"]);
+  assert.notEqual(local.profileIndex(), beforeGap);
+  profiles.delete("b");
+  assert.deepEqual(ids({}), ["c"]);
+}
+
+checkProfileIndexRefresh();
+
+async function checkTableProjection() {
+  const { publicProfileView } = require("../engine/status-api");
+  const active = {
+    id: "window", name: "Proxy window", number: 3, note: "Memo", groupId: "7", tag: "5", favorite: true,
+    engine: "chromium", engineVersion: "latest", os: "Linux", osVersion: "Ubuntu",
+    networkMode: "proxy", proxy: "http://example-user:example-pass@proxy.example.test:8080",
+    advanced: { startUrls: "https://example.test/", blockUrls: "ignored.example.test" },
+    privacy: { customArgs: "--headless" }, cookies: "fixture-cookie", prefs: { draft: "fixture" },
+    platform: { accounts: [{ accountId: "account", url: "https://example.test", username: "account-user", password: "private", totpSecret: "private" }] },
+  };
+  const trash = { id: "trash", name: "Recycled window", number: 2, trashed: true, trashedAt: later };
+  const profiles = new TrackedProfileMap([[active.id, active], [trash.id, trash]]);
+  const running = new Map([[active.id, { running: true, engine: "firefox" }]]);
+  const service = Object.assign(Object.create(LocalService.prototype), {
+    engine: { profiles, running, publicProfileView, publicRunning: id => running.get(id) ?? { running: false },
+      networkInfo: new Map([[active.id, { ip: "192.0.2.1", countryCode: "US" }]]), assignments: new Map(),
+      status: () => assert.fail("a table query must not prepare a full status snapshot"),
+    },
+    data: { groups: [{ id: 7, projectName: "Project" }], labels: [{ id: 5, name: "Label", color: "#000000" }] },
+    load: async () => {},
+  });
+  const request = options => service.request("profiles:query", options);
+  const [full, table] = await Promise.all([request({}), request({ projection: "table", openStatus: true })]);
+  const [row] = table.rows;
+  assert.equal(table.total, full.total);
+  assert.equal(row.openStatus, true);
+  assert.equal(row.coreType, "Firefox");
+  assert.equal(row.projectName, "Project");
+  assert.equal(row.labelInfo[0].labelName, "Label");
+  assert.equal(row.lastIp, "192.0.2.1");
+  assert.equal(row.proxyUserName, "example-user", "row proxy actions still receive the normalized endpoint");
+  assert.equal(row.windowPlatformList[0].platformPassword, "");
+  assert.equal(row.windowPlatformList[0].accountId, "account");
+  for (const key of Object.keys(row)) assert.deepEqual(row[key], full.rows[0][key], key);
+  for (const key of ["advanced", "privacy", "prefs", "cookie", "cookies", "proxyInfoList", "platform", "defaultOpenUrl"])
+    assert.ok(!Object.hasOwn(row, key), `the table does not ship ${key}`);
+  assert.equal(full.rows[0].defaultOpenUrl[0], "https://example.test/");
+  assert.ok(Buffer.byteLength(JSON.stringify(table)) < Buffer.byteLength(JSON.stringify(full)));
+  const [recycled] = (await request({ projection: "table", isDelete: true })).rows;
+  assert.equal(recycled.trashedAt, later);
+  assert.equal(recycled.rev, profiles.revisionOf(trash.id));
+}
+
 async function checkStatusSnapshot(sqlite) {
   const fs = require("node:fs/promises");
   const os = require("node:os");
@@ -91,7 +214,6 @@ async function checkStatusSnapshot(sqlite) {
   const { ProfileStoreSqlite } = require("../automation/profile-store-sqlite");
   const { encryptCredentialJson } = require("../credential-crypto");
   const { KERNEL_POLICY_VERSION } = require("../engine/state-storage");
-  const { LocalService } = require("./local-service");
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "ob-status-query-"));
   const savedKey = process.env.OPENBROWSER_MASTER_KEY;
   const isSupported = ProfileStoreSqlite.isSupported;
@@ -220,12 +342,13 @@ async function checkStatusSnapshot(sqlite) {
 }
 
 async function main() {
+  await checkTableProjection();
   const { ProfileStoreSqlite } = require("../automation/profile-store-sqlite");
   const errors = [];
   for (const sqlite of ProfileStoreSqlite.isSupported() ? [true, false] : [false]) {
     try { await checkStatusSnapshot(sqlite); } catch (error) { errors.push(error); }
   }
   if (errors.length) throw new AggregateError(errors, "status query recovery failed");
-  console.log("PROFILE_QUERY_SELFTEST OK (ordered dates, paging and status snapshot recovery)");
+  console.log("PROFILE_QUERY_SELFTEST OK (ordered dates, table projection, paging and status snapshot recovery)");
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

@@ -23,6 +23,8 @@ async function checkPagedQueries(root) {
   assert.notStrictEqual((await query({ page_size: 1 })).rows[0].name, first.rows[0].name);
   assert.strictEqual((await query({ page_size: 1, page_index: 2 })).rows[0].id, 'tie');
   assert.deepStrictEqual((await query({ proxyProtocol: 'http' })).rows.map(item => item.id), ['tie', 'old']);
+  assert.deepStrictEqual((await query({ proxyProtocol: 'http', page_size: 1, page_index: 2 })).rows.map(item => item.id), ['old']);
+  assert.deepStrictEqual(await query({ proxyProtocol: 'http', page_size: 1, page_index: 3 }), { rows: [], total: 2 });
   assert.deepStrictEqual((await query({ orderName: 'createTime' })).rows.map(item => item.id), ['old', 'first', 'tie']);
   const summaries = (params = {}) => service.request('proxies:summaries-page', params);
   const page = await summaries({ page: 2, size: 1 });
@@ -31,9 +33,20 @@ async function checkPagedQueries(root) {
   assert.deepStrictEqual(page.rows[0], (await service.request('proxies:summaries'))[1]);
   assert.strictEqual((await summaries({ query: 'TIE.TEST:8080', protocol: 'http' })).total, 1);
   assert.strictEqual((await summaries({ query: 'tie', protocol: 'socks5' })).total, 0);
-  await store.markCheck('tie', { ip: '192.0.2.1', countryCode: 'US' });
+  const previous = store.data.items.find(item => item.id === 'tie');
+  const [firstCheck, secondCheck] = await Promise.all([
+    store.markCheck('tie', { ip: '192.0.2.2', countryCode: 'US' }),
+    store.markCheck('tie', { ip: '192.0.2.1', countryCode: 'US' }),
+  ]);
+  assert.strictEqual(previous.lastIp, '', 'a published record must not be mutated in place');
+  assert.strictEqual(firstCheck.lastIp, '192.0.2.2');
+  assert.strictEqual(secondCheck.lastIp, '192.0.2.1');
+  secondCheck.lastIp = 'changed acknowledgement';
+  assert.strictEqual(store.get('tie').lastIp, '192.0.2.1');
   assert.deepStrictEqual((await query({ proxyLastCountry: 'us', queryKey: 'proxyLastCountry', queryValue: 'US' })).rows.map(item => item.id), ['tie']);
   await store.remove('first');
+  assert.strictEqual(store.get('first'), null);
+  assert.strictEqual(store.get('tie').host, 'tie.test');
   assert.deepStrictEqual((await query()).rows.map(item => item.id), ['tie', 'old']);
   await store.replaceAll([row('replacement', 'http', '04')]);
   assert.deepStrictEqual((await query()).rows.map(item => item.id), ['replacement']);
@@ -47,6 +60,31 @@ async function checkPagedQueries(root) {
   assert.strictEqual((await query()).rows[0].id, 'replacement');
 }
 
+async function checkLookupSnapshots(file) {
+  await fs.writeFile(file, JSON.stringify({ version: 2, items: [
+    { id: 'duplicate', raw: 'http://retained.test:8080' },
+    { id: 'duplicate', raw: 'http://later.test:8080' },
+    { id: 0, raw: 'broken record' },
+  ] }));
+  const store = new ProxyStore(file);
+  await store.load();
+  const copy = store.get('duplicate');
+  assert.strictEqual(copy.host, 'retained.test', 'legacy duplicates resolve in file order');
+  copy.name = 'only a returned copy';
+  assert.notStrictEqual(store.get('duplicate').name, copy.name);
+  await store.update('duplicate', { name: 'edited' });
+  assert.strictEqual(store.get('duplicate').name, 'edited');
+  assert.strictEqual(store.get(0).raw, 'broken record');
+  const repaired = await store.update(0, { raw: 'http://repaired.test:8080' });
+  assert.strictEqual(store.get(0), null, 'repairing a missing legacy ID invalidates the reused positions');
+  assert.strictEqual(store.get(repaired.id).host, 'repaired.test');
+  await store.remove('duplicate');
+  assert.strictEqual(store.get('duplicate'), null);
+  assert.strictEqual(store.get(repaired.id).host, 'repaired.test');
+  await store.load();
+  assert.strictEqual(store.get(repaired.id).host, 'repaired.test');
+}
+
 async function main() {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'openbrowser-proxy-persistence-'));
   const filePath = path.join(directory, 'proxy-library.json');
@@ -55,6 +93,7 @@ async function main() {
     const pages = path.join(directory, 'pages');
     await fs.mkdir(pages);
     await checkPagedQueries(pages);
+    await checkLookupSnapshots(path.join(directory, 'lookup-proxies.json'));
     await fs.writeFile(filePath, JSON.stringify({
       version: 1,
       items: [

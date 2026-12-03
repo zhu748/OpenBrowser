@@ -81,7 +81,7 @@ async function fixture(t, sqlite) {
     '../../engine/profile-sanitizer': { sanitizeProfile: normalizeOrdinary },
     '../fingerprint-draft': { profileFromPreview: unsupported, savePreviewProfiles: unsupported },
   });
-  const allowed = new Set(['profiles:query', 'profiles:edit-data', 'profiles:patch']);
+  const allowed = new Set(['profiles:query', 'profiles:read', 'profiles:edit-data', 'profiles:patch']);
   const registry = createLocalRouteRegistry([routes.filter(([name]) => allowed.has(name))]);
   const { LocalService } = await loadExact('rebuild/local-service.js', {
     './profile-dto': dto,
@@ -131,7 +131,7 @@ async function fixture(t, sqlite) {
   });
   vm.runInContext(bridgeCode, bridge);
   bridge.electronAPI.on('local:profiles-change', () => activity.push('table refresh event'));
-  const { data: { rows } } = await bridge.__localApi.window.userGetWindowInfoListList({});
+  const { data: { rows } } = await bridge.__localApi.window.userGetWindowInfoListList({ projection: 'table' });
   const first = rows.find(row => row.id === sourceId);
   const other = structuredClone(rows.find(row => row.id === otherId));
   assert.equal(first.windowPlatformList.length, 1);
@@ -143,10 +143,12 @@ async function fixture(t, sqlite) {
 
   const profileRow = await read(frontend + 'row/profile-row.mjs');
   const proxyModel = await read(frontend + 'use-profile-proxy.mjs');
-  const bindings = { api: bridge.__localApi, unref: value => value, isFunction: value => typeof value === 'function',
+  const bindings = { api: bridge.__localApi, __localRequest: bridge.__localRequest,
+    unref: value => value, isFunction: value => typeof value === 'function',
     useListCache: () => ({ invalidateCache: key => cache.push(key) }), cacheKeys: { ACCOUNT_LIST: 'accounts' },
-    useProxyForm: () => ({}), requestType: { AddPlatform: 'add_platform' }, editKind: { PlatformAdd: 'platform_add' },
-    h: (_component, props) => props, NewAccount: {}, $t: key => key };
+    useProxyForm: () => ({}), requestType: { AddPlatform: 'add_platform', EditPlatform: 'edit_platform' },
+    editKind: { PlatformAdd: 'platform_add', PlatformEdit: 'platform_edit' },
+    h: (_component, props) => props, NewAccount: {}, BatchAccountEditor: {}, $t: key => key };
   const { useAccountMenu, useProfileProxyOperations, updateAccountRow } = vm.runInNewContext(
     [decl(proxyModel, 'accountFields'), decl(proxyModel, 'pick'), decl(proxyModel, 'updateAccounts'),
       'const updateAccountRow = updateAccounts;', decl(profileRow, 'useProfileProxyOperations'),
@@ -154,10 +156,11 @@ async function fixture(t, sqlite) {
   const drawerInstance = { showDrawer: async options => { drawer = options; }, hideDrawer: () => { dismissed++; } };
   const onlyErrorToast = (code, message) => { if (code !== 0) errors.push(message); };
   const common = { data: row, drawerInstance, onlyErrorToast, workspaceName: 'Fixture', emit: noop };
-  const options = useAccountMenu({
+  const accountMenu = useAccountMenu({
     ...common, check: () => true, saveLocalTrack: noop,
     updateProfile: useProfileProxyOperations(common).updateProfile,
-  }).getAccountModel().find(item => item.name === 'addPlatformAccount');
+  }).getAccountModel();
+  const options = accountMenu.find(item => item.name === 'addPlatformAccount');
   assert.ok(options.visible);
 
   const formSource = (await read(frontend + 'row/ProfileAccountEditorForm.vue')).split('<script setup>')[1].split('</script>')[0];
@@ -213,8 +216,14 @@ async function fixture(t, sqlite) {
       const props = drawer.slots.container();
       return { save: form(props), close: props.onClose };
     },
+    async showEditor() {
+      const option = accountMenu.find(item => item.name === 'editPlatformAccount');
+      assert.ok(option.visible);
+      await option.command();
+      return drawer.slots.container();
+    },
     async visible() {
-      const result = await bridge.__localApi.window.userGetWindowInfoListList({});
+      const result = await bridge.__localApi.window.userGetWindowInfoListList({ projection: 'table' });
       return result.data.rows.find(value => value.id === sourceId);
     },
     async reopen() {
@@ -225,6 +234,22 @@ async function fixture(t, sqlite) {
     },
   };
 }
+
+test('the row account editor loads its own details and keeps confirmed credentials off the table', { timeout: 10000 }, async t => {
+  const f = await fixture(t, false);
+  const { datas, onConfirm } = await f.showEditor();
+  assert.deepEqual(f.calls, [['profiles:read', { id: sourceId }]]);
+  assert.equal(datas[0].platformPassword, oldCredentials.password);
+  assert.equal(datas[0].platformEfa, oldCredentials.totpSecret);
+  assert.deepEqual(f.row, f.rowBefore);
+  await onConfirm({ platformUrlIds: [], windowPlatformList: [entry] });
+  const [visible] = f.row.windowPlatformList;
+  assert.equal(visible.platformUserName, entry.platformUserName);
+  assert.ok(!Object.hasOwn(visible, 'platformPassword') && !Object.hasOwn(visible, 'platformEfa'));
+  assert.deepEqual([f.dismissed(), f.cache, f.errors], [1, ['accounts'], []]);
+  const [stored] = (await f.reopen()).platform.accounts;
+  assert.ok(containsFields(stored, { password: entry.platformPassword, totpSecret: entry.platformEfa }));
+});
 
 for (const sqlite of [true, false]) {
   test(`${sqlite ? 'SQLite' : 'encrypted JSON'}: single row Add Account preserves the latest persisted old fields`,

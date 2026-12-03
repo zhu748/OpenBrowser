@@ -18,21 +18,23 @@ async function main() {
   await Promise.resolve();
   for (let i = 0; i < 100; i++) counter.refresh();
   assert.equal(pending.length, 1);
-  pending[0].resolve({ count: 1000 });
+  pending[0].resolve({ total: 1000, running: 3 });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(pending.length, 2, 'bursts coalesce to one trailing request');
-  pending[1].resolve({ count: 1001 });
+  pending[1].resolve({ total: 1001, running: 4 });
   await first;
-  assert.deepEqual(values, [1000, 1001]);
+  const published = [{ total: 1000, running: 3 }, { total: 1001, running: 4 }];
+  assert.deepEqual(values, published);
   const failing = counter.refresh(); await Promise.resolve(); pending[2].reject(Error('offline')); await failing;
-  assert.deepEqual(values, [1000, 1001], 'failed reads preserve the last count');
-  assert.equal(errors.length, 1);
-  const late = counter.refresh(); await Promise.resolve(); counter.dispose(); pending[3].resolve({ count: 1 }); await late;
-  assert.deepEqual(values, [1000, 1001]);
-  await counter.refresh(); assert.equal(pending.length, 4);
+  const invalid = counter.refresh(); await Promise.resolve(); pending[3].resolve({ total: 2, running: 3 }); await invalid;
+  assert.deepEqual(values, published, 'failed reads preserve both last counts');
+  assert.equal(errors.length, 2);
+  const late = counter.refresh(); await Promise.resolve(); counter.dispose(); pending[4].resolve({ total: 1, running: 1 }); await late;
+  assert.deepEqual(values, published);
+  await counter.refresh(); assert.equal(pending.length, 5);
   let reads = 0, trailing;
-  const reentrant = createUsageCounter({ read: async () => ({ count: ++reads }), update(value) {
-    if (value === 1) queueMicrotask(() => { trailing = reentrant.refresh(); });
+  const reentrant = createUsageCounter({ read: async () => ({ total: ++reads, running: 0 }), update({ total }) {
+    if (total === 1) queueMicrotask(() => { trailing = reentrant.refresh(); });
   }, onError: assert.fail });
   await Promise.all([reentrant.refresh(), reentrant.refresh()]);
   await trailing;
@@ -51,6 +53,7 @@ async function main() {
     const values = profiles.values.bind(profiles);
     profiles.values = () => { scans++; return values(); };
     service.decorate = () => { throw Error('count must not expand profile DTOs'); };
+    assert.deepEqual(await service.request('profiles:usage'), { total: 990, running: 1 });
     assert.deepEqual(await service.request('profiles:count'), { count: 990 });
     assert.deepEqual(await service.request('profiles:running-count'), { count: 1 });
     assert.deepEqual(await service.request('profiles:count'), { count: 990 });
@@ -58,7 +61,8 @@ async function main() {
     profiles.set('new', { id: 'new', name: 'New' });
     assert.deepEqual(await service.request('profiles:count'), { count: 991 });
     profiles.set('new', { id: 'new', name: 'New', trashed: true });
-    assert.deepEqual(await service.request('profiles:count'), { count: 990 });
+    service.engine.running.delete('10');
+    assert.deepEqual(await service.request('profiles:usage'), { total: 990, running: 0 });
   } finally { await service.agent.shutdown(); await fs.rm(root, { recursive: true, force: true }); }
   console.log('WORKBENCH_USAGE OK (revision cache, no status snapshot, burst coalescing, failure preservation, unmount isolation)');
 }

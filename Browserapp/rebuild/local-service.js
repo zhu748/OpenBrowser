@@ -2,7 +2,7 @@
 const { localStorePath, readLocalStore, writeLocalStore } = require("./local-store");
 const clone = (v) => structuredClone(v);
 const { fromRoxy, toRoxy } = require("./profile-dto");
-const { buildProfileIndex, decorateProfile } = require("./profile-index");
+const { buildProfileIndex, refreshProfileIndex, buildProfileLookups, decorateProfile } = require("./profile-index");
 const { resolveLocalRoute } = require("./local-route-registry");
 
 function removeLegacyActivityNotifications(data) {
@@ -165,27 +165,34 @@ class LocalService {
   readSetting(key) {
     return this.enqueueLocal(() => clone(this.data.settings?.[key]));
   }
-  profileIndex(snapshot) {
-    const profiles = this.engine.profiles,
-      version = profiles?.version,
-      groups = this.data.groups,
-      labels = this.data.labels;
-    const fromSavedProfiles = version !== undefined && typeof this.engine.publicProfileView === "function";
-    if (!fromSavedProfiles) snapshot ??= this.engine.status();
-    const cached = this.profileProjection;
-    if (
-      cached && cached.groups === groups && cached.labels === labels &&
-      cached.fromSavedProfiles === fromSavedProfiles &&
-      (fromSavedProfiles ? cached.profiles === profiles && cached.version === version : cached.snapshot === snapshot)
-    ) {
-      return cached;
-    }
-    if (fromSavedProfiles) snapshot = [...profiles.values()];
-    this.profileProjection = buildProfileIndex({ snapshot, profiles, version, groups, labels, fromSavedProfiles });
-    return this.profileProjection;
+  profileLookups() {
+    const { groups, labels } = this.data;
+    const cached = this.profileCatalog;
+    if (cached && cached.groups === groups && cached.labels === labels) return cached;
+    return this.profileCatalog = { groups, labels, ...buildProfileLookups(groups, labels) };
   }
-  decorate(profile, index = this.profileIndex()) {
-    return decorateProfile(profile, index);
+  profileIndex() {
+    const { profiles } = this.engine;
+    const version = profiles?.version;
+    const fromSavedProfiles = version !== undefined && typeof this.engine.publicProfileView === "function";
+    const snapshot = fromSavedProfiles ? null : this.engine.status();
+    const lookups = this.profileLookups();
+    const cached = this.profileProjection;
+    if (cached?.fromSavedProfiles === fromSavedProfiles) {
+      const reusable = fromSavedProfiles
+        ? cached.profiles === profiles && (cached.version === version || refreshProfileIndex(cached, version))
+        : cached.snapshot === snapshot;
+      if (reusable) {
+        cached.lookups = lookups;
+        return cached;
+      }
+    }
+    return this.profileProjection = buildProfileIndex({
+      snapshot: snapshot ?? [...profiles.values()], profiles, version, lookups, fromSavedProfiles,
+    });
+  }
+  decorate(profile, lookups = this.profileLookups()) {
+    return decorateProfile(profile, lookups);
   }
   request(method, payload = {}) {
     // The original engine owns process/proxy concurrency. Do not hold local JSON

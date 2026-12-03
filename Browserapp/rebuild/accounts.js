@@ -1,7 +1,7 @@
 "use strict";
 const { isDeepStrictEqual } = require("node:util");
 const { pageBounds } = require("./page-bounds");
-const { accountBindings } = require("./account-bindings");
+const { accountBindings, accountProfileTargets } = require("./account-bindings");
 const { normalizeAccount } = require("../automation/account-store");
 const { assertProfileId } = require("../automation/isolation");
 const { sanitizeProfile } = require("../engine/profile-sanitizer");
@@ -199,14 +199,17 @@ async function requestAccounts(service, method, payload) {
     if (ids.size !== payload.windowIds.length) throw Error("请选择不同的窗口");
     await store.runExclusive(async () => {
       const current = store.get(id);
-      for (const id of ids) {
-        if (engine.profileForEdit(id).profile.trashed) throw Error("不能绑定回收站窗口");
+      const selectedProfiles = new Map();
+      for (const profileId of ids) {
+        const original = engine.profileForEdit(profileId);
+        if (original.profile.trashed) throw Error("不能绑定回收站窗口");
+        if (!linked(original.profile, id)) selectedProfiles.set(profileId, original);
       }
       const changes = [];
-      for (const candidate of engine.profiles.values()) {
+      for (const candidate of accountProfileTargets(engine.profiles, [id], ids)) {
         const selected = ids.has(candidate.id);
         if (candidate.trashed || selected === Boolean(linked(candidate, id))) continue;
-        const original = engine.profileForEdit(candidate.id);
+        const original = selectedProfiles.get(candidate.id) ?? engine.profileForEdit(candidate.id);
         const accounts = (original.profile.platform?.accounts || []).filter(row => row.accountId !== id);
         if (selected) accounts.push(nativeAccount(current));
         if (accounts.length > 20) throw Error("窗口最多可绑定 20 个账号");
@@ -241,13 +244,7 @@ async function requestAccounts(service, method, payload) {
         else next.delete(id);
       }
       const changes = [];
-      for (const candidate of engine.profiles.values()) {
-        if (
-          !candidate.platform?.accounts?.some((row) =>
-            changed.has(row.accountId),
-          )
-        )
-          continue;
+      for (const candidate of accountProfileTargets(engine.profiles, [...changed.keys()])) {
         const original = engine.profileForEdit(candidate.id),
           accounts = original.profile.platform.accounts.flatMap((row) =>
             !changed.has(row.accountId)

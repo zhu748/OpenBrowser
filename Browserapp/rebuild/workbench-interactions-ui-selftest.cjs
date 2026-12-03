@@ -12,7 +12,9 @@ async function main() {
   let app;
   try {
     app = await electron.launch({ executablePath: require('electron'),
-      args: [...(process.platform === 'linux' ? ['--no-sandbox', '--ozone-platform=headless', '--disable-gpu'] : []), path.resolve(__dirname, '..')],
+      args: [...(process.platform === 'linux'
+        ? ['--no-sandbox', '--ozone-platform=headless', '--disable-gpu', '--ozone-override-screen-size=1366,768']
+        : []), path.resolve(__dirname, '..')],
       env: { ...process.env, OPENBROWSER_USER_DATA: root, OPENBROWSER_API_PORT: '0',
         OPENBROWSER_MASTER_KEY_FILE: path.join(root, 'master.key') } });
     const page = await app.firstWindow();

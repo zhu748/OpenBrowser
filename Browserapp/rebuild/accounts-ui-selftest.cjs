@@ -155,18 +155,15 @@ const repo = path.resolve(__dirname, "../..");
       .first()
       .waitFor();
     await page.getByText("OPE-1", { exact: true }).last().waitFor();
-    const accountRow = page.getByRole("row").filter({ hasText: "edited@example.test" });
-    await accountRow.hover();
-    await accountRow.locator("button.row-hover-action").click();
-    const picker = page.locator(".profile-select");
-    await picker.getByText("账号关联窗口", { exact: true }).first().waitFor();
-    const confirm = picker.getByRole("button", { name: "确认保存", exact: true });
-    await waitUntil(() => confirm.isEnabled());
     await app.evaluate(({ ipcMain }) => {
       const original = ipcMain._invokeHandlers.get("rebuild:request");
+      globalThis.accountPickerReads = [];
       let failed = false;
       ipcMain.removeHandler("rebuild:request");
       ipcMain.handle("rebuild:request", (event, method, payload) => {
+        if (method === "profiles:query" || method === "profiles:references") {
+          globalThis.accountPickerReads.push({ method, projection: payload.projection, dirIds: payload.dirIds });
+        }
         if (!failed && method === "accounts:bind") {
           failed = true;
           return { ipcResult: 1, ok: false, error: { message: "测试账号关联保存失败" } };
@@ -174,6 +171,19 @@ const repo = path.resolve(__dirname, "../..");
         return original(event, method, payload);
       });
     });
+    const accountRow = page.getByRole("row").filter({ hasText: "edited@example.test" });
+    await accountRow.hover();
+    await accountRow.locator("button.row-hover-action").click();
+    const picker = page.locator(".profile-select");
+    await picker.getByText("账号关联窗口", { exact: true }).first().waitFor();
+    const confirm = picker.getByRole("button", { name: "确认保存", exact: true });
+    await waitUntil(() => confirm.isEnabled());
+    const checkbox = picker.getByRole("row").filter({ hasText: "账号关联窗口" }).locator('input[type="checkbox"]');
+    await waitUntil(() => checkbox.isChecked());
+    const pickerReads = await app.evaluate(() => globalThis.accountPickerReads);
+    assert.ok(pickerReads.some(read => read.method === "profiles:references" && read.dirIds?.includes(profile.id)));
+    const pickerPages = pickerReads.filter(read => read.method === "profiles:query");
+    assert.ok(pickerPages.length > 0 && pickerPages.every(read => read.projection === "table"));
     await confirm.click();
     const saveError = picker.getByRole("alert");
     await saveError.waitFor();

@@ -66,11 +66,11 @@ async function loadLinked() {
     const rows = [];
     for (let offset = 0; offset < ids.length; offset += 500) {
       const batch = ids.slice(offset, offset + 500);
-      const { code, data, msg } = await api.window.userGetWindowInfoListList({
+      const { code, data, msg } = await api.window.userGetWindowReferences({
         page_index: 1, page_size: batch.length, [field]: batch, isDelete: 0,
       });
       if (code !== 0 || !Array.isArray(data?.rows)) throw Error(msg || $t('窗口加载失败'));
-      rows.push(...data.rows);
+      rows.push(...data.rows.map(row => ({ id: row.dirId })));
     }
     selection.value = rows;
     selectionReady.value = true;
@@ -117,7 +117,7 @@ function setSelection(rows) {
   if (selectionReady.value && !saving.value) selection.value = rows;
 }
 function load(params) {
-  return api.window.userGetWindowInfoListList({ ...params, isDelete: 0 });
+  return api.window.userGetWindowInfoListList({ ...params, isDelete: 0, projection: 'table' });
 }
 function toggleRemark(cache) {
   cache.extend = !cache.extend;

@@ -93,7 +93,7 @@ export function useProfileTable(props, emit) {
       return o.window.userGetWindowInfoListList({
         ...profileTableParams(tableRef.value.getParams(), project),
         ...(project !== undefined && { scopeProjectId: project }),
-        page_index: 1, page_size: ids.length, dirIds: ids, isDelete: 0,
+        page_index: 1, page_size: ids.length, dirIds: ids, isDelete: 0, projection: 'table',
       });
     },
     remove: async (ids, permanent) => {

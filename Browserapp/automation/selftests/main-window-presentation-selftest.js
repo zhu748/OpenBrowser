@@ -13,6 +13,7 @@ const { runInNewContext } = require('node:vm');
 const { parse } = require('acorn');
 const { mainWindowBounds } = require('../../main/desktop-chrome');
 const { createWindowCloseHandler } = require('../../main/window-close');
+const { createWindowTray } = require('../../main/window-tray');
 const { createSyncSession } = require('../../main/sync-session');
 const { createQuitCleanup } = require('../../main/quit-cleanup');
 const { createDesktopStartup } = require('../../main/startup');
@@ -441,7 +442,10 @@ test('quit waits for a late automation mount to close and drains an existing mou
     const context = {
       cloudOps: {}, app: {}, engine: {}, liveSync: {}, syncSession: {}, tile() {}, emit() {},
       process: { env: {} }, automation: null,
-      startAutomation(options) { opened.resolve(options); return stack.promise; },
+      require(id) {
+        assert.equal(id, './automation');
+        return { startAutomation(options) { opened.resolve(options); return stack.promise; } };
+      },
     };
     const initialize = mainFunction('initializeAutomation', context);
     const stop = mainFunction('stopAutomationForQuit', context);
@@ -1248,27 +1252,40 @@ test('tray and second-launch restore requests do not revive the shell during qui
   }
 });
 
-test('a failed tray setup leaves a restorable minimized window and allows tray retry', () => {
+test('a failed tray setup leaves a restorable minimized window and allows tray retry', async (t) => {
   let fail = true;
   const calls = [];
+  const trays = [];
+  const warn = t.mock.method(console, 'warn', () => {});
   class Tray extends EventEmitter {
+    constructor() { super(); trays.push(this); }
     setToolTip() {}
-    setContextMenu() { if (fail) throw Error('tray unavailable'); }
+    setContextMenu(menu) { if (fail) throw Error('tray unavailable'); this.menu = menu; }
     destroy() { calls.push('destroy'); }
   }
-  const context = {
-    Tray, tray: null, nativeImage: {}, process: { platform: 'win32' },
-    Menu: { buildFromTemplate: items => items }, trayIconImage() {}, closeActionStrings: () => ({}),
-    console: { warn() {} },
-  };
-  context.ensureTray = mainFunction('ensureTray', context);
-  const hide = mainFunction('hideMainWindowToTray', context);
   const win = { hide: () => calls.push('hide'), minimize: () => calls.push('minimize') };
-  hide(win);
+  const { hideMainWindowToTray, destroyTray, askCloseAction } = createWindowTray({
+    Tray, Menu: { buildFromTemplate: items => items }, platform: 'win32',
+    nativeImage: { createFromPath: () => ({ isEmpty: () => true }) },
+    app: { getLocale: () => 'zh-CN', quit: () => calls.push('quit') },
+    showMainWindow: () => calls.push('show'),
+    dialog: { async showMessageBox(owner, options) {
+      assert.equal(owner, win);
+      assert.deepEqual(options.buttons, ['最小化到托盘', '退出程序']);
+      return { response: options.cancelId, checkboxChecked: true };
+    } },
+  });
+  assert.deepEqual(await askCloseAction(win), { mode: 'exit', remember: true });
+  hideMainWindowToTray(win);
   assert.deepEqual(calls, ['destroy', 'minimize']);
-  assert.equal(context.tray, null);
+  assert.equal(warn.mock.callCount(), 1);
   fail = false;
-  hide(win);
-  assert.ok(context.tray instanceof Tray);
-  assert.deepEqual(calls, ['destroy', 'minimize', 'hide']);
+  hideMainWindowToTray(win);
+  hideMainWindowToTray(win);
+  assert.equal(trays.length, 2, 'a successful tray is reused');
+  trays[1].emit('click');
+  trays[1].menu[2].click();
+  destroyTray();
+  destroyTray();
+  assert.deepEqual(calls, ['destroy', 'minimize', 'hide', 'hide', 'show', 'quit', 'destroy']);
 });

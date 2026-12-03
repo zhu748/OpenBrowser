@@ -355,6 +355,7 @@ async function tableChecks() {
   // The old background read owns the queue while a foreground filter is loading.
   const oldBackground = versioned.refresh();
   await tick();
+  query = { ...query, queryValue: 'different foreground filter' };
   const manual = versioned.load();
   await tick();
   version++;
@@ -371,6 +372,23 @@ async function tableChecks() {
   assert.deepEqual(visible.map(value => value.data.rows[0].id), ['committed']);
   assert.equal(visible[0].options.background, false, 'keep foreground selection semantics after rejecting stale IPC');
   assert.equal(busy.at(-1), false);
+
+  const sharedReads = [], sharedRows = [];
+  const shared = createTableLoader({
+    params: () => ({ page_index: 1, page_size: 5, labelIds: ['fixture'] }),
+    wait: () => {}, version: () => 1, paginate: () => true, busy() {}, failed: assert.fail,
+    read: (_params, isCurrent) => new Promise(resolve => sharedReads.push({ resolve, isCurrent })),
+    apply: (data, options) => sharedRows.push({ data, options }),
+  });
+  const sameBackground = shared.refresh();
+  await tick();
+  const sameManual = shared.load();
+  await tick();
+  assert.equal(sharedReads.length, 1, 'an identical page reuses the in-flight read at the same version');
+  assert.equal(sharedReads[0].isCurrent(), true, 'the shared adapter still has permission to publish');
+  sharedReads[0].resolve({ rows: [{ id: 'shared-page' }], total: 1 });
+  await Promise.all([sameBackground, sameManual]);
+  assert.deepEqual(sharedRows.map(({ options }) => options.background), [false]);
 }
 
 async function projectTableScopeChecks() {
@@ -402,7 +420,7 @@ async function projectTableScopeChecks() {
   const profileRows = vm.runInNewContext(rowsSource.slice(rowsFunction.start, rowsFunction.end) + '\nuseProfileTableRows', {
     ...tableModule,
     ref: vue.ref, watch: vue.watch, useRoute: () => route, useRouter: () => ({}), useWorkspace: () => workspace,
-    useAutoOpen: () => ({}), parseAutoOpen: () => null, filterParams: () => ({}), readFilters: () => ({}),
+    parseAutoOpen: () => null, filterParams: () => ({}), readFilters: () => ({}),
     isEmpty: value => !Object.keys(value).length,
     events: { emit: (_event, rows) => publications.push(rows) }, $t: key => key,
     api: { window: { userGetWindowInfoListList(params) {
@@ -433,7 +451,7 @@ async function projectTableScopeChecks() {
       requests.at(-1).current = current;
       return result;
     },
-  }, vue.ref([]), attrs, vue.ref(), vue.ref());
+  }, attrs, vue.ref(), vue.ref());
   const ids = rows => Array.from(rows ?? [], row => row.id);
   const visible = () => ids(state.rows.value);
   const cached = projectId => cache.get('browser-list', 'local', { projectId });
@@ -461,7 +479,7 @@ async function projectTableScopeChecks() {
   await aPage.done;
   assert.deepEqual(visible(), ['a1']);
   assert.deepEqual(structuredClone(aPage.params), {
-    page_index: 2, page_size: 1, orderName: 'windowSortNum', orderType: 'asc', scopeProjectId: 'A', isDelete: 0,
+    page_index: 2, page_size: 1, orderName: 'windowSortNum', orderType: 'asc', projection: 'table', scopeProjectId: 'A', isDelete: 0,
   });
 
   move('B');
@@ -589,6 +607,7 @@ async function profileTableErrorChecks() {
     './workbench-row-actions.js': { default: {} }, './workbench-column-settings.js': { default: {} },
     './workbench-table-filters.js': { default: {} }, './workbench-table-refresh.js': { default: {} },
     './workbench-selection-toolbar.js': { default: {} },
+    './workbench-table.js': tableModule,
     './workbench-browser-table-state.js': { useBrowserTable(...args) { return (state = useBrowserTable(...args)); } },
   });
   function findNode(node, matches) {

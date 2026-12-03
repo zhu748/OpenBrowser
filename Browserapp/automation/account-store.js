@@ -80,18 +80,23 @@ class AccountStore {
       return;
     }
     // Never overwrite an unreadable credential file with an empty account list.
-    const text = credentialCrypto.isEncrypted(raw) ? credentialCrypto.decryptCredential(raw) : raw.toString('utf8');
+    const encrypted = credentialCrypto.isEncrypted(raw);
+    const text = encrypted ? credentialCrypto.decryptCredential(raw) : raw.toString('utf8');
     const body = JSON.parse(text);
     if (body.version !== 1 || !Array.isArray(body.accounts) || body.accounts.length > MAX_ACCOUNTS) throw new Error('账号库格式无效');
-    const accounts = body.accounts.map(normalizeAccount);
-    if (new Set(accounts.map((a) => a.id)).size !== accounts.length) throw new Error('账号 ID 重复');
+    const accounts = new Map();
+    for (const value of body.accounts) {
+      const account = normalizeAccount(value);
+      if (accounts.has(account.id)) throw new Error('账号 ID 重复');
+      accounts.set(account.id, account);
+    }
     const pending = Object.hasOwn(body, 'pendingProfileChanges');
     if (pending) {
       if (!this.recoverProfileChanges) throw new Error('账号库需要恢复窗口关联');
       await this.recoverProfileChanges(body.pendingProfileChanges);
     }
-    if (pending || !credentialCrypto.isEncrypted(raw)) await writeJsonAtomically(this.file, { version: 1, accounts });
-    this.accounts = new Map(accounts.map((account) => [account.id, account]));
+    if (pending || !encrypted) await writeJsonAtomically(this.file, { version: 1, accounts: [...accounts.values()] });
+    this.accounts = accounts;
     this.checkFirstWrite = false;
   }
 

@@ -18,7 +18,7 @@ const columnClasses = {
   tbody: '_tbody_1b0eh_56',
 };
 
-export function useBrowserTable(props, columns, attrs, root, dataTable) {
+export function useBrowserTable(props, attrs, root, dataTable) {
   const route = useRoute();
   const workspace = useWorkspace();
   const cache = useListCache();
@@ -34,7 +34,6 @@ export function useBrowserTable(props, columns, attrs, root, dataTable) {
   const contextSelection = ref();
   const localSelection = ref();
   const waitingForSelectionReset = ref(false);
-  const visibleColumns = computed(() => columns.value.filter(column => column._visible ?? true));
   const rows = computed(() => Array.isArray(props.dataList) ? props.dataList : results.value);
   const showLoadError = computed(() => isProfileTable(props.cacheKey) && loadFailed.value && !rows.value?.length);
   const selection = computed({
@@ -365,15 +364,6 @@ export function useBrowserTable(props, columns, attrs, root, dataTable) {
     }
   }
 
-  function columnDetails(column) {
-    const { key, style, alignFrozen, pt, headerSlot, slot, render, headerRender, ...details } = column;
-    return { key, style, alignFrozen, pt, ...details };
-  }
-  function columnProps(column) {
-    const { key, style, alignFrozen, pt, ...details } = columnDetails(column);
-    return { field: key, headerStyle: style, frozen: !!alignFrozen, alignFrozen, pt: { ...cellParts, ...pt }, ...details };
-  }
-
   const tableParts = computed(() => ({
     root: columnClasses.tableroot,
     table: [columnClasses.table, rows.value?.length ? 'pb-15' : 'flex-1 !h-full'],
@@ -384,8 +374,8 @@ export function useBrowserTable(props, columns, attrs, root, dataTable) {
   }));
 
   return {
-    loaded, loading, showLoadError, retry, rows, visibleColumns, filters, sort, selection, selectionData, contextSelection,
-    page, pageSizeOptions, pageLabel, bindings, tableParts, cellParts, columnClasses, columnProps, columnDetails,
+    loaded, loading, showLoadError, retry, rows, filters, sort, selection, selectionData, contextSelection,
+    page, pageSizeOptions, pageLabel, bindings, tableParts, cellParts, columnClasses,
     onFilterChange, onSort, onPageSize, load: loader.load, reload, refresh, clearSelection, updateDataList,
     getParams, restoreFromCache, getCachedEntry, operations, showMenu, onContextMenu, batchOperation,
   };

@@ -267,11 +267,24 @@ async function measure(page, count, rounds) {
       throw Error('Transfer roster does not match active profiles');
     const filter = { page_size: 10, dirIds: roster.slice(0, 10).map(row => row.id) };
     const page = await globalThis.__localRequest('profiles:query', filter);
+    const table = await globalThis.__localRequest('profiles:query', { ...filter, projection: 'table' });
     const references = await globalThis.__localRequest('profiles:references', filter);
-    if (page.total !== references.total || page.rows.some((row, index) => row.dirId !== references.rows[index]?.dirId))
-      throw Error('Profile references do not match the full query');
+    for (const selection of [table, references]) {
+      if (page.total !== selection.total || page.rows.length !== selection.rows.length ||
+          page.rows.some((row, index) => row.dirId !== selection.rows[index]?.dirId))
+        throw Error('Profile projection does not match the full query');
+    }
+    const linkedIds = roster.slice(0, 500).map(row => row.id);
+    const linked = { dirIds: linkedIds, page_size: linkedIds.length };
+    const linkedFull = await globalThis.__localRequest('profiles:query', linked);
+    const linkedReferences = await globalThis.__localRequest('profiles:references', linked);
+    if (linkedFull.total !== linkedIds.length || linkedReferences.total !== linkedFull.total ||
+        linkedFull.rows.length !== linkedReferences.rows.length ||
+        linkedFull.rows.some((row, index) => row.dirId !== linkedReferences.rows[index]?.dirId))
+      throw Error('Picker preselection does not match the full query');
     return { fullListPayloadBytes: bytes(full), transferRosterPayloadBytes: bytes(roster),
-      fullQueryPayloadBytes: bytes(page), profileReferencesPayloadBytes: bytes(references) };
+      fullQueryPayloadBytes: bytes(page), profileTablePayloadBytes: bytes(table), profileReferencesPayloadBytes: bytes(references),
+      pickerPreselection: { rows: linkedIds.length, fullBytes: bytes(linkedFull), referenceBytes: bytes(linkedReferences) } };
   }), 60000, 'profile list payloads');
   const searchTimings = interactionP95(searchMs), pagination = interactionP95(pageMs);
   return { count, renderedRows: await bounded(page.locator('tbody tr').count(), 60000, 'renderedRows count'),

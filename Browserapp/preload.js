@@ -45,6 +45,7 @@ contextBridge.exposeInMainWorld('ops', Object.freeze({
   stopProfile: (id) => ipcRenderer.invoke('profiles:stop', id),
   clearProfileCacheCookies: (id) => ipcRenderer.invoke('profiles:clear-cache-cookies', id),
   profileStatus: () => ipcRenderer.invoke('profiles:status'),
+  profileRunningIds: (ids) => ipcRenderer.invoke('profiles:running-ids', ids),
   profileStatusDelta: (watermark) => ipcRenderer.invoke('profiles:status-delta', watermark),
   testProfileProxy: (profile) => ipcRenderer.invoke('profiles:test-proxy', profile),
   checkProfileProxy: (profile) => ipcRenderer.invoke('profiles:check-proxy', profile),

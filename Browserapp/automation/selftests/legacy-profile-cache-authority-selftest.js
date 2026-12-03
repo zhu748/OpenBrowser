@@ -23,7 +23,7 @@ const beforeInit = new vm.Script([
   section('const uiStateStore =', '\nfunction normalizeGroup'),
   section('function normalizeGroup(', '\nlet profileSort'),
   section('function save()', '\nfunction textDelayRange'),
-  section('const statusController =', '\nconst __statusRefresher'),
+  section('let proxyLibraryAtStatusRefresh;', '\nconst __statusRefresher'),
 ].join('\n'), { filename });
 const init = new vm.Script(section('async function initialize()', '\n// 共享 CSV') + '\nappInitialization;', { filename });
 const groupsController = new vm.Script(fs.readFileSync(path.join(__dirname, '../../ui/ui-groups.js'), 'utf8'));
@@ -37,6 +37,7 @@ const noop = () => {};
 
 function fixture(raw, { localError, status = [], locale = 'zh-CN' } = {}) {
   const writes = [], syncs = [], renders = [], timers = new Map(), listeners = new Map(), notices = [], statusCalls = [];
+  const merged = [];
   const nodes = new Map(), clicked = [], confirms = [], patches = [], groupLogs = [];
   function createElement(tag) {
     return { tag, children: [], events: new Map(), setAttribute: noop,
@@ -51,10 +52,14 @@ function fixture(raw, { localError, status = [], locale = 'zh-CN' } = {}) {
   }
   for (const id of ['group-edit-id', 'group-name', 'group-note', 'group-color', 'group-dialog-title']) nodes.set('#' + id, { value: '', addEventListener: noop });
   nodes.set('#group-dialog', { open: false, showModal() { this.open = true; }, close() { this.open = false; } });
-  let timer = 0, failure = localError, reply = status, confirm, writeError;
+  let timer = 0, failure = localError, reply = status, deltaReply, confirm, writeError;
   const context = vm.createContext({
     window: {
-      OpenBrowserUiState, OpenBrowserProfileState, OpenBrowserStatusController,
+      OpenBrowserUiState, OpenBrowserStatusController,
+      OpenBrowserProfileState: { ...OpenBrowserProfileState, mergeExitState(options) {
+        merged.push(Array.from(options.engineProfiles, profile => profile.id));
+        return OpenBrowserProfileState.mergeExitState(options);
+      } },
       OpenBrowserI18n: { getLocale: () => locale },
       addEventListener: (event, handle) => listeners.set(event, handle),
       openWorkbenchEditorMode(...args) { clicked.push(args); },
@@ -63,6 +68,7 @@ function fixture(raw, { localError, status = [], locale = 'zh-CN' } = {}) {
         async profileStatus() { statusCalls.push('full'); return structuredClone(await reply); },
         async profileStatusDelta(cursor) {
           statusCalls.push(cursor);
+          if (deltaReply) return structuredClone(deltaReply);
           return { full: true, rows: structuredClone(await reply), cursor: 'fixture-status-cursor' };
         },
         async syncProfiles(rows) { syncs.push(structuredClone(rows)); return rows; },
@@ -93,7 +99,7 @@ function fixture(raw, { localError, status = [], locale = 'zh-CN' } = {}) {
       }
     },
     profileListCache: { invalidate: noop }, notifyStorageQuotaExceeded: noop, console: { warn: noop, error: noop },
-    engineProfiles: [], syncSettings: {}, syncState: {}, preferredMasterId: null, editingProfileId: null, openCreateProfileDialog: noop,
+    engineProfiles: [], proxyLibrary: [], syncSettings: {}, syncState: {}, preferredMasterId: null, editingProfileId: null, openCreateProfileDialog: noop,
     refreshLocaleChrome: noop, applyVersionTrafficLight: noop, updateEngineBadge: noop, renderRuntimeInfo: noop,
     applySyncSettings: noop, fillSyncSettingsForm: noop, refreshProxies: async () => {},
     refreshSessions: async () => {}, refreshExtensions: async () => {},
@@ -113,7 +119,7 @@ function fixture(raw, { localError, status = [], locale = 'zh-CN' } = {}) {
   vm.runInContext(section("$('#clear-logs').addEventListener(", "\n$('#choose-profile-storage')"), context);
   const evaluate = code => vm.runInContext(code, context, { filename });
   return {
-    start: () => init.runInContext(context), evaluate, writes, syncs, renders, notices, statusCalls, clicked, confirms, patches, groupLogs,
+    start: () => init.runInContext(context), evaluate, writes, syncs, renders, notices, statusCalls, clicked, confirms, patches, groupLogs, merged,
     get banner() { return nodes.get('#legacy-profile-cache-status'); },
     create: () => nodes.get('#create-profile').click(),
     createGroup: () => nodes.get('#group-create').click(),
@@ -126,6 +132,7 @@ function fixture(raw, { localError, status = [], locale = 'zh-CN' } = {}) {
     failWrites: () => { writeError = Error('fixture write failure'); },
     get groupDialogOpen() { return nodes.get('#group-dialog').open; },
     stored: () => raw, reply: next => { reply = next; },
+    delta: next => { deltaReply = next; },
     exerciseWrites() {
       evaluate('save(); uiStateStore.request();');
       for (const [id, callback] of timers) { timers.delete(id); callback(); }
@@ -153,6 +160,19 @@ test('classic early, scheduled and unload saves do not overwrite unknown or degr
     assert.equal(view.renders.at(-1), 'different', 'only verified host rows become normal list entries');
     assert.equal(view.banner.hidden, false, 'unresolved history stays visible when current rows can render');
   }
+});
+
+test('classic reconciles changed status rows and revisits proxy restoration after a library refresh', async () => {
+  const view = fixture(null, { status: [legacy, other] });
+  await view.start();
+  view.delta({ full: false, rows: [{ ...other, rev: 1, name: 'Changed' }], removed: [], cursor: 'after-edit' });
+  await view.evaluate('statusController.refreshAfterWrite()');
+  assert.deepEqual(view.merged, [['different']]);
+  assert.equal(view.evaluate("ui.profiles.find(row => row.id === 'different').name"), 'Changed');
+  view.evaluate('proxyLibrary = []');
+  view.delta({ full: false, rows: [], removed: [], cursor: 'after-edit' });
+  await view.evaluate('statusController.refresh()');
+  assert.deepEqual(view.merged, [['different'], ['saved-legacy', 'different']]);
 });
 
 test('classic retains cache-only rows through empty, EIO and malformed host status; a later good read recovers', async () => {
