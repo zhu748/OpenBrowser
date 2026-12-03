@@ -518,6 +518,7 @@
     "scopeId": "83965306"
   },
   "assets/form-inputs-CnnG6T0O.js": "frontend/src/workbench/profiles/profile-inputs.mjs",
+  "assets/workbench-profile-platform.js": "frontend/src/workbench/profiles/fields/profile-platform.mjs",
   "assets/workbench-profile-preference-fields.js": "frontend/src/workbench/profiles/fields/profile-preference-fields.mjs",
   "assets/workbench-profile-proxy-inputs.js": "frontend/src/workbench/profiles/profile-proxy-inputs.mjs",
   "assets/useWindowCreateCore-01alf0RN.js": "frontend/src/workbench/profiles/use-window-create.mjs",

@@ -5,7 +5,6 @@ import {
   markFingerprintFieldExplicit,
 } from './workbench-fingerprint-draft.js';
 import {
-  En as isOsBlockedForKernel,
   a as findField,
   br as detectDesktopOs,
   c as equalsOrDefault,
@@ -26,6 +25,11 @@ import {
   xr as isEmpty,
 } from './utils-BIWenCnY.js';
 import { reactive } from './workbench-vue.js';
+import {
+  createBrowserVersionLoader, createPlatformOptions, defaultKernelOption, getOsVersions, getSelectedEngine,
+  isFirefox, isMobileSystem, latestConcreteKernel, majorVersion, readKernelSelection, savedKernelOption,
+  showMobileProfileFields, updateOsVersions,
+} from './workbench-profile-platform.js';
 import {
   o as formatCookies,
   r as parseCookies,
@@ -48,7 +52,6 @@ import {
 } from './workbench-profile-preference-fields.js';
 
 const user = useUser();
-const latestKernel = '__useLatestCore__';
 const webGlFields = ['webGLManufacturer', 'webGLRender'];
 const shuffleIcon = 'base/rx_ic_shuffle';
 const previewFieldNames = [
@@ -127,14 +130,6 @@ function getResolutionOptions(os, settings) {
   };
 }
 
-function isMobileSystem(os) {
-  return ['ios', 'android'].includes(os?.toLowerCase());
-}
-
-function showMobileProfileFields(os, engine) {
-  return isMobileSystem(os) && !isFirefox(engine);
-}
-
 function selectSavedResolution(options, width, height, fallback) {
   const w = Number(width), h = Number(height);
   if (!Number.isInteger(w) || !Number.isInteger(h) || w <= 0 || h <= 0)
@@ -158,61 +153,6 @@ function hardwareOptions(options, savedValue, effectiveValue) {
   return values;
 }
 
-function majorVersion(version) {
-  return version.split('.')[0];
-}
-
-function isFirefox(engine) {
-  return engine === browserEngine.Firefox;
-}
-
-function getOsVersions(engine, os, options) {
-  if (!isFirefox(engine) || os?.toLocaleLowerCase() !== 'macos') return options;
-  return options.filter(option => option.value?.toLocaleLowerCase() === 'all');
-}
-
-function updateOsVersions(field, engine, os, options) {
-  field.options = getOsVersions(engine, os, options);
-  if (field.options.length && !field.options.some(option => option.value === field.value?.value)) {
-    field.value = field.options[0];
-  }
-}
-
-function getSelectedEngine(fields) {
-  return findField(fields, 'coreType')?.value?.value ?? browserEngine.Chrome;
-}
-
-function isLatestKernel(option) {
-  return option?.value === latestKernel;
-}
-
-function includeLatestKernel(options, tooltip) {
-  if (options.some(isLatestKernel)) return options;
-  const sorted = tooltip && options[0] ? [{ ...options[0], tooltip }, ...options.slice(1)] : options;
-  return [{ label: $t('保持最新'), value: latestKernel, ...(tooltip ? { tooltip } : {}) }, ...sorted];
-}
-
-function latestConcreteKernel(options) {
-  return options.find(option => !isLatestKernel(option))?.value ?? '';
-}
-
-function defaultKernelOption(options) {
-  return options.find(option => !isLatestKernel(option)) ?? options[0];
-}
-
-function readKernelSelection(field) {
-  const useLatestCore = isLatestKernel(field.value);
-  return { useLatestCore, coreVersion: useLatestCore ? latestConcreteKernel(field.options) : field.value?.value };
-}
-
-function savedKernelOption(options, profile) {
-  const tracksLatest = profile.useLatestCore === true || profile.coreVersion === 'latest';
-  const saved = tracksLatest
-    ? options.find(isLatestKernel)
-    : profile.coreVersion && options.find(option => option.value === profile.coreVersion);
-  return saved || defaultKernelOption(options);
-}
-
 async function initializeProfileInputs(profile = {}, notify = () => {}, gate) {
   const run = gate?.run ?? (operation => operation());
   const isECommerceWorkspace = useWorkspaceState().currentWorkspace?.workspaceType === workspaceType.ECommerce;
@@ -227,40 +167,7 @@ async function initializeProfileInputs(profile = {}, notify = () => {}, gate) {
     ]),
   );
   const { osVersion: osVersionRules, 'R-OS': osRules } = await run(() => loadOsRestrictions());
-  const installedChrome = new Set(kernels.filter(kernel => !isFirefox(kernel.coreType)).map(kernel => kernel.coreVersion));
-  const installedFirefox = new Set(kernels.filter(kernel => isFirefox(kernel.coreType)).map(kernel => kernel.coreVersion));
-  const osIcons = {
-    windows: 'platforms/rx_os_windows',
-    linux: 'platforms/rx_os_linux',
-    macos: 'platforms/rx_os_macOS',
-    android: 'platforms/rx_os_android',
-    ios: 'platforms/rx_os_iOS',
-  };
-  function kernelOptionsFor(engine, os, osVersion) {
-    if (isFirefox(engine)) {
-      return includeLatestKernel((settings.firefoxCoreVersion ?? []).filter(option => installedFirefox.has(option.value)));
-    }
-    const legacyWindows = os?.toLocaleLowerCase() === 'windows' && ['7', '8'].includes(osVersion?.at(0) ?? '');
-    const latestVersion = settings.coreVersion?.[0]?.value;
-    const tooltip = latestVersion ? $t('当前支持 Chrome {version} 内核。', { version: latestVersion }) : undefined;
-    const supported = settings.coreVersion.filter(option => installedChrome.has(option.value)
-      && (!legacyWindows || option.value === '109')
-      && !isOsBlockedForKernel(osRules, osVersionRules, engine, option.value));
-    // A template can defer kernel selection even on a clean installation.
-    return includeLatestKernel(supported, tooltip);
-  }
-  const osOptions = settings.os.map(({ label, ...option }) => {
-    const name = label.toLocaleLowerCase();
-    const majorOnly = name === 'macos' || name === 'ios';
-    const versions = settings[`osversion_${name}`]
-      .filter(version => !majorOnly || !version.value?.includes('.'))
-      .map(version => ({
-        ...version,
-        label: version.value === 'all' ? $t('自动') : `${label} ${version.label}`,
-        _osValue: option.value,
-      }));
-    return { ...option, label, tooltip: label, icon: osIcons[name], _versionOptions: versions };
-  });
+  const { kernelOptionsFor, osOptions } = createPlatformOptions(settings, kernels, osRules, osVersionRules);
   const desktopOs = detectDesktopOs().toLocaleLowerCase();
   const osName = String(profile.os || desktopOs).toLocaleLowerCase();
   const selectedOs = osOptions.find(option => option.value.toLocaleLowerCase() === osName)
@@ -375,27 +282,25 @@ async function initializeProfileInputs(profile = {}, notify = () => {}, gate) {
             style: { width: '66px', flex: 'none' },
             overlayStyle: { width: '120px' },
             class: 'items-center',
-            change: async (e2) => {
-              if (e2.value) {
-                updatePlatformOptions();
-                let t2 = findField(mainFields, 'osVersion'),
-                  r2 = getSelectedEngine(mainFields),
-                  i2 = getOsVersions(
-                    r2,
-                    e2.value.value,
-                    e2.value._versionOptions,
-                  );
-                ((t2.options = i2), (t2.value = i2[0]), t2.change?.(t2));
-                let {
-                    isMobile: a3,
-                    options: o2,
-                    defaultValue: s2,
-                  } = getResolutionOptions(e2.value.value, settings),
-                  c2 = findField(fingerprintFields, 'resolution');
-                if (c2._isMobile !== a3)
-                  ((c2._isMobile = a3), (c2.value = s2), (c2.options = o2));
-                updateMobileFields(fingerprintFields, showMobileProfileFields(e2.value.value, r2));
+            async change(field) {
+              if (!field.value) return;
+              updatePlatformOptions();
+              const os = field.value.value;
+              const engine = getSelectedEngine(mainFields);
+              const version = findField(mainFields, 'osVersion');
+              version.options = getOsVersions(engine, os, field.value._versionOptions);
+              version.value = version.options[0];
+              const pending = version.change(version);
+
+              const { isMobile, options, defaultValue } = getResolutionOptions(os, settings);
+              const resolution = findField(fingerprintFields, 'resolution');
+              if (resolution._isMobile !== isMobile) {
+                resolution._isMobile = isMobile;
+                resolution.value = defaultValue;
+                resolution.options = options;
               }
+              updateMobileFields(fingerprintFields, showMobileProfileFields(os, engine));
+              await pending;
             },
             preview: { label: $t('操作系统') },
             required: true,
@@ -406,27 +311,18 @@ async function initializeProfileInputs(profile = {}, notify = () => {}, gate) {
             value: selectedOsVersion,
             options: versionOptions,
             filter: false,
-            change: async (e2) => {
-              let t2 = findField(mainFields, 'coreVersion');
-              if (e2.value) {
-                let { _osValue: r2, value: i2 } = e2.value,
-                  a3 = getSelectedEngine(mainFields),
-                  s2 = kernelOptionsFor(a3, r2, i2);
-                if (
-                  ((t2.options = s2),
-                  !s2.find((e3) => e3.value === t2.value?.value) &&
-                    s2.length &&
-                    (t2.value = defaultKernelOption(s2)),
-                  !isFirefox(a3) && userConfig?.uaModeSwitch === uaMode.close)
-                ) {
-                  let e3 = await run(() =>
-                      fetchBrowserVersions({ os: r2, osVersion: i2 }),
-                    ),
-                    t3 = findField(mainFields, 'browserVersion');
-                  ((t3.options = e3), (t3.value = e3.map((e4) => e4.value)));
+            async change(field) {
+              const kernel = findField(mainFields, 'coreVersion');
+              if (field.value) {
+                const { _osValue: os, value: osVersion } = field.value;
+                const engine = getSelectedEngine(mainFields);
+                kernel.options = kernelOptionsFor(engine, os, osVersion);
+                if (kernel.options.length && !kernel.options.some(option => option.value === kernel.value?.value)) {
+                  kernel.value = defaultKernelOption(kernel.options);
                 }
-              }
-              t2.change?.(t2);
+                if (!await run(() => browserVersionsLoader.refresh(os, osVersion))) return;
+              } else browserVersionsLoader.invalidate();
+              await kernel.change?.(kernel);
             },
             required: true,
           },
@@ -450,40 +346,24 @@ async function initializeProfileInputs(profile = {}, notify = () => {}, gate) {
             overlayStyle: { width: '120px' },
             disabled: !!profile.id,
             class: 'items-center',
-            change: async (e2) => {
-              if (e2.value) {
-                updatePlatformOptions();
-                let t2 = e2.value.value,
-                  [n2, r2, i2] = findFields(mainFields, [
-                    'os',
-                    'osVersion',
-                    'coreVersion',
-                  ]),
-                  a3 =
-                    r2?.value?._osValue ??
-                    n2?.value?.value ??
-                    selectedOs?.value;
-                updateOsVersions(
-                  r2,
-                  t2,
-                  a3,
-                  n2?.value?._versionOptions ??
-                    selectedOs?._versionOptions ??
-                    [],
-                );
-                let o2 = r2?.value?.value ?? selectedOsVersion?.value,
-                  s2 = kernelOptionsFor(t2, a3, o2);
-                i2.options = s2;
-                i2.value = defaultKernelOption(s2) ?? null;
-                updateMobileFields(fingerprintFields, showMobileProfileFields(a3, t2));
-                await run(() => updateEngineFields(t2, a3, o2));
-                if (getSelectedEngine(mainFields) !== t2) return;
-                let [u2, d2] = findFields(fingerprintFields, [
-                  'webGL',
-                  'canvas',
-                ]);
-                (u2.change?.(u2), d2?.change?.(d2), i2.change?.(i2));
-              }
+            async change(field) {
+              if (!field.value) return;
+              const selection = ++engineSelection;
+              updatePlatformOptions();
+              const engine = field.value.value;
+              const [os, version, kernel] = findFields(mainFields, ['os', 'osVersion', 'coreVersion']);
+              const osName = version?.value?._osValue ?? os?.value?.value ?? selectedOs?.value;
+              updateOsVersions(version, engine, osName, os?.value?._versionOptions ?? selectedOs?._versionOptions ?? []);
+              const osVersion = version?.value?.value ?? selectedOsVersion?.value;
+              kernel.options = kernelOptionsFor(engine, osName, osVersion);
+              kernel.value = defaultKernelOption(kernel.options) ?? null;
+              updateMobileFields(fingerprintFields, showMobileProfileFields(osName, engine));
+              await run(() => updateEngineFields(engine, osName, osVersion));
+              if (selection !== engineSelection || getSelectedEngine(mainFields) !== engine) return;
+              const [webgl, canvas] = findFields(fingerprintFields, ['webGL', 'canvas']);
+              webgl.change?.(webgl);
+              canvas?.change?.(canvas);
+              await kernel.change?.(kernel);
             },
             preview: { label: $t('内核类型') },
             required: true,
@@ -1099,20 +979,12 @@ Name=Value 未写 domain 时，将按行从平台账号的网址自动填充`),
         { label: $t('真实'), value: false },
       ],
       preview: { label: 'Speech Voices' },
-      change: async (e2) => {
-        if (e2.value) {
-          let e3 = findField(mainFields, 'os'),
-            { getSpeechSynthesis: t2 } = await globalThis.electronAPI.send(
-              'util:callRandomFingerprintFunc',
-              {
-                getSpeechSynthesis: [
-                  saved.os || e3?.value?.value,
-                  getSelectedEngine(mainFields),
-                ],
-              },
-            );
-          if (e2.value) saved.speechVoicesValue = { enable: true, voices: t2 };
-        } else delete saved.speechVoicesValue;
+      async change(field) {
+        if (field.value) await refreshSpeechVoices(field);
+        else {
+          speechRequest++;
+          delete saved.speechVoicesValue;
+        }
       },
     },
     {
@@ -1580,7 +1452,30 @@ Name=Value 未写 domain 时，将按行从平台账号的网址自动填充`),
     }
   }
 
-  async function updateEngineFields(engine, os, osVersion) {
+  let engineSelection = 0;
+  let speechRequest = 0;
+  const browserVersionsLoader = createBrowserVersionLoader(
+    findField(mainFields, 'browserVersion'), fetchBrowserVersions,
+  );
+
+  async function refreshSpeechVoices(field) {
+    const activeOs = () => findField(mainFields, 'os')?.value?.value || saved.os;
+    const os = activeOs();
+    const engine = getSelectedEngine(mainFields);
+    const request = ++speechRequest;
+    const current = () => request === speechRequest && field.value
+      && os === activeOs() && engine === getSelectedEngine(mainFields);
+    try {
+      const { getSpeechSynthesis: voices } = await globalThis.electronAPI.send(
+        'util:callRandomFingerprintFunc', { getSpeechSynthesis: [os, engine] },
+      );
+      if (current()) saved.speechVoicesValue = { enable: true, voices };
+    } catch (error) {
+      if (current()) throw error;
+    }
+  }
+
+  async function updateEngineFields(engine, os, osVersion, { initial = false } = {}) {
     const chrome = !isFirefox(engine);
     setFieldVisibility(fingerprintFields, [
       'webGpu', 'deviceInfo', 'deviceNameSwitch', 'macInfo', 'deviceMemory', 'sandboxPermission', 'disableSsl',
@@ -1594,32 +1489,18 @@ Name=Value 未写 domain 时，将按行从平台账号的网址自动填充`),
     setFieldVisibility(preferenceFields, ['enableGoogleLogin', 'syncExtensions'], chrome);
 
     const browserVersion = findField(mainFields, 'browserVersion');
-    if (browserVersion) {
-      browserVersion.visible = chrome && userConfig?.uaModeSwitch === uaMode.close;
-      if (!chrome) {
-        browserVersion.value = [];
-        browserVersion._oldValue = [];
-        browserVersion.options = [];
-      } else if (browserVersion.visible && os && osVersion) {
-        browserVersion.options = await fetchBrowserVersions({ os, osVersion });
-        browserVersion.value = browserVersion.options.map(option => option.value);
-        browserVersion._oldValue = browserVersion.value.slice();
-      }
-    }
+    browserVersion.visible = chrome && userConfig?.uaModeSwitch === uaMode.close;
+    if (!chrome) browserVersionsLoader.clear();
+    else if (!initial && !await browserVersionsLoader.refresh(os, osVersion)) return;
 
-    if (findField(fingerprintFields, 'speechVoices')?.value === true) {
-      const currentOs = saved.os || findField(mainFields, 'os')?.value?.value;
-      const { getSpeechSynthesis: voices } = await globalThis.electronAPI.send(
-        'util:callRandomFingerprintFunc', { getSpeechSynthesis: [currentOs, engine] },
-      );
-      Object.assign(saved, { speechVoicesValue: { enable: true, voices } });
-    }
+    const speech = findField(fingerprintFields, 'speechVoices');
+    if (speech?.value === true) await refreshSpeechVoices(speech);
   }
 
   fieldGroups.push(mainFields, basicFields, fingerprintFields, preferenceFields);
   updatePlatformOptions();
   restoreFingerprintDraft(fieldGroups, profile);
-  await run(() => updateEngineFields(selectedEngine, selectedOs?.value, selectedOsVersion?.value));
+  await run(() => updateEngineFields(selectedEngine, selectedOs?.value, selectedOsVersion?.value, { initial: true }));
   return [fieldGroups, saved];
 }
 function updateMobileFields(e2, t2) {

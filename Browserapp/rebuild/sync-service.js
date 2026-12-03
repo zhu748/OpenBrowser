@@ -1,6 +1,7 @@
 "use strict";
 const { runSyncBatchText } = require("./sync-batch-text");
 const cdp = require("../cdp");
+const { applyWindowLayout } = require("../automation/sync/window-layout");
 const DEFAULT_SHORTCUTS = Object.freeze({
   stopSync: "Ctrl + Alt + D",
   showAllWindows: "Ctrl + Alt + A",
@@ -157,17 +158,14 @@ class SyncService {
         vertical = integer(p.gap_vertical ?? 0, 0, 4096, "vertical gap"),
         columns = integer(p.count_per_row, 1, 1000, "columns"),
         area = this.workArea();
-      this.controller.pauseGeometrySync(3500, "local-custom-layout");
-      const outcomes = await Promise.allSettled(
-        entries.map(({ item }, index) =>
-          cdp.setWindowBounds(item.port, {
-            left: area.x + (index % columns) * (width + horizontal),
-            top: area.y + Math.floor(index / columns) * (height + vertical),
-            width,
-            height,
-          }),
-        ),
-      );
+      const bounds = entries.map((_, index) => ({
+        left: area.x + (index % columns) * (width + horizontal),
+        top: area.y + Math.floor(index / columns) * (height + vertical),
+        width, height,
+      }));
+      const outcomes = await applyWindowLayout(entries, bounds, {
+        controller: this.controller, browser: cdp, reason: "local-custom-layout",
+      });
       const failures = outcomes.flatMap((row, index) =>
         row.status === "rejected"
           ? [{ id: ids[index], message: row.reason.message }]

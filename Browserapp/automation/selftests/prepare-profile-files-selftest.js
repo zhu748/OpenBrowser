@@ -9,7 +9,6 @@ const path = require('path');
 const os = require('os');
 const assert = require('assert');
 const { BrowserEngine } = require('../../engine.js');
-const { applyDefaultSearchEngine } = require('../../engine/launch-preferences');
 const { acquireProfileLock, isProfileLockOwner, lockPath, releaseProfileLock } = require('../isolation');
 
 const proto = BrowserEngine.prototype;
@@ -26,7 +25,7 @@ const profile = {
   language: 'ja-JP',
   advanced: { clearCacheOnStart: true, saveCookies: false, savePasswords: true, saveBookmarks: true,
     saveLocalStorage: true, saveIndexedDB: true, saveHistory: true, allowSignin: false, showBookmarkBar: false },
-  privacy: { media: 'allow', geoMode: 'allow', fontMode: 'default' },
+  privacy: { media: 'allow', geoMode: 'allow', fontMode: 'default', searchEngine: 'bing' },
 };
 
 let passed = 0;
@@ -53,7 +52,8 @@ async function oneRun(_i) {
   const zoomOk = Object.keys(prefs.partition.per_host_zoom_levels).length === 0 && prefs.browser.default_zoom_level === 0;
   // Other managed preferences landed too:
   const prefOk = prefs.profile.exit_type === 'Normal' && prefs.profile.exited_cleanly === true
-    && prefs.intl && prefs.intl.accept_languages === 'ja-JP,ja';
+    && prefs.intl?.accept_languages === 'ja-JP,ja'
+    && prefs.default_search_provider_data?.template_url_data.keyword === 'bing.com';
   // rm jobs ran:
   const tabsGone = !fs.existsSync(path.join(def, 'Sessions'));
   const cacheGone = !fs.existsSync(path.join(def, 'Cache'));
@@ -136,18 +136,17 @@ async function preferenceReadFailures() {
   const readFile = fsp.readFile;
   const seed = JSON.stringify({ homepage: 'https://saved.example/', extensions: { pinned_extensions: ['kept'] } }, null, 2) + '\n';
   try {
-    for (const [phase, input, code] of [
-      ['profile', seed, 'EBUSY'], ['search', seed, 'EACCES'],
-      ['profile', '{"truncated":', 'PROFILE_PREFERENCES_INVALID'],
-      ['search', '  [1,2]  ', 'PROFILE_PREFERENCES_INVALID'],
-      ['profile', 'null', 'PROFILE_PREFERENCES_INVALID'],
-      ['search', Buffer.from([123, 34, 107, 34, 58, 34, 255, 34, 125]), 'PROFILE_PREFERENCES_INVALID'],
+    for (const [input, code] of [
+      [seed, 'EBUSY'], [seed, 'EACCES'],
+      ['{"truncated":', 'PROFILE_PREFERENCES_INVALID'],
+      ['  [1,2]  ', 'PROFILE_PREFERENCES_INVALID'],
+      ['null', 'PROFILE_PREFERENCES_INVALID'],
+      [Buffer.from([123, 34, 107, 34, 58, 34, 255, 34, 125]), 'PROFILE_PREFERENCES_INVALID'],
     ]) {
       const emitted = [];
       const engine = offlineStartEngine(tmp, emitted);
       const id = 'prefs-case';
       const root = engine.profileRoot(id), file = path.join(root, 'Default', 'Preferences');
-      let failRead = false, before;
       await fsp.mkdir(path.dirname(file), { recursive: true });
       await fsp.writeFile(file, seed);
       // Real prep would discard these session/cookie files and change Local
@@ -157,23 +156,13 @@ async function preferenceReadFailures() {
         [path.join(root, 'Default', 'Network', 'Cookies'), 'saved cookies'],
         [path.join(root, 'Local State'), '{"unchanged": true}\n'],
       ];
-      if (phase === 'profile') {
-        for (const [target, value] of sentinels) {
-          await fsp.mkdir(path.dirname(target), { recursive: true });
-          await fsp.writeFile(target, value);
-        }
+      for (const [target, value] of sentinels) {
+        await fsp.mkdir(path.dirname(target), { recursive: true });
+        await fsp.writeFile(target, value);
       }
-      async function armFault() {
-        if (code === 'PROFILE_PREFERENCES_INVALID') await fsp.writeFile(file, input);
-        before = await readFile(file);
-        failRead = code !== 'PROFILE_PREFERENCES_INVALID';
-      }
-      engine.prepareProfileFilesForStart = async (...args) => {
-        if (phase === 'profile') await armFault();
-        const result = await proto.prepareProfileFilesForStart.apply(engine, args);
-        if (phase === 'search') await armFault();
-        return result;
-      };
+      if (code === 'PROFILE_PREFERENCES_INVALID') await fsp.writeFile(file, input);
+      const before = await readFile(file);
+      let failRead = code !== 'PROFILE_PREFERENCES_INVALID';
       fsp.readFile = async (target, ...args) => {
         if (target === file && failRead) {
           failRead = false; // Even a single failed read must not authorize a replacement.
@@ -182,17 +171,14 @@ async function preferenceReadFailures() {
         return readFile(target, ...args);
       };
       await assert.rejects(engine.start({ ...profile, id, name: id, engine: 'chromium', privacy: { ...profile.privacy, searchEngine: 'bing' } }), { code });
-      assert.deepStrictEqual(await readFile(file), before, phase + ' failure changed the existing bytes');
-      if (phase === 'profile') {
-        for (const [target, value] of sentinels) assert.equal(await readFile(target, 'utf8'), value);
-      }
+      assert.deepStrictEqual(await readFile(file), before, 'failed preflight must preserve the existing bytes');
+      for (const [target, value] of sentinels) assert.equal(await readFile(target, 'utf8'), value);
       assert.ok(emitted.some((event) => event.type === 'profile-file-sync-error' && event.id === id
         && event.code === code && event.issues?.length), 'a concrete Preferences issue must reach the caller');
       assert.ok(!fs.existsSync(lockPath(root)), 'startup lock released for retry');
       fsp.readFile = readFile;
     }
     const firstRun = path.join(tmp, 'fresh');
-    assert.strictEqual(await applyDefaultSearchEngine(firstRun, 'bing'), true);
     await eng.prepareProfileFilesForStart(firstRun, profile, false);
     const fresh = JSON.parse(await readFile(path.join(firstRun, 'Default', 'Preferences'), 'utf8'));
     assert.equal(fresh.default_search_provider_data.template_url_data.keyword, 'bing.com');
@@ -201,27 +187,38 @@ async function preferenceReadFailures() {
     // read or just before staging a replacement. Never use a real invalid path.
     const lstat = fsp.lstat, file = path.join(firstRun, 'Default', 'Preferences');
     const before = await readFile(file);
-    for (const update of [
-      () => eng.applyProfilePreferences(firstRun, profile),
-      () => applyDefaultSearchEngine(firstRun, 'google'),
-    ]) {
-      for (const denyAfterRead of [false, true]) {
-        let wasRead = false;
-        fsp.readFile = async (target, ...args) => {
-          if (target === file) wasRead = true;
-          return readFile(target, ...args);
-        };
-        fsp.lstat = async (target, ...args) => {
-          if (target === file && (!denyAfterRead || wasRead)) throw Object.assign(Error('fixture: path cannot be validated'), { code: 'EPERM' });
-          return lstat(target, ...args);
-        };
-        try {
-          await assert.rejects(update(), { code: 'EPERM' });
-          assert.equal(wasRead, denyAfterRead);
-          assert.deepStrictEqual(await readFile(file), before);
-        } finally { fsp.readFile = readFile; fsp.lstat = lstat; }
-      }
+    for (const denyAfterRead of [false, true]) {
+      let wasRead = false;
+      fsp.readFile = async (target, ...args) => {
+        if (target === file) wasRead = true;
+        return readFile(target, ...args);
+      };
+      fsp.lstat = async (target, ...args) => {
+        if (target === file && (!denyAfterRead || wasRead)) throw Object.assign(Error('fixture: path cannot be validated'), { code: 'EPERM' });
+        return lstat(target, ...args);
+      };
+      try {
+        await assert.rejects(eng.applyProfilePreferences(firstRun, profile), { code: 'EPERM' });
+        assert.equal(wasRead, denyAfterRead);
+        assert.deepStrictEqual(await readFile(file), before);
+      } finally { fsp.readFile = readFile; fsp.lstat = lstat; }
     }
+    const launch = offlineStartEngine(tmp);
+    const launchId = 'single-preference-write';
+    const preferences = path.join(launch.profileRoot(launchId), 'Default', 'Preferences');
+    let writes = 0;
+    const rename = fsp.rename;
+    fsp.rename = async (source, target) => {
+      if (target === preferences) writes++;
+      return rename(source, target);
+    };
+    try {
+      await assert.rejects(launch.start({ ...profile, id: launchId, name: launchId, engine: 'chromium' }),
+        /Failed preparation must stop before browser startup/);
+    } finally { fsp.rename = rename; }
+    assert.equal(writes, 1, 'launch settings and default search must commit together');
+    const written = JSON.parse(await readFile(preferences, 'utf8'));
+    assert.equal(written.default_search_provider_data.template_url_data.keyword, 'bing.com');
     await preparationLeavesLockToOwner(tmp);
     await seedPrepOwnershipChange(tmp);
     console.log('  PASS  creation, failure preservation, path validation, and independent lock ownership');

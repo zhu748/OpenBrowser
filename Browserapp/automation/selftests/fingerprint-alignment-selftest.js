@@ -366,7 +366,7 @@ async function main() {
     assert.ok(args.includes('--start-fullscreen'));
   });
   for (const marker of [
-    'applyDefaultSearchEngine(root, profile.privacy.searchEngine)',
+    'prepareProfileFilesForStart(root, profile, restoreSession)',
     'clearProfileLaunchData(root, profile)',
     'windowPositionArg(profile)',
     'hostScreen: hostScreenSummary()',

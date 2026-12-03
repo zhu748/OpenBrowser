@@ -664,6 +664,7 @@ class LiveSyncController extends LiveSyncV4 {
     this.activeMasterTab = null; this.lastWindowSync = 0; this.lastHealthCheck = 0; this.nativeInputMirror = null; this.nativePopupActive = false;
     this.geometryPausedUntil = 0; this.geometryPending = new Map(); this.mirroredWindowStates = new Map();
     this.windowGuardGeneration = 0;
+    this.manualLayoutCount = 0;
     this.windowGenerations = new WindowGenerationRegistry();
     this.windowKeyGenerations = new Map(); this.tabWindowKeys = new Map();
     this.fullscreenByTab = new Map(); this.fullscreenFrameStates = new Map(); this.fullscreenSessions = new Map(); this.fullscreenActiveSessions = new Map();
@@ -1280,6 +1281,22 @@ class LiveSyncController extends LiveSyncV4 {
     this.lastGeometryPauseReason = reason;
   }
 
+  isGeometryPaused(now = Date.now()) {
+    return this.manualLayoutCount > 0 || now < (this.geometryPausedUntil || 0);
+  }
+
+  beginManualLayout(reason) {
+    this.manualLayoutCount++;
+    this.pauseGeometrySync(3500, reason);
+    let active = true;
+    return () => {
+      if (!active) return;
+      active = false;
+      this.manualLayoutCount--;
+      this.pauseGeometrySync(5000, reason + '-settle');
+    };
+  }
+
   releaseFullscreenGeometryPause(reason = 'fullscreen-reset') {
     if (this.lastGeometryPauseReason !== 'fullscreen-transition' && this.lastGeometryPauseReason !== 'fullscreen-error') return;
     const recoveryUntil = Date.now() + 250;
@@ -1692,7 +1709,7 @@ class LiveSyncController extends LiveSyncV4 {
     // the way while browser chrome, DevTools, extension popups, or a page picker
     // owns the foreground.
     if (this.nativePopupActive || this.nativeDevToolsMode || this.devToolsTargetCount > 0
-      || Date.now() < (this.geometryPausedUntil || 0)
+      || this.isGeometryPaused()
       || Date.now() < (this.browserOwnedUntil || 0)
       || await this.hasVisibleExtensionSurface()
       || await this.hasBrowserOwnedInteraction()) {
@@ -1708,7 +1725,7 @@ class LiveSyncController extends LiveSyncV4 {
       const tab = await this.slaveTab(slave, masterTabId);
       if (!guardIsCurrent()) return;
       if (this.nativePopupActive || this.nativeDevToolsMode || this.devToolsTargetCount > 0
-        || Date.now() < (this.geometryPausedUntil || 0)
+        || this.isGeometryPaused()
         || Date.now() < (this.browserOwnedUntil || 0)) return;
       if (tab) await cdp.activateTab(slave.port, tab.id);
     }));
@@ -2022,7 +2039,7 @@ class LiveSyncController extends LiveSyncV4 {
     if (!sessionIsCurrent()) return;
     // Mirror only size (for coordinate mapping), never left/top — so tile/cascade layouts stay put.
     const now = Date.now();
-    if (now - this.lastWindowSync < 2800 || now < (this.geometryPausedUntil || 0)) return;
+    if (now - this.lastWindowSync < 2800 || this.isGeometryPaused(now)) return;
     // The native bridge owns Windows-only UI input, while CDP still owns the
     // browser viewport. Pause only during bridge startup; if the bridge is
     // down, keep geometry healing so a failed helper cannot leave blank space.

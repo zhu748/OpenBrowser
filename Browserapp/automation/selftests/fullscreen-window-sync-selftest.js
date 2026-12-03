@@ -7,6 +7,7 @@ const path = require('path');
 const cdp = require('../../cdp');
 const { LiveSyncController, __test } = require('../../live-sync-v5');
 const { injection: baseInjection } = require('../../live-sync-v4');
+const { createBrowserSyncActions } = require('../../main/browser-sync-actions');
 
 class FakeWebSocket {
   constructor(url) {
@@ -202,13 +203,11 @@ async function testFullscreenAndGeometrySync() {
     profiles: [{ id: 'first', targetId: '1:one', textLength: 3 }, { id: 'second', targetId: '2:two', textLength: 3 }],
     failures: [],
   });
-  const mainSource = fs.readFileSync(path.join(__dirname, '..', '..', 'main.js'), 'utf8');
   const liveSyncSource = fs.readFileSync(path.join(__dirname, '..', '..', 'live-sync-v5.js'), 'utf8');
   const rendererSource = fs.readFileSync(path.join(__dirname, '..', '..', 'renderer.js'), 'utf8');
   // The window-button wiring moved from renderer.js into ui/ui-proxy-wiring.js
   // (renderer decomposition part 2); the assertion follows the module.
   const proxyWiringSource = fs.readFileSync(path.join(__dirname, '..', '..', 'ui/ui-proxy-wiring.js'), 'utf8');
-  assert.ok(mainSource.includes("pauseGeometrySync?.(3500"), 'manual tile/cascade must invalidate in-flight geometry sync');
   assert.ok(baseInjection.includes("send('surface'"), 'page focus changes must protect browser-owned surfaces');
   assert.ok(baseInjection.includes("addEventListener('blur'"));
   assert.ok(baseInjection.includes("addEventListener('visibilitychange'"));
@@ -605,7 +604,75 @@ async function testMasterCloseCascade() {
   }
 }
 
+async function testManualLayoutSettlesAfterFailures() {
+  const ids = ['first', 'second'];
+  const engine = { runningWithCdp: selection => selection.map((id, index) => ({ id, item: { port: index + 1 } })) };
+  const controller = new LiveSyncController(engine, () => {});
+  const second = Promise.withResolvers();
+  const failure = new Error('first window failed');
+  const bounds = [];
+  const { tile } = createBrowserSyncActions({
+    getEngine: () => engine,
+    getController: () => controller,
+    pickWorkArea: () => ({ x: -1600, y: 0, width: 1600, height: 900 }),
+    browser: { async setWindowBounds(port, value) {
+      bounds.push(value);
+      if (port === 1) throw failure;
+      await second.promise;
+    } },
+    platform: 'linux',
+  });
+  const pending = tile(ids);
+  const rejected = assert.rejects(pending, error => error === failure);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(bounds.length, 2);
+  assert.equal(bounds[0].left, -1600);
+  assert.ok(controller.isGeometryPaused(controller.geometryPausedUntil + 1),
+    'one slow window must retain the geometry guard beyond the initial pause deadline');
+  assert.equal(controller.lastGeometryPauseReason, 'manual-tile');
+  second.resolve();
+  await rejected;
+  assert.equal(controller.lastGeometryPauseReason, 'manual-tile-settle');
+  assert.equal(controller.isGeometryPaused(controller.geometryPausedUntil + 1), false);
+}
+
+async function testMirrorTabsContinuesAfterAFailure() {
+  const masterStart = 'http://127.0.0.1:8082/?id=master';
+  const slaveStart = 'http://127.0.0.1:8082/?id=slave';
+  const engine = {
+    runningWithCdp: () => [
+      { id: 'master', item: { port: 1 } },
+      { id: 'slave', item: { port: 2, startUrl: slaveStart } },
+    ],
+    isStartPageUrl: url => url === masterStart,
+  };
+  const urls = [masterStart, 'https://example.test/unavailable', 'https://example.test/last'];
+  const navigated = [];
+  const { syncTabsFromMaster } = createBrowserSyncActions({
+    getEngine: () => engine,
+    browser: {
+      async tabs(port) {
+        return port === 1 ? urls.map(url => ({ url })) :
+          [{ url: 'https://example.test/existing', webSocketDebuggerUrl: 'fixture-tab' }];
+      },
+      async call(_socket, _command, { url }) { navigated.push(url); },
+      async newTab(_port, url) {
+        if (url === urls[1]) throw Error('fixture tab failed');
+        navigated.push(url);
+      },
+    },
+  });
+  const result = await syncTabsFromMaster(['master', 'slave']);
+  assert.deepEqual(result.mirroredUrls, urls);
+  assert.deepEqual(navigated, [slaveStart, urls[2]]);
+  assert.deepEqual(result.slaveSummaries, [
+    { id: 'slave', mirrored: 2, failed: 1, errors: [{ url: urls[1], error: 'fixture tab failed' }] },
+  ]);
+}
+
 async function main() {
+  await testManualLayoutSettlesAfterFailures();
+  await testMirrorTabsContinuesAfterAFailure();
   await testWindowBoundsOption();
   await testOopifSessionAttachment();
   await testFullscreenAndGeometrySync();

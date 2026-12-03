@@ -104,10 +104,9 @@ const SEARCH_ENGINE_TEMPLATES = {
   },
 };
 
-async function applyDefaultSearchEngine(root, engine) {
-  if (!Object.hasOwn(SEARCH_ENGINE_TEMPLATES, engine)) return false;
+function setDefaultSearchEngine(prefs, engine) {
+  if (!Object.hasOwn(SEARCH_ENGINE_TEMPLATES, engine)) return;
   const template = SEARCH_ENGINE_TEMPLATES[engine];
-  const prefs = await readChromiumLaunchPreferences(root);
   prefs.default_search_provider_data =
     prefs.default_search_provider_data &&
     typeof prefs.default_search_provider_data === "object"
@@ -127,16 +126,6 @@ async function applyDefaultSearchEngine(root, engine) {
     sync_guid: "openbrowser-" + String(engine),
     alternate_urls: [],
   };
-  // The read and replacement each require a current, validated path.
-  const prefsPath = await chromiumPreferencesPath(root);
-  try {
-    // Atomic write (temp + rename): a partial Preferences file would be read by
-    // the kernel as a corrupt profile on the very next launch.
-    await writeRawAtomically(prefsPath, JSON.stringify(prefs));
-    return true;
-  } catch (_) {
-    return false;
-  }
 }
 
 const CHROMIUM_LAUNCH_DATA_TARGETS = {
@@ -201,7 +190,7 @@ module.exports = {
   readChromiumLaunchPreferences,
   reportPreferencesReadError,
   writeFirefoxLaunchPreferences,
-  applyDefaultSearchEngine,
+  setDefaultSearchEngine,
   clearProfileLaunchData,
   clearLaunchDataTargets,
 };

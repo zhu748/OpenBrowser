@@ -45,7 +45,7 @@ const { startAuthenticatedProxy, needsProxyBridge, chromeProxyEndpoint } = requi
 
 const { mergeLaunchProfileUpdate, ensureLegacyFingerprintSeed, prepareLaunchFingerprintSeed, readKernelVersion } = require('./launch-profile');
 const { assertBrowserKernelMajor, assertChromeForTestingVersion } = require('../automation/kernel-versions');
-const { applyDefaultSearchEngine, reportPreferencesReadError, clearProfileLaunchData, clearLaunchDataTargets } = require('./launch-preferences');
+const { clearProfileLaunchData, clearLaunchDataTargets } = require('./launch-preferences');
 const { isValidIanaTimezone, extractTimezoneFromArgs, hostScreenSummary, windowPositionArg } = require('./launch-display');
 
 module.exports = {
@@ -146,29 +146,14 @@ module.exports = {
     // These launch operations write disjoint files. Drain them before
     // releasing the lock even if one fails.
     assertLaunchProfileCurrent();
-    const postPrepJobs = [];
-    let launchDataCleared;
-    try {
-      launchDataCleared = clearProfileLaunchData(root, profile);
-      postPrepJobs.push(launchDataCleared);
-      if (profile.privacy?.searchEngine) {
-        postPrepJobs.push(applyDefaultSearchEngine(root, profile.privacy.searchEngine).catch((error) => {
-          reportPreferencesReadError(this, profile.id, error);
-          throw error;
-        }));
-      }
-      postPrepJobs.push(removeSingletonFiles(root, { attempts: 6, delayMs: 40 }));
-    } catch (error) {
-      // A synchronous ownership check can fail after a job has begun.
-      await Promise.allSettled(postPrepJobs);
-      throw error;
-    }
-    // Do not release the profile lock while another file job is still running.
-    const postPrep = await Promise.allSettled(postPrepJobs);
+    const postPrep = await Promise.allSettled([
+      clearProfileLaunchData(root, profile),
+      removeSingletonFiles(root, { attempts: 6, delayMs: 40 }),
+    ]);
     const postPrepFailure = postPrep.find(({ status }) => status === 'rejected');
     if (postPrepFailure) throw postPrepFailure.reason;
     assertLaunchProfileCurrent();
-    const clearedLaunchData = await launchDataCleared;
+    const clearedLaunchData = postPrep[0].value;
     if (clearedLaunchData.length) {
       this.emit({ type: 'profile-launch-data-cleared', id: profile.id, removed: clearedLaunchData });
     }

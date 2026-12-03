@@ -7,7 +7,6 @@ if (roxyPreview) rebuildProtocol.registerUiScheme(require('./host-bridge').proto
 const fs = require('fs');
 const { pathToFileURL } = require('url');
 const { spawn } = require('child_process');
-const cdp = require('./cdp');
 const { BrowserEngine } = require('./engine');
 const { registerExtensionIpc } = require('./main/extensions-ipc');
 const { registerKernelIpc } = require('./main/kernel-ipc');
@@ -54,7 +53,11 @@ try {
   }
 } catch (_) {}
 
-const { planGridFor, minHeightFor } = require('./automation/window-arrangement');
+const {
+  createBrowserSyncActions,
+  BLOCKED_INTERNAL_SCHEMES, BLOCKED_INTERNAL_HOSTS, ALLOWED_INTERNAL_HOSTS, ALLOWED_INTERNAL_PAGES,
+  isNavigableInternalUrl, isDangerousOrBlockedInternalUrl, MAX_SYNC_TABS,
+} = require('./main/browser-sync-actions');
 const { attachShellNavigationGuard, createShellNavigationPolicy } = require('./automation/shell-guard');
 const { fetchStorePackage, fetchChromeStoreIcon, fetchChromeStoreMetadata } = require('./main/chrome-store-metadata');
 const { startAutomation } = require('./automation');
@@ -191,6 +194,11 @@ let localUiService;
 let localUiDialogs;
 let localUiWorkspaces;
 let localUiSync;
+const { tile, syncTabsFromMaster, canMirrorTabUrl, canDomLiveSyncTabUrl } = createBrowserSyncActions({
+  getEngine: () => engine,
+  getController: () => liveSync,
+  pickWorkArea,
+});
 const syncSession = createSyncSession({
   getEngine: () => engine, getController: () => liveSync, sanitizeIds, tile,
   syncTabs: syncTabsFromMaster, color: (action) => localUiSync?.request('sync:' + action + '-color'),
@@ -364,216 +372,6 @@ function showMainWindow() {
   if (win.isMinimized()) win.restore();
   win.show();
   win.focus();
-}
-
-function clampBoundsToWorkArea(bounds, work) {
-  const norm = normalizeBounds(bounds);
-  const width = Math.max(320, Math.min(norm.width, work.width));
-  const height = Math.max(240, Math.min(norm.height, work.height));
-  const maxX = work.x + Math.max(0, work.width - width);
-  const maxY = work.y + Math.max(0, work.height - height);
-  const left = Math.max(work.x, Math.min(maxX, norm.left));
-  const top = Math.max(work.y, Math.min(maxY, norm.top));
-  return { left, top, width, height };
-}
-
-function normalizeBounds(bounds) {
-  return {
-    left: Math.round(Number(bounds.left) || 0),
-    top: Math.round(Number(bounds.top) || 0),
-    width: Math.max(320, Math.round(Number(bounds.width) || 800)),
-    height: Math.max(240, Math.round(Number(bounds.height) || 600)),
-  };
-}
-
-async function tile(ids, cascade = false, matrix = null) {
-  const entries = engine.runningWithCdp(sanitizeIds(ids));
-  if (!entries.length) throw new Error('No selected browser has a CDP session');
-  const work = pickWorkArea();
-  // Pause geometry mirroring while we rearrange so live-sync does not fight tile layout.
-  let cols = 1;
-  let rows = 1;
-  let overcrowded = false;
-  liveSync?.pauseGeometrySync?.(3500, cascade ? 'manual-cascade' : 'manual-tile');
-  if (liveSync) liveSync.lastWindowSync = Date.now();
-  if (matrix) {
-    const { planMatrix } = require('./automation/window-arrangement');
-    const bounds = planMatrix({ totalWindows: entries.length, workArea: work,
-      rows: matrix.rows, cols: matrix.cols, gap: matrix.gap,
-      minWidth: 320, minHeight: Math.max(240, minHeightFor(process.platform)) });
-    await Promise.all(entries.map(({ item }, index) => cdp.setWindowBounds(item.port, bounds[index])));
-  } else if (cascade) {
-    // Cascade layout: left + vs * index
-    const { computeCascadeBounds } = require('./automation/protocol/window-sync-protocol');
-    const width = Math.max(760, work.width - 220);
-    const height = Math.max(560, work.height - 180);
-    const layout = computeCascadeBounds(entries.map((e) => e.id), {
-      left: work.x, top: work.y, width, height, vs: 38,
-      workWidth: work.width, workHeight: work.height,
-    });
-    await Promise.all(entries.map(({ item }, index) => {
-      const raw = layout[index]?.bounds || {
-        left: work.x + ((index * 38) % Math.max(1, work.width - width)),
-        top: work.y + ((index * 34) % Math.max(1, work.height - height)),
-        width,
-        height,
-      };
-      return cdp.setWindowBounds(item.port, clampBoundsToWorkArea(raw, work));
-    }));
-  } else {
-    // Choose the grid by fitting the work area, not by taking the square root
-    // of the count. A near-square grid can come out shorter than a window is
-    // allowed to be; the minimum size is then enforced anyway and the rows
-    // collapse into each other. The planner searches every column count and
-    // keeps the roomiest one that still satisfies both minimums, and reports
-    // when nothing does instead of silently building an overlapping layout.
-    const count = entries.length;
-    const grid = planGridFor({
-      totalWindows: count,
-      workArea: work,
-      // Match the floor the bounds clamp actually enforces, raised to the
-      // taller platform minimum where one exists.
-      minWidth: 320,
-      minHeight: Math.max(240, minHeightFor(process.platform)),
-    });
-    cols = grid.cols;
-    rows = grid.rows;
-    overcrowded = grid.overcrowded;
-    const baseWidth = Math.floor(work.width / cols);
-    const baseHeight = Math.floor(work.height / rows);
-    await Promise.all(entries.map(({ item }, index) => {
-      const col = index % cols;
-      const row = Math.floor(index / cols);
-      const isLastCol = col === cols - 1;
-      const isLastRow = row === rows - 1;
-      const width = isLastCol ? Math.max(320, work.width - col * baseWidth) : baseWidth;
-      const height = isLastRow ? Math.max(240, work.height - row * baseHeight) : baseHeight;
-      return cdp.setWindowBounds(item.port, clampBoundsToWorkArea({
-        left: work.x + col * baseWidth,
-        top: work.y + row * baseHeight,
-        width,
-        height,
-      }, work));
-    }));
-  }
-  liveSync?.pauseGeometrySync?.(5000, cascade ? 'manual-cascade-settle' : 'manual-tile-settle');
-  return {
-    success: true,
-    count: entries.length,
-    mode: matrix ? 'matrix' : cascade ? 'cascade' : 'tile',
-    platform: process.platform,
-    workArea: work,
-    // True when the selected layout cannot give every window its minimum
-    // size, so callers can warn instead of presenting an unusable result.
-    overcrowded: cascade ? undefined : overcrowded,
-  };
-}
-
-function isEnvironmentStartUrl(value) {
-  const s = String(value || '');
-  // Session-exact judgement first: the start-page server matches its own port
-  // and its registered sessions (mixin fallback covers the boot window).
-  // The previous loose `openbrowser-start|openbrowser-native` substring rule
-  // let any third-party URL containing those words be treated as an internal
-  // start page (reload/mirror-sync hazard); the substring match now only
-  // recognises the exact file name we generate for the file:// fallback.
-  if (Boolean(engine?.isStartPageUrl?.(s))) return true;
-  return /^file:\/\/\//i.test(s) && /openbrowser-start\.html$/i.test(s);
-}
-
-function environmentStartUrl(entry) {
-  // Prefer live start URL from running session (http://127.0.0.1:PORT/?id=...)
-  if (entry?.item?.startUrl) return entry.item.startUrl;
-  if (entry?.id && engine?.running?.get?.(entry.id)?.startUrl) {
-    return engine.running.get(entry.id).startUrl;
-  }
-  try {
-    const profile = entry?.item?.profile || engine?.profiles?.get?.(entry?.id);
-    if (profile && engine?.startPageServer) {
-      return engine.startPageServer.buildUrl(profile);
-    }
-  } catch (_) {}
-  const root = entry?.item?.root || entry?.root;
-  if (!root) return null;
-  // pathToFileURL percent-encodes spaces / CJK so Windows profiles under "C:\Users\Foo Bar\..." work.
-  return pathToFileURL(path.join(root, 'openbrowser-start.html')).href;
-}
-
-// --- Internal Browser Page Synchronization Rules (Issue #19) ---
-// Internal WebUI pages (chrome://, edge://) can be mirrored initially across browsers
-// via CDP navigation, but cannot participate in DOM live-sync due to Chromium security sandbox.
-const MAX_SYNC_TABS = 20;
-
-const {
-  BLOCKED_INTERNAL_SCHEMES,
-  BLOCKED_INTERNAL_HOSTS,
-  ALLOWED_INTERNAL_HOSTS,
-  ALLOWED_INTERNAL_PAGES,
-  isNavigableInternalUrl,
-  isDangerousOrBlockedInternalUrl,
-  createTabUrlPolicy,
-} = require('./automation/protocol/internal-pages');
-
-const { canMirrorTabUrl, canDomLiveSyncTabUrl } = createTabUrlPolicy({ isEnvironmentStartUrl });
-
-async function syncTabsFromMaster(ids) {
-  const entries = engine.runningWithCdp(sanitizeIds(ids));
-  if (entries.length < 2) throw new Error('Select at least two running browser environments');
-  const masterEntry = entries[0];
-  const slaveEntries = entries.slice(1);
-
-  // Filter master tabs: mirror normal web pages and navigable internal pages,
-  // excluding dangerous or malformed URLs. Cap at MAX_SYNC_TABS.
-  const masterTabs = (await cdp.tabs(masterEntry.item.port)).filter((tab) => canMirrorTabUrl(tab?.url));
-  const urls = masterTabs.map((tab) => tab.url).filter(Boolean).slice(0, MAX_SYNC_TABS);
-
-  // Slaves are independent of each other: mirror them in parallel and keep
-  // each slave's tab order sequential inside its own loop (the existing[index]
-  // mapping needs that order). The serial version cost one CDP round trip per
-  // slave × tab — 10 slaves × 20 tabs was ~200 serial waits (10-30s) on the
-  // begin-sync path the user watches.
-  const slaveSummaries = await Promise.all(slaveEntries.map(async (slave) => {
-    const summary = { id: slave.id, mirrored: 0, failed: 0, errors: [] };
-    try {
-      const existing = (await cdp.tabs(slave.item.port)).filter((tab) => canMirrorTabUrl(tab?.url));
-      for (let index = 0; index < urls.length; index += 1) {
-        const sourceUrl = urls[index];
-        const targetUrl = isEnvironmentStartUrl(sourceUrl) ? (environmentStartUrl(slave) || sourceUrl) : sourceUrl;
-        try {
-          if (existing[index]) {
-            await cdp.call(existing[index].webSocketDebuggerUrl, 'Page.navigate', { url: targetUrl })
-              .catch(() => cdp.navigate(slave.item.port, targetUrl));
-          } else {
-            await cdp.newTab(slave.item.port, targetUrl);
-          }
-          summary.mirrored += 1;
-        } catch (tabError) {
-          // Failure isolation: failure on an internal or invalid tab navigation
-          // must not block synchronization for subsequent normal pages.
-          summary.failed += 1;
-          summary.errors.push({ url: targetUrl, error: String(tabError?.message || tabError) });
-        }
-      }
-    } catch (slaveError) {
-      summary.errors.push({ url: null, error: String(slaveError?.message || slaveError) });
-    }
-    return summary;
-  }));
-
-  const liveSyncEligibleUrls = urls.filter(canDomLiveSyncTabUrl);
-  const internalMirrorOnlyUrls = urls.filter(isNavigableInternalUrl);
-
-  return {
-    success: true,
-    master: masterEntry.id,
-    slaves: slaveEntries.length,
-    tabCount: urls.length,
-    mirroredUrls: urls,
-    liveSyncEligibleCount: liveSyncEligibleUrls.length,
-    internalMirrorCount: internalMirrorOnlyUrls.length,
-    mirrorOnlyCount: internalMirrorOnlyUrls.length,
-    slaveSummaries,
-  };
 }
 
 async function runShortcut(action) {

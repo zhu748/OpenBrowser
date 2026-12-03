@@ -109,6 +109,15 @@ async function labelsList(service) {
   }));
 }
 
+function* savedLabelReferences(service) {
+  for (const { labelIds } of service.data.filters) {
+    if (Array.isArray(labelIds)) yield* labelIds;
+    else if (labelIds) yield labelIds;
+  }
+  const profiles = service.engine.profiles?.values?.() ?? service.engine.status();
+  for (const profile of profiles) yield* labelIdsOf(profile);
+}
+
 async function labelsSave(service, p) {
   const e = service.engine;
   if (!String(p.name || "").trim()) throw Error("请输入标签名称");
@@ -117,10 +126,7 @@ async function labelsSave(service, p) {
   service.data.labels ??= [];
   const id = p.id
     ? Number(p.id)
-    : nextRecordId(service.data, "labels", [
-        ...service.data.filters.flatMap((row) => row.labelIds || []),
-        ...e.status().flatMap((profile) => labelIdsOf(profile)),
-      ]);
+    : nextRecordId(service.data, "labels", savedLabelReferences(service));
   if (!Number.isSafeInteger(id) || id <= 0) throw Error("Invalid label ID");
   if (p.id && !service.data.labels.some((row) => row.id === id))
     throw Error("标签不存在");

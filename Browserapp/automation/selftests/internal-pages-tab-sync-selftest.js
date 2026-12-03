@@ -87,6 +87,7 @@ Module._load = function(req, _isMain) {
 };
 
 const mainModule = require('../../main.js');
+const { createBrowserSyncActions } = require('../../main/browser-sync-actions');
 Module._load = origLoad;
 
 const {
@@ -303,29 +304,13 @@ async function main() {
       },
     };
 
-    // Use test runner with mocked engine & cdp
-    const runner = async () => {
-      const entries = mockEngine.runningWithCdp(['master-env', 'slave-env']);
-      const masterTabs = (await mockCdp.tabs(entries[0].item.port)).filter((tab) => canMirrorTabUrl(tab?.url));
-      const urls = masterTabs.map((tab) => tab.url).filter(Boolean).slice(0, MAX_SYNC_TABS);
-
-      for (const slave of entries.slice(1)) {
-        const existing = (await mockCdp.tabs(slave.item.port)).filter((tab) => canMirrorTabUrl(tab?.url));
-        for (let index = 0; index < urls.length; index += 1) {
-          const targetUrl = urls[index];
-          if (existing[index]) await mockCdp.call(existing[index].webSocketDebuggerUrl, 'Page.navigate', { url: targetUrl });
-          else await mockCdp.newTab(slave.item.port, targetUrl);
-        }
-      }
-      return { tabCount: urls.length, urls };
-    };
-
-    const res = await runner();
+    const { syncTabsFromMaster } = createBrowserSyncActions({ getEngine: () => mockEngine, browser: mockCdp });
+    const res = await syncTabsFromMaster(['master-env', 'slave-env']);
     assert.strictEqual(res.tabCount, 20, 'Expected tabCount to be strictly capped at 20');
-    assert.ok(!res.urls.includes('chrome://crash'), 'Dangerous chrome://crash must be dropped');
-    assert.ok(!res.urls.includes('javascript:evil()'), 'Dangerous javascript: must be dropped');
-    assert.ok(res.urls.includes('chrome://extensions'), 'chrome://extensions must be preserved');
-    assert.ok(res.urls.includes('chrome://settings'), 'chrome://settings must be preserved');
+    assert.ok(!res.mirroredUrls.includes('chrome://crash'), 'Dangerous chrome://crash must be dropped');
+    assert.ok(!res.mirroredUrls.includes('javascript:evil()'), 'Dangerous javascript: must be dropped');
+    assert.ok(res.mirroredUrls.includes('chrome://extensions'), 'chrome://extensions must be preserved');
+    assert.ok(res.mirroredUrls.includes('chrome://settings'), 'chrome://settings must be preserved');
   });
 
   await checkAsync('Simulated sync: Failure isolation does not block subsequent normal pages', async () => {

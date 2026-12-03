@@ -7,15 +7,12 @@ const { TaskScheduler } = require('./automation/task-scheduler');
 const { recordProfileLifecycle, profileLifecycle, recordProfileLaunchWarning, profileLaunchStatus,
   beginProfileStop, observeProfileStop, startCancelledError } = require('./engine/profile-lifecycle');
 const { profileWriteGuard } = require('./engine/profile-write-guard');
-const { allowGoogleLogin } = require('./automation/profile-defaults');
-const { applyLanguagePreferences, applyDoNotTrackPreference, verifyLanguagePreferences, syncProfileLocalState } = require('./automation/profile-file-consistency');
-const { chromiumPreferencesPath, readChromiumLaunchPreferences, reportPreferencesReadError } = require('./engine/launch-preferences');
-const { preserveLegacySession, startupNavigationUrl, captureDeferredSessionUrls } = require('./engine/startup-session');
+const { startupNavigationUrl, captureDeferredSessionUrls } = require('./engine/startup-session');
 const { platformPreflight } = require('./automation/platform-preflight');
 const { ensureStartPageServer } = require('./automation/start-page-server');
 const { killProcessTree } = require('./automation/protocol/cross-platform');
 const isolation = require('./automation/isolation');
-const { lockPath, isProfileLockOwner, releaseProfileLock, isPidAlive, auditIsolation, validateDataRootIsolationSecure, assertProfileId, assertSafeProfileChild } = isolation;
+const { lockPath, isProfileLockOwner, releaseProfileLock, isPidAlive, auditIsolation, validateDataRootIsolationSecure, assertProfileId } = isolation;
 const { BrowserKernelManager } = require('./automation/browser-kernel');
 const {
   isChildExited,
@@ -27,7 +24,6 @@ const {
   formatBrowserStartupError,
   writeBrowserStartupDiagnostic,
   stopIpcStubForWindow,
-  writeRawAtomically,
   sanitizeProfile: sanitizeProfileData,
 } = require('./engine/index');
 const { sanitizeInjectionScript, installCdpHardening } = require('./engine/cdp-hardening');
@@ -46,13 +42,6 @@ const { assertProfileRestoreReady } = require('./automation/cloud/file-restore')
 
 const STOP_ALL_ITEM_TIMEOUT_MS = process.platform === 'win32' ? 22000 : 12000;
 const BROWSER_START_CONCURRENCY = 4;
-
-function loadPreferencesForUpdate(engine, root, id) {
-  return readChromiumLaunchPreferences(root).catch((error) => {
-    reportPreferencesReadError(engine, id, error);
-    throw error;
-  });
-}
 
 class BrowserEngine {
   constructor(app, options = {}) {
@@ -216,169 +205,6 @@ class BrowserEngine {
 
   profileRoot(id) { return path.join(this.profileDataRootPath, assertProfileId(id)); }
 
-  async resetTabs(root) {
-    const profile = path.join(root, 'Default');
-    for (const name of ['Sessions', 'Current Session', 'Current Tabs', 'Last Session', 'Last Tabs']) {
-      const target = await assertSafeProfileChild(root, path.join(profile, name));
-      await fsp.rm(target, { recursive: true, force: true });
-    }
-  }
-
-  async enforceDataRetention(root, profile, engine = 'chromium') {
-    const { enforceDataRetentionFirefox, removeBrowserFiles } = require('./automation/browser-data');
-    if (engine === 'firefox') return enforceDataRetentionFirefox(root, profile);
-    const a = profile?.advanced || {};
-    const targets = [];
-    if (a.saveCookies === false) targets.push('Network/Cookies', 'Network/Cookies-journal', 'Cookies', 'Cookies-journal');
-    if (a.savePasswords === false) targets.push('Login Data', 'Login Data-journal', 'Login Data For Account', 'Login Data For Account-journal');
-    if (a.saveBookmarks === false) targets.push('Bookmarks', 'Bookmarks.bak');
-    if (a.saveLocalStorage === false) targets.push('Local Storage');
-    if (a.saveIndexedDB === false) targets.push('IndexedDB');
-    if (a.saveHistory === false) targets.push('History', 'History-journal', 'History-wal', 'History-shm', 'Visited Links', 'Top Sites', 'Top Sites-journal');
-    await removeBrowserFiles(root, targets.map((name) => path.join('Default', name)));
-  }
-
-  async applyProfilePreferences(root, profile, existing) {
-    const prefs = existing ?? await loadPreferencesForUpdate(this, root, profile.id);
-    // Reset zoom in this same read/modify/write. An earlier independent
-    // reset could already have replaced the file when the main read fails.
-    if (prefs.partition && typeof prefs.partition === 'object') prefs.partition.per_host_zoom_levels = {};
-    if (prefs.browser && typeof prefs.browser === 'object' && 'default_zoom_level' in prefs.browser) prefs.browser.default_zoom_level = 0;
-    // Native extension identity follows Chromium's manifest key/path rules.
-    // Save pins before process launch so Chrome does not overwrite live prefs.
-    prefs.extensions ||= {};
-    let pinned = new Set(Array.isArray(prefs.extensions.pinned_extensions) ? prefs.extensions.pinned_extensions : []);
-    for (const id of this.assignments.get(profile.id) || []) {
-      const extension = this.extensions.get(id);
-      if (!extension || !['pin', 'unpin'].includes(extension.fixedPlugin)) continue;
-      // Pinning is best-effort: an extension directory that was deleted or
-      // corrupted outside the app (antivirus quarantine, half-finished store
-      // update) must not abort the whole profile launch — it used to bubble a
-      // bare ENOENT out of prepareProfileFilesForStart with no hint which
-      // extension was at fault. Skip it and surface a warning instead,
-      // matching the per-extension isolation used by reloadAllExtensions.
-      try {
-        const manifest = JSON.parse(await fsp.readFile(path.join(extension.path, 'manifest.json'), 'utf8'));
-        const runtimeId = manifest.key
-          ? require('./automation/crx-reader').extensionIdFromPublicKey(Buffer.from(manifest.key, 'base64'))
-          : require('./automation/extension-identity').extensionIdFromPath(extension.path);
-        if (extension.fixedPlugin === 'pin') pinned.add(runtimeId); else pinned.delete(runtimeId);
-      } catch (error) {
-        this.emit({ type: 'extension-error', id, code: 'manifest-unreadable', message: `扩展 ${extension.name || id} 无法读取，已跳过置顶设置：${error.message}` });
-      }
-    }
-    prefs.extensions.pinned_extensions = [...pinned];
-    prefs.profile ||= {}; prefs.profile.default_content_setting_values ||= {};
-    prefs.profile.exit_type = 'Normal'; prefs.profile.exited_cleanly = true;
-    prefs.devtools ||= {};
-    prefs.devtools.preferences ||= {};
-    prefs.policy ||= {};
-    prefs.policy.developer_tools_availability = 1;
-    prefs.DeveloperToolsAvailability = 1;
-    const content = prefs.profile.default_content_setting_values;
-    content.fullscreen = 1;
-    content.automatic_fullscreen = 1;
-    content.window_placement = 1;
-    content.window_management = 1;
-    prefs.fullscreen ||= {};
-    prefs.fullscreen.allowed = true;
-    prefs.profile.content_settings ||= {};
-    prefs.profile.content_settings.exceptions ||= {};
-    const exceptions = prefs.profile.content_settings.exceptions;
-    for (const key of ['fullscreen', 'automatic_fullscreen', 'window_placement', 'window_management']) {
-      exceptions[key] ||= {};
-      exceptions[key]['*,*'] = { setting: 1 };
-      exceptions[key]['[*.]*,*'] = { setting: 1 };
-    }
-    if (profile.advanced.blockImages) content.images = 2; else delete content.images;
-    if (profile.advanced.blockSound) content.sound = 2; else delete content.sound;
-    if (profile.advanced.blockNotifications) content.notifications = 2; else delete content.notifications;
-    // 「完全禁用弹窗拦截」= 允许弹窗 (ALLOW=1)，不是屏蔽弹窗 (BLOCK=2)
-    if (profile.advanced.blockPopups) content.popups = 1; else delete content.popups;
-    if (profile.privacy.media === 'blocked') { content.media_stream_mic = 2; content.media_stream_camera = 2; } else { delete content.media_stream_mic; delete content.media_stream_camera; }
-    if (profile.privacy.geoMode === 'disabled') content.geolocation = 2;
-    else if (profile.privacy.geoMode === 'prompt') content.geolocation = 3;
-    else delete content.geolocation;
-    const allowPasswords = Boolean(profile.advanced.savePasswords) && !profile.advanced.blockPasswordPrompt;
-    prefs.credentials_enable_service = allowPasswords;
-    prefs.profile.password_manager_enabled = allowPasswords;
-    prefs.signin ||= {}; prefs.signin.allowed = allowGoogleLogin(profile);
-    applyLanguagePreferences(prefs, profile);
-    const expectedDnt = applyDoNotTrackPreference(prefs, profile);
-    prefs.webkit ||= {}; prefs.webkit.webprefs ||= {};
-    if (profile.privacy.fontMode === 'custom') prefs.webkit.webprefs.default_font_size = profile.privacy.fontSize;
-    else delete prefs.webkit.webprefs.default_font_size;
-    prefs.bookmark_bar ||= {};
-    prefs.bookmark_bar.show_on_all_tabs = Boolean(profile.advanced.showBookmarkBar);
-    // Native auto-restore can execute pages before the injection barrier.
-    prefs.session ||= {};
-    prefs.session.restore_on_startup = 5;
-    await writeRawAtomically(await chromiumPreferencesPath(root), JSON.stringify(prefs), 0o600);
-    try {
-      const persisted = await readChromiumLaunchPreferences(root, { allowMissing: false });
-      const issues = verifyLanguagePreferences(persisted, profile);
-      const dntMismatch = persisted.enable_do_not_track !== expectedDnt;
-      if (dntMismatch) issues.push({ key: 'enable_do_not_track', expected: expectedDnt ?? null, actual: persisted.enable_do_not_track ?? null });
-      if (issues.length && typeof this.emit === 'function') {
-        this.emit({ type: 'profile-file-sync-error', id: profile.id, key: dntMismatch ? 'preferences' : 'language', issues });
-      }
-      return { issues };
-    } catch (error) {
-      if (typeof this.emit === 'function') {
-        this.emit({ type: 'profile-file-sync-error', id: profile.id, key: 'language', message: error.message });
-      }
-      return { issues: [{ key: 'profile.preferences', expected: 'readable', actual: error.message }] };
-    }
-  }
-
-  /**
-   * Pre-spawn profile file prep, parallelized. Zoom and managed settings share
-   * one read-modify-write of Default/Preferences. Everything else
-   * only rm's disjoint paths (Sessions / cache dirs / retained data files) and can overlap,
-   * shortening the launch critical path (scales with disk latency and profile size).
-   */
-  async prepareProfileFilesForStart(root, profile, restoreSession) {
-    // Under the launch lock, validate the primary before clearing tabs, cache
-    // or other retained data. An unreadable profile must be safe to retry.
-    const prefs = await loadPreferencesForUpdate(this, root, profile.id);
-    await removeSingletonFiles(root, { attempts: 6, delayMs: 40 });
-    // The startup pipeline owns the application lock. Stale-lock recovery is
-    // exclusively an acquisition concern, not part of profile-file preparation.
-    const jobs = [
-      this.applyProfilePreferences(root, profile, prefs),
-      this.enforceDataRetention(root, profile),
-      (async () => {
-        try {
-          await syncProfileLocalState(root, profile);
-        } catch (err) {
-          if (typeof this.emit === 'function') {
-            this.emit({
-              type: 'profile-file-sync-error',
-              id: profile.id,
-              key: 'local_state',
-              code: err.code || 'PROFILE_LOCAL_STATE_MISMATCH',
-              message: err.message,
-              issues: err.issues,
-            });
-          }
-          throw err;
-        }
-      })(),
-    ];
-    jobs.push((async () => {
-      // Chromium may restore saved tabs even when launched with about:blank.
-      // Preserve the original files before removing them from the native path.
-      if (restoreSession) await preserveLegacySession(root, 'chromium');
-      await this.resetTabs(root);
-    })());
-    if (profile.advanced.clearCacheOnStart) jobs.push(this.clearProfileCache(root));
-    // Keep the startup lock until every file writer has settled, including
-    // when archiving or one of the independent preparation steps fails.
-    const results = await Promise.allSettled(jobs);
-    const failed = results.find((result) => result.status === 'rejected');
-    if (failed) throw failed.reason;
-  }
-
   resolveStartupUrls(profile, onInvalid) {
     const urls = [];
     // blank page: no platform URL
@@ -410,32 +236,6 @@ class BrowserEngine {
       pid: item.pid,
     }));
     return auditIsolation(running);
-  }
-
-  async markProfileCleanExit(root) {
-    const file = path.join(root, 'Default', 'Preferences');
-    // Write failures stay swallowed (existing semantics): a Preferences write
-    // that cannot complete must not abort the surrounding cleanup commit.
-    try {
-      const prefs = JSON.parse(await fsp.readFile(file, 'utf8')); prefs.profile ||= {};
-      prefs.profile.exit_type = 'Normal'; prefs.profile.exited_cleanly = true;
-      await writeRawAtomically(file, JSON.stringify(prefs), 0o600);
-    } catch {
-      return;
-    }
-    // 写后回读校验单独执行：rename 原子性只保证"旧或新"，写设备异常时也可能整档丢失；
-    // 校验失败必须上报（不吞），让调用方/lifecycle-cleanup 记录到 sync-error，而非留下
-    // 可能被 Chromium 视为崩溃现场的 Preferences。所有既有调用方均已 .catch(() => {})
-    // 兜底，这里上抛不会打断清理流程，只会把异常传递给记录侧。
-    try {
-      const persisted = JSON.parse(await fsp.readFile(file, 'utf8'));
-      if (persisted?.profile?.exit_type !== 'Normal' || persisted?.profile?.exited_cleanly !== true) {
-        throw new Error('clean-exit 标记写入后回读不一致');
-      }
-    } catch (verifyError) {
-      console.error('[BrowserEngine] clean-exit 标记回读校验失败:', verifyError?.message || verifyError);
-      throw verifyError instanceof Error ? verifyError : new Error(String(verifyError));
-    }
   }
 
   startNativeProfileMarker(pid, profileId) {
@@ -1085,6 +885,7 @@ Object.defineProperty(BrowserEngine, 'methodOwners', {
     ['start-page', require('./engine/start-page')],
     ['init', require('./engine/init')],
     ['kernel-api', require('./engine/kernel-api'), { enumerable: false }],
+    ['profile-files', require('./engine/profile-files'), { enumerable: false }],
     ['proxy-library', require('./engine/proxy-library'), { enumerable: false }],
     ['profile-proxy', require('./engine/profile-proxy')],
     ['start', require('./engine/start')],

@@ -10,6 +10,19 @@ async function check(name,operation){const root=await fs.mkdtemp(path.join(os.tm
  await check('新任务不得继承已删除任务的历史 ID',async({agent})=>{const template=(await agent.request('userTemplates.createUserTemplate',{name:'模板',metadata:{prompt:'test'}})).data;const old=(await agent.request('userTasks.createUserTask',{name:'旧任务',userTemplateId:template.id})).data;agent.data.logs.push({id:'history',taskId:old.id,status:'success'});await agent.save();await agent.request('userTasks.deleteUserTask',{id:old.id});const next=(await agent.request('userTasks.createUserTask',{name:'新任务',userTemplateId:template.id})).data;assert.ok(next.id>old.id,'新任务不得混入旧任务日志');});
  await check('窗口模板删除后不复用旧 ID',async({local})=>{const old=await local.request('templates:save',{templateName:'旧',content:'{}'});await local.request('templates:delete',{ids:[old.id]});const next=await local.request('templates:save',{templateName:'新',content:'{}'});assert.ok(next.id>old.id);});
  await check('标签删除后不复用已保存筛选器中的 ID',async({local})=>{const old=await local.request('labels:save',{name:'旧'});await local.request('filters:save',{filter_name:'旧筛选',labelIds:[old.id]});await local.request('labels:delete',{ids:[old.id]});const next=await local.request('labels:save',{name:'新'});assert.ok(next.id>old.id);});
+ await check('新标签沿用窗口和旧筛选器引用的 ID 水位', async ({ engine, local }) => {
+   await local.load();
+   local.data.filters = [{ labelIds: '910' }];
+   const profile = engine.sanitizeProfile({ id: 'legacy-label', name: '旧窗口', tag: '405', trashed: true });
+   engine.profiles.set(profile.id, profile);
+   const status = engine.status;
+   engine.status = () => { throw Error('label creation must not read public fleet status'); };
+   try {
+     assert.equal((await local.request('labels:save', { name: '旧筛选' })).id, 911);
+     engine.profiles.set(profile.id, { ...profile, tag: '1200' });
+     assert.equal((await local.request('labels:save', { name: '回收站引用' })).id, 1201);
+   } finally { engine.status = status; }
+ });
  for(const kind of ['groups','labels'])await check(kind+' 元数据保存失败恢复窗口关联且保留并发备注',async({engine,local})=>{const item=await local.request(kind+':save',kind==='groups'?{projectName:'保留项目'}:{name:'保留标签'}),profile=await local.request('profiles:create',{windowName:'关联窗口',...(kind==='groups'?{projectId:item.id}:{labelIds:[item.id]})});const save=local.save.bind(local);let failed=false;local.save=async()=>{if(local.data.pendingProfileRelations||failed)return save();failed=true;const current=engine.profileForEdit(profile.id);await engine.applyProfileCommands([{kind:'patch',id:profile.id,baseRev:current.rev,patch:{note:'并发备注保留'}}],{delta:true});throw Error('injected metadata save failure');};try{await assert.rejects(local.request(kind+':delete',{ids:[item.id]}),/metadata save failure/);}finally{local.save=save;}const stored=engine.profileForEdit(profile.id).profile;assert.equal(stored.note,'并发备注保留');assert.equal(kind==='groups'?stored.groupId:stored.tag,String(item.id),'操作失败必须恢复实际后端关联');assert.ok(local.data[kind].some(row=>row.id===item.id));});
  await check('项目分页重排只替换所选位置',async({local})=>{const rows=[];for(const name of ['a','b','c','d'])rows.push(await local.request('groups:save',{projectName:name}));await local.request('groups:sort',{projectIds:[rows[2].id,rows[1].id],page_index:2,page_size:2});assert.deepEqual((await local.request('groups:list')).map(row=>row.id),[rows[0].id,rows[2].id,rows[1].id,rows[3].id]);});
  await check('筛选器读取应用已保存的排序',async({local})=>{for(const name of ['a','b','c'])await local.request('filters:save',{filter_name:name});await local.request('settings:set',{filterSort:[{name:'c',sort:0},{name:'a',sort:1},{name:'b',sort:2}]});assert.deepEqual((await local.request('filters:list')).map(row=>row.filter_name),['c','a','b']);});

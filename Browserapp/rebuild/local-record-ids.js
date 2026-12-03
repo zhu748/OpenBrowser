@@ -6,10 +6,12 @@ function rememberRecordIds(data, key, references = []) {
   if (!Number.isSafeInteger(saved) || saved < 0)
     throw Error("本地记录 ID 计数损坏: " + key);
   let maximum = saved;
-  for (const value of [...(data[key] || []).map((row) => row.id), ...references]) {
+  function include(value) {
     const id = Number(value);
     if (Number.isSafeInteger(id) && id > maximum) maximum = id;
   }
+  for (const row of data[key] || []) include(row.id);
+  for (const value of references) include(value);
   data.recordIds[key] = maximum;
   return maximum;
 }

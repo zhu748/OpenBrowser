@@ -31,16 +31,25 @@ class Frame {
 }
 
 async function main() {
-  let calls = 0, largestLogicalBytes = 0;
+  const reads = [];
   installVideoFrameCopy(Frame.prototype, (proto, key, factory) => { proto[key] = factory(proto[key]); }, (pixels, width, height) => {
-    calls++;
-    assert.ok(pixels instanceof Uint8ClampedArray);
-    assert.equal(pixels.buffer.byteLength, 0, 'logical frame access needs no full-frame scratch allocation');
-    assert.equal(pixels.length, width * height * 4, 'the noise policy sees only the copied rectangle');
-    largestLogicalBytes = Math.max(largestLogicalBytes, pixels.length);
+    reads.push({ pixels, width, height });
     pixels[0] += 1;
     pixels[pixels.length - 4] += 1;
   });
+  function checkReadback(width, height, nativeBuffer) {
+    const read = reads.at(-1);
+    assert.equal(read.width, width);
+    assert.equal(read.height, height);
+    assert.equal(read.pixels.length, width * height * 4);
+    if (nativeBuffer) {
+      assert.ok(read.pixels instanceof Uint8Array);
+      assert.equal(read.pixels.buffer, nativeBuffer, 'packed frames use the original destination storage');
+    } else {
+      assert.ok(read.pixels instanceof Uint8ClampedArray);
+      assert.equal(read.pixels.buffer.byteLength, 0, 'strided frames use a facade without full-frame scratch');
+    }
+  }
   for (const format of ['RGBA', 'BGRA', 'RGBX', 'BGRX']) {
     const storage = new Uint8Array(80).fill(9), destination = new DataView(storage.buffer, 5, 64);
     const frame = new Frame(); let widths = 0, heights = 0;
@@ -58,23 +67,27 @@ async function main() {
       ? [70, 60, 50, format.endsWith('X') ? 0 : 255] : [50, 60, 70, format.endsWith('X') ? 0 : 255], 5 + 7 + y * 16 + x * 4);
     expected[5 + 7 + red]++; expected[5 + 7 + 16 + 4 + red]++;
     assert.deepEqual(storage, expected, 'only copied red bytes change; prefix, padding, alpha and suffix remain native');
+    checkReadback(2, 2);
   }
   const foreignBuffer = vm.runInNewContext('new ArrayBuffer(48)');
   await new Frame().copyTo(foreignBuffer);
   assert.equal(new Uint8Array(foreignBuffer)[0], 51, 'cross-realm ArrayBuffers retain their native storage');
+  checkReadback(4, 3, foreignBuffer);
   if (typeof SharedArrayBuffer === 'function') {
     const shared = new SharedArrayBuffer(48); await new Frame().copyTo(shared);
     assert.equal(new Uint8Array(shared)[0], 51, 'shared destinations keep their native storage');
+    checkReadback(4, 3, shared);
   }
-  const before = calls;
+  const before = reads.length;
   const closed = new Frame(); closed.close();
   await assert.rejects(closed.copyTo(new Uint8Array(48)), /native closed frame/);
   await assert.rejects(new Frame().copyTo(), TypeError);
   await assert.rejects(new Frame().copyTo({ length: 48 }), TypeError);
-  assert.equal(calls, before, 'native rejections never run the noise policy');
+  assert.equal(reads.length, before, 'native rejections never run the noise policy');
   const large = new Frame(4000, 3000, true);
-  await large.copyTo(new ArrayBuffer(4000 * 3000 * 4));
-  assert.equal(largestLogicalBytes, 48000000);
+  const largeBuffer = new ArrayBuffer(4000 * 3000 * 4);
+  await large.copyTo(largeBuffer);
+  checkReadback(4000, 3000, largeBuffer);
   console.log('VIDEO_FRAME_READBACK_SELFTEST OK (native layouts, cropped/strided byte views, four packed formats, coercion, closure, cross-realm buffers, errors, zero-byte scratch for 48 MB frame)');
 }
 main().catch((error) => { console.error(error); process.exitCode = 1; });

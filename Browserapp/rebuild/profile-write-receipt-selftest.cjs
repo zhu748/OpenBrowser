@@ -379,13 +379,14 @@ async function runSettingsRoundTrip(root, sqlite) {
   try {
     let service = new LocalService({ engine, root });
     let versions = ["156", "155"];
+    let sampleVoices = () => ({ getSpeechSynthesis: [] });
     const permitted = new Set(["profiles:create", "profiles:read", "profiles:update"]);
     const context = vm.createContext({ ipcResult: require('../shared/ipc-result'),
       $t: text => text,
       createProfileLifecycleBridge: () => ({}),
       rebuild: { request: (method, payload) => captureIpcResult(() => {
         if (method === "kernels:list") return versions.map(version => ({ engine: "chromium", version }));
-        if (method === "fingerprint:sample-fields") return { getSpeechSynthesis: [] };
+        if (method === "fingerprint:sample-fields") return sampleVoices();
         assert.ok(permitted.has(method), `unexpected form route ${method}`);
         return service.request(method, structuredClone(payload));
       }) },
@@ -400,18 +401,32 @@ async function runSettingsRoundTrip(root, sqlite) {
     const { o: formatCookies, r: parseCookies, s: validateCookies } =
       await import("../frontend/src/workbench/profiles/fields/cookie-text.mjs");
     const api = context.__localApi;
+    const browserEngine = { Chrome: "Chrome", Firefox: "Firefox" };
+    const platform = await loadFormSource(context, `${wb}/profiles/fields/profile-platform.mjs`, {
+      isOsBlockedForKernel: () => false, findField: fields.findField, browserEngine,
+    }, ["createBrowserVersionLoader", "createPlatformOptions", "defaultKernelOption", "getOsVersions", "getSelectedEngine",
+      "isFirefox", "isMobileSystem", "latestConcreteKernel", "majorVersion", "readKernelSelection", "savedKernelOption",
+      "showMobileProfileFields", "updateOsVersions"]);
+    let userConfig = {};
+    let readVersions = query => api.window.userGetBrowserVersionInfoList(query);
+    const formApi = {
+      platform: api.platform,
+      window: new Proxy(api.window, {
+        get: (target, method) => method === "userGetBrowserVersionInfoList" ? readVersions : target[method],
+      }),
+    };
     const preferenceFields = await loadFormSource(context, `${wb}/profiles/fields/profile-preference-fields.mjs`, {
       reactive: value => value, equalsOrDefault: fields.matchesOrDefault, setFieldVisibility: fields.changeVisibility,
     }, ["createProfilePreferenceFields", "defaultProfileSettings", "toggleOptions"]);
     const { initializeProfileInputs } = await loadFormSource(context, `${wb}/profiles/profile-inputs.mjs`, {
-      ...draft, ...proxy, ...preferenceFields, formatCookies, parseCookies, validateCookies, reactive: value => value, api,
+      ...draft, ...proxy, ...preferenceFields, ...platform, formatCookies, parseCookies, validateCookies, reactive: value => value, api: formApi,
       findField: fields.findField, findFields: fields.selectFields, readFields: fields.readFields,
       setFieldVisibility: fields.changeVisibility, setFieldProperty: fields.updateFields, applyFields: fields.applyValues,
-      equalsOrDefault: fields.matchesOrDefault, isOsBlockedForKernel: () => false, detectDesktopOs: () => "Windows",
+      equalsOrDefault: fields.matchesOrDefault, detectDesktopOs: () => "Windows",
       uaMode: { close: "close" }, loadOsRestrictions: async () => ({}),
-      loadProfileSettings: async () => context.__localDict, useUser: () => ({ getUserConfig: async () => ({}) }),
+      loadProfileSettings: async () => context.__localDict, useUser: () => ({ getUserConfig: async () => userConfig }),
       useWorkspaceState: () => ({ currentWorkspace: { workspaceType: "Private" } }), workspaceType: { ECommerce: "ECommerce" },
-      browserEngine: { Chrome: "Chrome", Firefox: "Firefox" }, supportsFirefox: () => true,
+      browserEngine, supportsFirefox: () => true,
       isEmpty: value => value == null || value === "" || (Array.isArray(value) && !value.length),
       numberSchema: () => ({ safeParse: value => ({ success: Number.isFinite(value) }) }),
       getProfileLabels: () => ({}), getProxyLabels: () => ({}), readAccountProxyDraft: { Order: 1 },
@@ -426,6 +441,56 @@ async function runSettingsRoundTrip(root, sqlite) {
     const serialize = (groups, base, metadata) => proxy.serializeProfileInput({
       ...base, ...fields.fingerprintFields(groups, metadata),
     });
+    userConfig = { uaModeSwitch: "close" };
+    let initialReads = 0;
+    readVersions = async query => {
+      initialReads++;
+      return api.window.userGetBrowserVersionInfoList(query);
+    };
+    const [existingSelection, defaults] = await initializeProfileInputs({ browserVersion: "155", speechVoices: false });
+    const [osVersion, coreType, browserVersions, webgl, canvas, speechVoices] = fields.selectFields(existingSelection,
+      ["osVersion", "coreType", "browserVersion", "webGL", "canvas", "speechVoices"]);
+    assert.equal(initialReads, 1, "initialization only fetches browser versions once");
+    assert.deepEqual(Array.from(browserVersions.value), ["155"], "retain the supplied subset");
+    kernel(existingSelection).change = webgl.change = canvas.change = () => {};
+    const old = Promise.withResolvers();
+    const latest = Promise.withResolvers();
+    readVersions = () => old.promise;
+    osVersion.value = osVersion.options[0];
+    const oldRefresh = osVersion.change(osVersion);
+    readVersions = () => latest.promise;
+    osVersion.value = osVersion.options.at(-1);
+    const latestRefresh = osVersion.change(osVersion);
+    latest.resolve({ data: [{ browserVersion: "160" }] });
+    await latestRefresh;
+    old.resolve({ data: [{ browserVersion: "154" }] });
+    await oldRefresh;
+    assert.deepEqual(Array.from(browserVersions.value), ["160"], "the older OS response must be discarded");
+    const beforeFirefox = Promise.withResolvers();
+    readVersions = () => beforeFirefox.promise;
+    const chromeRefresh = osVersion.change(osVersion);
+    select(coreType, "Firefox");
+    await coreType.change(coreType);
+    beforeFirefox.resolve({ data: [{ browserVersion: "154" }] });
+    await chromeRefresh;
+    assert.equal(browserVersions.visible, false);
+    assert.equal(browserVersions.value.length, 0, "Chromium responses must not repopulate Firefox fields");
+    const olderVoices = Promise.withResolvers();
+    sampleVoices = () => olderVoices.promise;
+    speechVoices.value = true;
+    const olderSpeechRequest = speechVoices.change(speechVoices);
+    speechVoices.value = false;
+    await speechVoices.change(speechVoices);
+    sampleVoices = () => ({ getSpeechSynthesis: ["current"] });
+    speechVoices.value = true;
+    await speechVoices.change(speechVoices);
+    olderVoices.resolve({ getSpeechSynthesis: ["obsolete"] });
+    await olderSpeechRequest;
+    assert.deepEqual(Array.from(defaults.speechVoicesValue.voices), ["current"]);
+    sampleVoices = () => ({ getSpeechSynthesis: [] });
+    userConfig = {};
+    readVersions = query => api.window.userGetBrowserVersionInfoList(query);
+
     const [create, createBase] = await initializeProfileInputs({ windowName: "Profile round trip", speechVoices: false });
     const [syncSessionStorage, sessionStorages, syncTab] = fields.selectFields(create, ["syncSessionStorage", "sessionStorages", "syncTab"]);
     assert.equal(syncTab.value, true);
