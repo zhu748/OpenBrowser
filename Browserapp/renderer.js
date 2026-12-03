@@ -237,14 +237,29 @@ function mergeEngineExitState(values, change = {}) {
 }
 
 function publishProfileReceipt(rows) {
-  engineProfiles = window.OpenBrowserStatusController.mergeStatusDelta(engineProfiles, { full: false, rows });
-  mergeEngineExitState(rows);
+  const updates = rows.filter(row => {
+    const current = profileEngine(row.id);
+    if (current.id !== row.id || current.rev > row.rev) return false;
+    // At the same revision, a completed status read owns the runtime fields.
+    return current.rev !== row.rev || !current.statusRev;
+  });
+  engineProfiles = window.OpenBrowserStatusController.mergeStatusDelta(engineProfiles, { full: false, rows: updates });
+  mergeEngineExitState(updates);
   return engineProfiles;
+}
+
+function publishProfileDraft(profile, rev) {
+  const current = profileEngine(profile.id);
+  if (current.id !== profile.id || current.rev > rev) return false;
+  const index = ui.profiles.findIndex(item => item.id === profile.id);
+  if (index < 0) return false;
+  ui.profiles[index] = { ...profile, rev };
+  return true;
 }
 
 // Publish acknowledged revisions before the next UI command can reuse a row.
 async function syncUiProfiles(profiles) {
-  return publishProfileReceipt(await window.ops.syncProfiles(profiles, { delta: true }));
+  return publishProfileReceipt(await window.ops.syncProfiles(profiles, { receipt: true }));
 }
 
 async function createUiProfiles(profiles, { maxCount = 5000 } = {}) {
@@ -310,11 +325,10 @@ async function saveEditorDraftForCloud() {
   return window.OpenBrowserProfileCommands.commitProfileEdit({
     profile: { ...local, ...editorDraft(true), id }, baseRev,
     applyCommands: (commands, options) => window.ops.applyProfileCommands(commands, options),
-    commit(profile, rows) {
-      const accepted = rows.find((row) => row.id === id);
-      const index = ui.profiles.findIndex((row) => row.id === id);
-      if (index >= 0) ui.profiles[index] = { ...profile, rev: accepted.rev };
-      if (editingProfileId === id && editingProfileBaseRev === baseRev) editingProfileBaseRev = accepted.rev;
+    commit(profile, rows, accepted) {
+      if (publishProfileDraft(profile, accepted.rev) && editingProfileId === id && editingProfileBaseRev === baseRev) {
+        editingProfileBaseRev = accepted.rev;
+      }
       publishProfileReceipt(rows);
       save(); invalidateViewCache(['profiles', 'groups', 'sync', 'proxies']); renderProfiles();
     },
@@ -2366,13 +2380,15 @@ async function commitProfilePatches(patches) {
       onCommitted(commands, accepted) {
         const byId = new Map(accepted.map((row) => [row.id, row]));
         const byCommand = new Map(commands.map((command) => [command.id, command]));
-        engineProfiles = engineProfiles.map((row) => byId.get(row.id) || row);
         ui.profiles = ui.profiles.map((profile) => {
           const command = byCommand.get(profile.id);
           if (!command) return profile;
           const row = byId.get(profile.id);
+          const current = profileEngine(profile.id);
+          if (current.id !== profile.id || current.rev > row.rev) return profile;
           return { ...profile, rev: row.rev, ...Object.fromEntries(Object.keys(command.patch).map((key) => [key, row[key]])) };
         });
+        publishProfileReceipt(accepted);
         save();
         invalidateViewCache(['profiles', 'groups', 'sync']);
       },
@@ -3988,9 +4004,8 @@ const __baseEditorSubmitHandler = window.OpenBrowserProfileCommands.createProfil
   getProfiles: () => ui.profiles,
   readDraft: () => editorDraft(true),
   ops: window.ops,
-  publish(profile) {
-    const index = ui.profiles.findIndex((item) => item.id === profile.id);
-    if (index >= 0) ui.profiles[index] = profile;
+  publish(profile, rev) {
+    if (!publishProfileDraft(profile, rev)) return;
     save();
     invalidateViewCache(['profiles', 'groups', 'sync', 'extensions', 'proxies']);
     renderProfiles();

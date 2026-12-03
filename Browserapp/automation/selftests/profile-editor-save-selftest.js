@@ -25,7 +25,7 @@ function harness({ apply, linkProxy = false, latest = { id: 'a', name: 'A', note
     console: { warn() {} },
     window: { OpenBrowserProfileCommands: commands, OpenBrowserIpcResult: ipc, ops: {
       async applyProfileCommands(batch, options) {
-        assert.deepEqual(options, { delta: true });
+        assert.deepEqual(options, { receipt: true });
         state.calls.push(batch);
         return apply ? apply(batch) : ipc.captureIpcResult(() => [{ id: 'a', rev: state.calls.length + 1 }]);
       },

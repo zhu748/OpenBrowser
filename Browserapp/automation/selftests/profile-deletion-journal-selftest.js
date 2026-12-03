@@ -77,6 +77,45 @@ async function main() {
     await checkRepeatedTrashTransitions(path.join(root, 'retry'));
     await engine.init(null);
     for (const id of ['first', 'second', 'committed']) await addProfile(engine, id);
+    await addProfile(engine, 'guarded');
+    const entered = Promise.withResolvers(), cleanup = Promise.withResolvers();
+    const service = new LocalService({ engine, root, async beforeRemove(ids) {
+      assert.deepEqual(ids, ['guarded']);
+      assert.ok(engine.deletingProfiles.has('guarded'));
+      entered.resolve();
+      return cleanup.promise;
+    } });
+    const moving = service.request('profiles:delete', { ids: ['guarded'] });
+    try {
+      await Promise.race([entered.promise, moving.then(() => { throw Error('the removal hook was bypassed'); })]);
+      await assert.rejects(engine.restoreProfiles(['guarded']), { code: 'PROFILE_DELETING' });
+      await assert.rejects(engine.applyProfileCommands([{
+        kind: 'patch', id: 'guarded', baseRev: engine.profiles.revisionOf('guarded'), patch: { note: 'blocked' },
+      }]), { code: 'PROFILE_DELETING' });
+      assert.ok(!engine.profiles.get('guarded').trashed);
+    } finally { cleanup.resolve(); }
+    assert.deepEqual((await moving).ids, ['guarded']);
+    const emit = engine.emit;
+    engine.emit = function (event) {
+      if (event.type === 'profiles' || event.type === 'storage-error') throw Error('fixture notification failed');
+      return emit.call(this, event);
+    };
+    try {
+      assert.equal((await engine.restoreProfiles(['guarded'])).restored, 1);
+      await assert.rejects(engine.deleteProfiles(['guarded'], true, { beforeRemove: () => { throw Error('cleanup failed'); } }), /cleanup failed/);
+      assert.equal(engine.sqliteStore.hasProfile('guarded'), true);
+      assert.ok(!engine.deletingProfiles.has('guarded'));
+      const renameCommitMarker = fs.rename;
+      fs.rename = async (source, destination) => {
+        if (path.basename(destination) === '.committed') throw Error('fixture commit marker failed');
+        return renameCommitMarker(source, destination);
+      };
+      try {
+        assert.equal((await engine.deleteProfiles(['guarded'])).deleted, 1);
+        assert.equal(engine.sqliteStore.hasProfile('guarded'), false);
+        assert.equal((await fs.readdir(engine.profileDataRootPath)).some(name => name.startsWith('.openbrowser-delete-')), false);
+      } finally { fs.rename = renameCommitMarker; }
+    } finally { engine.emit = emit; }
     const original = engine.sqliteStore.deleteProfiles;
     engine.sqliteStore.deleteProfiles = () => { throw Object.assign(Error('injected database failure'), { code: 'SQLITE_IOERR' }); };
     try { await assert.rejects(engine.deleteProfiles(['first', 'second']), /injected database failure/); }

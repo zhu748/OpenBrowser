@@ -198,7 +198,7 @@ async function proxiesBind(service, p) {
     const patch = selected.has(row.id) ? { proxyInfoList: [proxy] } : { proxyCategory: "noproxy" };
     changes.push({ ...fromRoxy(patch, current.profile), rev: current.rev });
   }
-  if (changes.length) await e.syncProfiles(changes, { checkRevisions: true, delta: true });
+  if (changes.length) await e.commitProfiles(changes, { checkRevisions: true });
   return true;
 }
 
@@ -223,10 +223,11 @@ async function proxiesSaveResults(service, p) {
 async function proxiesDelete(service, p) {
   const e = service.engine;
   const ids = new Set(p.ids.map(String));
-  const bound = e.status().filter((row) => ids.has(row.proxyId));
-  if (bound.length)
+  let bound = 0;
+  for (const row of e.profiles.values()) if (ids.has(row.proxyId)) bound++;
+  if (bound)
     throw Error(
-      "代理仍关联 " + bound.length + " 个窗口（含回收站），请先解除关联",
+      "代理仍关联 " + bound + " 个窗口（含回收站），请先解除关联",
     );
   return service.proxyStore().remove(p.ids);
 }

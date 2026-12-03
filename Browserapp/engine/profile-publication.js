@@ -6,19 +6,35 @@
 const pending = new WeakMap();
 const { publishMapChanges } = require('./map-publication');
 
+function emitProfileCommitEvent(engine, event, options) {
+  try { engine.emit?.(event, options); }
+  catch (error) {
+    try { console.warn('[BrowserEngine] Profile operation notification failed:', error?.message || error); }
+    catch (_) { /* diagnostics must not change the result */ }
+  }
+}
+
 function emitProfileWriteStatus(engine, action, ids) {
   const launchReceiptIds = [];
   for (const id of ids) {
     if (engine.running?.has(id)) launchReceiptIds.push(id);
   }
-  engine.emit?.({ type: 'status', action, launchReceiptIds });
+  emitProfileCommitEvent(engine, { type: 'status', action, launchReceiptIds }, { invalidateStatus: false });
+}
+
+function invalidateStatusRows(engine, ids) {
+  if (typeof engine.profiles.updatedIdsSince !== 'function') {
+    engine.invalidateStatusCache?.();
+    return;
+  }
+  for (const id of ids) engine.invalidateStatusCache?.(id);
 }
 
 async function persistProfileSync(engine, staged) {
   let entries = pending.get(engine);
   if (!entries) { entries = new Map(); pending.set(engine, entries); }
   const changes = [];
-  engine.invalidateStatusCache?.();
+  invalidateStatusRows(engine, staged.profiles.keys());
   for (const [id, profile] of staged.profiles) {
     const before = engine.profiles.get(id);
     const predecessor = entries.get(id);
@@ -50,13 +66,12 @@ async function persistProfileSync(engine, staged) {
       else entries.delete(entry.id);
     }
     assignments.rollback();
-    engine.invalidateStatusCache?.();
-    try { emitProfileWriteStatus(engine, 'profile-write-rollback', restored); }
-    catch (_) { /* preserve the original write error */ }
+    invalidateStatusRows(engine, restored);
+    emitProfileWriteStatus(engine, 'profile-write-rollback', restored);
     throw error;
   } finally {
     for (const entry of changes) if (entries.get(entry.id) === entry) entries.delete(entry.id);
   }
 }
 
-module.exports = { persistProfileSync, emitProfileWriteStatus };
+module.exports = { persistProfileSync, emitProfileWriteStatus, emitProfileCommitEvent };

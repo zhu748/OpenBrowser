@@ -109,6 +109,22 @@ try {
   assert.deepEqual(scoped({ projectIds: "A,B", orderName: "windowName" }), { rows: ["a2", "b", "a1"], total: 3 });
 }
 
+{
+  const recycle = require("./routes/profiles").find(([name]) => name === "profiles:trash")[1];
+  const indexed = buildProfileIndex({
+    snapshot: [{ id: "running" }, { id: "trashed", groupId: "7", trashed: true, rev: 8 }],
+    groups: [{ id: 7, projectName: "Saved project" }], labels: [], fromSavedProfiles: true,
+  });
+  const rows = recycle({ profileIndex: () => indexed, engine: {
+    status() { throw Error("the recycle list has an index"); },
+    publicProfileView(row) {
+      assert.equal(row.id, "trashed");
+      return row;
+    },
+  } });
+  assert.deepEqual(rows.map(({ id, rev, projectName }) => [id, rev, projectName]), [["trashed", 8, "Saved project"]]);
+}
+
 async function checkStatusSnapshot(sqlite) {
   const fs = require("node:fs/promises");
   const os = require("node:os");

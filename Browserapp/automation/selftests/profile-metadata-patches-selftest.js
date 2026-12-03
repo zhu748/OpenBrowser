@@ -90,6 +90,50 @@ async function main() {
       applyCommands: async () => [{ id: 'p-0', rev: 999 }, { id: 'p-0', rev: 999 }], onCommitted() { publishes++; },
     }), /Invalid profile patch result/);
     assert.equal(publishes, 0);
+    await assert.rejects(commitProfilePatches({ patches, rows: engine.status(), applyCommands: invoke,
+      onCommitted() { throw Error('fixture view could not publish'); },
+    }), { message: 'fixture view could not publish', completedCount: patches.length });
+    assert.equal(engine.sqliteStore.getProfile('p-1').note, 'new note');
+
+    const storedId = 'p-1';
+    const baseline = engine.status();
+    const status = engine.status, persist = engine.persist;
+    const published = Promise.withResolvers(), release = Promise.withResolvers();
+    let holdFirst = true;
+    engine.status = () => { throw Error('unrelated status projection failed'); };
+    engine.persist = function () {
+      const writing = persist.call(this);
+      if (!holdFirst) return writing;
+      holdFirst = false;
+      published.resolve();
+      return writing.then(() => release.promise);
+    };
+    const patch = (baseRev, note) => invoke([{ kind: 'patch', id: storedId, baseRev, patch: { note } }], { receipt: true });
+    const first = patch(engine.profiles.revisionOf(storedId), 'first acknowledged note');
+    let firstRevision;
+    try {
+      await Promise.race([published.promise, first.then(() => { throw Error('first write never reached persistence'); })]);
+      firstRevision = engine.profiles.revisionOf(storedId);
+      const later = await patch(firstRevision, 'newer note');
+      assert.equal(later.value?.[0].note, 'newer note');
+    } finally {
+      release.resolve();
+      engine.persist = persist;
+      engine.status = status;
+    }
+    const receipt = await first;
+    assert.equal(receipt.value?.[0].note, 'first acknowledged note');
+    assert.equal(receipt.value?.[0].rev, firstRevision);
+    assert.equal(receipt.value?.[0].cookies, '');
+    assert.equal(engine.sqliteStore.getProfile(storedId).note, 'newer note');
+    const projected = [];
+    const publicRunning = engine.publicRunning;
+    engine.publicRunning = function (id) { projected.push(id); return publicRunning.call(this, id); };
+    try {
+      const refreshed = engine.status();
+      assert.deepEqual(projected, [storedId], 'committed profile events only refresh affected status rows');
+      assert.equal(refreshed.find(row => row.id === 'p-449'), baseline.find(row => row.id === 'p-449'));
+    } finally { engine.publicRunning = publicRunning; }
     console.log('PROFILE_METADATA_PATCHES_SELFTEST OK (real SQLite/IPC, scoped work, credentials, conflicts, chunking and publication)');
   } finally {
     await engine.flushPersistence();

@@ -10,7 +10,7 @@ const { buildFingerprint, assertFingerprintConsistency } = require("../../automa
 const { createFingerprintSeed } = require("../../automation/fingerprint/generation");
 const { buildFirefoxFingerprint } = require("../../automation/firefox-fingerprint");
 const { fromRoxy, toRoxy } = require("../profile-dto");
-const { buildProfileLookups, decorateProfile } = require("../profile-index");
+const { buildProfileLookups, decorateProfile, projectNameFor } = require("../profile-index");
 const { profileFromPreview, savePreviewProfiles } = require('../fingerprint-draft');
 const { profileLifecycle } = require('../../engine/profile-lifecycle');
 const { hostScreenSummary } = require('../../engine/launch-display');
@@ -500,10 +500,8 @@ async function profileLifecycleBatch(values, countField, apply, defaults = {}) {
 }
 
 function profilesDelete(service, p) {
-  return profileLifecycleBatch(p.ids, "trashed", async ids => {
-    await service.beforeRemove?.(ids);
-    return service.engine.trashProfiles(ids);
-  }, { stopped: 0 });
+  return profileLifecycleBatch(p.ids, "trashed",
+    ids => service.engine.trashProfiles(ids, { beforeRemove: service.beforeRemove }), { stopped: 0 });
 }
 
 function profilesRestore(service, p) {
@@ -511,10 +509,8 @@ function profilesRestore(service, p) {
 }
 
 function profilesPurge(service, p) {
-  return profileLifecycleBatch(p.ids, "deleted", async ids => {
-    await service.beforeRemove?.(ids);
-    return service.engine.purgeProfiles(ids, true);
-  }, { stopped: 0, dataDeleted: true });
+  return profileLifecycleBatch(p.ids, "deleted",
+    ids => service.engine.purgeProfiles(ids, true, { beforeRemove: service.beforeRemove }), { stopped: 0, dataDeleted: true });
 }
 
 function profilesPurgeTrash(service, p) {
@@ -523,20 +519,13 @@ function profilesPurgeTrash(service, p) {
   }), { stopped: 0, dataDeleted: true });
 }
 
-async function profilesTrash(service) {
-  const e = service.engine;
-  // One Map for the whole trashed list instead of a per-row groups.find.
-  const groupById = new Map(service.data.groups.map((group) => [group.id, group]));
-  return e
-    .status()
-    .filter((v) => v.trashed)
-    .map((v) => ({
-      ...toRoxy(v),
-      projectName:
-        groupById.get(v.groupId)?.projectName ||
-        v.group_name ||
-        "",
-    }));
+function profilesTrash(service) {
+  const index = service.profileIndex();
+  return index.deletedRows.map(({ position }) => {
+    const profile = index.snapshot[position];
+    const view = index.fromSavedProfiles ? service.engine.publicProfileView(profile) : profile;
+    return { ...toRoxy(view), projectName: projectNameFor(profile, index.groupById) };
+  });
 }
 
 async function profilesProxyResults(service, p) {

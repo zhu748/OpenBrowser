@@ -112,7 +112,7 @@
     const payload = { ...profile, credentialsAction: 'replace' };
     const rows = unwrapIpcResult(await applyCommands([{
       kind: 'modify', id: profile.id, baseRev, profile: payload,
-    }], { delta: true }));
+    }], { receipt: true }));
     const accepted = Array.isArray(rows) ? rows.filter((row) => row?.id === profile.id) : [];
     if (accepted.length !== 1 || !Number.isSafeInteger(accepted[0].rev) || accepted[0].rev < 1
       || !Number.isSafeInteger(baseRev) || baseRev < 1 || accepted[0].rev < baseRev) {
@@ -120,7 +120,7 @@
     }
     // A conflict is deliberately propagated. Replacing baseRev with a fresh
     // value would claim that this draft had seen concurrent engine changes.
-    commit(profile, rows);
+    commit(profile, rows, accepted[0]);
     return rows;
   }
 
@@ -140,7 +140,7 @@
     try {
       for (let offset = 0; offset < commands.length; offset += 200) {
         const batch = commands.slice(offset, offset + 200);
-        const accepted = unwrapIpcResult(await applyCommands(batch, { delta: true }));
+        const accepted = unwrapIpcResult(await applyCommands(batch, { receipt: true }));
         const expected = new Map(batch.map((entry) => [entry.id, entry]));
         const received = new Set();
         if (!Array.isArray(accepted) || accepted.length !== batch.length || accepted.some((row) => {
@@ -149,8 +149,8 @@
           received.add(row.id);
           return false;
         })) throw new Error('Invalid profile patch result');
-        onCommitted(batch, accepted);
         completed += batch.length;
+        onCommitted(batch, accepted);
       }
     } catch (error) {
       error.completedCount = completed;
@@ -177,7 +177,7 @@
       if (form) form.dataset.saving = '1';
       const commit = (profile, baseRev) => commitProfileEdit({ profile, baseRev,
         applyCommands: (commands, options) => ops.applyProfileCommands(commands, options),
-        commit: (accepted, rows) => { publish(accepted); setRows(rows); },
+        commit: (draft, rows, accepted) => { publish(draft, accepted.rev); setRows(rows); },
       });
       try {
         const draft = readDraft();
@@ -205,7 +205,7 @@
         if (error?.code === 'PROFILE_STALE_REV') {
           try {
             const current = unwrapIpcResult(await ops.profileForEdit(session.id));
-            publish(normalize(current.profile));
+            publish(normalize(current.profile), current.rev);
             if (refreshProfiles) await refreshProfiles();
             else setRows(await ops.profileStatus());
           } catch (refreshError) { onWarning(refreshError); }

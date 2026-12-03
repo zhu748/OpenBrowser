@@ -7,44 +7,37 @@
  * these are the operations the UI and profile-store-sqlite drive.
  */
 
-const { assertProfileId } = require('../automation/isolation');
+const { assertProfileId, sanitizeIds } = require('../automation/isolation');
 const { prepareProfileSync } = require('./profile-sync');
-const { persistProfileSync, emitProfileWriteStatus } = require('./profile-publication');
+const { persistProfileSync, emitProfileWriteStatus, emitProfileCommitEvent } = require('./profile-publication');
 const { assertProfileNotMaintained, acquireProfileMaintenance } = require('./profile-maintenance');
 const { assertProfileRestoreReady } = require('../automation/cloud/file-restore');
 const { FIREFOX_COOKIES, isFirefoxProfile, removeBrowserFiles, clearBrowserCache } = require('../automation/browser-data');
 const { deleteProfileDirectories } = require('./profile-deletion');
 
-async function commitProfileSync(engine, values, options, prepareReply) {
-  const staged = prepareProfileSync(engine, values, options);
-  // Build an optional receipt from the detached snapshot that this write owns,
-  // before any formatting error could turn a successful write into a failure.
-  const reply = prepareReply?.(structuredClone([...staged.profiles.values()]));
-  // Creation receipts belong to the staged rows. Projection failures in
-  // unrelated windows must not change the result of a persisted creation.
-  const created = options.createOnly
-    ? [...staged.profiles.values()].map(profile => structuredClone(engine.publicProfileView(profile)))
-    : null;
-  // Do not drop unknown profiles here: deletion has its own explicit path.
-  // persist() coalesces the write and propagates persistence failures.
-  const writing = persistProfileSync(engine, staged);
-  if (created) {
-    for (const row of created) {
-      row.rev = engine.profiles.revisionOf(row.id);
-      row.assignedExtensions = [...(engine.assignments.get(row.id) || [])];
-    }
-  }
-  await writing;
-  return { staged, reply, created };
+function notifyProfileCommit(engine, profiles) {
+  emitProfileWriteStatus(engine, 'profiles-update', profiles.keys());
 }
 
-function notifyProfileCommit(engine, profiles) {
-  try { emitProfileWriteStatus(engine, 'profiles-update', profiles.keys()); }
-  catch (_) {
-    try { console.warn('[BrowserEngine] Profile update notification failed after commit'); }
-    catch (_) { /* diagnostics must not change the commit result */ }
+async function commitWithProfileReceipt(engine, staged) {
+  const rows = [...staged.profiles.values()].map(profile => {
+    const row = engine.publicProfileView(profile);
+    if (staged.networkInvalidations.has(row.id)) row.network = null;
+    if (staged.assignments.has(row.id)) row.assignedExtensions = [...staged.assignments.get(row.id)];
+    return structuredClone(row);
+  });
+  const writing = persistProfileSync(engine, staged);
+  // Publication assigns revisions synchronously. Capture them before waiting
+  // for disk and before any listener can start a subsequent edit.
+  for (const row of rows) {
+    row.rev = engine.profiles.revisionOf(row.id);
   }
+  await writing;
+  notifyProfileCommit(engine, staged.profiles);
+  return rows;
 }
+
+const metadataFields = new Set(['name', 'title', 'number', 'groupId', 'tag', 'note']);
 
 function stageProfileCommands(engine, commands, { activeOnly = false } = {}) {
   if (!Array.isArray(commands) || commands.length > 200 || commands.length === 0) {
@@ -74,9 +67,8 @@ function stageProfileCommands(engine, commands, { activeOnly = false } = {}) {
     let profile = command.profile;
     if (command.kind === 'patch') {
       const patch = command.patch;
-      const fields = new Set(['name', 'title', 'number', 'groupId', 'tag', 'note']);
       if (!patch || typeof patch !== 'object' || Array.isArray(patch)
-        || !Object.keys(patch).length || Object.keys(patch).some((key) => !fields.has(key))) {
+        || !Object.keys(patch).length || Object.keys(patch).some((key) => !metadataFields.has(key))) {
         throw new Error('Invalid profile metadata patch');
       }
       // Resolve untouched fields from authoritative state, never the UI's
@@ -95,12 +87,11 @@ function stageProfileCommands(engine, commands, { activeOnly = false } = {}) {
       stale: stale.map((entry) => ({ id: entry.id, baseRev: entry.baseRev, rev: engine.profiles.revisionOf?.(entry.id) || 0 })),
     });
   }
-  return { seen, staged: prepareProfileSync(engine, modify.map((entry) => entry.profile)) };
+  return prepareProfileSync(engine, modify.map((entry) => entry.profile));
 }
 
 async function withProfileLifecycleChange(engine, ids, change) {
-  if (!Array.isArray(ids) || ids.length > 200) throw new Error('Invalid profile selection');
-  const safeIds = [...new Set(ids.map(assertProfileId))];
+  const safeIds = sanitizeIds(ids);
   for (const id of safeIds) assertProfileNotMaintained(engine, id);
   engine.deletingProfiles ||= new Set();
   if (safeIds.some((id) => engine.deletingProfiles.has(id))) {
@@ -124,12 +115,10 @@ module.exports = {
   },
 
   async syncProfiles(values, options = {}) {
-    const { staged, created } = await commitProfileSync(this, values, options);
-    if (created) {
-      notifyProfileCommit(this, staged.profiles);
-      return created;
-    }
-    emitProfileWriteStatus(this, 'profiles-update', staged.profiles.keys());
+    const staged = prepareProfileSync(this, values, options);
+    if (options.createOnly || options.receipt === true) return commitWithProfileReceipt(this, staged);
+    await persistProfileSync(this, staged);
+    notifyProfileCommit(this, staged.profiles);
     const rows = this.status();
     return options.delta === true ? rows.filter((row) => staged.profiles.has(row.id)) : rows;
   },
@@ -138,7 +127,10 @@ module.exports = {
   // the write, not a status projection. Nothing after commit should tell
   // them to compensate or retry an already persisted profile change.
   async commitProfiles(values, { prepareReply, ...options } = {}) {
-    const { staged, reply } = await commitProfileSync(this, values, options, prepareReply);
+    const staged = prepareProfileSync(this, values, options);
+    // Generate the detached reply before the write can succeed.
+    const reply = prepareReply?.(structuredClone([...staged.profiles.values()]));
+    await persistProfileSync(this, staged);
     notifyProfileCommit(this, staged.profiles);
     return reply;
   },
@@ -152,7 +144,7 @@ module.exports = {
 
   // Internal routes that only return an acknowledgement can skip status rows.
   async commitProfileCommands(commands, options) {
-    const { staged } = stageProfileCommands(this, commands, options);
+    const staged = stageProfileCommands(this, commands, options);
     await persistProfileSync(this, staged);
     notifyProfileCommit(this, staged.profiles);
   },
@@ -160,7 +152,7 @@ module.exports = {
   // The editor needs its own detached DTO and revision, not a fresh read
   // that can fail or pick up a different write after this commit.
   async commitProfileCommand(command, prepareReply) {
-    const { staged } = stageProfileCommands(this, [command]);
+    const staged = stageProfileCommands(this, [command]);
     const reply = prepareReply(structuredClone(staged.profiles.get(command.id)));
     const writing = persistProfileSync(this, staged);
     // Publication is synchronous up to the persistence barrier. Capture
@@ -187,19 +179,22 @@ module.exports = {
    * a newer revision or use a full sync to bypass the conflict gate.
    */
   async applyProfileCommands(commands, options = {}) {
-    const { seen, staged } = stageProfileCommands(this, commands);
+    const staged = stageProfileCommands(this, commands);
+    if (options?.receipt === true) return commitWithProfileReceipt(this, staged);
     await persistProfileSync(this, staged);
-    emitProfileWriteStatus(this, 'profiles-update', seen);
+    notifyProfileCommit(this, staged.profiles);
     const rows = this.status();
-    return options?.delta === true ? rows.filter((row) => seen.has(row.id)) : rows;
+    return options?.delta === true ? rows.filter((row) => staged.profiles.has(row.id)) : rows;
   },
 
-  deleteProfiles(ids, deleteData = true) {
-    return withProfileLifecycleChange(this, ids, (safeIds) => this._deleteProfiles(safeIds, deleteData));
+  deleteProfiles(ids, deleteData = true, { beforeRemove } = {}) {
+    return withProfileLifecycleChange(this, ids, async (safeIds) => {
+      await beforeRemove?.(safeIds);
+      return this._deleteProfiles(safeIds, deleteData);
+    });
   },
 
   async _deleteProfiles(safeIds, deleteData) {
-    this.invalidateStatusCache?.();
     // Preflight the whole batch before removing any data: recovery backups
     // from an interrupted restore must not disappear in a later bulk purge.
     if (deleteData) {
@@ -216,8 +211,8 @@ module.exports = {
       if (deleteData) await deleteProfileDirectories(this, deleted, commit);
       else await commit();
     }
-    this.emit({ type: 'profiles', action: 'delete', ids: deleted });
-    this.emit({ type: 'extensions' });
+    emitProfileCommitEvent(this, { type: 'profiles', action: 'delete', ids: deleted });
+    emitProfileCommitEvent(this, { type: 'extensions' });
     return { success: true, deleted: deleted.length, stopped, dataDeleted: Boolean(deleteData), ids: deleted };
   },
 
@@ -246,11 +241,12 @@ module.exports = {
     return stopped;
   },
 
-  trashProfiles(ids) {
+  trashProfiles(ids, { beforeRemove } = {}) {
     return withProfileLifecycleChange(this, ids, async (safeIds) => {
+      await beforeRemove?.(safeIds);
       const stopped = await this._stopProfilesForRemoval(safeIds);
       const trashed = await this._persistProfileTrashState(safeIds, true);
-      this.emit({ type: 'profiles', action: 'trash', ids: trashed });
+      emitProfileCommitEvent(this, { type: 'profiles', action: 'trash', ids: trashed });
       return { success: true, trashed: trashed.length, stopped, ids: trashed };
     });
   },
@@ -258,14 +254,13 @@ module.exports = {
   restoreProfiles(ids) {
     return withProfileLifecycleChange(this, ids, async (safeIds) => {
       const restored = await this._persistProfileTrashState(safeIds, false);
-      this.emit({ type: 'profiles', action: 'restore', ids: restored });
+      emitProfileCommitEvent(this, { type: 'profiles', action: 'restore', ids: restored });
       return { success: true, restored: restored.length, ids: restored };
     });
   },
 
-  async purgeProfiles(ids, deleteData = true) {
-    // deleteProfiles invalidates the status cache itself.
-    return this.deleteProfiles(ids, deleteData);
+  async purgeProfiles(ids, deleteData = true, options) {
+    return this.deleteProfiles(ids, deleteData, options);
   },
 
   purgeTrashedProfiles(ids, deleteData = true, { trashedAtById, revisions, beforeRemove } = {}) {
@@ -282,7 +277,7 @@ module.exports = {
     });
   },
 
-  async emptyTrash(deleteData = true) {
+  async emptyTrash(deleteData = true, { beforeRemove } = {}) {
     const trashedIds = [...this.profiles.values()]
       .filter((profile) => profile.trashed)
       .map((profile) => profile.id);
@@ -290,7 +285,7 @@ module.exports = {
     const result = { success: true, deleted: 0, stopped: 0, dataDeleted: Boolean(deleteData), ids: [] };
     for (let offset = 0; offset < trashedIds.length; offset += 200) {
       try {
-        const batch = await this.purgeTrashedProfiles(trashedIds.slice(offset, offset + 200), deleteData, { revisions });
+        const batch = await this.purgeTrashedProfiles(trashedIds.slice(offset, offset + 200), deleteData, { revisions, beforeRemove });
         result.deleted += batch.deleted || 0;
         result.stopped += batch.stopped || 0;
         result.ids.push(...(batch.ids || []));

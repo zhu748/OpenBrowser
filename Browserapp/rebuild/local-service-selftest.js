@@ -490,16 +490,14 @@ const {
     assert.equal((await service.request("profiles:query", { dirIds: [grouped.id], isDelete: "0" })).total, 0);
     assert.equal((await service.request("profiles:query", { dirIds: [grouped.id], isDelete: "1" })).total, 1);
     assert.ok((await service.request("profiles:next-number")).windowSortNum > grouped.windowSortNum);
-    await service.request("proxies:bind", {
-      proxyId: library.id,
-      windowIds: [row.id],
-    });
-    assert.equal(engine.profileForEdit(row.id).profile.proxyId, library.id);
-    await assert.rejects(service.request("proxies:bind", { proxyId: library.id, windowIds: [grouped.id] }), /回收站/);
-    await assert.rejects(
-      service.request("proxies:delete", { ids: [library.id] }),
-      /仍关联/,
-    );
+    const profileStatus = engine.status;
+    engine.status = () => { throw Error("proxy association writes do not need a fleet status read"); };
+    try {
+      await service.request("proxies:bind", { proxyId: library.id, windowIds: [row.id] });
+      assert.equal(engine.profileForEdit(row.id).profile.proxyId, library.id);
+      await assert.rejects(service.request("proxies:bind", { proxyId: library.id, windowIds: [grouped.id] }), /回收站/);
+      await assert.rejects(service.request("proxies:delete", { ids: [library.id] }), /仍关联 2 个窗口/);
+    } finally { engine.status = profileStatus; }
     await service.request("proxies:save-results", {
       proxyList: [
         {

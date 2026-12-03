@@ -95,6 +95,7 @@ function fixture(raw, { localError, status = [], locale = 'zh-CN' } = {}) {
     },
     profileListCache: { invalidate: noop }, notifyStorageQuotaExceeded: noop, console: { warn: noop, error: noop },
     engineProfiles: [], selectedProfiles: new Set(), selectedSessions: new Set(),
+    profileEngine: id => vm.runInContext('engineProfiles', context).find(row => row.id === id) || {},
     scheduleStatusRefresh: noop, scheduleSessionRefresh: noop, scheduleRenderProfiles: noop,
     syncSettings: {}, syncState: {}, preferredMasterId: null, editingProfileId: null, openCreateProfileDialog: noop,
     refreshLocaleChrome: noop, applyVersionTrafficLight: noop, updateEngineBadge: noop, renderRuntimeInfo: noop,
@@ -280,6 +281,22 @@ test('classic creation waits for a complete receipt and retains unrelated concur
   view.syncWith(rows => [{ ...rows[0], rev: 1 }, { ...rows[0], rev: 1 }]);
   await assert.rejects(view.evaluate('createUiProfiles([{ id: "malformed", number: 12 }])'), /未得到完整确认/);
   assert.equal(view.evaluate('ui.profiles.length'), 2);
+});
+
+test('classic write receipts preserve newer status, runtime and deleted rows', async () => {
+  const view = fixture(null, { status: [{ ...other, rev: 3, running: true, statusRev: 'current' }] });
+  await view.start();
+  const id = JSON.stringify(other.id);
+  view.evaluate(`publishProfileDraft({ id: ${id}, name: "Old" }, 2);
+    publishProfileReceipt([{ id: ${id}, rev: 2, name: "Old" }]);`);
+  assert.equal(view.evaluate('ui.profiles[0].name'), other.name);
+  assert.equal(view.evaluate('engineProfiles[0].rev'), 3);
+  view.evaluate(`publishProfileReceipt([{ id: ${id}, rev: 3, running: false }]);`);
+  assert.equal(view.evaluate('engineProfiles[0].running'), true);
+  view.evaluate(`handleProfileEvent({ action: "delete", ids: [${id}] });
+    publishProfileDraft({ id: ${id}, name: "Late" }, 3);
+    publishProfileReceipt([{ id: ${id}, rev: 3 }]);`);
+  assert.equal(view.evaluate('ui.profiles.length + engineProfiles.length'), 0);
 });
 
 test('classic direct refresh keeps deletions newer than its read', async () => {

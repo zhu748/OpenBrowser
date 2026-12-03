@@ -5,6 +5,7 @@ const path = require('node:path');
 const { setTimeout: wait } = require('node:timers/promises');
 const { assertProfileId, validateProfileRootSecure } = require('../automation/isolation');
 const { syncDirectory, writeRawAtomically } = require('./state-storage');
+const { emitProfileCommitEvent } = require('./profile-publication');
 
 const PREFIX = '.openbrowser-delete-';
 const JOURNAL = 'journal.json';
@@ -114,14 +115,14 @@ async function deleteProfileDirectories(engine, ids, commit) {
     await writeRawAtomically(path.join(stage, COMMITTED), '1');
     marked = true;
   } catch (error) {
-    engine.emit({ type: 'storage-error', feature: 'profile-deletion', message: recoveryError(stage, error).message });
+    emitProfileCommitEvent(engine, { type: 'storage-error', feature: 'profile-deletion', message: recoveryError(stage, error).message });
   }
   try { await settle(root, stage, directories, () => false); }
   catch (error) {
     if (!marked) for (const id of directories) engine.profileMaintenance.set(id, Symbol('profile-deletion-recovery'));
     // The metadata has committed. Report deferred cleanup without asking the
     // caller to repeat a completed deletion.
-    engine.emit({ type: 'storage-error', feature: 'profile-deletion', message: recoveryError(stage, error).message });
+    emitProfileCommitEvent(engine, { type: 'storage-error', feature: 'profile-deletion', message: recoveryError(stage, error).message });
   }
 }
 
