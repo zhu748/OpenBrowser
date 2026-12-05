@@ -78,9 +78,31 @@ async function main() {
         return request(event, method, payload);
       });
     });
+    const account = await page.evaluate(async () => {
+      const [created] = await globalThis.__localRequest('accounts:create', { values: [{
+        platformUserName: '账号选择测试', platformUrl: 'https://account-options.example.test/',
+      }] });
+      globalThis.__localRequests = [];
+      return created;
+    });
     await page.evaluate(id => globalThis.__router.push({ path: '/browser/edit', query: { id } }), editId);
     const editSave = page.getByRole("button", { name: "保存", exact: true });
     await waitUntil(() => editSave.isEnabled());
+    const accountPicker = page.getByText('选择已有账号', { exact: true });
+    const accountReads = () => page.evaluate(() => globalThis.__localRequests.filter(method => method === 'accounts:list').length);
+    await accountPicker.waitFor();
+    assert.equal(await accountReads(), 0, 'the editor only reads account options when opened');
+    await accountPicker.click();
+    await page.getByText('账号选择测试', { exact: true }).waitFor();
+    assert.equal(await accountReads(), 1);
+    await page.keyboard.press('Escape');
+    await page.getByText('账号选择测试', { exact: true }).waitFor({ state: 'hidden' });
+    await page.evaluate(id => globalThis.__localRequest('accounts:update', { platformList: [{ id, platformUserName: '重新读取的账号' }] }), account.id);
+    await accountPicker.click();
+    await page.getByText('重新读取的账号', { exact: true }).waitFor();
+    assert.equal(await accountReads(), 2, 'opening again reads the latest saved accounts');
+    await page.keyboard.press('Escape');
+    await page.getByText('重新读取的账号', { exact: true }).waitFor({ state: 'hidden' });
     await editSave.click();
     await waitUntil(async () => (await app.evaluate(() => globalThis.__editSaveAttempts)) === 1);
     await page.getByText("测试：窗口配置已变更", { exact: true }).waitFor();
@@ -106,7 +128,7 @@ async function main() {
     await page.waitForFunction(() => ![...document.querySelectorAll("button")].find(button => button.textContent.trim() === "保存设置")?.disabled);
     assert.equal(await model.inputValue(), "newer-draft");
     assert.equal(await page.getByText("设置已保存", { exact: true }).count(), 0, "a late acknowledgement cannot mark a newer draft saved");
-    console.log("OPTIMIZATION_UI_SELFTEST OK (real Electron preload/IPC, obsolete kernel responses, bounded profile page, profile column fit, edit-save recovery, Agent settings draft races)");
+    console.log("OPTIMIZATION_UI_SELFTEST OK (real Electron preload/IPC, obsolete kernel responses, bounded profile page, profile column fit, on-demand account options, edit-save recovery, Agent settings draft races)");
   } finally { await app?.close(); await fs.rm(root, { recursive: true, force: true, maxRetries: 3 }); }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

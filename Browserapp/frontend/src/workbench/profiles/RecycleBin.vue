@@ -25,6 +25,7 @@ const columns = [
   { title: $t('删除记录'), key: 'group', slot: 'log', style: { minWidth: '140px' } },
   { title: $t('剩余时间'), key: 'remaining', slot: 'remaining', style: { minWidth: '140px' } },
 ];
+const scroller = { itemSize: 60 };
 const operations = [
   { name: 'restore', label: $t('恢复'), tooltip: $t('恢复窗口'), icon: 'base/rx_ic_refresh', iconClass: 'text-gray-500',
     power: check('Profiles_restore'), quick: true, multiple: true, multipleProps: { name: 'G1' } },
@@ -79,8 +80,8 @@ function remainingClass(days) {
 
 <template>
   <div class="flex-1 flex flex-col overflow-hidden">
-    <Table ref="recycleTable" cache-key="browser-recycle-list" selection-mode="multiple" :columns="columns"
-      :table-request="getRows" :operation="operations" :operation-handler="operate" :virtual-scroller-options="{ itemSize: 60 }"
+    <Table ref="recycleTable" cache-key="browser-recycle-list" server-page selection-mode="multiple" :columns="columns"
+      :table-request="getRows" :operation="operations" :operation-handler="operate" :virtual-scroller-options="scroller"
       :show-gridlines="false" :show-display="false" :show-actions-menu="false">
       <template #filter-after><Search :options="filters" :search="search" :clear="search" /></template>
       <template #table-empty>

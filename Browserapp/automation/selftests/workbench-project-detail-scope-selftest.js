@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { test } = require('node:test');
+const { isDeepStrictEqual } = require('node:util');
 const vm = require('node:vm');
 const { parse } = require('acorn');
 const vue = require('vue');
@@ -91,7 +92,7 @@ async function fixture() {
   const menu = vue.ref([]);
   const ops = await read(wb + 'profiles/operations/profile-operations.mjs');
   const adapters = vm.runInNewContext(extract(ops, ['useProfileTableRows', 'parseAutoOpen']) + '\nuseProfileTableRows', {
-    ...tableModule, ref: vue.ref, watch: vue.watch, useRoute: () => route,
+    ...tableModule, ref: vue.ref, toRaw: vue.toRaw, watch: vue.watch, deepEqual: isDeepStrictEqual, useRoute: () => route,
     useRouter: () => ({ replace() { assert.fail('automatic navigation is not part of this fixture'); } }),
     useWorkspace: () => workspace,
     filterParams: filterValues, readFilters: readFields, isEmpty: obj => !Object.keys(obj).length,

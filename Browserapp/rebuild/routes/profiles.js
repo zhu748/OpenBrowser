@@ -12,6 +12,7 @@ const { buildFirefoxFingerprint } = require("../../automation/firefox-fingerprin
 const { fromRoxy, toRoxy } = require("../profile-dto");
 const { profileFromPreview, savePreviewProfiles } = require('../fingerprint-draft');
 const { profileLifecycle } = require('../../engine/profile-lifecycle');
+const { selectedProfileKeys } = require('../../engine/profile-revisions');
 const { hostScreenSummary } = require('../../engine/launch-display');
 const { readKernelVersion } = require('../../engine/launch-profile');
 const object = (value) =>
@@ -21,16 +22,12 @@ async function profilesQuery(service, p) {
   return require("../profile-query").queryProfiles(service, p);
 }
 
-const activeProfileCounts = new WeakMap();
-
 function activeProfileCount(engine) {
   const profiles = engine.profiles;
-  const version = profiles.version;
-  const cached = version === undefined ? undefined : activeProfileCounts.get(profiles);
-  if (cached && cached.version === version) return cached.count;
+  const { activeCount } = profiles;
+  if (activeCount !== undefined) return activeCount;
   let count = 0;
   for (const profile of profiles.values()) if (!profile.trashed) count++;
-  if (version !== undefined) activeProfileCounts.set(profiles, { version, count });
   return count;
 }
 
@@ -135,8 +132,7 @@ function profilesOpenRows(service, p) {
   if (!candidates.size) return [];
   const rows = [];
   // Keep profile order and only build public views for matching windows.
-  for (const id of engine.profiles.keys()) {
-    if (!candidates.has(id)) continue;
+  for (const id of selectedProfileKeys(engine.profiles, candidates)) {
     const profile = engine.profiles.get(id);
     if (profile.trashed) continue;
     const runtime = engine.publicRunning(id);

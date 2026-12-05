@@ -917,7 +917,23 @@ async function initializeDesktop(localSettings, isPending) {
   }).catch(error => {
     console.error('OpenBrowser start page server failed:', error.message);
   });
+  let reportedProfiles = engine.profiles;
+  let reportedProjectVersion = reportedProfiles.projectMembershipVersion;
   engine.on((value) => {
+    const profileWrite = value?.type === 'status' && ['profiles-update', 'profile-write-rollback'].includes(value.action);
+    const rosterWrite = value?.type === 'profiles' && ['delete', 'trash', 'restore'].includes(value.action);
+    if (profileWrite || rosterWrite) {
+      const profiles = engine.profiles;
+      const version = profiles.projectMembershipVersion;
+      if (version !== undefined) {
+        // Observe the published map, since a concurrent write or rollback can
+        // leave a different project membership than this operation staged.
+        const projectMembershipChanged = profiles !== reportedProfiles || version !== reportedProjectVersion;
+        value = { ...value, projectMembershipChanged };
+      }
+      reportedProfiles = profiles;
+      reportedProjectVersion = version;
+    }
     emit(value);
     // Hub/ix style: when an opted-in profile closes, auto-push that env to cloud
     if (value?.type === 'profile-closed' && value.cloudBackup && value.profile?.id) {

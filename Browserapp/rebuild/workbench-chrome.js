@@ -39,8 +39,10 @@ export const SidebarFooter = {
 
     onMounted(() => {
       dispose = globalThis.ops.onEvent((event) => {
-        const profilesChanged = ["profiles", "profile-delta"].includes(event.type) ||
-          ["profiles-update", "profile-write-rollback"].includes(event.action);
+        const profilesChanged = event.projectMembershipChanged !== false && (
+          ["profiles", "profile-delta"].includes(event.type) ||
+          ["profiles-update", "profile-write-rollback"].includes(event.action)
+        );
         if (profilesChanged || (event.type === "status" && typeof event.running === "boolean")) void usage.refresh();
       });
       void usage.refresh();

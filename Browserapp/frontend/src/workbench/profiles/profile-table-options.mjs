@@ -320,6 +320,18 @@ export async function profileSortOptions() {
   };
 }
 
+export function profileProxyCheckAction(hasProxy) {
+  return {
+    name: "checkProxy",
+    label: $t("测试代理 IP"),
+    icon: "base/rx_ic_speed_test",
+    tooltip: hasProxy ? $t("测试代理 IP") : $t("未绑定代理 IP"),
+    power: check("Profiles_speed_test_proxy"),
+    quick: true,
+    disabled: !hasProxy,
+  };
+}
+
 export function profileOperations(selection = {}) {
   let rows = [].concat(selection),
     first = rows[0],
@@ -502,15 +514,7 @@ export function profileOperations(selection = {}) {
               },
             ]
           : []),
-        {
-          name: "checkProxy",
-          label: $t("测试代理 IP"),
-          icon: "base/rx_ic_speed_test",
-          tooltip: hasProxy ? $t("测试代理 IP") : $t("未绑定代理 IP"),
-          power: check("Profiles_speed_test_proxy"),
-          quick: true,
-          disabled: !hasProxy,
-        },
+        profileProxyCheckAction(hasProxy),
         {
           name: "deleteProxy",
           label: $t("删除代理 IP"),

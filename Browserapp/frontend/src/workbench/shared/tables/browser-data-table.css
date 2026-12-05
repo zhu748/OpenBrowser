@@ -41,8 +41,23 @@
   position: absolute;
   bottom: 15%;
   left: 50%;
-  transform: translateZ(0);
+  transform: translateX(-50%);
   box-shadow: 0 3px 8px #00000012,0 2px 5px #00000012,0 1px 1px #00000012;
+}
+
+.selection-toolbar-enter-active[data-v-5c752966], .selection-toolbar-leave-active[data-v-5c752966] {
+  transition-property: transform, opacity;
+  transition-duration: .32s;
+  transition-timing-function: cubic-bezier(0, .71, .2, 1.01);
+}
+
+.selection-toolbar-enter-from[data-v-5c752966], .selection-toolbar-leave-to[data-v-5c752966] {
+  opacity: 0;
+  transform: translateX(-50%) scale(.98);
+}
+
+.selection-toolbar-leave-active[data-v-5c752966] {
+  pointer-events: none;
 }
 
 .multiple-selected[data-v-5c752966],.multiple-group[data-v-5c752966] {

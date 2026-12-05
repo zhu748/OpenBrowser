@@ -44,17 +44,43 @@ function profileDataHash(profile) {
 class TrackedProfileMap extends Map {
   constructor(entries) {
     super();
-    this._revisions = new Map(); // id -> { rev, hash }
+    this._revisions = new Map(); // id -> { rev, hash, project, insertion }
     this._pendingWrites = new Set();
     this._sequence = 0;
     this._version = 0;
     this._updatedRows = new Array(STATUS_UPDATE_HISTORY);
+    this._activeCount = 0;
+    this._projectCounts = new Map();
+    this._projectMembershipVersion = 0;
     if (entries != null) {
       for (const [id, profile] of entries) this.set(id, profile);
     }
   }
 
   get version() { return this._version; }
+  get activeCount() { return this._activeCount; }
+  get projectMembershipVersion() { return this._projectMembershipVersion; }
+
+  activeProjectCount(projectId) {
+    return this._projectCounts.get(String(projectId ?? '')) || 0;
+  }
+
+  // Count saved active rows, including the empty ID used by the default project.
+  // Revisions hold the previous project even if a writer changed the row in place.
+  _changeActiveProject(before, after) {
+    if (before === after) return;
+    if (before !== undefined) {
+      const count = this._projectCounts.get(before) - 1;
+      if (count) this._projectCounts.set(before, count);
+      else this._projectCounts.delete(before);
+      this._activeCount--;
+    }
+    if (after !== undefined) {
+      this._projectCounts.set(after, (this._projectCounts.get(after) || 0) + 1);
+      this._activeCount++;
+    }
+    this._projectMembershipVersion++;
+  }
 
   // Null means the order or membership may have changed, or the reader is too
   // far behind the bounded history. Those cases need a full snapshot.
@@ -97,21 +123,35 @@ class TrackedProfileMap extends Map {
     return this._revisions.get(id)?.hash;
   }
 
+  orderedSubset(candidates) {
+    const entries = [];
+    for (const id of candidates.keys()) {
+      const record = this._revisions.get(id);
+      if (record) entries.push([id, record.insertion]);
+    }
+    entries.sort((left, right) => left[1] - right[1]);
+    return entries.map(([id]) => id);
+  }
+
   acknowledgeWrites(entries) {
     for (const [id, revision] of entries) if (this.revisionOf(id) === revision) this._pendingWrites.delete(id);
   }
 
   set(id, profile) {
     const key = String(id);
-    if (profile && typeof profile === 'object' && profile.id) {
-      const hash = profileDataHash(profile);
-      const previous = this._revisions.get(key);
-      // Content-identical rewrite keeps the previous revision. The stored
-      // object itself follows the caller's reference: the sqlite diffed save
-      // compares by content hash, so this never causes extra row writes.
-      if (hash && previous?.hash === hash) return super.set(key, profile);
-      if (hash) this._revisions.set(key, { rev: ++this._sequence, hash });
+    const previous = this._revisions.get(key);
+    const hash = profileDataHash(profile);
+    const project = profile && !profile.trashed ? String(profile.groupId ?? '') : undefined;
+    this._changeActiveProject(previous?.project, project);
+    // Content-identical rewrites keep the revision and use the new reference.
+    if (hash && previous?.hash === hash) {
+      previous.project = project;
+      return super.set(key, profile);
     }
+    const insertion = previous?.insertion ?? this._version + 1;
+    this._revisions.set(key, hash
+      ? { rev: ++this._sequence, hash, project, insertion }
+      : { ...previous, project, insertion });
     this._recordUpdate(super.has(key) ? key : null);
     this._pendingWrites.add(key);
     return super.set(key, profile);
@@ -119,19 +159,39 @@ class TrackedProfileMap extends Map {
 
   delete(id) {
     const key = String(id);
+    const project = this._revisions.get(key)?.project;
     this._revisions.delete(key);
     this._pendingWrites.delete(key);
     const removed = super.delete(key);
-    if (removed) this._recordUpdate();
+    if (removed) {
+      this._changeActiveProject(project, undefined);
+      this._recordUpdate();
+    }
     return removed;
   }
 
   clear() {
     this._revisions.clear();
     this._pendingWrites.clear();
+    if (this._activeCount) {
+      this._activeCount = 0;
+      this._projectCounts.clear();
+      this._projectMembershipVersion++;
+    }
     if (this.size) this._recordUpdate();
     super.clear();
   }
 }
 
-module.exports = { profileDataHash, TrackedProfileMap };
+function* selectedProfileKeys(profiles, candidates) {
+  const size = candidates.size;
+  if (!size) return;
+  // Sorting a small selection is cheaper than walking the entire roster.
+  if (profiles instanceof TrackedProfileMap && size * Math.max(1, Math.log2(size)) < profiles.size) {
+    yield* profiles.orderedSubset(candidates);
+    return;
+  }
+  for (const id of profiles.keys()) if (candidates.has(id)) yield id;
+}
+
+module.exports = { profileDataHash, TrackedProfileMap, selectedProfileKeys };

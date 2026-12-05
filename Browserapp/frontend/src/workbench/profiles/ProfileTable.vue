@@ -1,11 +1,18 @@
 <script setup>
+import { computed } from './workbench-vue.js';
 import { profileTableRuntime } from './profile-table-compat.js';
+import { profileProxyCheckAction } from './workbench-profile-table-options.js';
 import { useProfileTable } from './workbench-profile-table-state.js';
 import { t as Dialog } from './dialog-CrBr3eoy.js';
 import { t as Checkbox } from './rx-checkbox-BrC0MzoD.js';
 
 const props = defineProps({ currentFilter: null, isProjectProfile: Boolean, inactive: Boolean });
 const emit = defineEmits(['updateFilterTabs', 'switchTab']);
+const scroller = { itemSize: 60 };
+const quickActions = computed(() => ({
+  withProxy: [profileProxyCheckAction(true)],
+  withoutProxy: [profileProxyCheckAction(false)],
+}));
 const { Button, Divider, FilterEmpty, ProfileEmpty, Icon, Popover, Column, Skeleton, RowActions, Table, vTooltip, Search,
   Filter, Tutorial, ProfileInfo, EditableName, OpenButton, ProjectCell, Tags, rowOptions, sort, cache,
   browsers, formatDate } = profileTableRuntime;
@@ -19,9 +26,9 @@ defineExpose({ tableRef });
 
 <template>
   <Table ref="tableRef" v-model:columns="columns" cache-key="browser-list" :list-cache-key="cache.BROWSER_LIST"
-    :list-cache-scope="cacheScope" :list-cache-meta="cacheMetadata" :list-cache-should-restore="restoreCache" :immediate="false"
+    :list-cache-scope="cacheScope" :list-cache-meta="cacheMetadata" :list-cache-should-restore="restoreCache" :immediate="false" :inactive="inactive"
     skeleton :table-sort="sort" :table-request="loadRows" :table-operation="rowOptions" :operation-handler="runOperation"
-    selection-mode="multiple" :show-actions="false" :virtual-scroller-options="{ itemSize: 60 }" class="window-table" removable-sort>
+    server-page selection-mode="multiple" :show-actions="false" :virtual-scroller-options="scroller" class="window-table" removable-sort>
     <template #filter-after>
       <div class="w-full flex flex-wrap items-start gap-2">
         <div v-if="canQuickCreate" class="quick-create-entry flex shrink-0 items-stretch">
@@ -105,7 +112,8 @@ defineExpose({ tableRef });
     </template>
     <template #actions="{ data }">
       <div class="flex items-center gap-2">
-        <RowActions v-if="data.id" :operation="rowOptions(data)" :loading-operation-map="data.loadingOperationMap"
+        <RowActions v-if="data.id" :operation="data.proxyCategory === 'noproxy' ? quickActions.withoutProxy : quickActions.withProxy"
+          :row="data" :menu-operation="rowOptions" :loading-operation-map="data.loadingOperationMap"
           @quick-click="runOperation($event, data)" @more="openActions($event, data)" />
         <template v-else><Skeleton v-for="index in 3" :key="index" width="24px" height="24px" border-radius="4px" /></template>
       </div>

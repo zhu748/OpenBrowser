@@ -69,10 +69,10 @@ function openMenu(event, kind) {
           class="relative flex-cc cursor-pointer pa-1 state-icons" :class="item.classes">
           <Icon class="w-4 h-4 pointer-events-none" fallback="base/rx_ic_earth" :name="item.svg" :color="item.svgColor" />
         </div>
-        <Popover v-else-if="item.key === 'proxy'">
-          <template #default="{ hide }">
+        <component v-else-if="item.key === 'proxy'" :is="item.showTooltip ? Popover : 'div'" class="inline-block">
+          <template #default="tooltip">
             <div class="relative flex-cc cursor-pointer pa-1 state-icons" :class="[item.classes, { checking: checkingProxy }]"
-              @click="hide">
+              @click="tooltip?.hide?.()">
               <ProxySpinner v-if="checkingProxy" :size="16" color="var(--colors-icon-icon-inactive)" />
               <Icon v-else class="w-4 h-4 pointer-events-none" fallback="base/rx_ic_earth" :name="item.svg"
                 :color="item.checkedColor || item.svgColor" />
@@ -81,10 +81,10 @@ function openMenu(event, kind) {
             </div>
           </template>
           <template v-if="item.showTooltip" #content><ProxyTooltip v-bind="item.data" /></template>
-        </Popover>
-        <Popover v-else-if="item.key === 'account'">
-          <template #default="{ hide }">
-            <div @click="hide">
+        </component>
+        <component v-else-if="item.key === 'account'" :is="item.data?.length ? Popover : 'div'" class="inline-block">
+          <template #default="tooltip">
+            <div @click="tooltip?.hide?.()">
               <div class="relative flex-cc cursor-pointer pa-1 state-icons" :class="item.classes">
                 <PlatformIcon v-if="item.platformAccount?.platformIcon" :platform-icon="item.platformAccount.platformIcon"
                   :platform-icon-dark="item.platformAccount.platformIconDark" class="block w-4 h-4 pointer-events-none" />
@@ -100,7 +100,7 @@ function openMenu(event, kind) {
             </div>
           </template>
           <template v-if="item.data?.length" #content><AccountTooltip :platform-list="item.data" /></template>
-        </Popover>
+        </component>
       </div>
       <div v-if="list.length > 1" class="state-line">
         <ProfileActivityLine v-if="isOpenBrowser" :wave-width="1.2" :blur="0" speed="fast" :wave-opacity="1" />

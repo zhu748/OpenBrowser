@@ -29,7 +29,7 @@ export function useBrowserTable(props, attrs, root, dataTable) {
   const results = ref();
   const filters = ref();
   const outerParams = ref();
-  const disabledIds = ref([]);
+  const disabledIds = ref(null);
   const sort = reactive({ sortField: '', sortOrder: 0, onChange: undefined });
   const contextSelection = ref();
   const localSelection = ref();
@@ -50,9 +50,21 @@ export function useBrowserTable(props, attrs, root, dataTable) {
       else localSelection.value = value;
     },
   });
-  const selectionData = computed(() => Array.isArray(selection.value)
-    ? selection.value.filter(row => !disabledIds.value.includes(String(row[props.dataKey])))
-    : selection.value);
+  const selectionData = computed(() => {
+    const selected = selection.value;
+    if (!Array.isArray(selected)) return selected;
+    const excluded = disabledIds.value;
+    return selected.filter(row => !excluded?.has(String(row[props.dataKey])));
+  });
+  // A server page already contains all rows the header checkbox can select.
+  const pageSelected = computed(() => {
+    if (!props.serverPage || props.selectionMode !== 'multiple') return null;
+    const pageRows = rows.value, selected = selection.value, key = props.dataKey;
+    if (!pageRows?.length || !Array.isArray(selected) || selected.length < pageRows.length) return false;
+    if (pageRows.length === selected.length && pageRows.every((row, i) => row === selected[i])) return true;
+    const ids = new Set(selected.map(row => row[key]));
+    return pageRows.every(row => ids.has(row[key]));
+  });
   const defaultRows = Number(localStorage.getItem('table:' + props.cacheKey)) || props.pageRows;
   const pageSizeOptions = [5, 10, 20, 50, 100, 500].map(count => ({ label: $t('{count} 条/页', { count }), value: count }));
   const page = reactive({
@@ -69,19 +81,26 @@ export function useBrowserTable(props, attrs, root, dataTable) {
 
   function clearSelection() {
     selection.value = undefined;
-    disabledIds.value = [];
+    disabledIds.value = null;
+  }
+  function selectPage({ checked }) {
+    if (!props.serverPage || props.selectionMode !== 'multiple') return;
+    selection.value = checked ? (rows.value?.slice() ?? []) : [];
+    if (checked) void excludeDisabledRows();
+    else disabledIds.value = null;
   }
   async function excludeDisabledRows() {
     const scope = activation;
     await nextTick();
     if (scope !== activation) return;
-    disabledIds.value = [...root.value?.querySelectorAll('.p-datatable-selectable-row.row-disabled') ?? []].map(row => {
+    const ids = [...root.value?.querySelectorAll('.p-datatable-selectable-row.row-disabled') ?? []].map(row => {
       const checkbox = row.querySelector('.p-checkbox-checked');
       checkbox?.classList.remove('p-checkbox-checked');
       const icon = checkbox?.querySelector('.p-checkbox-icon');
       if (icon) icon.style.display = 'none';
       return row.getAttribute('data-row-id');
     });
+    disabledIds.value = ids.length ? new Set(ids) : null;
   }
 
   const bindings = computed(() => {
@@ -90,7 +109,7 @@ export function useBrowserTable(props, attrs, root, dataTable) {
       dataKey: props.dataKey,
       scrollable: true, scrollHeight: 'flex', contextMenu: true,
       showGridlines: false, resizableColumns: true, columnResizeMode: 'expand',
-      selectionMode: props.selectionMode, onRowSelectAll: excludeDisabledRows,
+      selectionMode: props.selectionMode, lazy: props.serverPage, onRowSelectAll: excludeDisabledRows,
       ...rest,
     };
   });
@@ -198,7 +217,7 @@ export function useBrowserTable(props, attrs, root, dataTable) {
       if (!Array.isArray(selection.value) || !selection.value.length) return;
       const byId = new Map(items.map(row => [String(row[props.dataKey]), row]));
       selection.value = selection.value.map(row => byId.get(String(row[props.dataKey]))).filter(Boolean);
-      disabledIds.value = [];
+      disabledIds.value = null;
     },
   });
 
@@ -207,6 +226,9 @@ export function useBrowserTable(props, attrs, root, dataTable) {
     sortRevision++;
     loader.invalidate();
   }
+  watch(() => props.inactive, inactive => {
+    if (inactive) invalidateViewReads();
+  }, { flush: 'sync' });
   // A synchronous boundary catches A → B → A, even before either new view
   // reaches an awaited filter setup or uses a cache-only activation.
   watch(() => {
@@ -236,7 +258,7 @@ export function useBrowserTable(props, attrs, root, dataTable) {
   const disposeChanges = globalThis.electronAPI?.on('local:profiles-change', () => {
     if (!initialization || !isProfileTable(props.cacheKey)) return;
     if (props.listCacheKey) invalidateCache();
-    loader.refresh();
+    if (!props.inactive) loader.refresh();
   });
   const disposeProjectChanges = props.cacheKey === 'project-list' && globalThis.electronAPI?.on('local:projects-change', () => {
     if (initialization) loader.refresh();
@@ -252,12 +274,12 @@ export function useBrowserTable(props, attrs, root, dataTable) {
     });
     try {
       await initialization;
-      if (scope !== activation) return;
+      if (scope !== activation || props.inactive) return;
       const restored = props.listCacheKey && (!props.listCacheShouldRestore || props.listCacheShouldRestore())
         && restoreFromCache();
       if (!restored && props.immediate) await loader.load();
     } finally {
-      if (scope === activation) loaded.value = true;
+      if (scope === activation && !props.inactive) loaded.value = true;
     }
   });
   onMounted(restoreScroll);
@@ -375,7 +397,7 @@ export function useBrowserTable(props, attrs, root, dataTable) {
 
   return {
     loaded, loading, showLoadError, retry, rows, filters, sort, selection, selectionData, contextSelection,
-    page, pageSizeOptions, pageLabel, bindings, tableParts, cellParts, columnClasses,
+    page, pageSizeOptions, pageLabel, bindings, tableParts, cellParts, columnClasses, pageSelected, selectPage,
     onFilterChange, onSort, onPageSize, load: loader.load, reload, refresh, clearSelection, updateDataList,
     getParams, restoreFromCache, getCachedEntry, operations, showMenu, onContextMenu, batchOperation,
   };

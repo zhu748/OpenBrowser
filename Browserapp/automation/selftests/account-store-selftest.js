@@ -45,6 +45,22 @@ async function main() {
     assert.deepEqual(page({ offset: 10 }), { rows: [], total: 3 });
     assert.deepEqual(page({ queryValue: 'test', offset: 1 }), { rows: [], total: 1 });
     assert.deepEqual(page({ queryKey: 'password', queryValue: account.password }), { rows: [], total: 0 });
+    assert.deepEqual(page({ queryValue: `${account.url} TEST@` }), { rows: [first], total: 1 });
+    const values = reloaded.accounts.values.bind(reloaded.accounts);
+    let scans = 0;
+    reloaded.accounts.values = () => { scans++; return values(); };
+    assert.deepEqual(page({ queryValue: 'COMMA' }), { rows: [first], total: 1 });
+    assert.deepEqual(page({ queryKey: 'account', queryValue: 'b' }).rows.map(row => row.id), ['b']);
+    assert.deepEqual(page({ queryValue: 'comma', offset: 1 }), { rows: [], total: 1 });
+    assert.equal(scans, 2, 'recent filters are reused across pages and casing changes');
+    const urlPage = params => page({ platformUrl: first.url, ...params });
+    assert.deepEqual(urlPage(), { rows: [first], total: 1 });
+    await reloaded.mutate(next => {
+      next.set('a', { ...next.get('a'), url: 'https://updated.example.test/', remark: 'Edited fixture' });
+    });
+    assert.deepEqual(urlPage(), { rows: [], total: 0 });
+    assert.deepEqual(page({ queryValue: 'comma' }), { rows: [], total: 0 });
+    assert.equal(page({ queryKey: 'remark', queryValue: 'edited' }).rows[0].id, 'a');
     const { requestAccounts } = require('../../rebuild/accounts');
     const linked = { id: 'p', number: 4, platform: { accounts: [{ accountId: 'a' }, { accountId: 'b' }, { accountId: 'a' }] } };
     const engine = { profiles: new Map([[linked.id, linked]]) };

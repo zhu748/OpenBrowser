@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const { registerProfileIpc } = require('../../main/profile-ipc');
+const { TrackedProfileMap } = require('../../engine/profile-revisions');
 
 async function main() {
   const handlers = new Map();
@@ -64,6 +65,15 @@ async function main() {
   assert.deepEqual(invoke('running-ids', ['b', 'a', 'a', 'missing', 'idle', 'stopping', 'starting']), ['a', 'b']);
   assert.deepEqual(reads, ['a', 'b', 'starting', 'stopping'], 'reads runtime state only for selected saved running records');
   assert.deepEqual(calls.at(-1), ['status'], 'selection does not build a full status snapshot');
+
+  engine.profiles = new TrackedProfileMap(engine.profiles);
+  for (let i = 0; i < 50; i++) engine.profiles.set('extra-' + i, { id: 'extra-' + i });
+  engine.profiles.keys = () => assert.fail('a small selection should not walk the saved roster');
+  engine.profiles.set('a', { id: 'a', name: 'Edited' });
+  assert.deepEqual(invoke('running-ids', ['b', 'a', 'b', 'missing']), ['a', 'b']);
+  engine.profiles.delete('a');
+  engine.profiles.set('a', { id: 'a' });
+  assert.deepEqual(invoke('running-ids', ['a', 'b']), ['b', 'a'], 'recreated windows follow saved insertion order');
   invoke('check-proxy', { id: 'a' }); assert.deepEqual(calls.at(-1), ['checkProxy', { id: 'a' }, { persist: true }]);
   let release;removalBarrier = new Promise(resolve => { release = resolve; });
   const priorCalls = calls.length,pending = invoke('delete', { ids: ['held'] });

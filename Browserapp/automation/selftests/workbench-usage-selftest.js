@@ -57,14 +57,16 @@ async function main() {
     assert.deepEqual(await service.request('profiles:count'), { count: 990 });
     assert.deepEqual(await service.request('profiles:running-count'), { count: 1 });
     assert.deepEqual(await service.request('profiles:count'), { count: 990 });
-    assert.equal(scans, 1);
+    profiles.set('10', { ...profiles.get('10'), note: 'Edited' });
+    assert.deepEqual(await service.request('profiles:count'), { count: 990 });
     profiles.set('new', { id: 'new', name: 'New' });
     assert.deepEqual(await service.request('profiles:count'), { count: 991 });
     profiles.set('new', { id: 'new', name: 'New', trashed: true });
     service.engine.running.delete('10');
     assert.deepEqual(await service.request('profiles:usage'), { total: 990, running: 0 });
+    assert.equal(scans, 0, 'tracked totals need no scan, even on the first read after a write');
   } finally { await service.agent.shutdown(); await fs.rm(root, { recursive: true, force: true }); }
-  console.log('WORKBENCH_USAGE OK (revision cache, no status snapshot, burst coalescing, failure preservation, unmount isolation)');
+  console.log('WORKBENCH_USAGE OK (tracked totals, no fleet scans, burst coalescing, failure preservation, unmount isolation)');
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });

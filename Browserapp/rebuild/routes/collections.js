@@ -21,7 +21,11 @@ function projectRows(service, p, bounds) {
   const offset = bounds?.offset ?? 0;
   if (offset >= total) return { rows: [], total };
 
-  const { activeByProject } = service.profileIndex();
+  const profiles = service.engine?.profiles;
+  const storedCounts = typeof profiles?.activeProjectCount === "function"
+    && typeof service.engine.publicProfileView === "function";
+  const activeByProject = storedCounts ? null : service.profileIndex().activeByProject;
+  const countWindows = id => storedCounts ? profiles.activeProjectCount(id) : (activeByProject.get(id)?.length ?? 0);
   // The built-in project occupies slot zero on the first page, not every page.
   const page = bounds ? groups.slice(Math.max(0, offset - firstGroup), offset + bounds.limit - firstGroup) : groups;
   const rows = page.map((v) => ({
@@ -29,7 +33,7 @@ function projectRows(service, p, bounds) {
     projectName: v.projectName,
     project_id: v.id,
     projectId: v.id,
-    windowCount: activeByProject.get(String(v.id))?.length || 0,
+    windowCount: countWindows(String(v.id)),
     user_info: [
       {
         userId: "local",
@@ -46,7 +50,7 @@ function projectRows(service, p, bounds) {
       projectDefault: 1,
       projectName: "默认项目",
       pinStatus: defaultPin,
-      windowCount: activeByProject.get("")?.length || 0,
+      windowCount: countWindows(""),
       user_info: [
         {
           userId: "local",

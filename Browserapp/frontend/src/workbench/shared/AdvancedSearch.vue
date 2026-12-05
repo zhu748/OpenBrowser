@@ -64,12 +64,14 @@ function reset() {
 
 async function submit() {
   input.value?.blur();
-  loading.value = true;
   applied.value = true;
   const syntax = active.value?.syntax;
   const value = syntax && query.value.startsWith(syntax) ? query.value.slice(syntax.length) : query.value;
+  const request = props.search?.({ ...active.value, value });
+  if (typeof request?.then !== 'function') return;
+  loading.value = true;
   try {
-    await props.search?.({ ...active.value, value });
+    await request;
   } finally {
     loading.value = false;
   }
@@ -109,6 +111,10 @@ function focus() {
 }
 function blur() {
   clearTimeout(blurTimer);
+  if (!expanded.value) {
+    focused.value = false;
+    return;
+  }
   blurTimer = setTimeout(() => { expanded.value = false; focused.value = false; }, 150);
 }
 </script>

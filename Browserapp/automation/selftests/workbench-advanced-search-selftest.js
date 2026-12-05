@@ -9,20 +9,21 @@ async function main() {
   const source = fs.readFileSync(path.resolve(__dirname, '../../frontend/src/workbench/shared/AdvancedSearch.vue'), 'utf8');
   const script = source.match(/<script setup>([\s\S]*?)<\/script>/)[1].replace(/^import .*;$/gm, '');
   const searches = [];
-  let blurs = 0;
+  let blurs = 0, delayCount = 0, searchResult;
   const name = { key: 'name', syntax: 'name::', label: 'Name' };
   const note = { key: 'remark', syntax: 'note::', label: 'Note' };
-  const { query, displayedValue, active, expanded, highlighted, choose, onKeydown } = vm.runInNewContext(`
-    (() => { ${script}\nreturn { query, displayedValue, active, expanded, highlighted, choose, onKeydown }; })()
+  const { query, displayedValue, active, expanded, focused, loading, highlighted, choose, onKeydown, blur } = vm.runInNewContext(`
+    (() => { ${script}\nreturn { query, displayedValue, active, expanded, focused, loading, highlighted, choose, onKeydown, blur }; })()
   `, {
     defineProps: () => ({
       query: '', options: [name, note],
-      search: ({ key, value }) => searches.push([key, value]),
+      search: ({ key, value }) => { searches.push([key, value]); return searchResult; },
     }),
     computed: getter => ({ get value() { return getter(); } }),
     ref: value => ({ value }),
     useTemplateRef: () => ({ value: { blur: () => { blurs++; } } }),
     onMounted() {}, onUnmounted() {}, watch() {},
+    setTimeout: () => ++delayCount, clearTimeout() {},
     $t: value => value, mac: false,
   });
 
@@ -59,6 +60,11 @@ async function main() {
   assert.deepEqual(searches.at(-1), ['name', '候选'], 'ordinary Enter submits the highlighted field');
   assert.equal(blurs, 1);
   assert.equal(expanded.value, false);
+  assert.equal(loading.value, false, 'a synchronous search dispatch does not disable the input');
+  focused.value = true;
+  blur();
+  assert.equal(focused.value, false, 'an already closed suggestion list does not delay blur');
+  assert.equal(delayCount, 0);
   active.value = null;
   highlighted.value = 0;
 
@@ -77,7 +83,14 @@ async function main() {
   await choose();
   assert.equal(query.value, 'qa::daily', 'switching to the all-field search retains literal text');
   assert.deepEqual(searches.at(-1), [undefined, 'qa::daily']);
-  console.log('WORKBENCH_ADVANCED_SEARCH_SELFTEST OK (IME, ordinary keyboard handling, literal terms and filter switching)');
+  const pending = Promise.withResolvers();
+  searchResult = pending.promise;
+  const asynchronous = choose();
+  assert.equal(loading.value, true, 'a search that returns pending work disables the input');
+  pending.resolve();
+  await asynchronous;
+  assert.equal(loading.value, false);
+  console.log('WORKBENCH_ADVANCED_SEARCH_SELFTEST OK (IME, keyboard handling, literal terms, filter switching and search dispatch)');
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });

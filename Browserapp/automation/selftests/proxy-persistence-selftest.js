@@ -7,6 +7,33 @@ const path = require('path');
 const { ProxyStore } = require('../../automation/proxy-store');
 const { LocalService } = require('../../rebuild/local-service');
 
+function checkComparatorReuse() {
+  const store = new ProxyStore();
+  store.data.items = [{ id: 'later', rank: 3 }, { id: 'first', rank: 1 }, { id: 'second', rank: 2 }];
+  let comparisons = 0;
+  const compare = (a, b) => { comparisons++; return a.rank - b.rank; };
+  const page = options => store.page({}, { compare, cacheOrder: true, limit: 1, ...options }).rows[0]?.id;
+  assert.strictEqual(page(), 'first');
+  const initialComparisons = comparisons;
+  assert.ok(initialComparisons > 0);
+  assert.strictEqual(page({ offset: 1 }), 'second');
+  assert.strictEqual(page({ matches: row => row.rank > 1 }), 'second');
+  assert.strictEqual(comparisons, initialComparisons, 'warm pages share their ordered snapshot');
+
+  store.data = { ...store.data, items: [{ id: 'new-first', rank: 0 }, ...store.data.items] };
+  assert.strictEqual(page(), 'new-first');
+  assert.ok(comparisons > initialComparisons, 'a replaced snapshot gets a fresh order');
+
+  let direction = 1;
+  const dynamicCompare = (a, b) => direction * (a.rank - b.rank);
+  const dynamicPage = () => store.page({}, { compare: dynamicCompare, limit: 1 }).rows[0].id;
+  assert.strictEqual(dynamicPage(), 'new-first');
+  direction = -1;
+  assert.strictEqual(dynamicPage(), 'later');
+}
+
+checkComparatorReuse();
+
 async function checkPagedQueries(root) {
   const store = new ProxyStore(path.join(root, 'paged-proxies.json'));
   const service = new LocalService({ root, proxyStore: () => store,
@@ -26,6 +53,8 @@ async function checkPagedQueries(root) {
   assert.deepStrictEqual((await query({ proxyProtocol: 'http', page_size: 1, page_index: 2 })).rows.map(item => item.id), ['old']);
   assert.deepStrictEqual(await query({ proxyProtocol: 'http', page_size: 1, page_index: 3 }), { rows: [], total: 2 });
   assert.deepStrictEqual((await query({ orderName: 'createTime' })).rows.map(item => item.id), ['old', 'first', 'tie']);
+  assert.deepStrictEqual((await query({ orderName: 'createTime', orderType: 'desc', page_size: 2 })).rows.map(item => item.id), ['first', 'tie']);
+  assert.deepStrictEqual((await query({ orderName: 'createTime', proxyProtocol: 'http' })).rows.map(item => item.id), ['old', 'tie']);
   const summaries = (params = {}) => service.request('proxies:summaries-page', params);
   const page = await summaries({ page: 2, size: 1 });
   assert.strictEqual(page.total, 3);
@@ -50,14 +79,19 @@ async function checkPagedQueries(root) {
   assert.deepStrictEqual((await query()).rows.map(item => item.id), ['tie', 'old']);
   await store.replaceAll([row('replacement', 'http', '04')]);
   assert.deepStrictEqual((await query()).rows.map(item => item.id), ['replacement']);
+  assert.deepStrictEqual((await query({ orderName: 'createTime' })).rows.map(item => item.id), ['replacement']);
   await store.create({ raw: 'http://user:password@[2001:db8::1]:8080', remark: 'IPv6 fixture' });
   const ipv6 = await summaries({ query: '[2001:DB8::1]:8080' });
   assert.strictEqual(ipv6.total, 1);
   assert.strictEqual(ipv6.rows[0].password, undefined);
   assert.notStrictEqual((await query()).rows[0].id, 'replacement');
-  store.data.items.find(item => item.id === 'replacement').update_time = '2099-01-01T00:00:00.000Z';
+  assert.strictEqual((await query({ orderName: 'createTime' })).rows[0].id, 'replacement');
+  const replacement = store.data.items.find(item => item.id === 'replacement');
+  replacement.update_time = '2099-01-01T00:00:00.000Z';
+  replacement.create_time = replacement.update_time;
   await store.save();
   assert.strictEqual((await query()).rows[0].id, 'replacement');
+  assert.notStrictEqual((await query({ orderName: 'createTime' })).rows[0].id, 'replacement');
 }
 
 async function checkLookupSnapshots(file) {

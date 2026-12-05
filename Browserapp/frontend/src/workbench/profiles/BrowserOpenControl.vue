@@ -42,7 +42,7 @@ const launchWarning = computed(() => {
     || Boolean(data?.warningMessages?.length);
 });
 const { browser, coreInfo, isOpenLimitReached, isButtonDisabled, usePeoples, showErrorTooltip, openBrowser } = useBrowserOpen({
-  data: props.data, openMessage: props.openMessage, text: label, driverObj: props.driverObj,
+  data: toRef(props, 'data'), openMessage: toRef(props, 'openMessage'), text: label, driverObj: props.driverObj,
   driverNext: () => props.driverNext?.(), sendFirstOpenRecord: () => props.sendFirstOpenRecord?.(),
   onOpen: data => emit('open', data),
 });
@@ -65,7 +65,7 @@ async function replaceProxy(close) {
 
 <template>
   <div class="flex items-center gap-2" @click.stop>
-    <Tooltip>
+    <div class="inline-block">
       <div class="control-group flex items-center gap-2" :class="{ 'control-group--limited': isOpenLimitReached }">
         <Button :id="btnId" class="control" :class="browser.classes" :disabled="isButtonDisabled || disabled"
           size="xxs" outlined severity="secondary" :title="openMessage[data.dirId]?.data?.detail || ''" @click.stop="open">
@@ -78,7 +78,7 @@ async function replaceProxy(close) {
           <span class="select-none">{{ browser.completed && !browser.uploading ? $t('查看') : browser.msg }}</span>
         </Button>
       </div>
-    </Tooltip>
+    </div>
     <Tooltip v-if="launchNotice">
       <span tabindex="0" :aria-label="launchNotice">
         <Icon name="base/rx_ic_info_fill" :class="launchWarning ? 'text-orange' : undefined" />

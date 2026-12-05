@@ -268,7 +268,7 @@ function decodeStoredData(raw, wasEncrypted = true) {
   };
 }
 
-const defaultProxyOrders = new WeakMap();
+const proxyOrders = new WeakMap();
 const proxyPositions = new WeakMap();
 
 function firstProxyPositions(items) {
@@ -554,7 +554,7 @@ class ProxyStore {
       if (json !== this._lastPersistedJson) {
         proxyPositions.delete(data.items);
         await this._persistData(data, { serialized: json });
-        defaultProxyOrders.delete(data.items);
+        proxyOrders.delete(data.items);
       }
       return JSON.parse(json);
     });
@@ -586,15 +586,23 @@ class ProxyStore {
     return this.page(filter).rows;
   }
 
-  page(filter, { matches, compare, offset = 0, limit = this.data.items.length } = {}) {
+  page(filter, { matches, compare, cacheOrder, offset = 0, limit = this.data.items.length } = {}) {
     const q = String(filter.q || filter.keyword || '').trim().toLowerCase();
     const protocol = filter.protocol ? String(filter.protocol).toLowerCase() : '';
     const source = this.data.items;
-    let ordered = compare ? undefined : defaultProxyOrders.get(source);
+    const sorter = compare || compareLastUpdated;
+    // Custom comparators opt in when their ordering depends only on the snapshot.
+    const reuseOrder = !compare || cacheOrder === true;
+    const orders = reuseOrder ? proxyOrders.get(source) : undefined;
+    let ordered = orders?.get(sorter);
     if (!q && !protocol && !matches) {
       if (!ordered) {
-        ordered = source.slice().sort(compare || compareLastUpdated);
-        if (!compare) defaultProxyOrders.set(source, ordered);
+        ordered = source.slice().sort(sorter);
+        if (reuseOrder) {
+          const byComparator = orders ?? new WeakMap();
+          byComparator.set(sorter, ordered);
+          if (!orders) proxyOrders.set(source, byComparator);
+        }
       }
       return { total: ordered.length, rows: ordered.slice(offset, offset + limit).map(item => ({ ...item })) };
     }
@@ -617,7 +625,7 @@ class ProxyStore {
     }
     // A cold filtered read only sorts its matches, including stable ties.
     const items = (ordered || source).filter(accepts);
-    if (!ordered) items.sort(compare || compareLastUpdated);
+    if (!ordered) items.sort(sorter);
     return { total: items.length, rows: items.slice(offset, offset + limit).map(item => ({ ...item })) };
   }
 

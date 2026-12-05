@@ -1,7 +1,7 @@
 "use strict";
 
 const { pageBounds } = require("./page-bounds");
-const { decorateProfile, projectNameFor } = require("./profile-index");
+const { catalogProjectName, decorateProfile } = require("./profile-index");
 const { toProfileTableRow } = require("./profile-dto");
 
 const QUERY_FIELDS = { name: "windowName", remark: "windowRemark", note: "windowRemark", sortNum: "windowSortNum", id: "windowSortNum" };
@@ -12,6 +12,9 @@ const ORDER_FIELDS = {
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 const DATE_ORDER_FIELDS = new Set(["createdAt", "updatedAt", "openTime", "trashedAt"]);
 const MAX_SORT_ORDERS = 4;
+const MAX_FILTER_ORDERS = 3;
+const PAGE_FIELDS = new Set(["page_index", "pageIndex", "page_size", "pageSize", "projection"]);
+const recentFilteredOrders = new WeakMap();
 const values = value => (Array.isArray(value) ? value : String(value ?? "").split(",")).map(String).filter(Boolean);
 const byPosition = (a, b) => a.position - b.position;
 
@@ -70,10 +73,31 @@ function dateFilter(index, key, start, end, calendar) {
   };
 }
 
+function containsText(field, value) {
+  const text = Array.isArray(value) ? value.slice() : value;
+  return row => row[field].includes(text);
+}
+
+function projectNameFilter(snapshot, groupById, query) {
+  const matchesByProject = new Map();
+  return row => {
+    const profile = snapshot[row.position];
+    const id = profile.groupId;
+    let matches = matchesByProject.get(id);
+    if (matches === undefined) {
+      const name = catalogProjectName(id, groupById);
+      matches = name ? String(name).toLowerCase().includes(query) : null;
+      matchesByProject.set(id, matches);
+    }
+    // Old profiles can carry different fallback names for the same ID.
+    return matches ?? String(profile.group_name || "").toLowerCase().includes(query);
+  };
+}
+
 function compileFilter(p, index, runtimeFor, projects) {
   const { snapshot, lookups } = index;
   const filters = [];
-  if (p.windowName) filters.push(row => row.windowName.includes(p.windowName));
+  if (p.windowName) filters.push(containsText("windowName", p.windowName));
   if (p.isOften) filters.push(row => row.isOften);
   if (projects) filters.push(row => projects.has(row.projectId));
   const query = String(p.queryValue || "").toLowerCase();
@@ -88,9 +112,7 @@ function compileFilter(p, index, runtimeFor, projects) {
         if (String(label.name ?? "").toLowerCase().includes(query)) matching.add(id);
       }
       filters.push(row => row.labelIds.some(id => matching.has(id)));
-    } else if (p.queryKey === "project_name") {
-      filters.push(row => String(projectNameFor(snapshot[row.position], lookups.groupById)).toLowerCase().includes(query));
-    }
+    } else if (p.queryKey === "project_name") filters.push(projectNameFilter(snapshot, lookups.groupById, query));
   }
   if (p.sortNums) {
     const selected = new Set(values(p.sortNums));
@@ -104,7 +126,7 @@ function compileFilter(p, index, runtimeFor, projects) {
     const selected = new Set(values(p.labelIds));
     filters.push(row => row.labelIds.some(id => selected.has(String(id))));
   }
-  if (p.windowRemark) filters.push(row => row.windowRemark.includes(p.windowRemark));
+  if (p.windowRemark) filters.push(containsText("windowRemark", p.windowRemark));
   if (p.platformUrls?.length) {
     const urls = values(p.platformUrls);
     filters.push(row => row.platformUrls.some(url => urls.some(value => String(url).includes(value))));
@@ -191,6 +213,62 @@ function orderedCandidates(index, p, trashed, project, running, matches) {
   return [order.rows, matches];
 }
 
+const comparableValue = value => value === null || typeof value === "string"
+  || typeof value === "boolean" || Number.isFinite(value);
+
+function filterSignature(p) {
+  const prototype = Object.getPrototypeOf(p);
+  if (prototype !== Object.prototype && prototype !== null) return null;
+  const fields = [];
+  for (const key of Object.keys(p).sort()) {
+    if (PAGE_FIELDS.has(key)) continue;
+    const value = p[key];
+    if (value === undefined) continue;
+    // Only ordinary IPC options can be compared without losing information
+    // such as the difference between undefined and null inside an array.
+    if (!comparableValue(value) && !(Array.isArray(value) && [...value].every(comparableValue))) return null;
+    fields.push([key, value]);
+  }
+  return JSON.stringify(fields);
+}
+
+function filteredCandidates(index, p, { trashed, project, projects, running, runtimeFor }) {
+  // Retain a few saved filter orders across independent list views. Runtime
+  // filters and explicit ID queries already have their own candidates.
+  const reusable = index.fromSavedProfiles && Number.isSafeInteger(index.version)
+    && !p.openStatus && !p.coreType?.length && !p.dirIds;
+  const cached = reusable ? recentFilteredOrders.get(index) : null;
+  const orders = cached && cached.version === index.version && cached.lookups === index.lookups
+    ? cached.orders : null;
+  if (cached && !orders) recentFilteredOrders.delete(index);
+  let signature;
+  if (orders) {
+    signature = filterSignature(p);
+    const saved = orders.get(signature);
+    if (saved) {
+      if (saved.matches) {
+        saved.rows = saved.rows.filter(saved.matches);
+        saved.matches = null;
+      }
+      orders.delete(signature);
+      orders.set(signature, saved);
+      return [saved.rows, null];
+    }
+  }
+  const filter = compileFilter(p, index, runtimeFor, project === null ? projects : null);
+  const [rows, matches] = orderedCandidates(index, p, trashed, project, running, filter);
+  if (!reusable || !filter) return [rows, matches];
+  if (signature === undefined) signature = filterSignature(p);
+  if (signature === null) return [rows, matches];
+  // The first page collects only its own rows when the candidates are ordered.
+  // Collect the full matching order on a subsequent request for the same filter.
+  const entries = orders ?? new Map();
+  if (!orders) recentFilteredOrders.set(index, { version: index.version, lookups: index.lookups, orders: entries });
+  entries.set(signature, { rows, matches });
+  if (entries.size > MAX_FILTER_ORDERS) entries.delete(entries.keys().next().value);
+  return [rows, matches];
+}
+
 function selectPage(rows, matches, start, end) {
   if (!matches) return { total: rows.length, page: rows.slice(start, end) };
   const page = [];
@@ -222,15 +300,16 @@ function queryProfiles(service, p = {}, projectRow) {
   };
   const trashed = p.isDelete === true || p.isDelete === 1 || p.isDelete === "1" || p.isDelete === "true";
   const running = projection.fromSavedProfiles && p.openStatus ? engine.running : null;
-  const filter = compileFilter(p, projection, runtimeFor, project === null ? projects : null);
-  const [candidates, matches] = orderedCandidates(projection, p, trashed, project, running, filter);
+  const [candidates, matches] = filteredCandidates(projection, p, { trashed, project, projects, running, runtimeFor });
   const { total, page } = selectPage(candidates, matches, offset, offset + limit);
   const table = p.projection === "table";
   return { rows: page.map(row => {
     const profile = snapshot[row.position];
     const runtime = runtimeViews?.get(profile.id);
     if (projectRow) {
-      return projectRow(profile, projection.fromSavedProfiles ? runtime ?? engine.publicRunning(profile.id) : undefined);
+      // An idle window's reference takes its engine from the saved profile.
+      const mayHaveRuntime = projection.fromSavedProfiles && (engine.running?.has?.(profile.id) ?? true);
+      return projectRow(profile, runtime ?? (mayHaveRuntime ? engine.publicRunning(profile.id) : undefined));
     }
     const view = projection.fromSavedProfiles ? engine.publicProfileView(profile, runtime) : profile;
     return table ? decorateProfile(view, projection.lookups, toProfileTableRow) : service.decorate(view, projection.lookups);

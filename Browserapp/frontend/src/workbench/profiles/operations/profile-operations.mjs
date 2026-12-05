@@ -23,6 +23,7 @@ import {
   r as filterParams,
   v as useUser,
   xr as isEmpty,
+  mn as deepEqual,
 } from './utils-BIWenCnY.js';
 import { a as useWorkspaceStore } from './agent-BmSFI9WH.js';
 import { n as requestType } from './permission-DOhNJfB3.js';
@@ -40,7 +41,7 @@ import { t as Alert } from './rx-alert-A_y5uvgP.js';
 import { t as useDialog } from './useDialog-BC-nc8J-.js';
 import { o as useDrawer } from './useProxyFormDrawer-r-7UykRS.js';
 import { a as readTags } from './use-tag-menu-DZnIrtE9.js';
-import { canRestoreProjectProfileCache, profileRowsInProject, profileTableParams, projectDetailId } from './workbench-table.js';
+import { canRestoreProjectProfileCache, profileRowsInProject, profileTableParams, projectDetailId, reuseProfilePage } from './workbench-table.js';
 
 function useOpenButton(e2) {
   let { isEcommerce: c2 } = useRouteContext(),
@@ -251,8 +252,10 @@ function useProfileTableRows({ tableRef, filtersMenu, getCurrentFilterParams, op
     // This adapter also publishes profile state, before the table applies rows.
     if (!current() || projectId !== projectDetailId(route) || result.code !== 0) return result;
     if (projectId !== undefined && !profileRowsInProject(result.data?.rows, projectId)) throw Error($t('列表读取失败'));
-    const { rows } = result.data;
-    for (const row of rows) if (row.projectName === '无项目') row.projectName = $t('默认项目');
+    const incoming = result.data.rows;
+    for (const row of incoming) if (row.projectName === '无项目') row.projectName = $t('默认项目');
+    const rows = reuseProfilePage(toRaw(dataList.value), incoming, deepEqual);
+    result.data.rows = rows;
     dataList.value = rows;
     hasTempProfile.value = rows.some(row => row.isTemporary);
     if (rows.length) openFromRoute(dataList.value);

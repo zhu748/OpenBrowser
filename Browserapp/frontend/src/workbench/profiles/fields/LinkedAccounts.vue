@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { h as requests } from './utils-BIWenCnY.js';
 import { a as storeToRefs, n as useNotice } from './agent-BmSFI9WH.js';
 import { n as useConfirm } from './useconfirm-CV4GTWBW.js';
@@ -31,10 +31,8 @@ const available = computed(() => savedAccounts.value.filter(account => !selected
 const searchFields = ['searchText', 'label', 'platformUserName', 'platformName', 'platformUrl', 'platformRemarks'];
 const securityHelp = () => $t('仅当平台账号已开启双重验证时填写，填写后可用于自动生成验证码。');
 
-onMounted(() => {
-  loadPlatforms();
-  loadAccounts();
-});
+onMounted(loadPlatforms);
+onBeforeUnmount(() => { revision++; });
 async function loadPlatforms() {
   try {
     const { data } = await requests.platform.userGetPlatformInfoList({});

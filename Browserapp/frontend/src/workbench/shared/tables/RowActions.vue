@@ -6,7 +6,7 @@ import { t as vTooltip } from './tooltip-BYYKWrvu.js';
 import { permittedActions } from './workbench-table-actions.js';
 
 const props = defineProps({
-  operation: Array, loadingOperationMap: Object,
+  operation: Array, menuOperation: Function, row: Object, loadingOperationMap: Object,
   showMenu: { type: Boolean, default: true },
   actionIcon: { type: String, default: 'base/rx_ic_more-v' },
 });
@@ -22,7 +22,8 @@ const shortcuts = computed(() => {
   }
   return result;
 });
-const hasMenu = computed(() => operations.value.some(item => item.visible !== false));
+// A table with an always-available menu can supply its actions on demand.
+const hasMenu = computed(() => Boolean(props.menuOperation) || operations.value.some(item => item.visible !== false));
 
 function isLoading(item) {
   return props.loadingOperationMap?.[item.name];
@@ -32,7 +33,8 @@ function clickShortcut(event, item) {
   emit('quickClick', { ...clone(toRaw(item)), _event: event, _type: 'quick' });
 }
 function showMore(event) {
-  emit('more', { event, operation: toRaw(operations.value) });
+  const operation = props.menuOperation ? permittedActions(props.menuOperation(props.row)) : operations.value;
+  emit('more', { event, operation: toRaw(operation) });
 }
 </script>
 <template>

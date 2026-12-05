@@ -41,17 +41,26 @@ function summarizeProfile(profile, position) {
   };
 }
 
-function relationIndex(index) {
-  if (index.relations) return index.relations;
-  const proxyProfiles = new Map(), labelProfiles = new Map(), platformUrls = new Set();
-  for (const row of index.activeRows) {
-    if (row.proxyId) append(proxyProfiles, row.proxyId, {
+function buildProxyProfiles(rows) {
+  const bindings = new Map();
+  for (const row of rows) {
+    if (row.proxyId) append(bindings, row.proxyId, {
       id: row.id, windowName: row.name, windowSortNum: row.windowSortNum,
     });
-    for (const id of row.labelIds) append(labelProfiles, id, row.id);
-    for (const url of row.platformUrls) if (url) platformUrls.add(url);
   }
-  return index.relations = { proxyProfiles, labelProfiles, platformUrls };
+  return bindings;
+}
+
+function buildLabelProfiles(rows) {
+  const bindings = new Map();
+  for (const row of rows) for (const id of row.labelIds) append(bindings, id, row.id);
+  return bindings;
+}
+
+function collectPlatformUrls(rows) {
+  const urls = new Set();
+  for (const row of rows) for (const url of row.platformUrls) if (url) urls.add(url);
+  return urls;
 }
 
 function buildProfileIndex({ snapshot, profiles, version, groups, labels,
@@ -65,11 +74,11 @@ function buildProfileIndex({ snapshot, profiles, version, groups, labels,
     summariesById: new Map(),
     sortOrders: new Map(),
     timestamps: new Map(),
-    relations: null,
+    relations: {},
     get activeCount() { return this.activeRows.length; },
-    get proxyProfiles() { return relationIndex(this).proxyProfiles; },
-    get labelProfiles() { return relationIndex(this).labelProfiles; },
-    get platformUrls() { return relationIndex(this).platformUrls; },
+    get proxyProfiles() { return this.relations.proxyProfiles ??= buildProxyProfiles(this.activeRows); },
+    get labelProfiles() { return this.relations.labelProfiles ??= buildLabelProfiles(this.activeRows); },
+    get platformUrls() { return this.relations.platformUrls ??= collectPlatformUrls(this.activeRows); },
   };
   for (const [position, profile] of snapshot.entries()) {
     const summary = summarizeProfile(profile, position);
@@ -86,10 +95,13 @@ function sameValues(before, after) {
   return before.length === after.length && before.every((value, i) => value === after[i]);
 }
 
-function relationsChanged(row, next) {
-  return row.proxyId !== next.proxyId ||
-    (row.proxyId && (row.name !== next.name || row.windowSortNum !== next.windowSortNum)) ||
-    !sameValues(row.labelIds, next.labelIds) || !sameValues(row.platformUrls, next.platformUrls);
+function invalidateRelations(relations, row, next) {
+  if (relations.proxyProfiles && (row.proxyId !== next.proxyId ||
+      (row.proxyId && (row.name !== next.name || row.windowSortNum !== next.windowSortNum)))) {
+    relations.proxyProfiles = null;
+  }
+  if (relations.labelProfiles && !sameValues(row.labelIds, next.labelIds)) relations.labelProfiles = null;
+  if (relations.platformUrls && !sameValues(row.platformUrls, next.platformUrls)) relations.platformUrls = null;
 }
 
 // The workbench owns this index and reads it synchronously. Stage changes
@@ -113,7 +125,7 @@ function refreshProfileIndex(index, version) {
     for (const [field, timestamps] of index.timestamps) {
       if (row[field] !== next[field]) timestamps[row.position] = NaN;
     }
-    if (index.relations && !row.trashed && relationsChanged(row, next)) index.relations = null;
+    if (!row.trashed) invalidateRelations(index.relations, row, next);
     index.snapshot[row.position] = profile;
     Object.assign(row, next);
   }
@@ -121,11 +133,14 @@ function refreshProfileIndex(index, version) {
   return true;
 }
 
-function projectNameFor(profile, groupById) {
-  const id = profile.groupId;
+function catalogProjectName(id, groupById) {
   const group = groupById.get(id)
     ?? (typeof id === "number" ? groupById.get(String(id)) : undefined);
-  return group?.projectName || profile.group_name || "";
+  return group?.projectName;
+}
+
+function projectNameFor(profile, groupById) {
+  return catalogProjectName(profile.groupId, groupById) || profile.group_name || "";
 }
 
 function decorateProfile(profile, lookups, toRow = toRoxy) {
@@ -143,4 +158,7 @@ function decorateProfile(profile, lookups, toRow = toRoxy) {
   };
 }
 
-module.exports = { buildProfileIndex, refreshProfileIndex, buildProfileLookups, buildProjectLookup, decorateProfile, projectNameFor };
+module.exports = {
+  buildProfileIndex, refreshProfileIndex, buildProfileLookups, buildProjectLookup,
+  decorateProfile, catalogProjectName, projectNameFor,
+};

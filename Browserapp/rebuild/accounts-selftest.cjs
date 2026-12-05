@@ -22,7 +22,7 @@ function checkBindingIndex() {
   const entries = [
     ["first", profile("first", 10, ["account", "account", "other"])],
     ["archived", profile("archived", 20, ["account"], true)],
-    ["last", profile("last", 30, ["account"])],
+    ["last", profile("last", 30, ["account", "spare"])],
     ["unbound", profile("unbound", 40, [])],
   ];
   const profiles = new TrackedProfileMap(entries);
@@ -32,20 +32,26 @@ function checkBindingIndex() {
   const original = accountBindings(profiles, ["account"]);
   assert.deepEqual(original.get("account"), [{ id: "first", number: 10 }, { id: "last", number: 30 }]);
   assert.deepEqual([...accountBindings(profiles, ["other"]).keys()], ["other"]);
+  const spare = accountBindings(profiles, ["spare"]).get("spare");
   assert.equal(accountBindings(profiles, []).size, 0);
   assert.deepEqual(accountProfileTargets(profiles, ["other", "account"], ["unbound", "last"]).map(row => row.id),
     ["first", "archived", "last", "unbound"]);
   assert.equal(scans, 1, "other pages and mutation candidates reuse the same index");
   profiles.set("first", { ...profiles.get("first"), name: "Updated title", note: "Updated note" });
-  assert.deepEqual(accountBindings(profiles, ["account"]).get("account"), original.get("account"));
+  assert.equal(accountBindings(profiles, ["account"]).get("account"), original.get("account"));
   assert.equal(scans, 1, "unrelated edits leave the index current");
   profiles.set("first", profile("first", 11, ["other"]));
   assert.deepEqual(accountBindings(profiles, ["other"]).get("other"), [{ id: "first", number: 11 }]);
-  assert.equal(scans, 2, "updated bindings and numbers rebuild the index");
+  assert.deepEqual(accountBindings(profiles, ["account"]).get("account"), [{ id: "last", number: 30 }]);
+  assert.equal(accountBindings(profiles, ["spare"]).get("spare"), spare, "unaffected link arrays are reused");
+  assert.equal(scans, 1, "updated bindings and numbers refresh only affected accounts");
   profiles.set("archived", profile("archived", 20, ["account"]));
+  assert.deepEqual(accountBindings(profiles, ["account"]).get("account"), [{ id: "archived", number: 20 }, { id: "last", number: 30 }]);
+  assert.equal(scans, 1, "restoring a linked window uses its saved position");
   profiles.delete("last");
   assert.deepEqual(accountBindings(profiles, ["account"]).get("account"), [{ id: "archived", number: 20 }]);
   assert.deepEqual(accountBindings(profiles, ["other"]).get("other"), [{ id: "first", number: 11 }]);
+  assert.equal(scans, 2, "removing a window rebuilds the positions and links");
   profiles.clear();
   assert.equal(accountBindings(profiles, ["account"]).size, 0);
 

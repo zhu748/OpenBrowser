@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
+const { TrackedProfileMap } = require('../../engine/profile-revisions');
 const routes = require('../../rebuild/routes/collections');
 
 const [, groupsList] = routes.find(([name]) => name === 'groups:list');
@@ -90,4 +91,20 @@ test('management pages return the global total but project and count only their 
   });
   assert.deepEqual(await page(400), { total: 1001, rows: [] });
   assert.equal(service.work.indexCalls, 1, 'out-of-range pages do not access the profile index or prepare other rows');
+});
+
+test('saved profile counts serve cold project pages and reflect moves and trash', () => {
+  const service = fixture(new Map(), 0, 2);
+  const profiles = new TrackedProfileMap([
+    ['a', { id: 'a', groupId: 'group-0' }],
+    ['b', { id: 'b', trashed: true }],
+    ['c', { id: 'c' }],
+  ]);
+  service.engine = { profiles, publicProfileView: assert.fail };
+  const counts = () => groupsQuery(service, { default: 2 }).rows.map(row => [row.id, row.windowCount]);
+  assert.deepEqual(counts(), [['local-default', 1], ['group-0', 1], ['group-1', 0]]);
+  profiles.set('a', { ...profiles.get('a'), groupId: 'group-1' });
+  profiles.set('c', { ...profiles.get('c'), trashed: true });
+  assert.deepEqual(counts(), [['local-default', 0], ['group-0', 0], ['group-1', 1]]);
+  assert.equal(service.work.indexCalls, 0);
 });

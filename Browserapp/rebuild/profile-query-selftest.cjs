@@ -1,7 +1,7 @@
 "use strict";
 const assert = require("node:assert/strict");
 const { buildProfileIndex } = require("./profile-index");
-const { queryProfiles } = require("./profile-query");
+const { queryProfiles, queryProfileReferences } = require("./profile-query");
 const { LocalService } = require("./local-service");
 const { TrackedProfileMap } = require("../engine/profile-revisions");
 
@@ -123,12 +123,28 @@ function checkProfileIndexRefresh() {
 
   const index = local.profileIndex();
   const labels = index.labelProfiles;
+  assert.equal(index.relations.proxyProfiles, undefined, "label reads do not build proxy bindings");
+  assert.equal(index.relations.platformUrls, undefined, "label reads do not collect platform URLs");
+  const proxies = index.proxyProfiles, urls = index.platformUrls;
   const cachedOrders = [...index.sortOrders.values()];
   profiles.set("b", { ...profiles.get("b"), note: "edited remark" });
   assert.equal(local.profileIndex(), index);
   assert.equal(index.labelProfiles, labels);
   assert.deepEqual([...index.sortOrders.values()], cachedOrders);
   assert.deepEqual(ids({ queryValue: "edited remark" }), ["b"]);
+
+  profiles.set("a", { ...profiles.get("a"), name: "Bravo revised" });
+  assert.equal(local.profileIndex(), index);
+  assert.equal(index.labelProfiles, labels);
+  assert.equal(index.platformUrls, urls);
+  const renamedProxies = index.proxyProfiles;
+  assert.notEqual(renamedProxies, proxies);
+  assert.equal(renamedProxies.get("proxy")[0].windowName, "Bravo revised");
+  profiles.set("a", { ...profiles.get("a"), tag: "1,2" });
+  assert.equal(local.profileIndex(), index);
+  assert.deepEqual(index.labelProfiles.get(2), ["a"]);
+  assert.equal(index.proxyProfiles, renamedProxies, "label edits do not rebuild proxy bindings");
+  assert.equal(index.platformUrls, urls);
 
   // TrackedProfileMap also detects existing-object mutations once published.
   const first = profiles.get("a");
@@ -162,6 +178,90 @@ function checkProfileIndexRefresh() {
 }
 
 checkProfileIndexRefresh();
+
+function checkFilteredPages() {
+  const project = "ops,office";
+  const records = [
+    { id: "a", number: 1, groupId: project, tag: "1", os: "Linux", name: "Office A" },
+    { id: "b", number: 2, groupId: project, tag: "1", os: "Windows", name: "Office B" },
+    { id: "c", number: 3, groupId: "", tag: "1", os: "Linux" },
+    { id: "d", number: 4, groupId: project, tag: "1", os: "Linux", trashed: true },
+  ];
+  const profiles = new TrackedProfileMap(records.map(row => [row.id, row]));
+  const running = new Map();
+  const local = Object.assign(Object.create(LocalService.prototype), {
+    engine: { profiles, running, publicProfileView: row => row, publicRunning: id => running.get(id) },
+    data: { groups: [], labels: [{ id: 1, name: "Green" }] },
+    decorate: row => row.id,
+  });
+  const index = local.profileIndex();
+  const labelById = index.lookups.labelById;
+  let compilations = 0;
+  labelById[Symbol.iterator] = () => {
+    compilations++;
+    return labelById.entries();
+  };
+  const filter = { queryKey: "tag", queryValue: "green", scopeProjectId: project, orderName: "windowSortNum" };
+  const page = params => queryProfiles(local, { ...filter, pageSize: 1, ...params });
+  queryProfiles(local, { scopeProjectId: project, orderName: "windowSortNum" });
+  const [order] = index.sortOrders.values();
+  const selectMatches = order.rows.filter.bind(order.rows);
+  let materializations = 0;
+  order.rows.filter = predicate => {
+    materializations++;
+    return selectMatches(predicate);
+  };
+  assert.equal(page({}).rows[0], "a");
+  assert.equal(materializations, 0, "the first read keeps just its page of matches");
+  assert.deepEqual(page({ pageIndex: 2 }), { rows: ["b"], total: 2 });
+  const reference = () => queryProfileReferences(local, { ...filter, page_index: 2, page_size: 1 }).rows[0];
+  assert.equal(reference().dirId, "b");
+  assert.equal(reference().coreType, "Chrome");
+  running.set("b", { running: true, engine: "firefox" });
+  assert.equal(reference().coreType, "Firefox", "reference rows still use live data");
+  assert.equal(compilations, 1, "paging and the reference projection reuse the same saved match order");
+  assert.equal(materializations, 1, "only the first repeated search materializes all matches");
+
+  assert.deepEqual(page({ queryValue: "gr" }).rows, ["a"]);
+  assert.deepEqual(queryProfiles(local, { scopeProjectId: project, orderName: "windowSortNum" }).rows, ["a", "b"]);
+  assert.deepEqual(page({ queryValue: "gree" }).rows, ["a"]);
+  assert.deepEqual(page({ pageIndex: 2 }).rows, ["b"]);
+  assert.equal(compilations, 3, "alternating filters and plain pages retain the earlier match order");
+  page({ queryValue: "g" });
+  page({ queryValue: "gree" });
+  assert.equal(compilations, 4, "the recent filter survives capacity eviction");
+  page({ queryValue: "gr" });
+  assert.equal(compilations, 5, "adding a fourth filter evicts the least recently used order");
+
+  assert.deepEqual(page({ openStatus: true }), { rows: ["b"], total: 1 });
+  assert.deepEqual(page({ coreType: ["Firefox"] }).rows, ["b"]);
+  running.clear();
+  assert.deepEqual(page({ openStatus: true }).rows, []);
+  assert.deepEqual(page({ coreType: ["Firefox"] }).rows, []);
+
+  assert.deepEqual(page({ scopeProjectId: "local-default" }).rows, ["c"]);
+  assert.deepEqual(page({ isDelete: true }).rows, ["d"]);
+  const windowName = ["Office"];
+  assert.deepEqual(page({ windowName }), { rows: ["a"], total: 2 });
+  windowName[0] = "Office A";
+  assert.deepEqual(page({ windowName: ["Office"], pageIndex: 2 }), { rows: ["b"], total: 2 },
+    "reusing the filter must use the original input even if the first caller edited its array");
+  const osList = ["Linux"];
+  assert.deepEqual(page({ osList }).rows, ["a"]);
+  osList[0] = "Windows";
+  assert.deepEqual(page({ osList }).rows, ["b"]);
+  assert.equal(page({}).total, 2);
+  assert.equal(page({ queryValue: "gree" }).total, 2);
+  profiles.set("a", { ...profiles.get("a"), tag: "" });
+  assert.equal(local.profileIndex(), index);
+  assert.deepEqual(page({}), { rows: ["b"], total: 1 }, "a saved edit invalidates reusable matches");
+  assert.deepEqual(page({ queryValue: "gree" }), { rows: ["b"], total: 1 });
+  local.data.labels = [{ id: 1, name: "Renamed" }];
+  assert.deepEqual(page({}), { rows: [], total: 0 }, "a label rename uses the current catalogue");
+  assert.deepEqual(page({ queryValue: "gree" }), { rows: [], total: 0 });
+}
+
+checkFilteredPages();
 
 async function checkTableProjection() {
   const { publicProfileView } = require("../engine/status-api");
@@ -287,7 +387,12 @@ async function checkStatusSnapshot(sqlite) {
     const describeRunning = engine.publicRunning;
     const publicProfileView = engine.publicProfileView;
     const decorate = service.decorate;
-    engine.publicRunning = id => id === "status-c" ? { running: true, engine: "firefox" } : describeRunning(id);
+    const referenceReads = [];
+    engine.running.set("status-c", { engine: "firefox" });
+    engine.publicRunning = id => {
+      referenceReads.push(id);
+      return id === "status-c" ? { running: true, engine: "firefox" } : describeRunning(id);
+    };
     engine.publicProfileView = () => { throw Error("reference reads do not copy full profiles"); };
     service.decorate = () => { throw Error("reference reads do not build full DTOs"); };
     try {
@@ -300,8 +405,10 @@ async function checkStatusSnapshot(sqlite) {
       assert.deepEqual(await service.request("profiles:references", { sortNums: [2] }), {
         total: 1, rows: [{ dirId: "status-b", windowSortNum: 2, coreType: "Chrome" }],
       });
+      assert.deepEqual(referenceReads, ["status-c"], "reference reads describe running windows only");
       assert.equal(engine._statusCache, beforeCold[0]);
     } finally {
+      engine.running.delete("status-c");
       engine.publicRunning = describeRunning;
       engine.publicProfileView = publicProfileView;
       service.decorate = decorate;

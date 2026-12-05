@@ -2,6 +2,7 @@
 
 const { captureIpcResult } = require('../shared/ipc-result');
 const { trackIpcRequests } = require('./ipc-requests');
+const { selectedProfileKeys } = require('../engine/profile-revisions');
 
 /** Profile IPC; sync selection remains owned by the host and is injected here. */
 function registerProfileIpc({ registerTrustedIpc, engine, sanitizeIds, beforeRemove, isQuitting, requests = trackIpcRequests(isQuitting) }) {
@@ -35,8 +36,8 @@ function registerProfileIpc({ registerTrustedIpc, engine, sanitizeIds, beforeRem
     if (!ids.length || !engine.running.size) return [];
     const wanted = new Set(ids);
     const running = [];
-    for (const id of engine.profiles.keys()) {
-      if (wanted.has(id) && engine.running.has(id) && engine.publicRunning(id).running) running.push(id);
+    for (const id of selectedProfileKeys(engine.profiles, wanted)) {
+      if (engine.running.has(id) && engine.publicRunning(id).running) running.push(id);
     }
     return running;
   });

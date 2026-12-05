@@ -12,6 +12,14 @@ function bindingOf(profile) {
   if (accountIds.length) return { id: profile.id, number: profile.number, trashed: Boolean(profile.trashed), accountIds };
 }
 
+function appendActive(links, binding, summary) {
+  if (!binding.trashed && links.active.at(-1)?.id !== binding.id) {
+    summary ??= { id: binding.id, number: binding.number };
+    links.active.push(summary);
+  }
+  return summary;
+}
+
 function collectBindings(profiles, selected) {
   const byProfile = new Map(), byAccount = new Map(), positions = new Map();
   for (const [key, profile] of profiles) {
@@ -26,21 +34,48 @@ function collectBindings(profiles, selected) {
       if (!links) byAccount.set(accountId, links = { keys: [], active: [] });
       // Legacy profiles can contain the same account more than once.
       if (links.keys.at(-1) !== key) links.keys.push(key);
-      if (!binding.trashed && links.active.at(-1)?.id !== profile.id) {
-        summary ??= { id: profile.id, number: profile.number };
-        links.active.push(summary);
-      }
+      summary = appendActive(links, binding, summary);
     }
   }
   return { byAccount, byProfile, positions };
 }
 
-function bindingsStillCurrent(profiles, index) {
+function refreshBindings(profiles, index) {
   const updated = profiles.updatedIdsSince(index.version);
-  // A membership change may also change the order of the returned windows.
+  // A roster membership change may also change the order of linked windows.
   if (!updated) return false;
-  for (const id of updated) {
-    if (!isDeepStrictEqual(index.byProfile.get(id), bindingOf(profiles.get(id)))) return false;
+  const bindings = new Map(), changedAccounts = new Map();
+  for (const key of updated) {
+    const previous = index.byProfile.get(key);
+    const binding = bindingOf(profiles.get(key));
+    if (isDeepStrictEqual(previous, binding)) continue;
+    bindings.set(key, binding);
+    for (const id of previous?.accountIds ?? []) {
+      if (!changedAccounts.has(id)) changedAccounts.set(id, new Set());
+    }
+    for (const id of binding?.accountIds ?? []) {
+      let keys = changedAccounts.get(id);
+      if (!keys) changedAccounts.set(id, keys = new Set());
+      keys.add(key);
+    }
+  }
+  if (!bindings.size) return true;
+  const replacements = new Map();
+  for (const [id, additions] of changedAccounts) {
+    const keys = index.byAccount.get(id)?.keys.filter(key => !bindings.has(key)) ?? [];
+    keys.push(...additions);
+    keys.sort((left, right) => index.positions.get(left) - index.positions.get(right));
+    const links = { keys, active: [] };
+    for (const key of keys) appendActive(links, bindings.get(key) ?? index.byProfile.get(key));
+    replacements.set(id, links);
+  }
+  for (const [key, binding] of bindings) {
+    if (binding) index.byProfile.set(key, binding);
+    else index.byProfile.delete(key);
+  }
+  for (const [id, links] of replacements) {
+    if (links.keys.length) index.byAccount.set(id, links);
+    else index.byAccount.delete(id);
   }
   return true;
 }
@@ -50,7 +85,7 @@ function bindingIndex(profiles, ids) {
   const version = profiles.version;
   let index = indexByProfiles.get(profiles);
   if (index?.version !== version) {
-    if (index && bindingsStillCurrent(profiles, index)) {
+    if (index && refreshBindings(profiles, index)) {
       index.version = version;
     } else {
       index = { ...collectBindings(profiles), version };

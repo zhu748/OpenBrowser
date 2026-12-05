@@ -13,13 +13,13 @@ export function listCacheVersion(key) {
 
 const membershipActions = new Set(['delete', 'trash', 'restore']);
 export function isProjectListChange(event) {
-  // Generic committed profile writes can create profiles or move them between
-  // projects. The event has no finer field-level information.
-  if (event?.type === 'status') return ['profiles-update', 'profile-write-rollback'].includes(event.action);
-  return event?.type === 'profiles' && (
-    event.action === 'group-metadata' ||
-    (membershipActions.has(event.action) && (!Array.isArray(event.ids) || event.ids.length > 0))
-  );
+  const { type, action, ids, projectMembershipChanged } = event ?? {};
+  if (type === 'profiles' && action === 'group-metadata') return true;
+  // Untagged writes from older event sources still invalidate the list.
+  if (projectMembershipChanged === false) return false;
+  if (type === 'status') return ['profiles-update', 'profile-write-rollback'].includes(action);
+  return type === 'profiles' && membershipActions.has(action)
+    && (projectMembershipChanged === true || !Array.isArray(ids) || ids.length > 0);
 }
 
 const projectFields = ['scopeProjectId', 'projectId', 'projectIds'];
@@ -63,6 +63,24 @@ export function sortDirection(value) {
 
 export function columnSlotDetails({ headerSlot, slot, headerRender, render, ...details }) {
   return details;
+}
+
+export function reuseProfilePage(previous, rows, equal) {
+  if (!previous.length) return rows.length ? rows : previous;
+  if (!rows.length) return rows;
+  const byId = new Map(previous.map(row => [row.id, row]));
+  let merged = rows;
+  let unchanged = previous.length === rows.length;
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i], prior = byId.get(row.id);
+    // Runtime and catalogue fields can change without a saved revision change.
+    if (prior && prior.rev === row.rev && equal(prior, row)) {
+      if (merged === rows) merged = rows.slice();
+      merged[i] = prior;
+    }
+    if (merged[i] !== previous[i]) unchanged = false;
+  }
+  return unchanged ? previous : merged;
 }
 
 export function buildTableQuery({ first, pageSize, filters, tableParams, runtimeParams, sortField, sortOrder }) {

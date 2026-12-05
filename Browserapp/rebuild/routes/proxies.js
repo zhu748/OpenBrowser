@@ -52,6 +52,14 @@ function proxiesList(service, p) {
   return service.proxyStore().list(p).map(row => listRow(row, usage));
 }
 
+const proxySorts = Object.fromEntries(Object.entries({
+  lastCountry: "lastCountry", createTime: "create_time", proxyProviderName: "vendor",
+}).map(([name, field]) => {
+  const compare = direction => (a, b) => direction * String(a[field] ?? "").localeCompare(String(b[field] ?? ""))
+    || a.id.localeCompare(b.id);
+  return [name, { asc: compare(1), desc: compare(-1) }];
+}));
+
 function proxiesQuery(service, p) {
   const bounds = pageBounds(p.page_index ?? 1, p.page_size ?? 200);
 
@@ -90,13 +98,10 @@ function proxiesQuery(service, p) {
       default: return contains([row.name, row.host, row.port, row.protocol, row.remark, row.lastIp, row.lastCity, row.lastCountry, row.lastCountryCode], query);
     }
   };
-  const sortFields = { lastCountry: "lastCountry", createTime: "create_time", proxyProviderName: "vendor" };
-  const field = Object.hasOwn(sortFields, p.orderName) && sortFields[p.orderName];
-  const direction = /desc|^-1$/i.test(String(p.orderType)) ? -1 : 1;
-  const compare = field
-    ? (a, b) => direction * String(a[field] ?? "").localeCompare(String(b[field] ?? "")) || a.id.localeCompare(b.id)
-    : undefined;
-  const page = service.proxyStore().page(p, { matches: hasFilters ? matches : undefined, compare, ...bounds });
+  const sort = Object.hasOwn(proxySorts, p.orderName) ? proxySorts[p.orderName] : undefined;
+  const direction = /desc|^-1$/i.test(String(p.orderType)) ? "desc" : "asc";
+  const page = service.proxyStore().page(p, { matches: hasFilters ? matches : undefined,
+    compare: sort?.[direction], cacheOrder: Boolean(sort), ...bounds });
   return { total: page.total, rows: page.rows.map(row => listRow(row, usage)) };
 }
 

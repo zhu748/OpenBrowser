@@ -4,6 +4,25 @@ const { evidenceDirectory } = require("./compiler/evidence-path.cjs");
 const { createTestDirectory } = require("./selftest-helpers.cjs");
 const {_electron:electron}=require('playwright'),fs=require('node:fs/promises'),path=require('node:path'),assert=require('node:assert/strict'),{waitUntil,toggleTheme}=require('./selftest-helpers.cjs');
 const repo=path.resolve(__dirname,'../..');
+
+async function observeNoteEdit(page, id) {
+  return page.evaluate(async id => {
+    let membershipChanged;
+    const methods = globalThis.__localRequests = [];
+    const stop = globalThis.rebuild.onEvent(event => {
+      if (event.type === 'status' && event.action === 'profiles-update') membershipChanged = event.projectMembershipChanged;
+    });
+    try {
+      await globalThis.__localRequest('profiles:patch', { ids: [id], patch: { windowRemark: 'Updated note' } });
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      return { membershipChanged, reads: methods.filter(method => ['groups:query', 'groups:list', 'profiles:usage'].includes(method)) };
+    } finally {
+      stop();
+      delete globalThis.__localRequests;
+    }
+  }, id);
+}
+
 (async()=>{
  const data=await createTestDirectory('projects-ui-'),evidence=evidenceDirectory(),result={passed:false,checks:[],errors:[],externalRequests:[],data};let app,page,phase='startup';
  const call=(method,p={})=>page.evaluate(({method,p})=>globalThis.__localRequest(method,p),{method,p});
@@ -17,6 +36,59 @@ const repo=path.resolve(__dirname,'../..');
   phase='default-and-counts';await go('/projects/list');const row=page.getByRole('row').filter({hasText:'项目闭环验收'}),defaults=page.getByRole('row').filter({hasText:'默认项目'});await row.waitFor();await defaults.waitFor();assert.equal(await row.getByRole('cell').nth(3).innerText(),'1');assert.equal(await defaults.getByRole('cell').nth(3).innerText(),'1');
   await row.click({button:'right'});await page.getByText('固定到侧边栏',{exact:true}).last().click();await waitUntil(async()=>(await call('groups:list',{pinnedOnly:true})).some(row=>row.id===group.id));await page.keyboard.press('Escape');
   result.checks.push('原项目表格呈现默认项目与正确窗口数量，原菜单固定操作保存到本地');
+  phase = 'profile-membership-refresh';
+  const noteEdit = await observeNoteEdit(page, inside.id);
+  assert.deepEqual(noteEdit, { membershipChanged: false, reads: [] });
+  assert.equal((await call('profiles:read', { id: inside.id })).windowRemark, 'Updated note');
+  const projectCount = row.getByRole('cell').nth(3), defaultCount = defaults.getByRole('cell').nth(3);
+  const activeCount = page.getByTestId('local-usage-total').locator('.local-usage-metric-value');
+  const counts = (inside, outside) => waitUntil(async () =>
+    await projectCount.innerText() === inside && await defaultCount.innerText() === outside);
+  const moveProfile = projectId => call('profiles:patch', { ids: [inside.id], patch: { projectId } });
+  await moveProfile('local-default');
+  await counts('--', '2');
+  await moveProfile(group.id);
+  await counts('1', '1');
+  await call('profiles:delete', { ids: [inside.id] });
+  await counts('--', '1');
+  await waitUntil(async () => await activeCount.innerText() === '1');
+  await call('profiles:restore', { ids: [inside.id] });
+  await counts('1', '1');
+  await waitUntil(async () => await activeCount.innerText() === '2');
+
+  phase = 'membership-rollback';
+  await app.evaluate(({ app }) => {
+    const { join } = process.mainModule.require('node:path');
+    const { BrowserEngine } = process.mainModule.require(join(app.getAppPath(), 'engine.js'));
+    const original = BrowserEngine.prototype.persist;
+    BrowserEngine.prototype.persist = function () {
+      BrowserEngine.prototype.persist = original;
+      return new Promise((_, reject) => {
+        globalThis.__rejectProjectMove = () => reject(Error('Injected project write failure'));
+      });
+    };
+  });
+  const pendingMove = page.evaluate(async id => {
+    const base = await globalThis.ops.profileForEdit(id);
+    return globalThis.ops.applyProfileCommands([
+      { kind: 'patch', id, baseRev: base.value.rev, patch: { groupId: '' } },
+    ], { delta: true });
+  }, inside.id);
+  try {
+    await waitUntil(() => app.evaluate(() => !!globalThis.__rejectProjectMove));
+    // Project metadata reloads the table while the classic IPC write is pending.
+    await call('groups:save', { id: group.id, pinStatus: 1 });
+    await counts('--', '2');
+  } finally {
+    await app.evaluate(() => {
+      globalThis.__rejectProjectMove?.();
+      delete globalThis.__rejectProjectMove;
+    });
+  }
+  assert.equal((await pendingMove).ok, false);
+  await counts('1', '1');
+  result.checks.push('备注更新省去项目和用量读取，移动、回收、恢复和失败回滚更新项目数量');
+
   phase='detail-and-persist';await page.reload();await page.getByRole('row').filter({hasText:'项目闭环验收'}).waitFor();assert.ok(await page.getByText('项目闭环验收',{exact:true}).count()>=2,'固定项目出现在侧栏');await page.getByRole('row').filter({hasText:'项目闭环验收'}).getByRole('button',{name:'查看详情',exact:true}).click();await page.getByText('项目内窗口验收',{exact:true}).first().waitFor();assert.equal(await page.getByText('默认窗口验收',{exact:true}).count(),0);assert.ok((await page.url()).includes(group.id));await page.screenshot({path:path.join(evidence,'project-detail-light.png')});
   await toggleTheme(page);await page.screenshot({path:path.join(evidence,'project-detail-dark.png')});result.checks.push('重载后固定侧栏仍存在，原项目详情路由按项目筛选，浅色/暗色截图');
   phase='default-detail';await go('/projects/local-default');await page.getByText('默认窗口验收',{exact:true}).first().waitFor();assert.equal(await page.getByText('项目内窗口验收',{exact:true}).count(),0);await assert.rejects(call('groups:save',{id:'local-default',projectName:'禁止修改'}),/默认项目/);await assert.rejects(call('groups:delete',{ids:['local-default']}),/默认项目/);

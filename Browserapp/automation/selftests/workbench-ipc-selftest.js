@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { setImmediate: tick } = require('node:timers/promises');
 const { pathToFileURL } = require('node:url');
+const { isDeepStrictEqual } = require('node:util');
 const vm = require('node:vm');
 const ipcResult = require('../../shared/ipc-result');
 const { captureIpcResult, unwrapIpcResult } = ipcResult;
@@ -256,10 +257,27 @@ async function projectListPageChecks() {
 }
 
 async function tableChecks() {
-  const { buildTableQuery, createTableLoader, isProfileTable } = await import('../../rebuild/workbench-table.mjs');
+  const { buildTableQuery, createTableLoader, isProfileTable, reuseProfilePage } = await import('../../rebuild/workbench-table.mjs');
   assert.equal(isProfileTable('browser-list'), true);
   assert.equal(isProfileTable('browser-recycle-list'), true);
   assert.equal(isProfileTable('account-list'), false);
+  const a = { id: 'a', rev: 1, labelInfo: [{ labelId: '1', labelName: 'Before' }] };
+  const b = { id: 'b', rev: 2, openStatus: false };
+  const previous = [a, b];
+  const reuse = next => reuseProfilePage(previous, next, isDeepStrictEqual);
+  assert.equal(reuse(structuredClone(previous)), previous, 'an identical IPC page retains its array and records');
+  const renamed = { ...a, labelInfo: [{ labelId: '1', labelName: 'After' }] };
+  const updated = reuse([{ ...b, openStatus: true }, renamed]);
+  assert.equal(updated[0].openStatus, true, 'runtime changes publish even at the same saved revision');
+  assert.equal(updated[1], renamed, 'a catalogue change replaces the affected row');
+  const reversed = reuse([{ ...b }, structuredClone(a)]);
+  assert.equal(reversed[0], b);
+  assert.equal(reversed[1], a, 'the fresh row order is retained when sharing records by ID');
+  const unrelated = [{ id: 'c', rev: 3 }];
+  assert.equal(reuse(unrelated), unrelated);
+  const saved = structuredClone(a);
+  a.loadingOperationMap = { check: true };
+  assert.equal(reuse([saved, { ...b }])[0], saved, 'transient renderer fields are not added to the new response');
   const page = { first: 11, pageSize: 10 };
   assert.deepEqual(buildTableQuery(page), { page_index: 3, page_size: 10 }, 'preserve legacy page rounding');
   const layers = {
@@ -391,6 +409,32 @@ async function tableChecks() {
   assert.deepEqual(sharedRows.map(({ options }) => options.background), [false]);
 }
 
+async function profileOpenControlChecks() {
+  const vue = require('vue'), noop = () => {};
+  let openInputs;
+  const modules = {
+    './workbench-vue.js': vue,
+    './utils-BIWenCnY.js': { mt: () => ({ currentWorkspace: {} }), nn: () => ({ check: () => true }) },
+    './agent-BmSFI9WH.js': { n: () => [noop, noop] },
+    './useProfileProxy-Cbqapbxb.js': { i: () => ({}) },
+    './useRouteContext-Cfh7KChG.js': { n: () => ({}) },
+    './profile-info-ExiJC1su.js': { n: () => ({}) },
+    './useProxyFormDrawer-r-7UykRS.js': { o: noop },
+    './useOperationTrack-BXe8Vwhz.js': { t: () => ({}) },
+    './useProfileEntityLabels-BfqbVpel.js': { n: () => vue.ref({ open: 'Open' }) },
+    './operationHandlers-Db52Gyo7.js': { u(options) { openInputs = options; return {}; } },
+  };
+  const control = await rendererFixture('frontend/src/workbench/profiles/BrowserOpenControl.vue',
+    new Proxy(modules, { get: (all, key) => all[key] ?? {} }));
+  const props = vue.reactive({ data: { dirId: 'window', coreVersion: 'before' }, openMessage: {} });
+  control.setup(props, { emit: noop });
+  assert.equal(vue.unref(openInputs.data).coreVersion, 'before');
+  props.data = { dirId: 'window', coreVersion: 'after' };
+  props.openMessage = { window: { pending: true } };
+  assert.equal(vue.unref(openInputs.data).coreVersion, 'after', 'the existing control reads the replacement row');
+  assert.equal(vue.unref(openInputs.openMessage).window.pending, true, 'the control follows the current status object');
+}
+
 async function projectTableScopeChecks() {
   const vue = require('vue');
   const { LocalService } = require('../../rebuild/local-service');
@@ -419,7 +463,8 @@ async function projectTableScopeChecks() {
   assert.ok(rowsFunction);
   const profileRows = vm.runInNewContext(rowsSource.slice(rowsFunction.start, rowsFunction.end) + '\nuseProfileTableRows', {
     ...tableModule,
-    ref: vue.ref, watch: vue.watch, useRoute: () => route, useRouter: () => ({}), useWorkspace: () => workspace,
+    ref: vue.ref, watch: vue.watch, toRaw: vue.toRaw, deepEqual: isDeepStrictEqual,
+    useRoute: () => route, useRouter: () => ({}), useWorkspace: () => workspace,
     parseAutoOpen: () => null, filterParams: () => ({}), readFilters: () => ({}),
     isEmpty: value => !Object.keys(value).length,
     events: { emit: (_event, rows) => publications.push(rows) }, $t: key => key,
@@ -440,7 +485,7 @@ async function projectTableScopeChecks() {
     electronAPI: { on(_name, listener) { notifyProfilesChanged = listener; } },
   }, 'useBrowserTable');
   const attrs = vue.reactive({ selection: undefined, 'onUpdate:selection': value => controlled.push(value) });
-  const state = useBrowserTable({
+  const tableProps = vue.reactive({
     cacheKey: 'browser-list', listCacheKey: 'browser-list', listCacheScope: () => ({ projectId: route.params.id }),
     listCacheMeta: () => ({ scopeProjectId: route.params.id }),
     dataKey: 'id', pageRows: 1, clearSelectionOnRequest: true, selectionMode: 'multiple',
@@ -451,7 +496,8 @@ async function projectTableScopeChecks() {
       requests.at(-1).current = current;
       return result;
     },
-  }, attrs, vue.ref(), vue.ref());
+  });
+  const state = useBrowserTable(tableProps, attrs, vue.ref(), vue.ref());
   const ids = rows => Array.from(rows ?? [], row => row.id);
   const visible = () => ids(state.rows.value);
   const cached = projectId => cache.get('browser-list', 'local', { projectId });
@@ -579,6 +625,38 @@ async function projectTableScopeChecks() {
   await tick();
   assert.deepEqual(visible(), ['b2'], 'an old stalled background request does not block the active scope refresh');
   assert.deepEqual(ids(cached('B').rows), ['b2']);
+
+  const hiddenRead = await read();
+  tableProps.inactive = true;
+  assert.equal(hiddenRead.current(), false, 'hiding the table invalidates its in-flight response');
+  assert.equal(state.loading.value, false);
+  const hiddenPublications = publications.length;
+  const readsBeforeChange = requests.length;
+  notifyProfilesChanged();
+  hiddenRead.resolve();
+  await hiddenRead.done;
+  await tick();
+  assert.equal(requests.length, readsBeforeChange, 'a hidden table skips notification-driven reads');
+  assert.equal(publications.length, hiddenPublications, 'the late reply does not publish while the table is hidden');
+  assert.equal(cached('B'), null, 'the notification still invalidates the cached page');
+
+  tableProps.inactive = false;
+  const visibleRead = await read();
+  visibleRead.resolve();
+  await visibleRead.done;
+  assert.deepEqual(ids(cached('B').rows), ['b2']);
+
+  tableProps.serverPage = true;
+  let selectionKeyReads = 0;
+  tableProps.dataList = ['one', 'two'].map(id => ({ get id() { selectionKeyReads++; return id; } }));
+  attrs.selection = undefined;
+  attrs.selection = tableProps.dataList.slice();
+  assert.equal(state.pageSelected.value, true, 'select all recognizes the current row objects');
+  assert.equal(selectionKeyReads, 0, 'an in-order page selection does not build an ID set');
+  attrs.selection = [{ id: 'two' }, { id: 'one' }];
+  assert.equal(state.pageSelected.value, true, 'reordered selection is still matched by ID');
+  attrs.selection = [{ id: 'other' }, { id: 'one' }];
+  assert.equal(state.pageSelected.value, false, 'an equally sized selection from another page is incomplete');
 }
 
 async function profileTableErrorChecks() {
@@ -603,7 +681,7 @@ async function profileTableErrorChecks() {
     './workbench-vue.js': vueStub, './utils-BIWenCnY.js': utils,
     './contextmenu-BBjizTDn.js': { a: {}, i: {}, o: dataTable }, './paginator-vnwyVxKC.js': { t: {} },
     './skeleton-CcmFVUhV.js': { t: {} }, './divider-BXJIHZjP.js': { t: {} }, './m-input-select-C8pih1gY.js': { n: {} },
-    './AnimatePresence-d-29l3Fb.js': { t: {} }, './basecomponent-ClhuVxJN.js': { Z: {} },
+    './basecomponent-ClhuVxJN.js': { Z: {} },
     './workbench-row-actions.js': { default: {} }, './workbench-column-settings.js': { default: {} },
     './workbench-table-filters.js': { default: {} }, './workbench-table-refresh.js': { default: {} },
     './workbench-selection-toolbar.js': { default: {} },
@@ -683,6 +761,30 @@ async function profileTableErrorChecks() {
   assert.deepEqual(projectPages, [1, 5, 2], 'an emptied project page retries the last available page');
   assert.equal(state.page.first, 10);
   assert.deepEqual(state.rows.value, [{ id: 2 }]);
+
+  const largePage = Array.from({ length: 500 }, (_, index) => ({ id: String(index + 1) })).reverse();
+  const paged = await openTable('browser-list', {
+    serverPage: true, selectionMode: 'multiple', clearSelectionOnRequest: true, pageRows: 500,
+    tableRequest: ({ page_index }) => ({ rows: page_index === 1 ? largePage : [{ id: '501' }], total: 501 }),
+  });
+  assert.equal(paged().props.lazy, true, 'the desktop table uses the order received from the query');
+  assert.equal(paged().props['select-all'], false);
+  paged().props.onSelectAllChange({ checked: true });
+  assert.equal(state.selectionData.value.length, 500);
+  assert.equal(state.selectionData.value[0].id, '500');
+  assert.equal(paged().props['select-all'], true);
+  state.selection.value = state.selection.value.map(row => ({ id: row.id }));
+  assert.equal(paged().props['select-all'], true, 'selection identity uses the row key');
+  state.selection.value[0] = { id: 'outside-page' };
+  assert.equal(paged().props['select-all'], false, 'another page cannot fill the difference in the current page');
+  paged().props.onSelectAllChange({ checked: false });
+  assert.equal(state.selectionData.value.length, 0);
+  paged().props.onSelectAllChange({ checked: true });
+  state.page.first = 500;
+  await state.load();
+  assert.equal(paged().props['select-all'], false);
+  assert.equal(state.selection.value, undefined);
+
   await profileSortPreferenceChecks(openTable, () => state, errors);
 }
 
@@ -1565,11 +1667,14 @@ async function profilePreviewValidationChecks() {
     { electronAPI }, 'refreshProfileFingerprint');
   const component = await rendererFixture(workbench + 'profiles/CreateBatch.vue', stubs, { electronAPI });
   const loading = vue.ref(false);
+  let prepareBatch = async () => ({
+    createCount: 2, windowName: 'Fixture', os: 'Linux', coreType: 'Firefox', hardwareConcurrent: '12',
+  });
   const shared = {
     collapsed: vue.ref(false), loading, inputsGroup: vue.ref(groups), previewInputs: vue.ref(groups),
     canSubmit: vue.ref(true), createCount: vue.ref(2), profileTemplate: vue.ref({}), metaData: vue.ref({}),
     formGate: { waitUntilReady: async () => {} }, clearGuide: noop, onBack: noop,
-    prepareCreateParams: async () => ({ createCount: 2, windowName: 'Fixture', os: 'Linux', coreType: 'Firefox', hardwareConcurrent: '12' }),
+    prepareCreateParams: (...args) => prepareBatch(...args),
   };
   const mount = target => {
     const render = target.setup({ shared }, { expose: noop });
@@ -1623,9 +1728,9 @@ async function profilePreviewValidationChecks() {
     assert.equal(loading.value, false);
   }
   reply = [first, second];
-  const prepare = shared.prepareCreateParams;
+  const prepare = prepareBatch;
   const waitingForProxy = Promise.withResolvers(), proxyChecked = Promise.withResolvers();
-  shared.prepareCreateParams = async () => {
+  prepareBatch = async () => {
     const snapshot = await prepare();
     waitingForProxy.resolve();
     await proxyChecked.promise;
@@ -1638,7 +1743,7 @@ async function profilePreviewValidationChecks() {
   engineField.value = 'Chrome';
   proxyChecked.resolve();
   await creating;
-  shared.prepareCreateParams = prepare;
+  prepareBatch = prepare;
   assert.equal(submitted.length, 1, 'valid previews must allow a retry after failures');
   assert.deepEqual(submitted[0].fingerDetail.map(row => row._fingerprintDraft), [first._fingerprintDraft, second._fingerprintDraft]);
   assert.deepEqual(requestedCounts, Array(7).fill(2));
@@ -1730,6 +1835,7 @@ async function main() {
   await standalonePaginationChecks();
   await standaloneProfileRequestChecks();
   await tableChecks();
+  await profileOpenControlChecks();
   await accountPageChecks();
   await projectListPageChecks();
   await projectTableScopeChecks();
@@ -1756,4 +1862,10 @@ async function main() {
   assert.deepEqual(result.error.stale, [{ id: 'a', baseRev: 1, rev: 2 }]);
   console.log('WORKBENCH_IPC_SELFTEST OK (table queries, retry, sort preferences, inline rename revisions, local preference snapshots, startup settings, navigation, preview validation and partial error DTO)');
 }
-main().catch(error => { console.error(error); process.exitCode = 1; });
+let completed = false;
+process.once('beforeExit', () => {
+  if (completed || process.exitCode) return;
+  console.error('WORKBENCH_IPC_SELFTEST did not finish its asynchronous checks');
+  process.exitCode = 1;
+});
+main().then(() => { completed = true; }, error => { console.error(error); process.exitCode = 1; });

@@ -56,12 +56,12 @@ export function useProfileTable(props, emit) {
   async function vr() {
     const activation = profileActivation;
     const next = await Mt(props.currentFilter?.filter_condition || {});
-    if (activation !== profileActivation) return false;
+    if (activation !== profileActivation || props.inactive) return false;
     filters.value = props.isProjectProfile ? detailProfileFilters(next) : next;
     return true;
   }
   async function $() {
-    if (Vn2.value || hr()) return;
+    if (Vn2.value || props.inactive || hr()) return;
     const activation = profileActivation;
     Vn2.value = true;
     if (!await vr() || activation !== profileActivation) return;
@@ -74,7 +74,7 @@ export function useProfileTable(props, emit) {
     refresh({ ...t3, ...props.currentFilter?._params ?? {} }, !1);
   }
   async function yr() {
-    if (!props.currentFilter) return;
+    if (!props.currentFilter || props.inactive) return;
     if (!Vn2.value) return $();
     const activation = profileActivation;
     if (await vr() && activation === profileActivation) refresh(props.currentFilter._params ?? {}, !1);
@@ -106,6 +106,7 @@ export function useProfileTable(props, emit) {
     warn: message => K2(-1, message),
   });
   ue(() => props.currentFilter?.id, () => {
+    profileActivation++;
     yr();
   }), ue(() => g2.params.id, async () => {
     if (!props.isProjectProfile) return;

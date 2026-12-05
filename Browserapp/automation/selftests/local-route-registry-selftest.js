@@ -544,6 +544,8 @@ async function checkOpenRowsProjection() {
     platform: { accounts: [{ url: 'https://fixture.test', password: 'private password', totpSecret: 'private secret' }] } };
   const profiles = new TrackedProfileMap([[profile.id, profile], ['idle', { id: 'idle' }], ['closing', { id: 'closing' }],
     ['trashed', { id: 'trashed', trashed: true }], ['other', { id: 'other' }]]);
+  for (let i = 0; i < 30; i++) profiles.set('archive-' + i, { id: 'archive-' + i, trashed: true });
+  profiles.keys = () => assert.fail('sparse open and selected rosters should not scan saved keys');
   const runtimeReads = [];
   service.engine = Object.assign(Object.create(BrowserEngine.prototype), {
     profiles, running: new Map([['closing', {}], ['trashed', {}], ['open', {}]]),
@@ -743,8 +745,9 @@ async function checkProjectNameSearch() {
   const profiles = [
     { id: 'profile-a', groupId: 'group-a', group_name: 'Stale name' },
     { id: 'profile-b', groupId: '7', group_name: 'Renamed somewhere else' },
-    { id: 'profile-numeric', groupId: 7 },
+    { id: 'profile-numeric', groupId: 7, group_name: 'Numeric fallback' },
     { id: 'profile-legacy', group_name: 'Legacy project' },
+    { id: 'profile-other-legacy', group_name: 'Different fallback' },
   ];
   service.queue = Promise.resolve();
   service.load = async () => {};
@@ -775,6 +778,11 @@ async function checkProjectNameSearch() {
   assert.deepEqual((await search('Other project')).rows.map(row => row.id), ['profile-numeric']);
   assert.deepEqual((await search('Separate stored label')).rows.map(row => row.id), ['profile-b'],
     'ambiguous stored IDs still prefer the exact key for displayed names');
+  service.data.groups = service.data.groups.map(group => group.id === 7 ? { ...group, projectName: '' } : group);
+  assert.deepEqual((await search('Numeric fallback')).rows.map(row => row.id), ['profile-numeric'],
+    'an exact catalogue entry with no name uses the profile fallback');
+  assert.deepEqual((await search('Different fallback')).rows.map(row => row.id), ['profile-other-legacy'],
+    'profiles without a catalogue entry can display different fallback names under the same ID');
 }
 
 async function checkTextImportEncoding() {

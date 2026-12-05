@@ -66,6 +66,43 @@ async function main() {
     assert.notEqual(seeded.revisionOf('a1'), seeded.revisionOf('b1'));
   }
 
+  {
+    const numeric = { id: 'numeric', groupId: 7 };
+    const map = new TrackedProfileMap([
+      ['numeric', numeric], ['text', { id: 'text', groupId: '7' }],
+      ['default', { id: 'default' }], ['archived', { id: 'archived', groupId: 7, trashed: true }],
+    ]);
+    assert.equal(map.activeCount, 3);
+    assert.equal(map.activeProjectCount(7), 2);
+    assert.equal(map.activeProjectCount(''), 1);
+    const version = map.projectMembershipVersion;
+    map.set('numeric', { ...numeric, groupId: '7', note: 'Edited' });
+    map.set('archived', { ...map.get('archived'), groupId: 'other' });
+    assert.equal(map.projectMembershipVersion, version, 'notes and archived moves do not change active membership');
+    const current = map.get('numeric');
+    current.groupId = '';
+    map.set(current.id, current);
+    assert.equal(map.activeCount, 3);
+    assert.equal(map.activeProjectCount(7), 1);
+    assert.equal(map.activeProjectCount(''), 2);
+    assert.equal(map.projectMembershipVersion, version + 1, 'a move is observed after re-publishing a mutated row');
+    map.set('text', { ...map.get('text'), trashed: true });
+    assert.equal(map.activeProjectCount(7), 0);
+    map.set('archived', { ...map.get('archived'), trashed: false });
+    assert.equal(map.activeCount, 3);
+    assert.equal(map.activeProjectCount('other'), 1);
+    const afterRestore = map.projectMembershipVersion;
+    map.delete('text');
+    assert.equal(map.projectMembershipVersion, afterRestore, 'purging a recycled row has no active membership change');
+    map.delete('default');
+    assert.equal(map.activeCount, 2);
+    assert.equal(map.activeProjectCount(''), 1);
+    map.clear();
+    assert.equal(map.activeCount, 0);
+    assert.equal(map.activeProjectCount('other'), 0);
+    assert.equal(map.projectMembershipVersion, afterRestore + 2);
+  }
+
   // ---- shared hash: engine map and sqlite store see the same bytes ----
   {
     const engine = buildEngine(path.join(tmp, 'hash'));

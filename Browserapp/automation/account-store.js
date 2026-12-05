@@ -7,8 +7,10 @@ const credentialCrypto = require('../credential-crypto');
 const { writeJsonAtomically } = require('../engine/state-storage');
 
 const MAX_ACCOUNTS = 5000;
+const FILTER_CACHE_LIMIT = 4;
 const SEARCH_FIELDS = { platform: 'url', account: 'username', remark: 'remark' };
 const FIELDS = ['platform', 'url', 'name', 'username', 'password', 'totpSecret', 'remark', 'createdAt'];
+const filtersByAccounts = new WeakMap();
 
 function normalizeAccount(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('账号格式无效');
@@ -32,6 +34,30 @@ function normalizeAccount(value) {
 
 function redactAccount({ password, totpSecret, ...metadata }) {
   return { ...metadata, hasPassword: Boolean(password), hasTotpSecret: Boolean(totpSecret) };
+}
+
+function matchingAccounts(accounts, url, field, query) {
+  // Load and successful writes publish a new Map. Pages share only the results
+  // computed against their current snapshot, in the same order as the Map.
+  let filters = filtersByAccounts.get(accounts);
+  if (!filters) filtersByAccounts.set(accounts, filters = new Map());
+  const key = JSON.stringify([url, field, query]);
+  let matches = filters.get(key);
+  if (matches) filters.delete(key);
+  else {
+    matches = [];
+    for (const account of accounts.values()) {
+      if (url && account.url !== url) continue;
+      if (query) {
+        const text = field ? account[field] : [account.url, account.username, account.remark].join(' ');
+        if (!text.toLowerCase().includes(query)) continue;
+      }
+      matches.push(account);
+    }
+  }
+  filters.set(key, matches);
+  if (filters.size > FILTER_CACHE_LIMIT) filters.delete(filters.keys().next().value);
+  return matches;
 }
 
 function unavailable(cause) {
@@ -105,20 +131,21 @@ class AccountStore {
   page({ offset, limit, platformUrl, queryKey, queryValue }) {
     if (this.loadError) throw this.loadError;
     const query = String(queryValue || '').toLowerCase();
-    const field = Object.hasOwn(SEARCH_FIELDS, queryKey) ? SEARCH_FIELDS[queryKey] : null;
-    const rows = [];
-    let total = 0;
-    for (const account of this.accounts.values()) {
-      if (platformUrl && account.url !== platformUrl) continue;
-      if (query) {
-        const text = field ? account[field] : [account.url, account.username, account.remark].join(' ');
-        if (!text.toLowerCase().includes(query)) continue;
-      }
-      if (total >= offset && rows.length < limit) rows.push(redactAccount(account));
-      total++;
-      if (!query && !platformUrl && rows.length === limit) return { rows, total: this.accounts.size };
+    const url = platformUrl || '';
+    if (typeof url !== 'string') return { rows: [], total: 0 };
+    const accounts = this.accounts;
+    if (query || url) {
+      const field = query && Object.hasOwn(SEARCH_FIELDS, queryKey) ? SEARCH_FIELDS[queryKey] : null;
+      const matches = matchingAccounts(accounts, url, field, query);
+      return { rows: matches.slice(offset, offset + limit).map(redactAccount), total: matches.length };
     }
-    return { rows, total };
+    const rows = [];
+    let index = 0;
+    for (const account of accounts.values()) {
+      if (index++ >= offset && rows.length < limit) rows.push(redactAccount(account));
+      if (rows.length === limit) break;
+    }
+    return { rows, total: accounts.size };
   }
 
   get(id) {

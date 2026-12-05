@@ -1,12 +1,11 @@
 <script setup>
-import { computed, useAttrs, useTemplateRef } from './workbench-vue.js';
+import { computed, Transition, useAttrs, useTemplateRef } from './workbench-vue.js';
 import { yr as sortIcon } from './utils-BIWenCnY.js';
 import { a as Column, i as Select, o as DataTable } from './contextmenu-BBjizTDn.js';
 import { t as Paginator } from './paginator-vnwyVxKC.js';
 import { t as Skeleton } from './skeleton-CcmFVUhV.js';
 import { t as Divider } from './divider-BXJIHZjP.js';
 import { n as LoadingCover } from './m-input-select-C8pih1gY.js';
-import { t as AnimatePresence } from './AnimatePresence-d-29l3Fb.js';
 import { Z as Icon } from './basecomponent-ClhuVxJN.js';
 import RowActions from './workbench-row-actions.js';
 import ColumnSettings from './workbench-column-settings.js';
@@ -19,8 +18,8 @@ import { columnSlotDetails } from './workbench-table.js';
 defineOptions({ inheritAttrs: false });
 const props = defineProps({
   dataKey: { type: String, default: 'id' }, cacheKey: { type: String, default: '' },
-  dataList: Array, operation: Array, tableParams: Object, selectionMode: String,
-  immediate: { type: Boolean, default: true }, multipleOperation: { type: Boolean, default: true },
+  dataList: Array, operation: Array, tableParams: Object, selectionMode: String, serverPage: Boolean,
+  immediate: { type: Boolean, default: true }, inactive: Boolean, multipleOperation: { type: Boolean, default: true },
   paginator: { type: Boolean, default: true }, showTableHeader: { type: Boolean, default: true },
   showDisplay: { type: Boolean, default: true }, showReload: { type: Boolean, default: true },
   showActions: { type: Boolean, default: true }, showActionsMenu: { type: Boolean, default: true },
@@ -38,10 +37,11 @@ const table = useTemplateRef('dataTable');
 const attrs = useAttrs();
 const {
   loaded, loading, showLoadError, retry, rows, filters, sort, selection, selectionData, contextSelection, page, pageSizeOptions,
-  pageLabel, bindings, tableParts, cellParts, columnClasses, onFilterChange, onSort, onPageSize,
+  pageLabel, bindings, tableParts, cellParts, columnClasses, onFilterChange, onSort, onPageSize, pageSelected, selectPage,
   load, reload, refresh, clearSelection, updateDataList, getParams, restoreFromCache, getCachedEntry, operations, showMenu,
   onContextMenu, batchOperation,
 } = useBrowserTable(props, attrs, root, table);
+const batchActions = computed(() => operations(selectionData.value));
 
 const renderedColumns = computed(() => columns.value.filter(column => column._visible ?? true).map(column => {
   const { key, style, alignFrozen, pt, ...details } = columnSlotDetails(column);
@@ -79,10 +79,11 @@ defineExpose({
         </div>
       </slot>
     </div>
-    <div class="table-wrapper position-relative flex-1 overflow-hidden">
+    <div class="table-wrapper position-relative flex-1 overflow-hidden"
+      :class="{ 'server-page-selection': serverPage && selectionMode === 'multiple' }">
       <DataTable ref="dataTable" v-model:context-menu-selection="contextSelection" v-model:selection="selection"
-        :value="rows" v-bind="bindings" :sort-order="sort.sortOrder" :sort-field="sort.sortField"
-        :pt="tableParts" @sort="onSort" @row-contextmenu="onContextMenu">
+        :value="rows" :select-all="pageSelected" v-bind="bindings" :sort-order="sort.sortOrder" :sort-field="sort.sortField"
+        :pt="tableParts" @select-all-change="selectPage" @sort="onSort" @row-contextmenu="onContextMenu">
         <template #default>
           <slot name="column-before" :pt-props="cellParts" />
           <Column v-if="selectionMode" header-style="width:0%; " body-style="width:0%; "
@@ -156,19 +157,28 @@ defineExpose({
         </template>
       </Paginator>
     </div>
-    <AnimatePresence>
+    <Transition name="selection-toolbar" appear>
       <SelectionToolbar v-if="multipleOperation && selectionMode === 'multiple' && selectionData?.length"
-        :selection="selectionData" :total="rows.length" :operation="operations(selectionData)" :batch-operation="batchOperation"
+        :selection="selectionData" :total="rows.length" :operation="batchActions" :batch-operation="batchOperation"
         @clear-selection="clearSelection" @batch-more="showMenu($event, selectionData, 'batch')">
         <template v-if="$slots['multiple-operation']" #custom-operation>
           <slot name="multiple-operation" :selection="selectionData" :clear-selection="clearSelection" />
         </template>
       </SelectionToolbar>
-    </AnimatePresence>
+    </Transition>
   </div>
 </template>
 
 <style scoped>
+/* Selecting a server page updates the row and checkbox colors together. */
+.server-page-selection :deep(.p-datatable-selectable-row) {
+  --datatable-transition-duration: 0s;
+}
+
+.server-page-selection :deep(.p-checkbox-box) {
+  --checkbox-transition-duration: 0s;
+}
+
 .table-retry {
   padding: 4px 12px;
   border: 1px solid var(--colors-border-border-action, currentColor);
