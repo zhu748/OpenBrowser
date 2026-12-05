@@ -230,7 +230,7 @@
     "ajv-formats": "^3.0.1",
     "cron-parser": "^5.10.5",
     "fuse.js": "7.4.1",
-    "playwright": "^1.65.1",
+    "playwright": "^1.65.2",
     "quickjs-emscripten-core": "^0.32.0",
     "saxes": "6.0.0",
     "yauzl": "^3.4.0"
