@@ -125,24 +125,24 @@ async function harness(type, behavior = {}) {
       assert.equal(h.engine.stopped, undefined);
     } finally { h.cleanup(); }
   });
-  for (const ready of [true, false]) {
-    await test(`cross-site iframe can leave discovery during parent navigation (${ready ? 'ready' : 'setting up'})`, async () => {
+  for (const [type, ready] of [['iframe', true], ['iframe', false], ['page', true], ['page', false]]) {
+    await test(`${type} can leave discovery after its session detaches (${ready ? 'ready' : 'setting up'})`, async () => {
       const enteredSetup = deferred(), finishSetup = deferred();
       const behavior = { initial: false, url: 'https://example.test/frame', apply: () => {
         enteredSetup.resolve();
         return ready ? undefined : finishSetup.promise;
       } };
-      const h = await harness('iframe', behavior);
+      const h = await harness(type, behavior);
       try {
         await h.startup;
-        const setup = h.attach('frame');
+        const setup = h.attach('authorization');
         if (ready) await setup;
         else await enteredSetup.promise;
         let reads = 0;
-        // Chromium can list the frame across two fast snapshots as it leaves
-        // the active document, without ever sending Target.targetDestroyed.
+        // Cross-site frames and closing authorization tabs can still appear
+        // in consecutive discovery snapshots after their sessions detach.
         behavior.targets = (target) => ({ targetInfos: ++reads < 3 ? [target] : [] });
-        await h.dispatch('Target.detachedFromTarget', { sessionId: 'frame', targetId: 'target' });
+        await h.dispatch('Target.detachedFromTarget', { sessionId: 'authorization', targetId: 'target' });
         await setup;
         assert.equal(h.engine.stopped, undefined);
         assert.equal(h.commands.some((call) => call.method === 'Target.closeTarget'), false);
@@ -213,7 +213,7 @@ async function harness(type, behavior = {}) {
       await firstRead.promise;
       await h.attach('new', 'new-target');
       await h.dispatch('Target.detachedFromTarget', { sessionId: 'new', targetId: 'new-target' });
-      assert.equal(reads, 3, 'the live target requires two fresh snapshots');
+      assert.equal(reads, 4, 'the live target requires fresh snapshots before and after the grace period');
       assert.equal(h.engine.stopped, true);
       await formerCheck;
     } finally { formerSnapshot.resolve({ targetInfos: [] }); h.cleanup(); }

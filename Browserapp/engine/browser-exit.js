@@ -9,13 +9,16 @@ function attachBrowserExitHandlers(engine, profileId, item, child) {
     const error = expected
       ? null
       : `浏览器异常退出${signal ? ` (${signal})` : ` (code ${code})`}`;
-    if (!expected) {
+    // Record spontaneous clean exits too. On Windows the exit code alone
+    // cannot distinguish closing the last tab from an engine-initiated stop.
+    if (item.expectedExit !== true) {
       try {
         const userData = engine.app?.getPath?.("userData");
         if (userData) void writeBrowserStartupDiagnostic(userData, {
           type: "browser-process-exit", profileId, browser: item.browser?.name,
+          kernelVersion: item.browser?.version,
           pid: child.pid, exitCode: code, signal, lifecycleGeneration: item.lifecycleGeneration,
-          cleanupReason: item.exitCleanupReason,
+          cleanupReason: item.exitCleanupReason || null,
         });
       } catch (_) { /* Diagnostic collection must not interrupt cleanup. */ }
     }

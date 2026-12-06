@@ -15,6 +15,7 @@ const { compileUrlAccessPolicy, blockedPageHtml } = require('./url-access-policy
 const { NETWORK_INFO_FIELDS } = require('./fingerprint/delivery-probe');
 const OPTIONAL_NETWORK_INFO_FIELDS = new Set(['type', 'downlinkMax']);
 const { normalizeNetworkInformation, resolveDoNotTrackMode } = require('../shared/profile-values');
+const ENDED_INTERCEPTION = /Invalid InterceptionId|No resource with given identifier|Target closed|Session (?:closed|with given id not found)|No session with given id/i;
 
 const CHROMIUM_CANONICAL_HEADER_ORDER = Object.freeze([
   "host",
@@ -249,13 +250,13 @@ class RequestHeaderRewriter {
           });
         }
       } catch (error) {
-        if (operation.cancelled) return;
+        if (operation.cancelled || ENDED_INTERCEPTION.test(error.message)) return;
         try { this.logger?.({ type: 'request-rewrite-error', error: error.message }); } catch (_) {}
         try {
           await send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' });
         } catch (blockError) {
           // A detached session or an already completed request has no pause left to release.
-          if (!operation.cancelled && !/Invalid InterceptionId|No resource with given identifier|Target closed|Session (?:closed|with given id not found)/i.test(String(blockError.message))) {
+          if (!operation.cancelled && !ENDED_INTERCEPTION.test(blockError.message)) {
             try { this.onFatalError?.(blockError); } catch (_) {}
           }
         }

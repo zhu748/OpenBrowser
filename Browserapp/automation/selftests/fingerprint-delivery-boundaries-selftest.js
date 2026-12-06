@@ -305,6 +305,20 @@ async function startupHarness(fault) {
       assert.equal(fatal, 1); assert.equal(rewriter.inFlight.size, 0);
     } finally { clearInterval(keepAlive); rewriter.destroy(); }
   });
+  await test('a closed CDP session ends its interception without stopping other tabs', async () => {
+    for (const endedDuringContinue of [true, false]) {
+      const commands = [], fatal = [];
+      const rewriter = new RequestHeaderRewriter({ profile, fingerprint: fp, onFatalError: error => fatal.push(error) });
+      await rewriter.handleEvent(paused(), { async command(method) {
+        commands.push(method);
+        if (endedDuringContinue || method === 'Fetch.failRequest') throw new Error('No session with given id');
+        throw new Error('Failed to continue request');
+      } });
+      assert.deepEqual(commands, endedDuringContinue ? ['Fetch.continueRequest'] : ['Fetch.continueRequest', 'Fetch.failRequest']);
+      assert.deepEqual(fatal, []);
+      assert.equal(rewriter.inFlight.size, 0);
+    }
+  });
   await test('detaching a session cancels pending work without late protocol commands', async () => {
     const commands = [];
     const rewriter = new RequestHeaderRewriter({ profile, fingerprint: fp });

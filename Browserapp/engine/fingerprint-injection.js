@@ -34,7 +34,7 @@ const { applyNetworkConditions, applyNavigationNetworkConditions } = require('./
 const { hostScreenSummary } = require('./launch-display');
 const { readKernelVersion } = require('./launch-profile');
 const { profileWriteGuard } = require('./profile-write-guard');
-const SUBTARGET_DETACH_GRACE_MS = 250;
+const TARGET_DETACH_GRACE_MS = 250;
 const pageLikeTypes = new Set(['page', 'iframe', 'popup', 'webview']);
 const workerTypes = new Set(['worker', 'shared_worker', 'service_worker']);
 const internalUrl = /^(chrome|chrome-untrusted|chrome-extension|chrome-search|edge|edge-untrusted|edge-extension|devtools):/i;
@@ -324,15 +324,13 @@ module.exports = {
         // the target from discovery, even across consecutive snapshots.
         const confirmed = await needsSession();
         if (obsolete() || !confirmed) return false;
-        if (state.targetType === 'iframe' || workerTypes.has(state.targetType)) {
-          // Cross-process descendants of the old document can still appear
-          // in discovery immediately after their sessions detach on navigation.
-          await delay(SUBTARGET_DETACH_GRACE_MS, undefined, { signal: checkSignal });
-          if (obsolete()) return false;
-          const remaining = await needsSession();
-          if (obsolete() || !remaining) return false;
-        }
-        return true;
+        // A top-level authorization tab can also detach before Chromium
+        // closes it. Allow teardown or replacement to finish before stopping
+        // an environment that may still have other healthy tabs.
+        await delay(TARGET_DETACH_GRACE_MS, undefined, { signal: checkSignal });
+        if (obsolete()) return false;
+        const remaining = await needsSession();
+        return !obsolete() && remaining;
       } catch (error) {
         if (checkSignal.aborted) return false;
         throw error;
