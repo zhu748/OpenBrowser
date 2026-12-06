@@ -40,7 +40,7 @@ libc = "0.2"
 # requirement of the Threading/JobObjects surface and cannot be
 # compile-verified locally (no cargo in the dev sandbox; the rust-windows
 # CI job is the gate).
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Storage_FileSystem",
     "Win32_System_Threading",
