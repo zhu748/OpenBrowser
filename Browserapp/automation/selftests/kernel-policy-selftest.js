@@ -6,6 +6,7 @@ const fsp = require('fs/promises');
 const os = require('os');
 const path = require('path');
 const https = require('https');
+const Module = require('module');
 const { EventEmitter } = require('events');
 const { PassThrough } = require('stream');
 const {
@@ -44,6 +45,55 @@ function cftBinary(root) {
     return path.join(root, 'kernels', 'chrome-for-testing', platform, 'Google Chrome for Testing.app', 'Contents', 'MacOS', 'Google Chrome for Testing');
   }
   return path.join(root, 'kernels', 'chrome-for-testing', platform, process.platform === 'win32' ? 'chrome.exe' : 'chrome');
+}
+
+async function checkWindowsBrowserProbe(root) {
+  const binary = path.join(root, 'Chrome for Testing', 'chrome.exe');
+  await fsp.mkdir(path.dirname(binary), { recursive: true });
+  await fsp.writeFile(binary, 'fixture');
+  const version = '148.0.7778.178';
+  const child = Object.assign(new EventEmitter(), { pid: 1, exitCode: null, signalCode: null });
+  child.kill = () => setImmediate(() => { child.exitCode = 0; child.emit('exit', 0); });
+  const filename = require.resolve('../browser-kernel');
+  const compiled = new Module(filename, module);
+  const originalRequire = Module.createRequire(filename);
+  const childProcess = {
+    execFile(command, args, options, callback) {
+      assert.equal(command, 'powershell.exe', 'Windows should read EXE metadata without launching Chrome');
+      assert.match(args.at(-1), /-LiteralPath.*\.VersionInfo/);
+      assert.equal(options.env.OPENBROWSER_KERNEL_VERSION_PATH, binary);
+      callback(null, { stdout: `Google Chrome for Testing ${version}\r\n`, stderr: '' });
+    },
+    spawn(executable, args) {
+      assert.equal(executable, binary);
+      assert.ok(args.includes('--headless=new'));
+      const profile = args.find(arg => arg.startsWith('--user-data-dir=')).slice('--user-data-dir='.length);
+      fs.writeFileSync(path.join(profile, 'DevToolsActivePort'), '12345\n');
+      return child;
+    },
+  };
+  const http = { get(url, _options, callback) {
+    assert.equal(url, 'http://127.0.0.1:12345/json/version');
+    const response = new PassThrough();
+    response.statusCode = 200;
+    callback(response);
+    response.end(JSON.stringify({ Browser: `Chrome/${version}`, 'Protocol-Version': '1.3' }));
+    return new EventEmitter();
+  } };
+  compiled.filename = filename;
+  compiled.require = name => name === 'child_process' ? childProcess : name === 'http' ? http : originalRequire(name);
+  compiled._compile(fs.readFileSync(filename, 'utf8'), filename);
+
+  const descriptor = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { ...descriptor, value: 'win32' });
+  try {
+    const manager = new compiled.exports.BrowserKernelManager(root);
+    const result = await manager.probeBrowserBinary(binary);
+    assert.deepEqual(result, { path: binary, version, browser: `Chrome/${version}`, protocolVersion: '1.3' });
+    assert.equal(await manager.readInstalledVersion({ path: binary, version: 'custom', engine: 'chromium' }), version);
+    assert.deepEqual(await fsp.readdir(manager.kernelsRoot), [], 'isolated probe directory was removed');
+  } finally { Object.defineProperty(process, 'platform', descriptor); }
+  console.log('  PASS  Windows reads PE version metadata and verifies Chrome through its isolated CDP probe');
 }
 
 async function checkVersionedInstall(root) {
@@ -171,6 +221,7 @@ async function main() {
   // Windows 下 SQLite WAL 的 -shm/-wal 被打开的连接锁定，清理前必须显式关闭全部引擎
   const openEngines = [];
   try {
+    await checkWindowsBrowserProbe(path.join(root, 'windows-probe'));
     await checkVersionedInstall(root);
     await checkConcurrentKernelRequests(path.join(root, 'network'));
     const binary = cftBinary(root);

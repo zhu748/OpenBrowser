@@ -368,6 +368,17 @@ function looksLikeTermsAcceptedOutput(text = '') {
   return /Terms and Conditions accepted|License recorded|You can now run Wayfern normally/i.test(String(text || ''));
 }
 
+function queryBrowserVersion(binary) {
+  const options = { timeout: 8000, windowsHide: true, maxBuffer: 64 * 1024 };
+  if (process.platform !== 'win32') return execFileAsync(binary, ['--version'], options);
+  // Windows GUI builds can start a browser session instead of printing --version.
+  const command = '$info = (Get-Item -LiteralPath $env:OPENBROWSER_KERNEL_VERSION_PATH -ErrorAction Stop).VersionInfo; '
+    + '"$($info.ProductName) $($info.ProductVersion)"';
+  return execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], {
+    ...options, env: { ...process.env, OPENBROWSER_KERNEL_VERSION_PATH: binary },
+  });
+}
+
 async function ensureKernelReadyForLaunch(candidate = {}, versionOutput = '') {
   const binary = String(candidate.path || candidate.binary || candidate || '').trim();
   if (!binary) throw new Error('内核不可用：缺少内核路径');
@@ -1379,7 +1390,7 @@ class BrowserKernelManager {
     });
   }
 
-  /** application.ini fallback (Windows GUI binaries print nothing for --version). */
+  /** application.ini fallback for builds without usable version information. */
   readFirefoxApplicationIni(binaryPath) {
     const binary = path.resolve(String(binaryPath || ''));
     const dir = path.dirname(binary);
@@ -1418,7 +1429,7 @@ class BrowserKernelManager {
     }
     let versionOutput = '';
     try {
-      const result = await execFileAsync(resolved, ['--version'], { timeout: 8000, windowsHide: true, maxBuffer: 64 * 1024 });
+      const result = await queryBrowserVersion(resolved);
       versionOutput = String(result.stdout || result.stderr || '').trim();
     } catch (_) { versionOutput = ''; }
     let version = (versionOutput.match(/(\d+(?:\.\d+){1,3}(?:esr)?)/) || [])[1] || '';
@@ -1624,13 +1635,7 @@ class BrowserKernelManager {
     if (previous?.stamp === stamp) return previous.pending;
     const pending = (async () => {
       if (browser.engine === 'firefox') return (await this.probeFirefoxBinary(browser.path)).version;
-      const timeoutOptions = { timeout: 8000, windowsHide: true, maxBuffer: 64 * 1024 };
-      const { stdout, stderr } = process.platform === 'win32' && browser.independent === false
-        ? await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-          '(Get-Item -LiteralPath $env:OPENBROWSER_KERNEL_VERSION_PATH).VersionInfo.ProductVersion'], {
-          ...timeoutOptions, env: { ...process.env, OPENBROWSER_KERNEL_VERSION_PATH: browser.path },
-        })
-        : await execFileAsync(browser.path, ['--version'], timeoutOptions);
+      const { stdout, stderr } = await queryBrowserVersion(browser.path);
       const version = stdout.trim().match(/^(\d+(?:\.\d+){1,3})$/)?.[1]
         || `${stdout}\n${stderr}`.match(/\b(?:chrome|chromium|wayfern|microsoft edge)\b[^\d\r\n]*(\d+(?:\.\d+){1,3})/i)?.[1];
       if (!version) throw Error('无法读取浏览器内核版本，请在内核管理中重新检测或安装内核');
@@ -2025,7 +2030,7 @@ class BrowserKernelManager {
 
     let versionOutput;
     try {
-      const result = await execFileAsync(resolved, ['--version'], { timeout: 8000, windowsHide: true, maxBuffer: 64 * 1024 });
+      const result = await queryBrowserVersion(resolved);
       versionOutput = String(result.stdout || result.stderr || '').trim();
     } catch (error) {
       throw new Error('无法执行内核版本检查：' + (error.message || error));
