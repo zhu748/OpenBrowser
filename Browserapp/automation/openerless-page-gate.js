@@ -39,7 +39,10 @@ class OpenerlessPageGate {
     const state = this.state;
     // The renderer may not exist yet. Chromium queues the debugger commands
     // and drains them when the original navigation resumes.
-    const enabled = state.command('Debugger.enable', {}, { timeout: budget });
+    const enabled = Promise.all([
+      state.command('Debugger.enable', {}, { timeout: budget }),
+      state.command('Runtime.enable', {}, { timeout: budget }),
+    ]);
     this.armed = state.command('Debugger.setInstrumentationBreakpoint', {
       instrumentation: 'beforeScriptExecution',
     }, { timeout: budget + 1000 });
@@ -99,7 +102,10 @@ class OpenerlessPageGate {
     // If a script arrived during setup, verify the breakpoint handoff before
     // releasing it. On a scriptless document this just clears the pending gate.
     while (this.conversion) await this.state.run(() => this.conversion);
-    await this.state.command('Debugger.disable', {}, { timeout: 3000 });
+    await Promise.all([
+      this.state.command('Runtime.disable', {}, { timeout: 3000 }).catch(() => {}),
+      this.state.command('Debugger.disable', {}, { timeout: 3000 }),
+    ]);
   }
 }
 

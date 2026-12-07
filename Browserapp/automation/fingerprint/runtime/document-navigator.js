@@ -287,12 +287,29 @@ module.exports = `  // --- hide automation (navigator.webdriver / AutomationCont
   // would all have to be coherent per platform.
   if (typeof navigator !== "undefined") {
     try {
-      if (typeof navigator.getGamepads === "function") {
-        const EMPTY_PADS = [null, null, null, null];
-        Object.defineProperty(navigator, "getGamepads", {
-          configurable: true, enumerable: true, writable: true,
-          value: nativeLike(function getGamepads() { return EMPTY_PADS; }, null, "getGamepads", 0),
-        });
+      const navProto = typeof Navigator !== "undefined" ? Navigator.prototype : null;
+      const origGetGamepads = navProto && typeof navProto.getGamepads === "function"
+        ? navProto.getGamepads
+        : (typeof navigator.getGamepads === "function" ? navigator.getGamepads : null);
+      if (origGetGamepads) {
+        const patchedGetGamepads = nativeLike(function getGamepads() {
+          if (!isPlatformObject(this, nativeNavigator, nativeNavBrand)) {
+            throw new TypeError("Illegal invocation");
+          }
+          return [null, null, null, null];
+        }, origGetGamepads, "getGamepads", 0);
+        if (navProto && "getGamepads" in navProto) {
+          Object.defineProperty(navProto, "getGamepads", {
+            configurable: true, enumerable: true, writable: true,
+            value: patchedGetGamepads,
+          });
+          try { delete navigator.getGamepads; } catch (_) {}
+        } else {
+          Object.defineProperty(navigator, "getGamepads", {
+            configurable: true, enumerable: true, writable: true,
+            value: patchedGetGamepads,
+          });
+        }
       }
     } catch (_) {}
   }

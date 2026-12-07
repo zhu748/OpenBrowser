@@ -36,7 +36,6 @@ const CHROMIUM_CANONICAL_HEADER_ORDER = Object.freeze([
   "upgrade-insecure-requests",
   "user-agent",
   "accept",
-  "accept-language",
   "sec-fetch-site",
   "sec-fetch-mode",
   "sec-fetch-user",
@@ -45,6 +44,7 @@ const CHROMIUM_CANONICAL_HEADER_ORDER = Object.freeze([
   "referer",
   "origin",
   "accept-encoding",
+  "accept-language",
   "cookie",
   "priority",
 ]);
@@ -128,6 +128,7 @@ class RequestHeaderRewriter {
       meta.formFactors = metaFormFactors;
     }
 
+    this.nativeAcceptLanguageConfigured = Boolean(fp.nativeAcceptLanguageConfigured);
     this.supportsClientHints = Boolean(uaProfile.metadata && /(?:Chrome|Chromium|Edg)\//i.test(uaProfile.userAgent || ua));
     this.persona = {
       userAgent: override.userAgent || uaProfile.userAgent || ua,
@@ -293,10 +294,20 @@ class RequestHeaderRewriter {
     const otherHeaders = [];
     const existingKeys = new Set();
     const seenNames = new Set();
+    const rawValues = new Map();
+    let hasDuplicateHeader = false;
+    let hasAnySecChUa = false;
 
     for (const [k, v] of Object.entries(reqHeaders)) {
       const lk = k.toLowerCase();
       existingKeys.add(lk);
+      const sv = String(v);
+      if (lk.startsWith("sec-ch-ua")) hasAnySecChUa = true;
+      if (!rawValues.has(lk)) {
+        rawValues.set(lk, sv);
+      } else {
+        hasDuplicateHeader = true;
+      }
       // Strip all host User-Agent, Accept-Language, and any Client Hints (sec-ch-ua*)
       if (
         lk === "user-agent" ||
@@ -307,7 +318,7 @@ class RequestHeaderRewriter {
       }
       if (seenNames.has(lk)) continue;
       seenNames.add(lk);
-      otherHeaders.push({ name: k, value: String(v) });
+      otherHeaders.push({ name: k, value: sv });
     }
 
     // Real iOS WebKit never implements or sends User-Agent Client Hints (sec-ch-ua*).
@@ -376,6 +387,35 @@ class RequestHeaderRewriter {
     let acceptLanguageHeader = null;
     if (this.persona.acceptLanguage && (method !== "OPTIONS" || existingKeys.has("accept-language"))) {
       acceptLanguageHeader = { name: "Accept-Language", value: this.persona.acceptLanguage };
+    }
+
+    if (!hasDuplicateHeader) {
+      const uaMatches = userAgentHeader
+        ? rawValues.get("user-agent") === userAgentHeader.value
+        : !existingKeys.has("user-agent");
+      const langMatches = acceptLanguageHeader
+        ? (rawValues.has("accept-language")
+            ? rawValues.get("accept-language") === acceptLanguageHeader.value
+            : Boolean(this.nativeAcceptLanguageConfigured))
+        : !existingKeys.has("accept-language");
+      let chMatches = true;
+      if (hasAnySecChUa) {
+        if (isIos || !this.supportsClientHints) {
+          chMatches = false;
+        } else {
+          const expectedCh = new Map(secChUaHeaders.map((h) => [h.name.toLowerCase(), h.value]));
+          for (const lk of existingKeys) {
+            if (!lk.startsWith("sec-ch-ua")) continue;
+            if (!expectedCh.has(lk) || rawValues.get(lk) !== expectedCh.get(lk)) {
+              chMatches = false;
+              break;
+            }
+          }
+        }
+      }
+      if (uaMatches && langMatches && chMatches) {
+        return null;
+      }
     }
 
     const newHeaders = [...otherHeaders];

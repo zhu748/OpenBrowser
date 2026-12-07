@@ -21,13 +21,15 @@ const crypto = require('node:crypto');
 const UA_BRIDGE_KEY = crypto.randomBytes(32);
 const uaRuntimeSource = Function.prototype.toString.call(require('./fingerprint/runtime/ua-bootstrap'));
 
-const GREASE_BRANDS = [
-  { brand: "Not:A-Brand", version: "99" },
-  { brand: "Not A(Brand", version: "8" },
-  { brand: "Not)A;Brand", version: "24" },
-  { brand: "Not;A=Brand", version: "99" },
-  { brand: "Not_A Brand", version: "8" },
-  { brand: "Not/A)Brand", version: "8" },
+const GREASE_CHARS = [' ', '(', ':', '-', '.', '/', ')', ';', '=', '?', '_'];
+const GREASE_VERSIONS = ['8', '99', '24'];
+const GREASE_ORDERS = [
+  [0, 1, 2],
+  [0, 2, 1],
+  [1, 0, 2],
+  [1, 2, 0],
+  [2, 0, 1],
+  [2, 1, 0],
 ];
 
 const OS_PRESETS = {
@@ -160,14 +162,22 @@ function parseOsFromUa(ua = "") {
  * Build grease brands list similar to real Chrome sec-ch-ua order.
  */
 function buildBrands(major) {
-  // Fall back to the kernel default (never a stale literal): an unpinned major still
-  // advertises the same engine the browser actually runs.
-  const m = String(Math.max(1, Number(major) || DEFAULT_UA_CHROME_MAJOR));
-  const grease = { ...GREASE_BRANDS[Number(m) % GREASE_BRANDS.length] };
+  // Match Chromium GetUserAgentBrandList / GetGreasedUserAgentBrandVersion (M106+)
+  // so sec-ch-ua and navigator.userAgentData.brands align natively for every major.
+  const seed = Math.max(1, Number(major) || DEFAULT_UA_CHROME_MAJOR);
+  const m = String(seed);
+  const grease = {
+    brand: `Not${GREASE_CHARS[seed % GREASE_CHARS.length]}A${GREASE_CHARS[(seed + 1) % GREASE_CHARS.length]}Brand`,
+    version: GREASE_VERSIONS[seed % GREASE_VERSIONS.length],
+  };
   const chromium = { brand: "Chromium", version: m };
   const chrome = { brand: "Google Chrome", version: m };
-  if (Number(m) % 2 === 0) return [grease, chromium, chrome];
-  return [chrome, chromium, grease];
+  const order = GREASE_ORDERS[seed % GREASE_ORDERS.length];
+  const out = new Array(3);
+  out[order[0]] = grease;
+  out[order[1]] = chromium;
+  out[order[2]] = chrome;
+  return out;
 }
 
 function buildFullVersionList(major, fullVersion) {

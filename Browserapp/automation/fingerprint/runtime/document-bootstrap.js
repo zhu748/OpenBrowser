@@ -99,19 +99,21 @@ ${canvasNoise ? canvasNoiseRuntime : ''}
       try { Object.defineProperty(clean, "name", { configurable: true, value: fnName }); } catch (_) {}
       try { Object.defineProperty(clean, "length", { configurable: true, value: fnLength }); } catch (_) {}
     } else {
+      let innerClean;
       const holder = {
         [fnName](...args) {
           try {
             return wrapper.apply(this, args);
           } catch (err) {
+            stripStackFrame(err, innerClean, fnName);
             throw cleanStack(err, fnName);
           }
         }
       };
-      clean = holder[fnName];
-      try { Object.defineProperty(clean, "length", { configurable: true, value: fnLength }); } catch (_) {}
+      innerClean = holder[fnName];
+      try { Object.defineProperty(innerClean, "length", { configurable: true, value: fnLength }); } catch (_) {}
+      clean = new Proxy(innerClean, {});
     }
-    if (!isConstructor) clean = new Proxy(clean, {});
     let nativeStr;
     if (typeof original === "function") {
       const origStr = nativeSource.get(original) || originalToString.call(original);
@@ -127,14 +129,18 @@ ${canvasNoise ? canvasNoiseRuntime : ''}
   };
   const stripStackFrame = (err, fn, frameName) => {
     if (!err) return err;
+    let captured = false;
     if (typeof Error.captureStackTrace === "function" && typeof fn === "function") {
-      try { Error.captureStackTrace(err, fn); } catch (_) {}
+      try {
+        Error.captureStackTrace(err, fn);
+        captured = true;
+      } catch (_) {}
     }
     if (typeof err.stack === "string") {
       const nl = String.fromCharCode(10);
       const lines = err.stack.split(nl);
       const baseName = (frameName && frameName.indexOf("get ") === 0) ? frameName.slice(4) : "";
-      if (lines.length > 1 && lines[1] && ((frameName && lines[1].indexOf(frameName) !== -1) || (baseName && lines[1].indexOf(baseName) !== -1))) {
+      if (!captured && lines.length > 1 && lines[1] && ((frameName && lines[1].indexOf(frameName) !== -1) || (baseName && lines[1].indexOf(baseName) !== -1))) {
         lines.splice(1, 1);
         try { err.stack = lines.join(nl); } catch (_) {}
       }
@@ -154,43 +160,56 @@ ${canvasNoise ? canvasNoiseRuntime : ''}
   };
   const makeNativeGetter = (key, getValue, targetType, realmWin) => {
     const RealmTypeError = realmWin?.TypeError || nativeTypeError;
-    let getter;
+    let innerGetter;
     const holder = {
       get [key]() {
         if (targetType === "navigator") {
           const isNav = isPlatformObject(this, nativeNavigator, nativeNavBrand);
           if (!isNav) {
             const err = new RealmTypeError("Illegal invocation");
-            stripStackFrame(err, getter, "get " + key);
+            stripStackFrame(err, innerGetter, "get " + key);
             throw err;
           }
         } else if (targetType === "screen") {
           const isScr = isPlatformObject(this, nativeScreen, nativeScreenBrand);
           if (!isScr) {
             const err = new RealmTypeError("Illegal invocation");
-            stripStackFrame(err, getter, "get " + key);
+            stripStackFrame(err, innerGetter, "get " + key);
             throw err;
           }
         }
         try {
           return getValue.call(this);
         } catch (err) {
-          stripStackFrame(err, getter, "get " + key);
+          stripStackFrame(err, innerGetter, "get " + key);
           throw err;
         }
       }
     };
-    getter = new Proxy(Object.getOwnPropertyDescriptor(holder, key).get, {});
-    try { Object.defineProperty(getter, "name", { configurable: true, value: "get " + key }); } catch (_) {}
-    try { Object.defineProperty(getter, "length", { configurable: true, value: 0 }); } catch (_) {}
+    innerGetter = Object.getOwnPropertyDescriptor(holder, key).get;
+    try { Object.defineProperty(innerGetter, "name", { configurable: true, value: "get " + key }); } catch (_) {}
+    try { Object.defineProperty(innerGetter, "length", { configurable: true, value: 0 }); } catch (_) {}
+    const getter = new Proxy(innerGetter, {});
     nativeSource.set(getter, "function get " + key + "() { [native code] }");
     return getter;
   };
   const nativeGetter = (key, fn) => {
     if (typeof fn !== "function") return fn;
-    try { Object.defineProperty(fn, "name", { configurable: true, value: "get " + key }); } catch (_) {}
-    try { Object.defineProperty(fn, "length", { configurable: true, value: 0 }); } catch (_) {}
-    const getter = new Proxy(fn, {});
+    let innerGetter;
+    const holder = {
+      get [key]() {
+        try {
+          return fn.call(this);
+        } catch (err) {
+          stripStackFrame(err, innerGetter, "get " + key);
+          throw err;
+        }
+      }
+    };
+    innerGetter = Object.getOwnPropertyDescriptor(holder, key).get;
+    try { Object.defineProperty(innerGetter, "name", { configurable: true, value: "get " + key }); } catch (_) {}
+    try { Object.defineProperty(innerGetter, "length", { configurable: true, value: 0 }); } catch (_) {}
+    const getter = new Proxy(innerGetter, {});
     try { nativeSource.set(getter, "function get " + key + "() { [native code] }"); } catch (_) {}
     return getter;
   };
@@ -291,16 +310,7 @@ ${canvasNoise ? canvasNoiseRuntime : ''}
         return original;
       }
       const rawFn = factory(original);
-      let replacement;
-      const safeWrapper = function(...args) {
-        try {
-          return rawFn.apply(this, args);
-        } catch (err) {
-          stripStackFrame(err, replacement, key);
-          throw cleanStack(err, key);
-        }
-      };
-      replacement = nativeLike(safeWrapper, original, key, original.length);
+      const replacement = nativeLike(rawFn, original, key, original.length);
       Object.defineProperty(proto, key, {
         configurable: true,
         enumerable: Object.getOwnPropertyDescriptor(proto, key)?.enumerable || false,

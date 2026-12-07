@@ -16,6 +16,7 @@ const { ensureKernelReadyForLaunch, SOURCE_CFT } = require('../automation/browse
 const { buildBaseLaunchArguments, completeLaunchArguments, SECURITY_SWITCH_DENYLIST } = require('./launch-arguments');
 const { normalizeEnvNumber, prepareMacDockWrapper, prepareMarkerExtension } = require('../automation/env-icon');
 const { buildFingerprint, assertFingerprintConsistency } = require('../automation/fingerprint');
+const { buildAcceptLanguageHeader } = require('../automation/user-agent');
 const { assertUrlAccessPolicySupported } = require('../automation/url-access-policy');
 const { profileWriteGuard } = require('./profile-write-guard');
 const { captureProfileLaunchRevision } = require('./profile-lifecycle');
@@ -249,6 +250,17 @@ module.exports = {
       customStartUrls, windowPosition: windowPositionArg(profile),
       proxyEndpoint: proxyForwarder ? proxyForwarder.url : chromeProxyEndpoint(profile.proxy) });
     args = configuredArgs.args;
+    const acceptLangArg = args.find((arg) => typeof arg === 'string' && arg.startsWith('--accept-lang='));
+    if (acceptLangArg) {
+      const configuredHeader = buildAcceptLanguageHeader(acceptLangArg.slice('--accept-lang='.length).split(','));
+      const expectedHeader = fingerprint.acceptLanguage || buildAcceptLanguageHeader(fingerprint.languages || []);
+      if (configuredHeader && configuredHeader === expectedHeader) {
+        fingerprint.nativeAcceptLanguageConfigured = true;
+        if (runtimeFingerprint && runtimeFingerprint !== fingerprint) {
+          runtimeFingerprint.nativeAcceptLanguageConfigured = true;
+        }
+      }
+    }
     const { rejectedCustomSwitches } = configuredArgs;
     if (rejectedCustomSwitches.length) {
       this.emit({

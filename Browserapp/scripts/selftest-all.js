@@ -340,6 +340,7 @@ const SUITE = [
   ['navlifecycle', 'automation/selftests/fingerprint-navigation-lifecycle-selftest.js', { nativeOnly: true, runtimes: ['chromium'] }],
   ['interfacesurface', 'automation/selftests/fingerprint-interface-surface-selftest.js', { nativeOnly: true, runtimes: ['chromium'] }],
   ['multiplatform', 'automation/selftests/fingerprint-multiplatform-selftest.js', { nativeOnly: true, runtimes: ['chromium'] }],
+  ['githubantibot', 'automation/selftests/github-antibot-and-detach-regression-selftest.js', { nativeOnly: true, runtimes: ['chromium'] }],
   ['ffworker', 'automation/selftests/firefox-worker-delivery-selftest.js', { nativeOnly: true, runtimes: ['firefox'] }],
   ['selftest:ffmitm', 'automation/selftests/firefox-worker-mitm-proxy-selftest.js', { nativeOnly: true, runtimes: ['firefox'] }],
   // Registry-consistency guard: with SUITE as the single registry this is

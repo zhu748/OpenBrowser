@@ -93,13 +93,39 @@ async function main() {
         fingerprintSeed: `seed-${i}`, privacy: { deviceProfile } });
       const fp = buildFingerprint({ ...profile, kernelVersion: '157.0.8103.78' });
       delete fp.consistency;
-      // Golden v1 records also contain private transport metadata. Assert the
-      // current channel separately, then reconstruct ONLY its historical token
-      // and name for the original fixture hash. Every persona value and every
-      // other field remains covered by the unchanged golden records.
+      // Golden v1 records also contain private transport metadata and pre-M106-fix
+      // static GREASE brand lists. Assert the updated fields separately, then
+      // reconstruct ONLY the historical token/brands for the original fixture hash.
       if (fp.fontBlobBridge) {
         assert.equal(fp.fontBlobBridge.token, canonicalBridgeToken(fp));
         assert.equal(fp.fontBlobBridge.channelName, '_' + canonicalBridgeToken(fp).slice(0, 16));
+      }
+      const isChromish = fp.userAgentMetadata?.brands?.length && fp.userAgentMetadata.brands.some((b) => b.brand === 'Google Chrome');
+      if (isChromish) {
+        assert.deepEqual(fp.userAgentMetadata.brands, [
+          { brand: 'Not-A.Brand', version: '99' },
+          { brand: 'Google Chrome', version: '157' },
+          { brand: 'Chromium', version: '157' },
+        ]);
+        const fullVer = fp.userAgentMetadata.fullVersion || '157.0.8103.78';
+        const legacyBrands = [
+          { brand: 'Google Chrome', version: '157' },
+          { brand: 'Chromium', version: '157' },
+          { brand: 'Not A(Brand', version: '8' },
+        ];
+        const legacyFullVersionList = [
+          { brand: 'Google Chrome', version: fullVer },
+          { brand: 'Chromium', version: fullVer },
+          { brand: 'Not A(Brand', version: '8.0.0.0' },
+        ];
+        fp.userAgentMetadata.brands = legacyBrands;
+        fp.userAgentMetadata.fullVersionList = legacyFullVersionList;
+        if (fp.uaProfile?.metadata) {
+          fp.uaProfile.metadata.brands = legacyBrands;
+          fp.uaProfile.metadata.fullVersionList = legacyFullVersionList;
+        }
+      }
+      if (fp.fontBlobBridge) {
         const { fontBlobBridge: _bridge, ...declared } = fp;
         const historicalToken = deriveBridgeToken(declared);
         fp.fontBlobBridge = { ...fp.fontBlobBridge, token: historicalToken,

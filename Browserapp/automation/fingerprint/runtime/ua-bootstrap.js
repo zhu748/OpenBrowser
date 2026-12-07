@@ -95,10 +95,8 @@ module.exports = (U, UA_BRIDGE_TOKEN, documentBridgeToken) => {
         if (descCW && typeof descCW.get === "function" && !nativeSource.has(descCW.get)) {
           const origCW = descCW.get;
           let patchedCW;
-          const holderCW = {};
-          Object.defineProperty(holderCW, "contentWindow", {
-            configurable: true,
-            get: function() {
+          const holderCW = {
+            get contentWindow() {
               try {
                 const sw = origCW.call(this);
                 if (sw) patchSubWindow(sw);
@@ -108,7 +106,7 @@ module.exports = (U, UA_BRIDGE_TOKEN, documentBridgeToken) => {
                 throw err;
               }
             }
-          });
+          };
           patchedCW = Object.getOwnPropertyDescriptor(holderCW, "contentWindow").get;
           try { Object.defineProperty(patchedCW, "name", { configurable: true, value: "get contentWindow" }); } catch (_) {}
           try { Object.defineProperty(patchedCW, "length", { configurable: true, value: 0 }); } catch (_) {}
@@ -123,10 +121,8 @@ module.exports = (U, UA_BRIDGE_TOKEN, documentBridgeToken) => {
         if (descCD && typeof descCD.get === "function" && !nativeSource.has(descCD.get)) {
           const origCD = descCD.get;
           let patchedCD;
-          const holderCD = {};
-          Object.defineProperty(holderCD, "contentDocument", {
-            configurable: true,
-            get: function() {
+          const holderCD = {
+            get contentDocument() {
               try {
                 const sd = origCD.call(this);
                 if (sd && sd.defaultView) patchSubWindow(sd.defaultView);
@@ -136,7 +132,7 @@ module.exports = (U, UA_BRIDGE_TOKEN, documentBridgeToken) => {
                 throw err;
               }
             }
-          });
+          };
           patchedCD = Object.getOwnPropertyDescriptor(holderCD, "contentDocument").get;
           try { Object.defineProperty(patchedCD, "name", { configurable: true, value: "get contentDocument" }); } catch (_) {}
           try { Object.defineProperty(patchedCD, "length", { configurable: true, value: 0 }); } catch (_) {}
@@ -264,10 +260,8 @@ module.exports = (U, UA_BRIDGE_TOKEN, documentBridgeToken) => {
       }
     } catch (_) {}
     let nativeGetter;
-    const holder = {};
-    Object.defineProperty(holder, key, {
-      configurable: true,
-      get: function() {
+    const holder = {
+      get [key]() {
         if (!isNav(this)) {
           const RealmTypeError = NativeTypeError;
           if (originalGetter) {
@@ -289,7 +283,7 @@ module.exports = (U, UA_BRIDGE_TOKEN, documentBridgeToken) => {
         }
         return getter();
       }
-    });
+    };
     nativeGetter = Object.getOwnPropertyDescriptor(holder, key).get;
     try { Object.defineProperty(nativeGetter, "name", { configurable: true, value: originalGetter?.name || ("get " + key) }); } catch (_) {}
     try { Object.defineProperty(nativeGetter, "length", { configurable: true, value: 0 }); } catch (_) {}
@@ -420,10 +414,8 @@ module.exports = (U, UA_BRIDGE_TOKEN, documentBridgeToken) => {
           originalGetter = Object.getOwnPropertyDescriptor(targetProto, prop)?.get || null;
         } catch (_) {}
         let g;
-        const h = {};
-        Object.defineProperty(h, prop, {
-          configurable: true,
-          get: function() {
+        const h = {
+          get [prop]() {
             if (!isUaReceiver(this)) {
               const RealmTypeError = NativeTypeError;
               if (originalGetter) {
@@ -445,7 +437,7 @@ module.exports = (U, UA_BRIDGE_TOKEN, documentBridgeToken) => {
             }
             return fn.call(this);
           }
-        });
+        };
         g = Object.getOwnPropertyDescriptor(h, prop).get;
         try { Object.defineProperty(g, "name", { configurable: true, value: originalGetter?.name || ("get " + prop) }); } catch (_) {}
         try { Object.defineProperty(g, "length", { configurable: true, value: 0 }); } catch (_) {}
@@ -534,10 +526,8 @@ module.exports = (U, UA_BRIDGE_TOKEN, documentBridgeToken) => {
       const uaData = {};
       const makeUaGetter = (prop, fn) => {
         let g;
-        const h = {};
-        Object.defineProperty(h, prop, {
-          configurable: true,
-          get: function() {
+        const h = {
+          get [prop]() {
             if (this !== uaData) {
               const RealmTypeError = NativeTypeError;
               const err = new RealmTypeError("Illegal invocation");
@@ -546,7 +536,7 @@ module.exports = (U, UA_BRIDGE_TOKEN, documentBridgeToken) => {
             }
             return fn.call(this);
           }
-        });
+        };
         g = Object.getOwnPropertyDescriptor(h, prop).get;
         try { Object.defineProperty(g, "name", { configurable: true, value: "get " + prop }); } catch (_) {}
         try { Object.defineProperty(g, "length", { configurable: true, value: 0 }); } catch (_) {}

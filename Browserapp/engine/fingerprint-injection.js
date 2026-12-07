@@ -63,7 +63,7 @@ async function applyWorkerNetworkOverride(runCommand, sessionId, requestHeaderRe
   if (workerUa) {
     await runCommand('Network.setUserAgentOverride', {
       userAgent: workerUa.userAgent,
-      acceptLanguage: workerUa.acceptLanguage,
+      ...(requestHeaderRewriter.nativeAcceptLanguageConfigured ? {} : { acceptLanguage: workerUa.acceptLanguage }),
       platform: workerUa.platformNav || workerUa.platform,
       ...(requestHeaderRewriter.supportsClientHints ? { userAgentMetadata: workerUa.metadata } : {}),
     }, { sessionId, timeout: 3000 });
@@ -73,7 +73,6 @@ async function applyWorkerNetworkOverride(runCommand, sessionId, requestHeaderRe
 async function ensureFontBlobBridgeBinding(invoke, fontBlobBridge) {
   if (!fontBlobBridge?.channelName) return;
   try {
-    await invoke('Runtime.enable', {}).catch(() => {});
     await invoke('Runtime.addBinding', { name: fontBlobBridge.channelName }).catch(() => {});
   } catch (_) {}
 }
@@ -281,6 +280,10 @@ module.exports = {
       if (!snapshot) return true;
       const target = snapshot.get(state.targetId);
       if (!target) return false;
+      // Stopped/idle service workers remain listed by Target.getTargets with attached=false
+      // after Chromium terminates their execution context; waitForDebuggerOnStart re-attaches them if woken.
+      if (target.type === 'service_worker' && target.attached === false) return false;
+      if (target.type && target.type !== 'page' && internalUrl.test(target.url || '')) return false;
       // New-tab UI frames can attach with an empty URL and still be listed
       // briefly after detach. Use the current browser-reported URL.
       return !(state.targetType === 'iframe' && target.type === 'iframe' && browserUiUrl.test(target.url));
@@ -340,6 +343,34 @@ module.exports = {
     };
     const confirmLostReadySession = async (state, connection) => {
       if (!await confirmDetachedTargetNeedsSession(state, connection) || !isActive(connection) || replacementFor(state)) return;
+      try {
+        const reattached = await connection.command('Target.attachToTarget', {
+          targetId: state.targetId,
+          flatten: true,
+        }, { timeout: 3000, trackTimeouts: false });
+        if (!isActive(connection) || replacementFor(state)) return;
+        if (reattached?.sessionId) {
+          if (!sessionStates.has(reattached.sessionId) && !targetSetup.has(reattached.sessionId)) {
+            const snapshot = await readTargets(connection);
+            const targetInfo = snapshot?.get(state.targetId) || {
+              targetId: state.targetId,
+              type: state.targetType || 'page',
+              url: '',
+            };
+            await onAttached({
+              method: 'Target.attachedToTarget',
+              params: { sessionId: reattached.sessionId, targetInfo, waitingForDebugger: false },
+            }, connection);
+          }
+          return;
+        }
+      } catch (error) {
+        if (!isActive(connection) || replacementFor(state)) return;
+        if (/no target with given id|target closed|not found|cannot attach|session with given id/i.test(String(error?.message || error))) {
+          return;
+        }
+      }
+      if (!isActive(connection) || replacementFor(state)) return;
       await this.handleBrowserGone(item.profile.id, item, 'fingerprint-session-detached', {
         expected: false, error: 'A live target lost its verified fingerprint session', kill: true, waitForExit: true,
       });
@@ -745,13 +776,19 @@ module.exports = {
             }
           }
           report(error, targetInfo);
-          // Closing an iframe/worker target can be unsupported; then stop its browser.
+          // Closing an iframe/worker target can be unsupported; confirm the target still exists and lacks
+          // a replacement session before stopping the entire browser.
           try {
             const closed = targetId && await connection.command('Target.closeTarget', { targetId }, { timeout: 3000 });
             if (!closed?.success) throw new Error('Target closure was not confirmed');
           } catch (_) {
-            if (isActive(connection)) {
-              this.handleBrowserGone(item.profile.id, item, 'fingerprint-target-failed', { expected: false, error: error.message, kill: true, waitForExit: true }).catch(() => {});
+            if (isActive(connection) && !replacementFor(state)) {
+              const stillNeeded = targetId
+                ? await confirmDetachedTargetNeedsSession(state, connection).catch(() => true)
+                : true;
+              if (stillNeeded && isActive(connection) && !replacementFor(state)) {
+                this.handleBrowserGone(item.profile.id, item, 'fingerprint-target-failed', { expected: false, error: error.message, kill: true, waitForExit: true }).catch(() => {});
+              }
             }
           }
           this.emit({

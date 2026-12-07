@@ -113,7 +113,6 @@ async function applyToTarget(cdpCall, webSocketDebuggerUrl, fp, profile, options
   // Page domain must be enabled or addScriptToEvaluateOnNewDocument is a no-op on some hosts.
   if (refreshDocument) {
     await invoke('Page.enable', {}).catch(() => {});
-    await invoke('Runtime.enable', {}).catch(() => {});
   }
 
   // Soft overrides: CDP rejects a second setLocale/setTimezone with
@@ -161,7 +160,7 @@ async function applyToTarget(cdpCall, webSocketDebuggerUrl, fp, profile, options
     await softOverride('Network.enable', {});
     await softOverride('Network.setUserAgentOverride', {
       userAgent: override.userAgent,
-      acceptLanguage: override.acceptLanguage || formatAcceptLanguage(acceptLanguage),
+      ...(fp.nativeAcceptLanguageConfigured ? {} : { acceptLanguage: override.acceptLanguage || formatAcceptLanguage(acceptLanguage) }),
       platform: override.platform,
       userAgentMetadata: isIos ? undefined : override.userAgentMetadata,
     });
