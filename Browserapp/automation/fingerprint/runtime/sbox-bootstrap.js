@@ -712,11 +712,11 @@ function sboxRuntimeFn(cfg) {
         for (const CanvasCtor of [typeof HTMLCanvasElement !== 'undefined' ? HTMLCanvasElement : null, typeof OffscreenCanvas !== 'undefined' ? OffscreenCanvas : null]) {
           if (!CanvasCtor || !CanvasCtor.prototype || typeof CanvasCtor.prototype.getContext !== 'function') continue;
           const origGetCtx = CanvasCtor.prototype.getContext;
-          CanvasCtor.prototype.getContext = makeSboxMethod('getContext', 1, function (contextId, ...rest) {
+          CanvasCtor.prototype.getContext = makeSboxMethod('getContext', 1, function (contextId) {
             if (!arguments.length) return origGetCtx.apply(this, arguments);
             const normalized = typeof contextId === 'string' ? contextId : String(contextId);
             if (isGlKind(normalized)) {
-              origGetCtx.call(this, '__ob_noop_check__');
+              origGetCtx.call(this, '__native_probe__');
               return null;
             }
             return origGetCtx.apply(this, arguments);
@@ -794,13 +794,13 @@ function sboxRuntimeFn(cfg) {
                 if (!arguments.length) return origGetExt.apply(this, arguments);
                 const extName = String(name || '').toLowerCase();
                 if ((glMetaMode === 'blocked' && extName === 'webgl_debug_renderer_info') || isDisallowedExt(extName)) {
-                  origGetExt.call(this, '__ob_noop_check__');
+                  origGetExt.call(this, '__native_probe__');
                   return null;
                 }
                 let ext = origGetExt.apply(this, arguments);
                 if (extName === 'webgl_debug_renderer_info') {
                   if (!ext && (cfg.webgl.vendor || cfg.webgl.renderer)) {
-                    const dbgProto = typeof WebGLDebugRendererInfo !== 'undefined' ? WebGLDebugRendererInfo.prototype : Object.prototype;
+                    const dbgProto = globalThis.WebGLDebugRendererInfo?.prototype || Object.prototype;
                     ext = Object.create(dbgProto);
                     Object.defineProperty(ext, 'UNMASKED_VENDOR_WEBGL', { value: 0x9245, enumerable: true, writable: false, configurable: false });
                     Object.defineProperty(ext, 'UNMASKED_RENDERER_WEBGL', { value: 0x9246, enumerable: true, writable: false, configurable: false });
@@ -1715,7 +1715,7 @@ function sboxRuntimeFn(cfg) {
                 const supplied = Boolean(desc) && typeof desc.sdp === 'string';
                 return orig.call(this, desc, ...args).then((res) => {
                   if (supplied) {
-                    for (const [k, d] of natDescs) {
+                    for (const [, d] of natDescs) {
                       try { const r = d.get.call(this); if (r && typeof r === 'object') verbatim.add(r); } catch (_) {}
                     }
                   }

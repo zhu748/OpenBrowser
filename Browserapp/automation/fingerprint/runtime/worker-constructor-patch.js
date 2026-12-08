@@ -22,7 +22,6 @@ function installWorkerConstructors(workerCore, nativeLike, bridgeToken, engine, 
   const nativeCrypto = realm.crypto;
   const randomValues = nativeCrypto?.getRandomValues;
   const nativeIsTrustedUrl = realm.trustedTypes?.isScriptURL;
-  const nativeTrustedUrlString = realm.TrustedScriptURL?.prototype?.toString;
   if (!NativeBlob || !createUrl || !NativeWorker && !NativeSharedWorker) return;
   const tools = (/* PRIVATE_INLINE_TOOLS */ null)(nativeURL, realm.TextEncoder, realm.TextDecoder,
     realm.Uint8Array, realm.atob.bind(realm), engine, kernelVersion);

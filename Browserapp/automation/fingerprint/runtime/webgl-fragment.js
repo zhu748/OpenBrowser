@@ -224,11 +224,11 @@ ${blockedBlock}
             // lowercase comparison below matches the engine instead of diverging.
             const extName = String(name || '').toLowerCase();
             if (metaMode === 'blocked' && extName === 'webgl_debug_renderer_info') {
-              original.call(this, '__ob_noop_check__');
+              original.call(this, '__native_probe__');
               return null;
             }
             if (isDisallowedVendorExtension(extName)) {
-              original.call(this, '__ob_noop_check__');
+              original.call(this, '__native_probe__');
               return null;
             }
             let ext = original.apply(this, arguments);
