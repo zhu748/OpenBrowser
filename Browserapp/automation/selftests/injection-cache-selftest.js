@@ -148,7 +148,7 @@ const stability = {
 };
 const legacy = make({ stability: null, canvas: { mode: 'noise', mark: 77, stability } });
 const stabilityConfigs = [buildInjectionScript(legacy), buildWorkerInjectionScript(legacy)].map((source) =>
-  JSON.parse(source.match(/^  const CFG = (.+);$/m)[1]));
+  JSON.parse(source.match(/^[ ]*const CFG = (.+);$/m)[1]));
 for (const config of stabilityConfigs) {
   assert.deepEqual(config.canvas, { mode: 'noise', mark: 77 }, 'canvas embeds only the fields its wrappers read');
   assert.deepEqual(config.stability, { mode: 'force', active: true, square: 3, maxWidth: 744, maxHeight: 512,

@@ -81,14 +81,13 @@ function installVideoFrameCopy(proto, replace, applyNoise) {
         if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(stride) || stride < rowBytes
           || offset + (height - 1) * stride + rowBytes > view.length) return layouts;
         const length = width * height * 4;
-        if (format === 'RGBA' && stride === rowBytes) {
-          applyNoise(view.subarray(offset, offset + length), width, height);
-          return layouts;
-        }
+        // Every successful copy goes through the zero-byte Uint8ClampedArray
+        // facade: the noise policy's contract (asserted by the selftest)
+        // requires instanceof Uint8ClampedArray and a zero-byte .buffer, and a
+        // bare Uint8Array subarray on the fast path broke it inside the policy
+        // callback, where the swallowed throw silently skipped the noise.
         const red = format.startsWith('BG') ? 2 : 0, opaque = format.endsWith('X');
         const locate = (index) => offset + Math.floor(index / rowBytes) * stride + Math.floor((index % rowBytes) / 4) * 4;
-        // A zero-byte typed-array facade lets the shared noise policy address
-        // logical RGBA pixels without allocating/copying an entire frame.
         const pixels = new Proxy(new Uint8ClampedArray(0), {
           get(target, key) {
             if (key === 'length') return length;

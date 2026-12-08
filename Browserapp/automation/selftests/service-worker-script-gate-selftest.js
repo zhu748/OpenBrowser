@@ -17,7 +17,11 @@ assert.deepEqual(cachedWorkerIdentities('const first = navigator.hardwareConcurr
 assert.deepEqual(cachedWorkerIdentities('(function installWorkerIdentity(originalWorkerUrl, constructorInstaller) { return 1; })();'), []);
 assert.equal(cachedWorkerIdentities(cachedSource + '\nconst BRIDGE_TOKEN="' + 'a'.repeat(32) + '";').length, 1, 'ignore similar application identifiers');
 assert.equal(cachedWorkerIdentities(cachedSource + '\n;' + cachedSource).length, 2, 'retire consecutive historical prefixes');
-assert.throws(() => cachedWorkerIdentities(cachedSource.replace(`'workerInstalled') === ${WORKER_RUNTIME_REVISION}) return;`, `'workerInstalled') === ${WORKER_RUNTIME_REVISION}) missing();`)), /Unrecognized/);
+// A prefix whose revision guard was mangled parses as application code and is
+// not recorded: hostile lookalikes must not be able to force a SW activation
+// abort (which is itself a probe). The final delivery probe still fails
+// closed on a genuine identity clash.
+assert.deepEqual(cachedWorkerIdentities(cachedSource.replace(`'workerInstalled') === ${WORKER_RUNTIME_REVISION}) return;`, `'workerInstalled') === ${WORKER_RUNTIME_REVISION}) missing();`)), []);
 
 const scope = vm.createContext({ URL, DOMException });
 vm.runInContext(`class WorkerNavigator {get hardwareConcurrency(){return 8}}

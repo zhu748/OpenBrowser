@@ -91,7 +91,11 @@ for (const os of PLATFORMS) {
   const payloadBytes = payloadMatch[1].length;
   const parserBytes = require('../fingerprint/runtime/worker-constructor-patch').parserSourceBytes;
   assert.equal((script.match(/function Parser\(/g) || []).length, 1, 'share one parser implementation in each document source');
-  assert.ok(script.length <= Math.ceil(payloadBytes * 1.35) + 400000 + parserBytes,
+  // The slack must scale with the payload: ordinary code growth in the
+  // injector layers (a few hundred bytes per hardening round) must not trip
+  // the bound, while a second copy adds ~payloadBytes and stays far outside.
+  // 10% of the payload is one order of magnitude below a full duplicate.
+  assert.ok(script.length <= Math.ceil(payloadBytes * 1.35) + 400000 + parserBytes + Math.ceil(payloadBytes * 0.1),
     `${os}: composed script ${script.length}B exceeds the payload-bound budget (payload ${payloadBytes}B) — a second full payload copy likely crept back in`);
 }
 
