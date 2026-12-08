@@ -110,13 +110,11 @@ async function applyToTarget(cdpCall, webSocketDebuggerUrl, fp, profile, options
   state.nativeChangePending = true;
   state.nativeRefreshPending = refreshNative;
 
-  // Page domain must be enabled or addScriptToEvaluateOnNewDocument is a no-op on some hosts.
-  if (refreshDocument) {
-    await invoke('Page.enable', {}).catch(() => {});
-  }
+  const isSubframe = Boolean(options.isSubframe || options.targetType === 'iframe');
 
   // Soft overrides: CDP rejects a second setLocale/setTimezone with
-  // "Another locale override is already in effect" — must not abort the whole inject.
+  // "Another locale override is already in effect" or top-level-only subframe overrides
+  // — must not abort the whole inject.
   const softOverride = async (method, params) => {
     try {
       await invoke(method, params);
@@ -127,20 +125,28 @@ async function applyToTarget(cdpCall, webSocketDebuggerUrl, fp, profile, options
     }
   };
 
+  // Page domain must be enabled or addScriptToEvaluateOnNewDocument is a no-op on some hosts.
+  // Await before firing downstream overrides so cancellation/stalls stop immediately on Page.enable.
+  if (refreshDocument) {
+    await invoke('Page.enable', {}).catch(() => {});
+  }
+
+  const preRegistrationTasks = [];
+
   // Media features at the COMPOSITOR level: Emulation.setEmulatedMedia makes the
   // color-scheme and prefers-* answers agree for CSS `@media` blocks and
   // :root color-scheme rendering, complementing the document-side matchMedia
   // rewrite (which covers JS MediaQueryList reads). Cheap and per-tab.
   if (refreshNative && fp.mediaPreferences) {
     const prefs = fp.mediaPreferences;
-    await softOverride('Emulation.setEmulatedMedia', {
+    preRegistrationTasks.push(softOverride('Emulation.setEmulatedMedia', {
       features: [
         { name: 'prefers-color-scheme', value: String(prefs.colorScheme || 'light') },
         { name: 'prefers-reduced-motion', value: String(prefs.reducedMotion || 'no-preference') },
         { name: 'prefers-contrast', value: String(prefs.contrast || 'no-preference') },
         { name: 'forced-colors', value: String(prefs.forcedColors || 'none') },
       ],
-    });
+    }));
   }
   // Network/Emulation.setUserAgentOverride + UserAgentMetadata (Client Hints)
   if (refreshNative && (fp.userAgent || fp.uaProfile)) {
@@ -155,15 +161,17 @@ async function applyToTarget(cdpCall, webSocketDebuggerUrl, fp, profile, options
       override.userAgentMetadata = undefined;
     }
     // Emulation affects navigator + most page JS
-    await softOverride('Emulation.setUserAgentOverride', override);
+    preRegistrationTasks.push(softOverride('Emulation.setUserAgentOverride', override));
     // Network affects HTTP headers (User-Agent + sec-ch-ua*)
-    await softOverride('Network.enable', {});
-    await softOverride('Network.setUserAgentOverride', {
-      userAgent: override.userAgent,
-      ...(fp.nativeAcceptLanguageConfigured ? {} : { acceptLanguage: override.acceptLanguage || formatAcceptLanguage(acceptLanguage) }),
-      platform: override.platform,
-      userAgentMetadata: isIos ? undefined : override.userAgentMetadata,
-    });
+    preRegistrationTasks.push((async () => {
+      await softOverride('Network.enable', {});
+      await softOverride('Network.setUserAgentOverride', {
+        userAgent: override.userAgent,
+        ...(fp.nativeAcceptLanguageConfigured ? {} : { acceptLanguage: override.acceptLanguage || formatAcceptLanguage(acceptLanguage) }),
+        platform: override.platform,
+        userAgentMetadata: isIos ? undefined : override.userAgentMetadata,
+      });
+    })());
   }
   // Zero desktop layout dimensions retain Chromium's live viewport while
   // synchronizing CSS resolution/screen queries with the declared identity.
@@ -171,75 +179,93 @@ async function applyToTarget(cdpCall, webSocketDebuggerUrl, fp, profile, options
   // it is what makes innerWidth, screen.*, the pixel ratio and pointer type agree inside a
   // desktop window. Emulated touch goes with it, or a phone that cannot answer touch probes is
   // immediately suspicious.
-  if (refreshNative && fp.mobile && fp.screen && !options.isSubframe && options.targetType !== 'iframe') {
+  if (refreshNative && fp.mobile && fp.screen && !isSubframe) {
     const viewport = fp.mobileDevice?.viewport || {};
     const mobileWidth = Math.round(Number(viewport.width) || Number(fp.screen.width) || 360);
     const mobileHeight = Math.round(Number(viewport.height) || Number(fp.screen.height) || 640);
-    await invoke('Emulation.setDeviceMetricsOverride', {
-      width: mobileWidth,
-      height: mobileHeight,
-      deviceScaleFactor: Number(fp.screen.devicePixelRatio) || 3,
-      mobile: true,
-      screenWidth: Math.round(Number(fp.screen.width) || mobileWidth),
-      screenHeight: Math.round(Number(fp.screen.height) || mobileHeight),
-      screenOrientation: { type: 'portraitPrimary', angle: 0 },
-      positionX: 0,
-      positionY: 0,
-    });
-    native.touch = true;
-    await invoke('Emulation.setTouchEmulationEnabled', {
-      enabled: true,
-      maxTouchPoints: Number(fp.maxTouchPoints) || 5,
-    });
-  } else if (refreshNative && fp.screen && !options.isSubframe && options.targetType !== 'iframe') {
+    preRegistrationTasks.push((async () => {
+      await invoke('Emulation.setDeviceMetricsOverride', {
+        width: mobileWidth,
+        height: mobileHeight,
+        deviceScaleFactor: Number(fp.screen.devicePixelRatio) || 3,
+        mobile: true,
+        screenWidth: Math.round(Number(fp.screen.width) || mobileWidth),
+        screenHeight: Math.round(Number(fp.screen.height) || mobileHeight),
+        screenOrientation: { type: 'portraitPrimary', angle: 0 },
+        positionX: 0,
+        positionY: 0,
+      });
+      native.touch = true;
+      await invoke('Emulation.setTouchEmulationEnabled', {
+        enabled: true,
+        maxTouchPoints: Number(fp.maxTouchPoints) || 5,
+      });
+    })());
+  } else if (refreshNative && fp.screen && !isSubframe) {
     // DPR=1 is an override too: clearing metrics would restore a 1.5x/2x host.
     // This command is required; failure must prevent publishing the target.
-    await invoke('Emulation.setDeviceMetricsOverride', {
-      width: 0,
-      height: 0,
-      deviceScaleFactor: Number(fp.screen.devicePixelRatio) || 1,
-      mobile: false,
-      screenWidth: Math.round(Number(fp.screen.width)),
-      screenHeight: Math.round(Number(fp.screen.height)),
-    });
-    if (native.touch) {
-      await invoke('Emulation.setTouchEmulationEnabled', { enabled: false });
-      native.touch = false;
-    }
+    preRegistrationTasks.push((async () => {
+      await invoke('Emulation.setDeviceMetricsOverride', {
+        width: 0,
+        height: 0,
+        deviceScaleFactor: Number(fp.screen.devicePixelRatio) || 1,
+        mobile: false,
+        screenWidth: Math.round(Number(fp.screen.width)),
+        screenHeight: Math.round(Number(fp.screen.height)),
+      });
+      if (native.touch) {
+        await invoke('Emulation.setTouchEmulationEnabled', { enabled: false });
+        native.touch = false;
+      }
+    })());
   }
   if ((timezone || native.timezone) && (refreshDynamic || timezone !== native.timezone)) {
     // A timeout can follow a successful remote set. Keep enough state to
     // remove a possibly installed override even if the command rejects.
-    if (timezone) native.timezone = timezone;
-    await softOverride('Emulation.setTimezoneOverride', { timezoneId: timezone });
-    native.timezone = timezone;
+    preRegistrationTasks.push((async () => {
+      if (timezone) native.timezone = timezone;
+      await softOverride('Emulation.setTimezoneOverride', { timezoneId: timezone });
+      native.timezone = timezone;
+    })());
   }
+  const geoInvoke = isSubframe ? softOverride : invoke;
   const syncGeoPermission = async () => {
     if (permission === 'prompt' && !native.permissionOverride) return;
     if (!refreshDynamic && permission === native.permission) return;
     native.permissionOverride = true;
-    await invoke('Browser.setPermission', {
+    await geoInvoke('Browser.setPermission', {
       permission: { name: 'geolocation' },
       setting: permission,
     });
     native.permission = permission;
   };
-  // Revoke permission before removing emulated coordinates, and install the
-  // replacement coordinates before granting access.
-  if (permission !== 'granted') await syncGeoPermission();
-  if (position) {
-    const positionKey = JSON.stringify(position);
-    if (refreshDynamic || native.geolocation !== positionKey) {
-      native.geolocation = positionKey;
-      await invoke('Emulation.setGeolocationOverride', position);
-    }
-  } else if (native.geolocation) {
-    await invoke('Emulation.clearGeolocationOverride', {});
-    native.geolocation = null;
+  const needsGeoSync = (permission !== 'granted' && (native.permissionOverride || permission !== native.permission) && (refreshDynamic || permission !== native.permission))
+    || Boolean(position) || Boolean(native.geolocation)
+    || (permission === 'granted' && (refreshDynamic || permission !== native.permission));
+  if (needsGeoSync) {
+    preRegistrationTasks.push((async () => {
+      // Revoke permission before removing emulated coordinates, and install the
+      // replacement coordinates before granting access.
+      if (permission !== 'granted') await syncGeoPermission();
+      if (position) {
+        const positionKey = JSON.stringify(position);
+        if (refreshDynamic || native.geolocation !== positionKey) {
+          native.geolocation = positionKey;
+          await geoInvoke('Emulation.setGeolocationOverride', position);
+        }
+      } else if (native.geolocation) {
+        await geoInvoke('Emulation.clearGeolocationOverride', {});
+        native.geolocation = null;
+      }
+      if (permission === 'granted') await syncGeoPermission();
+    })());
   }
-  if (permission === 'granted') await syncGeoPermission();
   if (refreshNative && fp.languages?.[0]) {
-    await softOverride('Emulation.setLocaleOverride', { locale: fp.languages[0] });
+    preRegistrationTasks.push(softOverride('Emulation.setLocaleOverride', { locale: fp.languages[0] }));
+  }
+
+  if (preRegistrationTasks.length > 0) {
+    await Promise.all(preRegistrationTasks);
   }
 
   // Register for future documents first (start page navigation depends on this).

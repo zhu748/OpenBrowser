@@ -32,26 +32,26 @@ module.exports = `  // --- fonts ---
             return Reflect.get(target, prop, target);
           },
         });
-        const patched = nativeLike(async function queryLocalFonts(options) {
+        const patched = nativeLike(function queryLocalFonts(options) {
           // The native method decides whether the call is legal at all - it rejects for a receiver
           // that is not the window - so it is always consulted first and its rejection propagates
           // unchanged. Its result is only ever used as the shape template, so a tolerated receiver
           // still cannot be a way to read the host list, and the fresh payload has to be carried by
           // the persona list instead.
-          const answered = await original.apply(this, arguments);
-          let template = answered && answered.length ? answered[0] : null;
-          if (!template) {
-            const host = await original.call(globalThis);
-            template = host && host.length ? host[0] : null;
-          }
-          if (!template) return answered;
-          const blob = typeof template.blob === 'function' ? template.blob.bind(template) : undefined;
-          const wanted = options && Array.isArray(options.postscriptNames)
-            ? new Set(options.postscriptNames.map((name) => String(name)))
-            : null;
-          return personaFonts
-            .filter((family) => !wanted || wanted.has(postscriptNameOf(family)))
-            .map((family) => entryFor(template, family, blob));
+          return original.apply(this, arguments).then((answered) => {
+            const first = answered && answered.length ? answered[0] : null;
+            if (first) return [first, answered];
+            return original.call(globalThis).then((host) => [host && host.length ? host[0] : null, answered]);
+          }).then(([template, answered]) => {
+            if (!template) return answered;
+            const blob = typeof template.blob === 'function' ? template.blob.bind(template) : undefined;
+            const wanted = options && Array.isArray(options.postscriptNames)
+              ? new Set(options.postscriptNames.map((name) => String(name)))
+              : null;
+            return personaFonts
+              .filter((family) => !wanted || wanted.has(postscriptNameOf(family)))
+              .map((family) => entryFor(template, family, blob));
+          });
         }, original);
         Object.defineProperty(globalThis, 'queryLocalFonts', { configurable: true, enumerable: true, writable: true, value: patched });
       }
@@ -111,7 +111,10 @@ module.exports = `  // --- fonts ---
           return String(match[1] ?? match[2] ?? match[3] ?? '').trim();
         };
         const nativeCtor = function FontFace(family, source, descriptors) {
-          const face = new NativeFontFace(family, source, descriptors);
+          if (!new.target) {
+            throw new TypeError("Failed to construct 'FontFace': Please use the 'new' operator, this DOM object cannot be initialized without it.");
+          }
+          const face = Reflect.construct(NativeFontFace, [family, source, descriptors], new.target);
           try {
             const localTarget = parseLocalSourceFamily(source);
             if (localTarget !== null) localOnlyFamily.set(face, localTarget);
@@ -125,6 +128,14 @@ module.exports = `  // --- fonts ---
             writable: false,
             enumerable: false,
             configurable: false,
+          });
+        } catch (_) {}
+        try {
+          Object.defineProperty(NativeFontFace.prototype, 'constructor', {
+            value: cleanCtor,
+            writable: true,
+            enumerable: false,
+            configurable: true,
           });
         } catch (_) {}
         Object.defineProperty(globalThis, 'FontFace', { configurable: true, enumerable: false, writable: true, value: cleanCtor });
@@ -299,6 +310,7 @@ module.exports = `  // --- fonts ---
             return nativeGet.call(this);
           }, nativeGet, 'get font', 0),
           set: nativeLike(function font(value) {
+            nativeGet.call(this);
             const original = String(value);
             const clean = sanitizeFontShorthand(original);
             if (clean === original) {

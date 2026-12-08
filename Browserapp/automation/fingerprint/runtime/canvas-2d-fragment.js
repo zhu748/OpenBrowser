@@ -129,7 +129,8 @@ function installMeasureTextJitter(proto, replace, measureJitterCache, sanitizeFo
     }
     const tm = call.value;
     try {
-      const { jitter, widthJitter } = measureJitterCache.get(String(this.font || ''), call.text);
+      const metricFont = String(this.font || '');
+      const { jitter, widthJitter } = measureJitterCache.get(sanitizeFont ? sanitizeFont(metricFont) : metricFont, call.text);
       return new Proxy(tm, {
         get(target, prop) {
           if (prop === 'constructor') return target.constructor;

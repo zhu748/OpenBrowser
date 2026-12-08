@@ -129,7 +129,8 @@ class RequestHeaderRewriter {
     }
 
     this.nativeAcceptLanguageConfigured = Boolean(fp.nativeAcceptLanguageConfigured);
-    this.supportsClientHints = Boolean(uaProfile.metadata && /(?:Chrome|Chromium|Edg)\//i.test(uaProfile.userAgent || ua));
+    const isIosPersona = osKey === "ios" || /iphone|ipad|ipod/i.test(uaProfile.userAgent || ua);
+    this.supportsClientHints = !isIosPersona && Boolean(uaProfile.metadata && /(?:Chrome|Chromium|Edg)\//i.test(uaProfile.userAgent || ua));
     this.persona = {
       userAgent: override.userAgent || uaProfile.userAgent || ua,
       acceptLanguage: acceptLanguageHeader || override.acceptLanguage,

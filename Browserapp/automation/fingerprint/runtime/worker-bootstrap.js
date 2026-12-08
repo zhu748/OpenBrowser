@@ -55,25 +55,57 @@ ${canvasNoise ? canvasNoiseRuntime : ''}
   for (const key of ['__obWorkerIdentityApplied', '__obImportSession', '__obPersonaUrl']) {
     try { delete globalThis[key]; } catch (_) {}
   }
-  const nativeLike = (wrapper, original, nameOverride, lengthOverride, isConstructor = false) => {
+  const nativeLike = (wrapper, original, nameOverride, lengthOverride, isConstructor = false, onInner = null) => {
     if (typeof wrapper !== 'function') return wrapper;
     const fnName = nameOverride !== undefined ? nameOverride : (original ? original.name : (wrapper.name || ''));
     const fnLength = lengthOverride !== undefined ? lengthOverride : (original ? original.length : wrapper.length);
     let clean;
     if (isConstructor) {
-      clean = wrapper;
-      try { Object.defineProperty(clean, 'name', { configurable: true, value: fnName }); } catch (_) {}
-      try { Object.defineProperty(clean, 'length', { configurable: true, value: fnLength }); } catch (_) {}
+      try { Object.defineProperty(wrapper, 'name', { configurable: true, value: fnName }); } catch (_) {}
+      try { Object.defineProperty(wrapper, 'length', { configurable: true, value: fnLength }); } catch (_) {}
+      clean = new Proxy(wrapper, {});
+      if (typeof onInner === 'function') onInner(clean);
     } else {
+      let innerClean;
       const holder = {
         [fnName](...args) {
-          return wrapper.apply(this, args);
+          try {
+            const ret = wrapper.apply(this, args);
+            if (ret && typeof ret.then === 'function') {
+              let marker = null;
+              if (typeof Error.captureStackTrace === 'function') {
+                try {
+                  marker = {};
+                  Error.captureStackTrace(marker, innerClean);
+                } catch (_) { marker = null; }
+              }
+              return ret.then(undefined, (err) => {
+                try {
+                  if (err && typeof err.stack === 'string' && marker && typeof marker.stack === 'string') {
+                    const nl = String.fromCharCode(10);
+                    const lines = err.stack.split(nl);
+                    const mLines = marker.stack.split(nl);
+                    const callerTop = mLines[1] || '';
+                    const cutIdx = callerTop ? lines.indexOf(callerTop, 1) : -1;
+                    if (cutIdx > 1) {
+                      err.stack = [lines[0], ...lines.slice(cutIdx)].join(nl);
+                    }
+                  }
+                } catch (_) {}
+                throw err;
+              });
+            }
+            return ret;
+          } catch (err) {
+            throw stripStackFrame(err, innerClean, fnName);
+          }
         }
       };
-      clean = holder[fnName];
-      try { Object.defineProperty(clean, 'length', { configurable: true, value: fnLength }); } catch (_) {}
+      innerClean = holder[fnName];
+      try { Object.defineProperty(innerClean, 'length', { configurable: true, value: fnLength }); } catch (_) {}
+      if (typeof onInner === 'function') onInner(innerClean);
+      clean = new Proxy(innerClean, {});
     }
-    if (!isConstructor) clean = new Proxy(clean, {});
     const nativeStr = (typeof original === 'function')
       ? (sources.get(original) || originalToString.call(original))
       : ('function ' + fnName + '() { [native code] }');
@@ -81,22 +113,16 @@ ${canvasNoise ? canvasNoiseRuntime : ''}
     try { sources.set(wrapper, nativeStr); } catch (_) {}
     return clean;
   };
-  // Workers are probed independently of the page, so the accessors installed here need the
-  // same native disguise: real WorkerNavigator getters stringify as [native code].
-  const nativeAccessor = (key, desc) => {
-    if (desc && typeof desc.get === 'function') {
-      try { Object.defineProperty(desc.get, 'name', { configurable: true, value: 'get ' + key }); } catch (_) {}
-      try { Object.defineProperty(desc.get, 'length', { configurable: true, value: 0 }); } catch (_) {}
-      try { sources.set(desc.get, 'function get ' + key + '() { [native code] }'); } catch (_) {}
-    }
-    return desc;
-  };
   const stripStackFrame = (err, fn, frameName) => {
     if (!err) return err;
+    let captured = false;
     if (typeof Error.captureStackTrace === 'function' && typeof fn === 'function') {
-      try { Error.captureStackTrace(err, fn); } catch (_) {}
+      try {
+        Error.captureStackTrace(err, fn);
+        captured = true;
+      } catch (_) {}
     }
-    if (typeof err.stack === 'string') {
+    if (!captured && typeof err.stack === 'string') {
       const nl = String.fromCharCode(10);
       const lines = err.stack.split(nl);
       const baseName = (frameName && frameName.indexOf('get ') === 0) ? frameName.slice(4) : '';
@@ -107,8 +133,53 @@ ${canvasNoise ? canvasNoiseRuntime : ''}
     }
     return err;
   };
+  const nativeGetter = (key, fn) => {
+    if (typeof fn !== 'function') return fn;
+    let innerGetter;
+    const holder = {
+      get [key]() {
+        try {
+          return fn.call(this);
+        } catch (err) {
+          stripStackFrame(err, innerGetter, 'get ' + key);
+          throw err;
+        }
+      }
+    };
+    innerGetter = Object.getOwnPropertyDescriptor(holder, key).get;
+    try { Object.defineProperty(innerGetter, 'name', { configurable: true, value: 'get ' + key }); } catch (_) {}
+    try { Object.defineProperty(innerGetter, 'length', { configurable: true, value: 0 }); } catch (_) {}
+    const getter = new Proxy(innerGetter, {});
+    try { sources.set(getter, 'function get ' + key + '() { [native code] }'); } catch (_) {}
+    return getter;
+  };
+  // Workers are probed independently of the page, so the accessors installed here need the
+  // same native disguise: real WorkerNavigator getters stringify as [native code].
+  const nativeAccessor = (key, desc) => {
+    if (desc && typeof desc.get === 'function') desc.get = nativeGetter(key, desc.get);
+    if (desc && typeof desc.set === 'function') {
+      const origSet = desc.set;
+      let innerSetter;
+      const holder = {
+        set [key](value) {
+          try {
+            return origSet.call(this, value);
+          } catch (err) {
+            stripStackFrame(err, innerSetter, 'set ' + key);
+            throw err;
+          }
+        }
+      };
+      innerSetter = Object.getOwnPropertyDescriptor(holder, key).set;
+      try { Object.defineProperty(innerSetter, 'name', { configurable: true, value: 'set ' + key }); } catch (_) {}
+      try { Object.defineProperty(innerSetter, 'length', { configurable: true, value: 1 }); } catch (_) {}
+      desc.set = new Proxy(innerSetter, {});
+      try { sources.set(desc.set, 'function set ' + key + '() { [native code] }'); } catch (_) {}
+    }
+    return desc;
+  };
   const makeNativeWorkerGetter = (key, getValue) => {
-    let getter;
+    let innerGetter;
     const holder = {
       get [key]() {
         let isWorkerNav = this === nativeNavigator && nativeNavigator !== null;
@@ -117,15 +188,21 @@ ${canvasNoise ? canvasNoiseRuntime : ''}
         }
         if (!isWorkerNav) {
           const err = new nativeTypeError('Illegal invocation');
-          stripStackFrame(err, getter, 'get ' + key);
+          stripStackFrame(err, innerGetter, 'get ' + key);
           throw err;
         }
-        return getValue.call(this);
+        try {
+          return getValue.call(this);
+        } catch (err) {
+          stripStackFrame(err, innerGetter, 'get ' + key);
+          throw err;
+        }
       }
     };
-    getter = new Proxy(Object.getOwnPropertyDescriptor(holder, key).get, {});
-    try { Object.defineProperty(getter, 'name', { configurable: true, value: 'get ' + key }); } catch (_) {}
-    try { Object.defineProperty(getter, 'length', { configurable: true, value: 0 }); } catch (_) {}
+    innerGetter = Object.getOwnPropertyDescriptor(holder, key).get;
+    try { Object.defineProperty(innerGetter, 'name', { configurable: true, value: 'get ' + key }); } catch (_) {}
+    try { Object.defineProperty(innerGetter, 'length', { configurable: true, value: 0 }); } catch (_) {}
+    const getter = new Proxy(innerGetter, {});
     try { sources.set(getter, 'function get ' + key + '() { [native code] }'); } catch (_) {}
     return getter;
   };
@@ -293,21 +370,19 @@ ${canvasNoise ? canvasNoiseRuntime : ''}
         patchedUaAccessors.add(key);
         return true;
       };
-      const ensureUaMethod = (key, serve) => {
+      const ensureUaMethod = (key, makeServe) => {
         if (!uaProto || patchedUaMethods.has(key)) return Boolean(uaProto);
         const descriptor = Object.getOwnPropertyDescriptor(uaProto, key);
         if (!descriptor || typeof descriptor.value !== 'function') return false;
         const nativeMethod = descriptor.value;
         try {
+          let innerClean = null;
+          const serve = makeServe(nativeMethod, () => innerClean);
           Object.defineProperty(uaProto, key, {
             configurable: descriptor.configurable,
             enumerable: descriptor.enumerable,
             writable: descriptor.writable,
-            value: nativeLike(function (...args) {
-              const state = uaDataStates.get(this);
-              if (state) return serve.apply(this, args);
-              return nativeMethod.apply(this, args);
-            }, nativeMethod, key, nativeMethod.length),
+            value: nativeLike(serve, nativeMethod, key, nativeMethod.length, false, (fn) => { innerClean = fn; }),
           });
         } catch (_) { return false; }
         patchedUaMethods.add(key);
@@ -332,30 +407,31 @@ ${canvasNoise ? canvasNoiseRuntime : ''}
         for (const hint of hints) if (Object.prototype.hasOwnProperty.call(all, hint)) out[hint] = copy(all[hint]);
         return out;
       };
-      const serveHighEntropy = function getHighEntropyValues(hints) {
+      const makeServeHighEntropy = (_nativeMethod, getStripTarget) => function getHighEntropyValues(hints) {
         try {
           const state = uaDataStates.get(this);
-          if (!state) throw new TypeError('Illegal invocation');
-          if (!arguments.length) throw new TypeError("Failed to execute 'getHighEntropyValues' on 'NavigatorUAData': 1 argument required, but only 0 present.");
-          if (hints === null || !['object', 'function'].includes(typeof hints)) throw new TypeError('The provided value cannot be converted to a sequence.');
+          if (!state) throw new nativeTypeError("Failed to execute 'getHighEntropyValues' on 'NavigatorUAData': Illegal invocation");
+          if (!arguments.length) throw new nativeTypeError("Failed to execute 'getHighEntropyValues' on 'NavigatorUAData': 1 argument required, but only 0 present.");
+          if (hints === null || !['object', 'function'].includes(typeof hints)) throw new nativeTypeError("Failed to execute 'getHighEntropyValues' on 'NavigatorUAData': The provided value cannot be converted to a sequence.");
           const iterator = hints[Symbol.iterator];
-          if (typeof iterator !== 'function') throw new TypeError('The object must have a callable @@iterator property.');
+          if (typeof iterator !== 'function') throw new nativeTypeError("Failed to execute 'getHighEntropyValues' on 'NavigatorUAData': The object must have a callable @@iterator property.");
           const values = Array.from({ [Symbol.iterator]: () => iterator.call(hints) }, (item) => {
-            if (typeof item === 'symbol') throw new TypeError('Cannot convert a Symbol value to a string');
+            if (typeof item === 'symbol') throw new nativeTypeError('Cannot convert a Symbol value to a string');
             return String(item);
           });
           return values.includes('formFactors')
             ? formFactorsReady.then(supported => highEntropyValue(state, values, supported))
             : Promise.resolve(highEntropyValue(state, values));
         } catch (error) {
-          stripStackFrame(error, serveHighEntropy, 'getHighEntropyValues');
+          stripStackFrame(error, (typeof getStripTarget === 'function' && getStripTarget()) || undefined, 'getHighEntropyValues');
           return Promise.reject(error);
         }
       };
-      const serveUaJSON = function toJSON() {
+      const makeServeUaJSON = (nativeMethod) => function toJSON() {
         const state = uaDataStates.get(this);
-        if (!state) throw new TypeError('Illegal invocation');
-        return { brands: state.brands.map((item) => ({ ...item })), mobile: state.mobile, platform: state.platform };
+        if (state) return { brands: state.brands.map((item) => ({ ...item })), mobile: state.mobile, platform: state.platform };
+        if (typeof nativeMethod === 'function') return nativeMethod.apply(this, arguments);
+        throw new nativeTypeError('Illegal invocation');
       };
       const makeUaData = () => {
         const value = Object.create(uaProto || Object.prototype);
@@ -365,16 +441,17 @@ ${canvasNoise ? canvasNoiseRuntime : ''}
             Object.defineProperty(value, key, { configurable: true, enumerable: true, value: key === 'brands' ? publicBrands : uaDataState[key] });
           }
         }
-        if (!ensureUaMethod('getHighEntropyValues', serveHighEntropy)) {
+        if (!ensureUaMethod('getHighEntropyValues', makeServeHighEntropy)) {
+          let fbGehInner = null;
           Object.defineProperty(value, 'getHighEntropyValues', {
             configurable: true, enumerable: true, writable: true,
-            value: nativeLike(serveHighEntropy, null, 'getHighEntropyValues', 1),
+            value: nativeLike(makeServeHighEntropy(null, () => fbGehInner), null, 'getHighEntropyValues', 1, false, (fn) => { fbGehInner = fn; }),
           });
         }
-        if (!ensureUaMethod('toJSON', serveUaJSON)) {
+        if (!ensureUaMethod('toJSON', makeServeUaJSON)) {
           Object.defineProperty(value, 'toJSON', {
             configurable: true, enumerable: true, writable: true,
-            value: nativeLike(serveUaJSON, null, 'toJSON', 0),
+            value: nativeLike(makeServeUaJSON(null), null, 'toJSON', 0),
           });
         }
         return value;

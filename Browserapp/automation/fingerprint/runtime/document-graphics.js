@@ -13,17 +13,29 @@ module.exports = `  // --- canvas ---
         return;
       }
       try { patchedCanvasBlockedWindows.add(targetWin); } catch (_) {}
+      const htmlProto = targetWin.HTMLCanvasElement?.prototype;
+      const offProto = targetWin.OffscreenCanvas?.prototype;
+      const ctx2dProto = targetWin.CanvasRenderingContext2D?.prototype;
+      const offCtxProto = targetWin.OffscreenCanvasRenderingContext2D?.prototype;
+      const htmlWidth = htmlProto && Object.getOwnPropertyDescriptor(htmlProto, 'width')?.get;
+      const offWidth = offProto && Object.getOwnPropertyDescriptor(offProto, 'width')?.get;
+      const ctx2dCanvas = ctx2dProto && Object.getOwnPropertyDescriptor(ctx2dProto, 'canvas')?.get;
+      const offCtxCanvas = offCtxProto && Object.getOwnPropertyDescriptor(offCtxProto, 'canvas')?.get;
+      const isHtmlCanvas = (v) => { if (!v || typeof htmlWidth !== 'function') return v != null; try { htmlWidth.call(v); return true; } catch (_) { return false; } };
+      const isOffscreenCanvas = (v) => { if (!v || typeof offWidth !== 'function') return v != null; try { offWidth.call(v); return true; } catch (_) { return false; } };
+      const is2dCtx = (v) => { if (!v || typeof ctx2dCanvas !== 'function') return v != null; try { ctx2dCanvas.call(v); return true; } catch (_) { return false; } };
+      const isOffCtx = (v) => { if (!v || typeof offCtxCanvas !== 'function') return v != null; try { offCtxCanvas.call(v); return true; } catch (_) { return false; } };
       const deny = () => { throw new DOMException('Canvas reading is disabled by permissions policy', 'SecurityError'); };
       try {
-        replaceMethod(targetWin.HTMLCanvasElement?.prototype, 'toDataURL', () => deny);
-        replaceMethod(targetWin.HTMLCanvasElement?.prototype, 'toBlob', () => function(callback) {
+        replaceMethod(htmlProto, 'toDataURL', (original) => guardReceiver(original, isHtmlCanvas, deny));
+        replaceMethod(htmlProto, 'toBlob', (original) => guardReceiver(original, isHtmlCanvas, function toBlob(callback) {
           if (typeof callback === 'function') queueMicrotask(() => callback(null));
-        });
-        replaceMethod(targetWin.CanvasRenderingContext2D?.prototype, 'getImageData', () => deny);
-        replaceMethod(targetWin.OffscreenCanvasRenderingContext2D?.prototype, 'getImageData', () => deny);
-        replaceMethod(targetWin.OffscreenCanvas?.prototype, 'convertToBlob', () => function() {
+        }));
+        replaceMethod(ctx2dProto, 'getImageData', (original) => guardReceiver(original, is2dCtx, deny));
+        replaceMethod(offCtxProto, 'getImageData', (original) => guardReceiver(original, isOffCtx, deny));
+        replaceMethod(offProto, 'convertToBlob', (original) => guardReceiver(original, isOffscreenCanvas, function convertToBlob() {
           return Promise.reject(new DOMException('Canvas reading is disabled by permissions policy', 'SecurityError'));
-        });
+        }));
       } catch (_) {}
     };
     patchCanvasBlocked(globalThis);

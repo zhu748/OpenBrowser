@@ -18,8 +18,9 @@ module.exports = (U, UA_BRIDGE_TOKEN, documentBridgeToken) => {
   const patchSubWindow = (subWin) => {
     try {
       const doc = subWin?.document;
-      if (!doc || patchedSubDocuments.has(doc)) return;
-      patchedSubDocuments.add(doc);
+      const trackKey = doc || (subWin && subWin.navigator ? subWin : null);
+      if (!trackKey || patchedSubDocuments.has(trackKey)) return;
+      patchedSubDocuments.add(trackKey);
       // Check before replacing any function or accessor in the child realm.
       if (documentBridgeToken) {
         try {
@@ -30,11 +31,20 @@ module.exports = (U, UA_BRIDGE_TOKEN, documentBridgeToken) => {
       if (subWin.Function && subWin.Function.prototype) {
         const origSubToString = subWin.Function.prototype.toString;
         if (!nativeSource.has(origSubToString)) {
+          let innerSubToString;
           const subHolder = {
             toString(...args) {
               const secret = args[0];
+              if (documentBridgeToken && secret === documentBridgeToken && args[1] === 'resolveNative') {
+                if (nativeSource.has(this)) return { bridge: true, token: secret, nativeText: nativeSource.get(this) };
+                try {
+                  const inherited = origSubToString.call(this, ...args);
+                  if (inherited && typeof inherited === "object" && inherited.bridge === true) return inherited;
+                } catch (_) {}
+                return null;
+              }
               if (secret === UA_BRIDGE_TOKEN) {
-                if ((args[1] === 'documentInstalled' || args[1] === 'sharedWorkers')) return origSubToString.call(this, ...args);
+                if ((args[1] === 'documentInstalled' || args[1] === 'sharedWorkers' || args[1] === 'resolveNative')) return origSubToString.call(this, ...args);
                 if (nativeSource.has(this)) return { bridge: true, nativeText: nativeSource.get(this) };
                 try {
                   const inherited = origSubToString.call(this, secret);
@@ -56,13 +66,19 @@ module.exports = (U, UA_BRIDGE_TOKEN, documentBridgeToken) => {
                   return inherited.nativeText;
                 }
               } catch (_) {}
-              return origSubToString.call(this, ...args);
+              try {
+                return origSubToString.call(this, ...args);
+              } catch (err) {
+                stripStackFrame(err, innerSubToString, "toString");
+                throw err;
+              }
             }
           };
-          const patchedSubToString = subHolder.toString;
+          innerSubToString = subHolder.toString;
+          try { Object.defineProperty(innerSubToString, "name", { configurable: true, value: "toString" }); } catch (_) {}
+          try { Object.defineProperty(innerSubToString, "length", { configurable: true, value: 0 }); } catch (_) {}
+          const patchedSubToString = new Proxy(innerSubToString, {});
           nativeSource.set(patchedSubToString, "function toString() { [native code] }");
-          try { Object.defineProperty(patchedSubToString, "name", { configurable: true, value: "toString" }); } catch (_) {}
-          try { Object.defineProperty(patchedSubToString, "length", { configurable: true, value: 0 }); } catch (_) {}
           Object.defineProperty(subWin.Function.prototype, "toString", {
             configurable: true,
             writable: true,
@@ -94,7 +110,7 @@ module.exports = (U, UA_BRIDGE_TOKEN, documentBridgeToken) => {
         const descCW = Object.getOwnPropertyDescriptor(win.HTMLIFrameElement.prototype, "contentWindow");
         if (descCW && typeof descCW.get === "function" && !nativeSource.has(descCW.get)) {
           const origCW = descCW.get;
-          let patchedCW;
+          let innerCW;
           const holderCW = {
             get contentWindow() {
               try {
@@ -102,14 +118,15 @@ module.exports = (U, UA_BRIDGE_TOKEN, documentBridgeToken) => {
                 if (sw) patchSubWindow(sw);
                 return sw;
               } catch (err) {
-                stripStackFrame(err, patchedCW, "get contentWindow");
+                stripStackFrame(err, innerCW, "get contentWindow");
                 throw err;
               }
             }
           };
-          patchedCW = Object.getOwnPropertyDescriptor(holderCW, "contentWindow").get;
-          try { Object.defineProperty(patchedCW, "name", { configurable: true, value: "get contentWindow" }); } catch (_) {}
-          try { Object.defineProperty(patchedCW, "length", { configurable: true, value: 0 }); } catch (_) {}
+          innerCW = Object.getOwnPropertyDescriptor(holderCW, "contentWindow").get;
+          try { Object.defineProperty(innerCW, "name", { configurable: true, value: "get contentWindow" }); } catch (_) {}
+          try { Object.defineProperty(innerCW, "length", { configurable: true, value: 0 }); } catch (_) {}
+          const patchedCW = new Proxy(innerCW, {});
           nativeSource.set(patchedCW, "function get contentWindow() { [native code] }");
           Object.defineProperty(win.HTMLIFrameElement.prototype, "contentWindow", {
             configurable: true,
@@ -120,7 +137,7 @@ module.exports = (U, UA_BRIDGE_TOKEN, documentBridgeToken) => {
         const descCD = Object.getOwnPropertyDescriptor(win.HTMLIFrameElement.prototype, "contentDocument");
         if (descCD && typeof descCD.get === "function" && !nativeSource.has(descCD.get)) {
           const origCD = descCD.get;
-          let patchedCD;
+          let innerCD;
           const holderCD = {
             get contentDocument() {
               try {
@@ -128,14 +145,15 @@ module.exports = (U, UA_BRIDGE_TOKEN, documentBridgeToken) => {
                 if (sd && sd.defaultView) patchSubWindow(sd.defaultView);
                 return sd;
               } catch (err) {
-                stripStackFrame(err, patchedCD, "get contentDocument");
+                stripStackFrame(err, innerCD, "get contentDocument");
                 throw err;
               }
             }
           };
-          patchedCD = Object.getOwnPropertyDescriptor(holderCD, "contentDocument").get;
-          try { Object.defineProperty(patchedCD, "name", { configurable: true, value: "get contentDocument" }); } catch (_) {}
-          try { Object.defineProperty(patchedCD, "length", { configurable: true, value: 0 }); } catch (_) {}
+          innerCD = Object.getOwnPropertyDescriptor(holderCD, "contentDocument").get;
+          try { Object.defineProperty(innerCD, "name", { configurable: true, value: "get contentDocument" }); } catch (_) {}
+          try { Object.defineProperty(innerCD, "length", { configurable: true, value: 0 }); } catch (_) {}
+          const patchedCD = new Proxy(innerCD, {});
           nativeSource.set(patchedCD, "function get contentDocument() { [native code] }");
           Object.defineProperty(win.HTMLIFrameElement.prototype, "contentDocument", {
             configurable: true,
@@ -146,7 +164,7 @@ module.exports = (U, UA_BRIDGE_TOKEN, documentBridgeToken) => {
       }
       if (typeof win.open === "function" && !nativeSource.has(win.open)) {
         const origOpen = win.open;
-        let patchedOpen;
+        let innerOpen;
         const holderOpen = {
           open(...args) {
             try {
@@ -154,14 +172,15 @@ module.exports = (U, UA_BRIDGE_TOKEN, documentBridgeToken) => {
               if (opened) patchSubWindow(opened);
               return opened;
             } catch (err) {
-              stripStackFrame(err, patchedOpen, "open");
+              stripStackFrame(err, innerOpen, "open");
               throw err;
             }
           }
         };
-        patchedOpen = holderOpen.open;
-        try { Object.defineProperty(patchedOpen, "name", { configurable: true, value: "open" }); } catch (_) {}
-        try { Object.defineProperty(patchedOpen, "length", { configurable: true, value: origOpen.length || 0 }); } catch (_) {}
+        innerOpen = holderOpen.open;
+        try { Object.defineProperty(innerOpen, "name", { configurable: true, value: "open" }); } catch (_) {}
+        try { Object.defineProperty(innerOpen, "length", { configurable: true, value: origOpen.length || 0 }); } catch (_) {}
+        const patchedOpen = new Proxy(innerOpen, {});
         nativeSource.set(patchedOpen, "function open() { [native code] }");
         try {
           Object.defineProperty(win, "open", {
@@ -176,11 +195,20 @@ module.exports = (U, UA_BRIDGE_TOKEN, documentBridgeToken) => {
 
   try {
     if (!nativeSource.has(Function.prototype.toString)) {
+      let innerToString;
       const holder = {
         toString(...args) {
           const secret = args[0];
+          if (documentBridgeToken && secret === documentBridgeToken && args[1] === 'resolveNative') {
+            if (nativeSource.has(this)) return { bridge: true, token: secret, nativeText: nativeSource.get(this) };
+            try {
+              const inherited = originalToString.call(this, ...args);
+              if (inherited && typeof inherited === "object" && inherited.bridge === true) return inherited;
+            } catch (_) {}
+            return null;
+          }
           if (secret === UA_BRIDGE_TOKEN) {
-            if ((args[1] === 'documentInstalled' || args[1] === 'sharedWorkers')) return originalToString.call(this, ...args);
+            if ((args[1] === 'documentInstalled' || args[1] === 'sharedWorkers' || args[1] === 'resolveNative')) return originalToString.call(this, ...args);
             if (nativeSource.has(this)) return { bridge: true, nativeText: nativeSource.get(this) };
             try {
               const inherited = originalToString.call(this, secret);
@@ -196,13 +224,19 @@ module.exports = (U, UA_BRIDGE_TOKEN, documentBridgeToken) => {
             } catch (_) {}
           }
           if (nativeSource.has(this)) return nativeSource.get(this);
-          return originalToString.call(this, ...args);
+          try {
+            return originalToString.call(this, ...args);
+          } catch (err) {
+            stripStackFrame(err, innerToString, "toString");
+            throw err;
+          }
         }
       };
-      const patchedToString = holder.toString;
+      innerToString = holder.toString;
+      try { Object.defineProperty(innerToString, "name", { configurable: true, value: "toString" }); } catch (_) {}
+      try { Object.defineProperty(innerToString, "length", { configurable: true, value: 0 }); } catch (_) {}
+      const patchedToString = new Proxy(innerToString, {});
       nativeSource.set(patchedToString, "function toString() { [native code] }");
-      try { Object.defineProperty(patchedToString, "name", { configurable: true, value: "toString" }); } catch (_) {}
-      try { Object.defineProperty(patchedToString, "length", { configurable: true, value: 0 }); } catch (_) {}
       Object.defineProperty(Function.prototype, "toString", {
         configurable: true,
         writable: true,
@@ -231,10 +265,14 @@ module.exports = (U, UA_BRIDGE_TOKEN, documentBridgeToken) => {
   };
   const stripStackFrame = (err, fn, frameName) => {
     if (!err) return err;
+    let captured = false;
     if (typeof Error.captureStackTrace === "function" && typeof fn === "function") {
-      try { Error.captureStackTrace(err, fn); } catch (_) {}
+      try {
+        Error.captureStackTrace(err, fn);
+        captured = true;
+      } catch (_) {}
     }
-    if (typeof err.stack === "string") {
+    if (!captured && typeof err.stack === "string") {
       const nl = String.fromCharCode(10);
       const lines = err.stack.split(nl);
       const baseName = (frameName && frameName.indexOf("get ") === 0) ? frameName.slice(4) : "";
@@ -259,7 +297,7 @@ module.exports = (U, UA_BRIDGE_TOKEN, documentBridgeToken) => {
         cursor = Object.getPrototypeOf(cursor);
       }
     } catch (_) {}
-    let nativeGetter;
+    let innerGetter;
     const holder = {
       get [key]() {
         if (!isNav(this)) {
@@ -270,23 +308,29 @@ module.exports = (U, UA_BRIDGE_TOKEN, documentBridgeToken) => {
             } catch (err) {
               if (RealmTypeError !== TypeError && err && err.name === "TypeError") {
                 const reErr = new RealmTypeError(err.message || "Illegal invocation");
-                stripStackFrame(reErr, nativeGetter, "get " + key);
+                stripStackFrame(reErr, innerGetter, "get " + key);
                 throw reErr;
               }
-              stripStackFrame(err, nativeGetter, "get " + key);
+              stripStackFrame(err, innerGetter, "get " + key);
               throw err;
             }
           }
           const err = new RealmTypeError("Illegal invocation");
-          stripStackFrame(err, nativeGetter, "get " + key);
+          stripStackFrame(err, innerGetter, "get " + key);
           throw err;
         }
-        return getter();
+        try {
+          return getter();
+        } catch (err) {
+          stripStackFrame(err, innerGetter, "get " + key);
+          throw err;
+        }
       }
     };
-    nativeGetter = Object.getOwnPropertyDescriptor(holder, key).get;
-    try { Object.defineProperty(nativeGetter, "name", { configurable: true, value: originalGetter?.name || ("get " + key) }); } catch (_) {}
-    try { Object.defineProperty(nativeGetter, "length", { configurable: true, value: 0 }); } catch (_) {}
+    innerGetter = Object.getOwnPropertyDescriptor(holder, key).get;
+    try { Object.defineProperty(innerGetter, "name", { configurable: true, value: originalGetter?.name || ("get " + key) }); } catch (_) {}
+    try { Object.defineProperty(innerGetter, "length", { configurable: true, value: 0 }); } catch (_) {}
+    const nativeGetter = new Proxy(innerGetter, {});
     try { nativeSource.set(nativeGetter, originalGetter ? originalToString.call(originalGetter) : ("function get " + key + "() { [native code] }")); } catch (_) {}
     try {
       Object.defineProperty(obj, key, { configurable: true, enumerable: true, get: nativeGetter });
@@ -413,7 +457,7 @@ module.exports = (U, UA_BRIDGE_TOKEN, documentBridgeToken) => {
         try {
           originalGetter = Object.getOwnPropertyDescriptor(targetProto, prop)?.get || null;
         } catch (_) {}
-        let g;
+        let innerG;
         const h = {
           get [prop]() {
             if (!isUaReceiver(this)) {
@@ -424,23 +468,29 @@ module.exports = (U, UA_BRIDGE_TOKEN, documentBridgeToken) => {
                 } catch (err) {
                   if (RealmTypeError !== TypeError && err && err.name === "TypeError") {
                     const reErr = new RealmTypeError(err.message || "Illegal invocation");
-                    stripStackFrame(reErr, g, "get " + prop);
+                    stripStackFrame(reErr, innerG, "get " + prop);
                     throw reErr;
                   }
-                  stripStackFrame(err, g, "get " + prop);
+                  stripStackFrame(err, innerG, "get " + prop);
                   throw err;
                 }
               }
               const err = new RealmTypeError("Illegal invocation");
-              stripStackFrame(err, g, "get " + prop);
+              stripStackFrame(err, innerG, "get " + prop);
               throw err;
             }
-            return fn.call(this);
+            try {
+              return fn.call(this);
+            } catch (err) {
+              stripStackFrame(err, innerG, "get " + prop);
+              throw err;
+            }
           }
         };
-        g = Object.getOwnPropertyDescriptor(h, prop).get;
-        try { Object.defineProperty(g, "name", { configurable: true, value: originalGetter?.name || ("get " + prop) }); } catch (_) {}
-        try { Object.defineProperty(g, "length", { configurable: true, value: 0 }); } catch (_) {}
+        innerG = Object.getOwnPropertyDescriptor(h, prop).get;
+        try { Object.defineProperty(innerG, "name", { configurable: true, value: originalGetter?.name || ("get " + prop) }); } catch (_) {}
+        try { Object.defineProperty(innerG, "length", { configurable: true, value: 0 }); } catch (_) {}
+        const g = new Proxy(innerG, {});
         nativeSource.set(g, originalGetter ? originalToString.call(originalGetter) : ("function get " + prop + "() { [native code] }"));
         return g;
       };
@@ -449,35 +499,37 @@ module.exports = (U, UA_BRIDGE_TOKEN, documentBridgeToken) => {
       Object.defineProperty(targetProto, "platform", { get: makeUaGetter("platform", () => String(U.chPlatform || "")), enumerable: true, configurable: true });
       const nativeGeh = targetProto.getHighEntropyValues;
       const nativeToJSON = targetProto.toJSON;
-      let geh;
+      let innerGeh;
       const gehHolder = {
         getHighEntropyValues(hints) {
           const RealmTypeError = NativeTypeError;
           if (!isUaReceiver(this)) {
-            if (typeof nativeGeh === "function") return nativeGeh.apply(this, arguments);
             const err = new RealmTypeError("Failed to execute 'getHighEntropyValues' on 'NavigatorUAData': Illegal invocation");
-            stripStackFrame(err, geh, "getHighEntropyValues");
+            stripStackFrame(err, innerGeh, "getHighEntropyValues");
             return Promise.reject(err);
           }
           if (arguments.length < 1) {
             const err = new RealmTypeError("Failed to execute 'getHighEntropyValues' on 'NavigatorUAData': 1 argument required, but only 0 present.");
-            stripStackFrame(err, geh, "getHighEntropyValues");
+            stripStackFrame(err, innerGeh, "getHighEntropyValues");
             return Promise.reject(err);
           }
           let want;
           try {
             want = parseHints(hints, "getHighEntropyValues", RealmTypeError);
           } catch (err) {
-            stripStackFrame(err, geh, "getHighEntropyValues");
+            stripStackFrame(err, innerGeh, "getHighEntropyValues");
             return Promise.reject(err);
           }
           return highEntropyResult(want);
         }
       };
-      geh = gehHolder.getHighEntropyValues;
-      nativeSource.set(geh, "function getHighEntropyValues() { [native code] }");
+      innerGeh = gehHolder.getHighEntropyValues;
+      try { Object.defineProperty(innerGeh, "name", { configurable: true, value: nativeGeh?.name || "getHighEntropyValues" }); } catch (_) {}
+      try { Object.defineProperty(innerGeh, "length", { configurable: true, value: nativeGeh?.length ?? 1 }); } catch (_) {}
+      const geh = new Proxy(innerGeh, {});
+      nativeSource.set(geh, nativeGeh ? originalToString.call(nativeGeh) : "function getHighEntropyValues() { [native code] }");
       Object.defineProperty(targetProto, "getHighEntropyValues", { configurable: true, writable: true, enumerable: true, value: geh });
-      let tj;
+      let innerTj;
       const tjHolder = {
         toJSON() {
           if (!isUaReceiver(this)) {
@@ -488,23 +540,26 @@ module.exports = (U, UA_BRIDGE_TOKEN, documentBridgeToken) => {
                 const RealmTypeError = NativeTypeError;
                 if (RealmTypeError !== TypeError && err && err.name === "TypeError") {
                   const reErr = new RealmTypeError(err.message || "Illegal invocation");
-                  stripStackFrame(reErr, tj, "toJSON");
+                  stripStackFrame(reErr, innerTj, "toJSON");
                   throw reErr;
                 }
-                stripStackFrame(err, tj, "toJSON");
+                stripStackFrame(err, innerTj, "toJSON");
                 throw err;
               }
             }
             const RealmTypeError = NativeTypeError;
             const err = new RealmTypeError("Illegal invocation");
-            stripStackFrame(err, tj, "toJSON");
+            stripStackFrame(err, innerTj, "toJSON");
             throw err;
           }
           return { brands: copyHintValue(brands), mobile: Boolean(U.mobile), platform: String(U.chPlatform || "") };
         }
       };
-      tj = tjHolder.toJSON;
-      nativeSource.set(tj, "function toJSON() { [native code] }");
+      innerTj = tjHolder.toJSON;
+      try { Object.defineProperty(innerTj, "name", { configurable: true, value: nativeToJSON?.name || "toJSON" }); } catch (_) {}
+      try { Object.defineProperty(innerTj, "length", { configurable: true, value: nativeToJSON?.length ?? 0 }); } catch (_) {}
+      const tj = new Proxy(innerTj, {});
+      nativeSource.set(tj, nativeToJSON ? originalToString.call(nativeToJSON) : "function toJSON() { [native code] }");
       Object.defineProperty(targetProto, "toJSON", { configurable: true, writable: true, enumerable: true, value: tj });
 
       const existing = (() => { try { return navigator.userAgentData; } catch (_) { return null; } })();
@@ -525,67 +580,79 @@ module.exports = (U, UA_BRIDGE_TOKEN, documentBridgeToken) => {
     } else {
       const uaData = {};
       const makeUaGetter = (prop, fn) => {
-        let g;
+        let innerG;
         const h = {
           get [prop]() {
             if (this !== uaData) {
               const RealmTypeError = NativeTypeError;
               const err = new RealmTypeError("Illegal invocation");
-              stripStackFrame(err, g, "get " + prop);
+              stripStackFrame(err, innerG, "get " + prop);
               throw err;
             }
-            return fn.call(this);
+            try {
+              return fn.call(this);
+            } catch (err) {
+              stripStackFrame(err, innerG, "get " + prop);
+              throw err;
+            }
           }
         };
-        g = Object.getOwnPropertyDescriptor(h, prop).get;
-        try { Object.defineProperty(g, "name", { configurable: true, value: "get " + prop }); } catch (_) {}
-        try { Object.defineProperty(g, "length", { configurable: true, value: 0 }); } catch (_) {}
+        innerG = Object.getOwnPropertyDescriptor(h, prop).get;
+        try { Object.defineProperty(innerG, "name", { configurable: true, value: "get " + prop }); } catch (_) {}
+        try { Object.defineProperty(innerG, "length", { configurable: true, value: 0 }); } catch (_) {}
+        const g = new Proxy(innerG, {});
         nativeSource.set(g, "function get " + prop + "() { [native code] }");
         return g;
       };
       Object.defineProperty(uaData, "brands", { get: makeUaGetter("brands", () => publicBrands), enumerable: true, configurable: true });
       Object.defineProperty(uaData, "mobile", { get: makeUaGetter("mobile", () => Boolean(U.mobile)), enumerable: true, configurable: true });
       Object.defineProperty(uaData, "platform", { get: makeUaGetter("platform", () => String(U.chPlatform || "")), enumerable: true, configurable: true });
-      let geh;
+      let innerGeh;
       const gehHolder = {
         getHighEntropyValues(hints) {
           const RealmTypeError = NativeTypeError;
           if (this !== uaData) {
             const err = new RealmTypeError("Failed to execute 'getHighEntropyValues' on 'NavigatorUAData': Illegal invocation");
-            stripStackFrame(err, geh, "getHighEntropyValues");
+            stripStackFrame(err, innerGeh, "getHighEntropyValues");
             return Promise.reject(err);
           }
           if (arguments.length < 1) {
             const err = new RealmTypeError("Failed to execute 'getHighEntropyValues' on 'NavigatorUAData': 1 argument required, but only 0 present.");
-            stripStackFrame(err, geh, "getHighEntropyValues");
+            stripStackFrame(err, innerGeh, "getHighEntropyValues");
             return Promise.reject(err);
           }
           let want;
           try {
             want = parseHints(hints, "getHighEntropyValues", RealmTypeError);
           } catch (err) {
-            stripStackFrame(err, geh, "getHighEntropyValues");
+            stripStackFrame(err, innerGeh, "getHighEntropyValues");
             return Promise.reject(err);
           }
           return highEntropyResult(want);
         }
       };
-      geh = gehHolder.getHighEntropyValues;
+      innerGeh = gehHolder.getHighEntropyValues;
+      try { Object.defineProperty(innerGeh, "name", { configurable: true, value: "getHighEntropyValues" }); } catch (_) {}
+      try { Object.defineProperty(innerGeh, "length", { configurable: true, value: 1 }); } catch (_) {}
+      const geh = new Proxy(innerGeh, {});
       nativeSource.set(geh, "function getHighEntropyValues() { [native code] }");
       Object.defineProperty(uaData, "getHighEntropyValues", { configurable: true, writable: true, enumerable: true, value: geh });
-      let tj;
+      let innerTj;
       const tjHolder = {
         toJSON() {
           const RealmTypeError = NativeTypeError;
           if (this !== uaData) {
             const err = new RealmTypeError("Illegal invocation");
-            stripStackFrame(err, tj, "toJSON");
+            stripStackFrame(err, innerTj, "toJSON");
             throw err;
           }
           return { brands: copyHintValue(brands), mobile: Boolean(U.mobile), platform: String(U.chPlatform || "") };
         }
       };
-      tj = tjHolder.toJSON;
+      innerTj = tjHolder.toJSON;
+      try { Object.defineProperty(innerTj, "name", { configurable: true, value: "toJSON" }); } catch (_) {}
+      try { Object.defineProperty(innerTj, "length", { configurable: true, value: 0 }); } catch (_) {}
+      const tj = new Proxy(innerTj, {});
       nativeSource.set(tj, "function toJSON() { [native code] }");
       Object.defineProperty(uaData, "toJSON", { configurable: true, writable: true, enumerable: true, value: tj });
       if (contextExposesClientHints()) {

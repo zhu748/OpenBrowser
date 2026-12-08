@@ -39,6 +39,9 @@ function buildInjectionScript(fp, options = {}) {
       return cached.source;
     }
   }
+  const uaProfile = fp.uaProfile || (fp.userAgent ? buildUaProfile({ userAgent: fp.userAgent, platform: fp.platform }) : null);
+  const uaScript = uaProfile ? buildUaInjectionScript(uaProfile, bridgeToken) : '';
+  const isIosCfg = Boolean(fp.mobileDevice?.os === 'ios' || fp.uaProfile?.os === 'ios' || (fp.platform && /iphone|ipad|ipod/i.test(fp.platform)));
   const config = {
     engine: fp.engine || fp.uaProfile?.engine || 'chromium',
     kernelVersion: fp.kernelVersion || '',
@@ -49,6 +52,19 @@ function buildInjectionScript(fp, options = {}) {
     platform: fp.platform,
     os: injectionOs(fp),
     userAgent: fp.userAgent,
+    uaMeta: (!isIosCfg && uaProfile && uaProfile.metadata) ? {
+      brands: uaProfile.metadata.brands || [],
+      fullVersionList: uaProfile.metadata.fullVersionList || [],
+      uaFullVersion: uaProfile.metadata.uaFullVersion || uaProfile.chromeFull || '',
+      platform: uaProfile.metadata.platform || 'Windows',
+      platformVersion: uaProfile.metadata.platformVersion || '',
+      architecture: uaProfile.metadata.architecture ?? 'x86',
+      model: uaProfile.metadata.model || '',
+      mobile: Boolean(uaProfile.metadata.mobile),
+      bitness: uaProfile.metadata.bitness ?? '64',
+      wow64: Boolean(uaProfile.metadata.wow64),
+      formFactors: uaProfile.metadata.formFactors || (uaProfile.metadata.mobile ? ['Mobile'] : ['Desktop']),
+    } : null,
     languages: fp.languages,
     timezone: injectionTimezone(fp),
     hardwareConcurrency: fp.hardwareConcurrency,
@@ -69,7 +85,7 @@ function buildInjectionScript(fp, options = {}) {
     bluetooth: fp.bluetooth || null,
     mediaDevices: fp.mediaDevices || null,
     speech: fp.speech || null,
-    fonts: fp.fonts || null,
+    fonts: fp.fonts ? { ...fp.fonts, blocked: deriveFontPlaceholder(fp) } : null,
     maxTouchPoints: fp.maxTouchPoints,
     mobile: Boolean(fp.mobile),
     mobileDevice: fp.mobileDevice || null,
@@ -80,8 +96,6 @@ function buildInjectionScript(fp, options = {}) {
   };
 
   // UA + Client Hints (userAgentData) injected first
-  const uaProfile = fp.uaProfile || (fp.userAgent ? buildUaProfile({ userAgent: fp.userAgent, platform: fp.platform }) : null);
-  const uaScript = uaProfile ? buildUaInjectionScript(uaProfile, bridgeToken) : '';
 
   // The document script also carries the worker injection source so the
   // Worker-constructor patch can prefix blob:/data: workers (the Fetch

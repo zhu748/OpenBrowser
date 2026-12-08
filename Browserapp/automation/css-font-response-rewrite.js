@@ -15,6 +15,11 @@ const { deriveFontPlaceholder } = require('./font-placeholder');
 const { sanitizeFontCss } = require('./css-font-parser');
 const { rewriteHtmlStyles } = require('./html-font-parser');
 const { BoundedLru } = require('./bounded-lru');
+const {
+  buildSandboxBootstrapInlineCode,
+  buildSandboxBootstrapScript,
+  insertBootstrapBeforeScripts,
+} = require('./fingerprint/runtime/sbox-bootstrap');
 
 const DEFAULT_BLOCKED_FONT = deriveFontPlaceholder('response-rewrite-default');
 const DEFAULT_MAX_BODY_SIZE = 10 * 1024 * 1024; // 10 MB limit to prevent excessive memory usage
@@ -73,11 +78,82 @@ function sanitizeCss(css, allowedFamilies, blockedFont = DEFAULT_BLOCKED_FONT) {
  * @param {Function} [onStyleReplaced] - Callback invoked when a <style> block is modified.
  * @returns {string} - Sanitized HTML content.
  */
-function sanitizeHtml(html, allowedFamilies, blockedFont = DEFAULT_BLOCKED_FONT, onStyleReplaced = null) {
+function extractCspScriptNonces(cspValues) {
+  const nonces = [];
+  if (!Array.isArray(cspValues)) return nonces;
+  for (const val of cspValues) {
+    if (typeof val !== 'string' || !val) continue;
+    const directives = val.split(';');
+    const byName = new Map();
+    for (const part of directives) {
+      const m = /^\s*([a-z0-9-]+)(?:\s+(.*))?$/i.exec(part);
+      if (m) byName.set(m[1].toLowerCase(), m[2] || '');
+    }
+    const active = byName.get('script-src-elem') ?? byName.get('script-src') ?? byName.get('default-src') ?? '';
+    for (const m of active.matchAll(/'nonce-([A-Za-z0-9+/_=-]+)'/gi)) {
+      nonces.push(m[1]);
+    }
+  }
+  return nonces;
+}
+
+function cspBlocksInlineWithoutNonceOrHash(cspValues) {
+  if (!Array.isArray(cspValues)) return false;
+  for (const val of cspValues) {
+    if (typeof val !== 'string' || !val) continue;
+    const directives = val.split(';');
+    const byName = new Map();
+    for (const part of directives) {
+      const m = /^\s*([a-z0-9-]+)(?:\s+(.*))?$/i.exec(part);
+      if (m) byName.set(m[1].toLowerCase(), m[2] || '');
+    }
+    const active = byName.get('script-src-elem') ?? byName.get('script-src') ?? byName.get('default-src');
+    if (active !== undefined) {
+      if (/'none'/i.test(active) && !/'sha(256|384|512)-/i.test(active) && !/'nonce-/i.test(active) && !/'unsafe-inline'/i.test(active)) {
+        return 'none';
+      }
+    }
+  }
+  return false;
+}
+
+function sanitizeHtml(html, allowedFamilies, blockedFont = DEFAULT_BLOCKED_FONT, onStyleReplaced = null, options = {}) {
   if (typeof html !== 'string') return html;
-  const result = rewriteHtmlStyles(html, (css) => sanitizeCss(css, allowedFamilies, blockedFont),
-    (policy, replacements) => updateCspHeaders([{ name: 'content-security-policy', value: policy }], replacements)[0].value);
+  const fontsEnabled = options?.fontsEnabled !== false;
+  const sandboxFingerprint = options?.sandboxFingerprint || null;
+  const headerCsps = Array.isArray(options?.headerCsps) ? options.headerCsps : [];
+  const bridgeToken = options?.bridgeToken || '';
+  const rewriteCss = (css) => (fontsEnabled ? sanitizeCss(css, allowedFamilies, blockedFont) : css);
+  const rewriteSrcdoc = sandboxFingerprint
+    ? (innerHtml, ctx) => {
+        if (!innerHtml) return innerHtml;
+        if (innerHtml.includes('sboxNative') || innerHtml.includes('setSboxNative')) return innerHtml;
+        const metaCsps = (ctx?.policies || []).map((p) => p?.value).filter(Boolean);
+        const allCsps = [...headerCsps, ...metaCsps];
+        if (cspBlocksInlineWithoutNonceOrHash(allCsps) === 'none') return innerHtml;
+        const nonces = extractCspScriptNonces(allCsps);
+        const nonce = nonces[0] || '';
+        const scriptTag = buildSandboxBootstrapScript(sandboxFingerprint, { bridgeToken, nonce });
+        if (!scriptTag) return innerHtml;
+        const scriptBody = nonce ? null : buildSandboxBootstrapInlineCode(sandboxFingerprint, bridgeToken);
+        return {
+          html: insertBootstrapBeforeScripts(innerHtml, scriptTag),
+          scriptBody,
+        };
+      }
+    : null;
+  const result = rewriteHtmlStyles(
+    html,
+    rewriteCss,
+    (policy, replacements, scriptAdditions) => updateCspHeaders([{ name: 'content-security-policy', value: policy }], replacements, scriptAdditions)[0].value,
+    rewriteSrcdoc
+  );
   for (const pair of result.replacements) if (typeof onStyleReplaced === 'function') onStyleReplaced(pair.oldContent, pair.newContent);
+  if (typeof options?.onScriptAdded === 'function' && Array.isArray(result.scriptAdditions)) {
+    for (const scriptBody of result.scriptAdditions) {
+      if (scriptBody) options.onScriptAdded(scriptBody);
+    }
+  }
   return result.html;
 }
 
@@ -89,17 +165,23 @@ function styleDigest(data, algorithm) {
 }
 
 /**
- * Update Content-Security-Policy headers when inline <style> elements are modified.
+ * Update Content-Security-Policy headers when inline <style> elements are modified
+ * or static srcdoc bootstrap <script> blocks are injected.
  *
- * Add rewritten style hashes to their original style directives. Keep existing
- * authorization and unrelated script directives unchanged.
+ * Add rewritten style hashes to their original style directives and injected script
+ * hashes to restrictive script directives when no nonce was available. Keep existing
+ * authorization and unrelated directives intact.
  *
  * @param {Array<{name: string, value: string}>} headers
  * @param {Array<{oldContent: string, newContent: string}>} styleReplacements
+ * @param {Array<string>} [scriptAdditions]
  * @returns {Array<{name: string, value: string}>}
  */
-function updateCspHeaders(headers, styleReplacements) {
-  if (!styleReplacements || !styleReplacements.length || !headers || !headers.length) {
+function updateCspHeaders(headers, styleReplacements, scriptAdditions = []) {
+  const hasStyleWork = Boolean(styleReplacements && styleReplacements.length);
+  const validScripts = Array.isArray(scriptAdditions) ? scriptAdditions.filter((s) => typeof s === 'string' && s.length > 0) : [];
+  const hasScriptWork = validScripts.length > 0;
+  if ((!hasStyleWork && !hasScriptWork) || !headers || !headers.length) {
     return headers;
   }
 
@@ -108,14 +190,14 @@ function updateCspHeaders(headers, styleReplacements) {
     if (!/^content-security-policy(?:-report-only)?$/i.test(header.name)) continue;
     for (const match of header.value.matchAll(/'sha(256|384|512)-[A-Za-z\d+/=]+'/gi)) algorithms.add('sha' + match[1]);
   }
-  // Nonce-only and unsafe-inline policies need no hash work at all.
-  if (!algorithms.size) return headers;
-  const hashPairs = styleReplacements.flatMap((pair) => [...algorithms].map((algorithm) => ({
-    oldHash: `'${algorithm}-${styleDigest(pair.oldContent, algorithm)}'`,
-    newHash: `'${algorithm}-${styleDigest(pair.newContent, algorithm)}'`,
-  }))).filter((pair) => pair.oldHash !== pair.newHash);
+  const hashPairs = (hasStyleWork && algorithms.size)
+    ? styleReplacements.flatMap((pair) => [...algorithms].map((algorithm) => ({
+        oldHash: `'${algorithm}-${styleDigest(pair.oldContent, algorithm)}'`,
+        newHash: `'${algorithm}-${styleDigest(pair.newContent, algorithm)}'`,
+      }))).filter((pair) => pair.oldHash !== pair.newHash)
+    : [];
 
-  if (!hashPairs.length) return headers;
+  if (!hashPairs.length && !hasScriptWork) return headers;
 
   return headers.map((header) => {
     const name = header.name.toLowerCase();
@@ -123,29 +205,64 @@ function updateCspHeaders(headers, styleReplacements) {
       const directives = header.value.split(';');
       const hasStyle = directives.some((part) => /^\s*style-src(?:\s|$)/i.test(part));
       const hasStyleElem = directives.some((part) => /^\s*style-src-elem(?:\s|$)/i.test(part));
+      const hasScript = directives.some((part) => /^\s*script-src(?:\s|$)/i.test(part));
+      const hasScriptElem = directives.some((part) => /^\s*script-src-elem(?:\s|$)/i.test(part));
       const extendStyle = (part) => {
+        if (!hashPairs.length) return part;
         const tokens = new Set(part.trim().split(/\s+/).map((token) => token.replace(/^'sha(256|384|512)-/i, (prefix) => prefix.toLowerCase())));
         for (const { oldHash, newHash } of hashPairs) {
           if (tokens.has(oldHash) && !tokens.has(newHash)) { part += ' ' + newHash; tokens.add(newHash); }
         }
         return part;
       };
-      let fallbackStyle = '', sawDefault = false;
+      const extendScript = (part) => {
+        if (!hasScriptWork) return part;
+        const rawTokens = part.trim().split(/\s+/).filter(Boolean);
+        const lowerTokens = rawTokens.map((t) => t.toLowerCase());
+        const hasNonce = lowerTokens.some((t) => t.startsWith("'nonce-"));
+        const hasHash = lowerTokens.some((t) => /^'sha(256|384|512)-/i.test(t));
+        const hasUnsafeInline = lowerTokens.includes("'unsafe-inline'");
+        // 'unsafe-inline' alone allows inline <script> unless a nonce or hash cancels it.
+        if (hasNonce || (hasUnsafeInline && !hasHash) || lowerTokens.includes("'none'")) return part;
+        const tokenSet = new Set(rawTokens.map((t) => t.replace(/^'sha(256|384|512)-/i, (prefix) => prefix.toLowerCase())));
+        const dirAlgs = [];
+        for (const t of rawTokens) {
+          const m = /^'sha(256|384|512)-/i.exec(t);
+          if (m) dirAlgs.push('sha' + m[1].toLowerCase());
+        }
+        const alg = dirAlgs[0] || 'sha256';
+        let out = part;
+        for (const code of validScripts) {
+          const h = `'${alg}-${styleDigest(code, alg)}'`;
+          if (!tokenSet.has(h)) {
+            out += ' ' + h;
+            tokenSet.add(h);
+          }
+        }
+        return out;
+      };
+      let fallbackStyle = '', fallbackScript = '', sawDefault = false;
       const updatedVal = directives.map((part) => {
         const directive = /^\s*([^\s]+)/.exec(part)?.[1]?.toLowerCase();
         if (directive === 'style-src' || directive === 'style-src-elem') return extendStyle(part);
+        if (directive === 'script-src' || directive === 'script-src-elem') return extendScript(part);
         if (directive === 'default-src' && !sawDefault) {
           sawDefault = true;
-          if (!hasStyle && !hasStyleElem) {
+          if (!hasStyle && !hasStyleElem && hashPairs.length) {
             const style = part.replace(/^(\s*)default-src\b/i, '$1style-src');
             const rewritten = extendStyle(style);
             if (rewritten !== style) fallbackStyle = rewritten;
           }
+          if (!hasScript && !hasScriptElem && hasScriptWork) {
+            const script = part.replace(/^(\s*)default-src\b/i, '$1script-src');
+            const rewritten = extendScript(script);
+            if (rewritten !== script) fallbackScript = rewritten;
+          }
         }
-        // Keep the default policy intact for scripts and every other resource.
         return part;
       }).join(';');
-      return { name: header.name, value: updatedVal + (fallbackStyle ? ';' + fallbackStyle : '') };
+      const additions = [fallbackStyle, fallbackScript].filter(Boolean);
+      return { name: header.name, value: additions.length ? updatedVal + ';' + additions.join(';') : updatedVal };
     }
     return header;
   });
@@ -158,6 +275,8 @@ class CssFontResponseRewriter {
    * @param {number} [options.maxBodySize] - Maximum body byte size to process (default: 10MB).
    * @param {string} [options.blockedFont] - Placeholder blocked font name.
    * @param {boolean} [options.enabled] - Whether response rewriting is enabled (default: true).
+   * @param {boolean} [options.fontsEnabled] - Whether CSS local() font rewriting is enabled.
+   * @param {Object} [options.sandboxConfig] - Fingerprint config for static iframe srcdoc bootstrap injection.
    * @param {Function} [options.logger] - Optional diagnostic logging function.
    */
   constructor(options = {}) {
@@ -165,7 +284,17 @@ class CssFontResponseRewriter {
     this.maxBodySize = Number(options.maxBodySize) || DEFAULT_MAX_BODY_SIZE;
     this.blockedFont = options.blockedFont || deriveFontPlaceholder(options.fingerprint || options.seed || options.personaFonts || DEFAULT_BLOCKED_FONT);
     this.policyCacheKey = JSON.stringify([[...this.allowedFamilies].sort(), this.blockedFont]);
-    this.enabled = options.enabled !== false;
+    this.fontsEnabled = options.fontsEnabled !== undefined
+      ? Boolean(options.fontsEnabled)
+      : (options.enabled !== false);
+    this.sandboxFingerprint = (options.enabled !== false && (options.sandboxConfig || (options.fingerprint && typeof options.fingerprint === 'object' && options.sandboxConfig !== false)))
+      ? (options.sandboxConfig && typeof options.sandboxConfig === 'object' ? options.sandboxConfig : options.fingerprint)
+      : null;
+    this.hasSandbox = Boolean(this.sandboxFingerprint);
+    this.bridgeToken = options.bridgeToken || options.fingerprint?.bridgeToken || '';
+    this.enabled = options.enabled !== undefined
+      ? Boolean(options.enabled)
+      : (this.fontsEnabled || this.hasSandbox);
     this.logger = typeof options.logger === 'function' ? options.logger : null;
     this.inFlightRequests = new Set();
     // requestId -> owning CDP session, so a detached iframe/worker can only release its own
@@ -202,12 +331,11 @@ class CssFontResponseRewriter {
    */
   async enable(connection, options = {}) {
     if (!this.enabled) return;
-    const params = {
-      patterns: [
-        { requestStage: 'Response', resourceType: 'Document' },
-        { requestStage: 'Response', resourceType: 'Stylesheet' },
-      ],
-    };
+    const patterns = [{ requestStage: 'Response', resourceType: 'Document' }];
+    if (this.fontsEnabled) {
+      patterns.push({ requestStage: 'Response', resourceType: 'Stylesheet' });
+    }
+    const params = { patterns };
     return this._sendCommand(connection, 'Fetch.enable', params, options);
   }
 
@@ -348,7 +476,10 @@ class CssFontResponseRewriter {
         const isHtml = mime ? mime === 'text/html' || mime === 'application/xhtml+xml' : resourceType === 'Document';
         const isCss = mime ? mime === 'text/css' : resourceType === 'Stylesheet';
 
-        if (!isHtml && !isCss) {
+        if (!isHtml && (!isCss || !this.fontsEnabled)) {
+          return await doContinue();
+        }
+        if (isHtml && !this.fontsEnabled && !this.hasSandbox) {
           return await doContinue();
         }
 
@@ -389,7 +520,12 @@ class CssFontResponseRewriter {
         let bodyText = '';
         if (bodyData.base64Encoded) {
           const charset = /charset\s*=\s*["']?([^\s;"']+)/i.exec(contentType)?.[1] || 'utf-8';
-          bodyText = new TextDecoder(charset).decode(Buffer.from(bodyData.body, 'base64'));
+          const rawBytes = Buffer.from(bodyData.body, 'base64');
+          try {
+            bodyText = new TextDecoder(charset).decode(rawBytes);
+          } catch (_) {
+            bodyText = new TextDecoder('utf-8').decode(rawBytes);
+          }
         } else {
           bodyText = String(bodyData.body);
         }
@@ -399,10 +535,23 @@ class CssFontResponseRewriter {
         const onStyleReplaced = (oldContent, newContent) => {
           styleReplacements.push({ oldContent, newContent });
         };
+        const scriptAdditions = [];
+        const onScriptAdded = (scriptBody) => {
+          scriptAdditions.push(scriptBody);
+        };
+        const headerCsps = (responseHeaders || [])
+          .filter((h) => h && typeof h.name === 'string' && /^content-security-policy$/i.test(h.name) && typeof h.value === 'string')
+          .map((h) => h.value);
 
         let rewritten = bodyText;
         if (isHtml) {
-          rewritten = sanitizeHtml(bodyText, this.allowedFamilies, this.blockedFont, onStyleReplaced);
+          rewritten = sanitizeHtml(bodyText, this.allowedFamilies, this.blockedFont, onStyleReplaced, {
+            fontsEnabled: this.fontsEnabled,
+            sandboxFingerprint: this.sandboxFingerprint,
+            headerCsps,
+            bridgeToken: this.bridgeToken,
+            onScriptAdded,
+          });
         } else if (isCss) {
           rewritten = this.rewriteStylesheet(bodyText);
         }
@@ -417,7 +566,7 @@ class CssFontResponseRewriter {
         // - Strip Content-Encoding because CDP getResponseBody decodes transparently,
         //   so the fulfilled payload is uncompressed identity stream.
         // - Strip Transfer-Encoding (chunked) as the body is delivered as a single entity.
-        // - Update Content-Security-Policy if style sha256 hashes changed.
+        // - Update Content-Security-Policy if style or srcdoc script hashes changed.
         const newBodyBuffer = Buffer.from(rewritten, 'utf8');
         let fulfilledHeaders = (responseHeaders || []).filter((h) => {
           const lower = h.name.toLowerCase();
@@ -428,8 +577,8 @@ class CssFontResponseRewriter {
           : header);
         fulfilledHeaders.push({ name: 'Content-Length', value: String(newBodyBuffer.length) });
 
-        if (styleReplacements.length > 0) {
-          fulfilledHeaders = updateCspHeaders(fulfilledHeaders, styleReplacements);
+        if (styleReplacements.length > 0 || scriptAdditions.length > 0) {
+          fulfilledHeaders = updateCspHeaders(fulfilledHeaders, styleReplacements, scriptAdditions);
         }
 
         // Settle only after the CDP call actually succeeds. Marking the request settled first

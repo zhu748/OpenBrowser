@@ -161,11 +161,6 @@ const TZ_CORE = `  const engineReportsTargetZone = (() => {
       });
       // Without this the prototype's constructor still points at the original, so the one-line
       // check Intl.DateTimeFormat.prototype.constructor === Intl.DateTimeFormat returns false.
-      try {
-        Object.defineProperty(DateTimeFormatProto, 'constructor', {
-          configurable: true, writable: true, enumerable: false, value: PatchedDateTimeFormat,
-        });
-      } catch (_) {}
       if (OrigDateTimeFormat.supportedLocalesOf) {
         PatchedDateTimeFormat.supportedLocalesOf = nativeLike(
           function supportedLocalesOf(...args) { return OrigDateTimeFormat.supportedLocalesOf.apply(OrigDateTimeFormat, args); },
@@ -174,8 +169,15 @@ const TZ_CORE = `  const engineReportsTargetZone = (() => {
           1
         );
       }
-      nativeLike(PatchedDateTimeFormat, OrigDateTimeFormat, 'DateTimeFormat', 0, true);
-      Intl.DateTimeFormat = PatchedDateTimeFormat;
+      const WrappedDateTimeFormat = nativeLike(PatchedDateTimeFormat, OrigDateTimeFormat, 'DateTimeFormat', 0, true);
+      // Without this the prototype's constructor still points at the original, so the one-line
+      // check Intl.DateTimeFormat.prototype.constructor === Intl.DateTimeFormat returns false.
+      try {
+        Object.defineProperty(DateTimeFormatProto, 'constructor', {
+          configurable: true, writable: true, enumerable: false, value: WrappedDateTimeFormat,
+        });
+      } catch (_) {}
+      Intl.DateTimeFormat = WrappedDateTimeFormat;
 
       __REPLACE_HELPER__(Date.prototype, 'getTimezoneOffset', () => function getTimezoneOffset() {
         const minutes = getOffsetMinutes(asDate(this));
@@ -274,18 +276,15 @@ const TZ_CORE = `  const engineReportsTargetZone = (() => {
       });
 
       __REPLACE_HELPER__(Date.prototype, 'toLocaleString', (orig) => function toLocaleString(locales, options) {
-        const opts = options && options.timeZone ? options : Object.assign({}, options, { timeZone: targetTz });
-        return orig.call(this, locales, opts);
+        return orig.call(this, locales, withDefaultTimeZone(options));
       });
 
       __REPLACE_HELPER__(Date.prototype, 'toLocaleDateString', (orig) => function toLocaleDateString(locales, options) {
-        const opts = options && options.timeZone ? options : Object.assign({}, options, { timeZone: targetTz });
-        return orig.call(this, locales, opts);
+        return orig.call(this, locales, withDefaultTimeZone(options));
       });
 
       __REPLACE_HELPER__(Date.prototype, 'toLocaleTimeString', (orig) => function toLocaleTimeString(locales, options) {
-        const opts = options && options.timeZone ? options : Object.assign({}, options, { timeZone: targetTz });
-        return orig.call(this, locales, opts);
+        return orig.call(this, locales, withDefaultTimeZone(options));
       });
 
       __REPLACE_HELPER__(Date.prototype, 'getHours', () => function getHours() {
@@ -449,8 +448,13 @@ const TZ_CORE = `  const engineReportsTargetZone = (() => {
           OrigDate.parse, 'parse', 1
         );
         PatchedDate.UTC = OrigDate.UTC;
-        nativeLike(PatchedDate, OrigDate, 'Date', 7, true);
-        globalThis.Date = PatchedDate;
+        const WrappedDate = nativeLike(PatchedDate, OrigDate, 'Date', 7, true);
+        try {
+          Object.defineProperty(OrigDate.prototype, 'constructor', {
+            configurable: true, writable: true, enumerable: false, value: WrappedDate,
+          });
+        } catch (_) {}
+        globalThis.Date = WrappedDate;
       } catch (_) {}
     } catch (_) {}
   }
@@ -509,27 +513,31 @@ const AUDIO_CORE = `  // --- audio ---
           const mockSampleRate = isMacAudio ? 44100 : 48000;
           const mockBaseLatency = 128 / mockSampleRate;
 
+          const patchedRateProtos = new WeakSet();
+          const patchedLatProtos = new WeakSet();
           for (const ctor of [targetWin.AudioContext, targetWin.webkitAudioContext].filter(Boolean)) {
             if (ctor && ctor.prototype) {
               const proto = ctor.prototype;
               const baseProto = targetWin.BaseAudioContext?.prototype;
-              const descRate = Object.getOwnPropertyDescriptor(proto, 'sampleRate') || (baseProto && Object.getOwnPropertyDescriptor(baseProto, 'sampleRate'));
-              const descLat = Object.getOwnPropertyDescriptor(proto, 'baseLatency');
+              const rateOwnerProto = (baseProto && Object.getOwnPropertyDescriptor(baseProto, 'sampleRate')) ? baseProto : proto;
+              const latOwnerProto = (baseProto && Object.getOwnPropertyDescriptor(baseProto, 'baseLatency')) ? baseProto : proto;
+              const descRate = Object.getOwnPropertyDescriptor(rateOwnerProto, 'sampleRate');
+              const descLat = Object.getOwnPropertyDescriptor(latOwnerProto, 'baseLatency');
 
-              if (descRate && typeof descRate.get === 'function') {
+              if (descRate && typeof descRate.get === 'function' && !patchedRateProtos.has(rateOwnerProto) && !inspectBridge(descRate.get)) {
+                patchedRateProtos.add(rateOwnerProto);
                 const origGetRate = descRate.get;
                 const rateGetter = function sampleRate() {
-                  if (!this || this === proto || (baseProto && this === baseProto)) {
-                    throw new TypeError('Illegal invocation');
-                  }
-                  if (targetWin.OfflineAudioContext && this instanceof targetWin.OfflineAudioContext) {
-                    return origGetRate.call(this);
+                  const realRate = origGetRate.call(this);
+                  if ((targetWin.OfflineAudioContext && this instanceof targetWin.OfflineAudioContext)
+                    || Object.prototype.toString.call(this) === '[object OfflineAudioContext]') {
+                    return realRate;
                   }
                   return mockSampleRate;
                 };
                 const cleanRateGetter = nativeGetter('sampleRate', rateGetter);
                 try {
-                  Object.defineProperty(proto, 'sampleRate', {
+                  Object.defineProperty(rateOwnerProto, 'sampleRate', {
                     configurable: true,
                     enumerable: descRate.enumerable !== false,
                     get: cleanRateGetter,
@@ -538,17 +546,16 @@ const AUDIO_CORE = `  // --- audio ---
                 } catch (_) {}
               }
 
-              if (descLat && typeof descLat.get === 'function') {
+              if (descLat && typeof descLat.get === 'function' && !patchedLatProtos.has(latOwnerProto) && !inspectBridge(descLat.get)) {
+                patchedLatProtos.add(latOwnerProto);
                 const origGetLat = descLat.get;
                 const latGetter = function baseLatency() {
-                  if (!this || this === proto || (baseProto && this === baseProto)) {
-                    throw new TypeError('Illegal invocation');
-                  }
+                  origGetLat.call(this);
                   return mockBaseLatency;
                 };
                 const cleanLatGetter = nativeGetter('baseLatency', latGetter);
                 try {
-                  Object.defineProperty(proto, 'baseLatency', {
+                  Object.defineProperty(latOwnerProto, 'baseLatency', {
                     configurable: true,
                     enumerable: descLat.enumerable !== false,
                     get: cleanLatGetter,

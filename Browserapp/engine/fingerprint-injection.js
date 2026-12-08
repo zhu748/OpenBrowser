@@ -40,12 +40,9 @@ const workerTypes = new Set(['worker', 'shared_worker', 'service_worker']);
 const internalUrl = /^(chrome|chrome-untrusted|chrome-extension|chrome-search|edge|edge-untrusted|edge-extension|devtools):/i;
 const browserUiUrl = /^(?:chrome(?:-untrusted|-search)?|edge(?:-untrusted)?):/i;
 const WORKER_SCRIPT_RESPONSE_PATTERNS = Object.freeze([
-  { urlPattern: '*.js', requestStage: 'Response' },
-  { urlPattern: '*.js?*', requestStage: 'Response' },
-  { urlPattern: '*.mjs', requestStage: 'Response' },
-  { urlPattern: '*.mjs?*', requestStage: 'Response' },
-  // Extensionless worker/SW scripts arrive with resourceType "Other";
-  // matches() filters on Sec-Fetch-Dest before rewriting.
+  // Chrome 143+ worker, shared worker, service worker scripts and module worker imports
+  // all arrive with resourceType "Other"; regular <script> tags arrive as "Script"
+  // and would otherwise trigger unnecessary Response pauses only to be skipped.
   { urlPattern: '*', requestStage: 'Response', resourceType: 'Other' },
 ]);
 
@@ -117,11 +114,15 @@ module.exports = {
     const browserWs = item.cdpConnection?.webSocketUrl ?? await cdp.browserSocket(item.port, { signal });
     signal?.throwIfAborted();
     // Response rewriting runs below the parser, before static HTML/CSS is turned into a
-    // stylesheet. It complements the document gate, which only sees dynamic DOM/CSSOM writes.
+    // stylesheet or sandboxed srcdoc iframe. It complements document hooks, which only see dynamic writes.
+    // Keep Fetch interception gated on fontsEnabled so fontListMode="real" preserves incremental HTML streaming.
+    const fontsEnabled = Boolean(fingerprint?.fonts && Array.isArray(fingerprint.fonts.list));
     const fontResponseRewriter = createCssFontResponseRewriter({
-      enabled: Boolean(fingerprint?.fonts && Array.isArray(fingerprint.fonts.list)),
+      enabled: fontsEnabled,
+      fontsEnabled,
       personaFonts: fingerprint?.fonts?.list || [],
       fingerprint,
+      sandboxConfig: fingerprint && typeof fingerprint === 'object' ? fingerprint : null,
       blockedFont: deriveFontPlaceholder(fingerprint),
       logger: (details) => {
         if (['handle-error', 'enable-error', 'fulfill-error', 'continue-error'].includes(details?.type)) {
@@ -469,13 +470,10 @@ module.exports = {
         // prefixed at the response stage (see workerScriptPrefixer). The request
         // stage still flows through requestHeaderRewriter so persona UA and
         // Client Hints headers apply; the prefixer only records the request id.
-        if (item.workerScriptPrefixDelivery && workerScriptPrefixer?.matches(event.params.request?.url)) {
-          try { workerScriptPrefixer.track(event); } catch (_) {}
-        } else if (item.workerScriptPrefixDelivery && String(event.params.resourceType || '') === 'Other') {
-          // Extensionless worker scripts are resourceType "Other" at the request stage with
-          // no discriminating headers (no Sec-Fetch-Dest on worker loads); track them
-          // speculatively and let the response stage decide via MIME type. Non-worker
-          // "Other" responses (favicons, pings) are dropped there without a body read.
+        if (item.workerScriptPrefixDelivery && String(event.params.resourceType || '') === 'Other') {
+          // Chrome 143+ worker, shared worker, service worker scripts and module worker
+          // imports arrive with resourceType "Other" at the request stage; non-worker "Other"
+          // responses (favicons, pings) are dropped at the response stage without a body read.
           try { workerScriptPrefixer.track(event); } catch (_) {}
         }
         const interceptResponse = !event.sessionId && openerlessTargets.has(event.params.frameId)
@@ -626,18 +624,20 @@ module.exports = {
           }
         };
         const armResponseRewriting = async (timeout) => {
+          const patterns = [
+            ...(item.workerScriptPrefixDelivery ? [] : [{ urlPattern: '*', requestStage: 'Request' }]),
+            ...(imageSizeFilter.enabled ? [{ urlPattern: '*', requestStage: 'Response', resourceType: 'Image' }] : []),
+            ...(fontResponseRewriter.enabled ? [
+              { urlPattern: '*', requestStage: 'Response', resourceType: 'Document' },
+              { urlPattern: '*', requestStage: 'Response', resourceType: 'Stylesheet' },
+            ] : []),
+          ];
+          if (!patterns.length) return;
+          if (!item.workerScriptPrefixDelivery || imageSizeFilter.enabled) {
+            await state.command('Fetch.enable', { patterns }, { sessionId, timeout });
+            return;
+          }
           await fontResponseRewriter.enable(scopedConnection, { sessionId, timeout });
-          await state.command('Fetch.enable', {
-            patterns: [
-              { urlPattern: '*', requestStage: 'Request' },
-              ...(imageSizeFilter.enabled?[{urlPattern:'*',requestStage:'Response',resourceType:'Image'}]:[]),
-              ...(fontResponseRewriter.enabled ? [
-                { urlPattern: '*', requestStage: 'Response', resourceType: 'Document' },
-                { urlPattern: '*', requestStage: 'Response', resourceType: 'Stylesheet' },
-              ] : []),
-              ...WORKER_SCRIPT_RESPONSE_PATTERNS,
-            ],
-          }, { sessionId, timeout });
         };
         try {
           if (pageLikeTypes.has(targetInfo.type)) {

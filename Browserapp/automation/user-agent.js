@@ -18,8 +18,9 @@ const { OPENBROWSER_KERNEL_VERSION, DEFAULT_UA_CHROME_MAJOR, RANDOM_UA_CHROME_MA
 const { normalizeLanguageTags } = require('./locale-from-country');
 
 const crypto = require('node:crypto');
+const { compactRuntimeScript } = require('./fingerprint/compact-runtime-script');
 const UA_BRIDGE_KEY = crypto.randomBytes(32);
-const uaRuntimeSource = Function.prototype.toString.call(require('./fingerprint/runtime/ua-bootstrap'));
+const uaRuntimeSource = compactRuntimeScript('(' + Function.prototype.toString.call(require('./fingerprint/runtime/ua-bootstrap')) + ')');
 
 const GREASE_CHARS = [' ', '(', ':', '-', '.', '/', ')', ';', '=', '?', '_'];
 const GREASE_VERSIONS = ['8', '99', '24'];
@@ -532,7 +533,7 @@ function buildUaInjectionScript(uaProfile, documentBridgeToken = null) {
     wow64: Boolean(uaProfile.metadata?.wow64),
     formFactors: uaProfile.metadata?.formFactors || (uaProfile.metadata?.mobile ? ["Mobile"] : ["Desktop"]),
   };
-  return `(${uaRuntimeSource})(${JSON.stringify(payload)}, ${JSON.stringify(bridgeToken)}, ${JSON.stringify(documentBridgeToken)});`;
+  return `${uaRuntimeSource}(${JSON.stringify(payload)}, ${JSON.stringify(bridgeToken)}, ${JSON.stringify(documentBridgeToken)});`;
 }
 
 function randomUaForSeed(seedU32, options = {}) {

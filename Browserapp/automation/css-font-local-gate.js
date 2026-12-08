@@ -23,6 +23,9 @@
  */
 
 const fs = require('fs');
+const { compactRuntimeScript } = require('./fingerprint/compact-runtime-script');
+let compactCssFontLocalGateTemplate = null;
+const CSS_FONT_GATE_TEMPLATE_RE = /__OB_TPL_(?:BRIDGE_TOKEN|ALLOWED_SET|FONT_SUBSETS|INJECT_SUBSETS|BLOCKED_FONT)__/g;
 const path = require('path');
 const { deriveFontPlaceholder, deriveBridgeToken } = require('./font-placeholder');
 const { mapPlatformToSubsetKey } = require('./font-metrics');
@@ -135,10 +138,18 @@ function buildCssFontLocalGateSource(personaFonts, fontSubsets, options = {}) {
   const blockedFont = String(options.blockedFont || deriveFontPlaceholder(options.seed || allowedList.join('|')));
   const bridgeToken = String(options.bridgeToken || deriveBridgeToken({ allowedList, blockedFont }));
 
-  return `(() => {
+  const replacements = {
+    __OB_TPL_BRIDGE_TOKEN__: JSON.stringify(bridgeToken),
+    __OB_TPL_ALLOWED_SET__: allowedSetJson,
+    __OB_TPL_FONT_SUBSETS__: fontSubsetsDeclaration,
+    __OB_TPL_INJECT_SUBSETS__: injectSubsetsLiteral,
+    __OB_TPL_BLOCKED_FONT__: JSON.stringify(blockedFont),
+  };
+  if (!compactCssFontLocalGateTemplate) {
+    compactCssFontLocalGateTemplate = compactRuntimeScript(`(() => {
   'use strict';
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
-  const BRIDGE_TOKEN = ${JSON.stringify(bridgeToken)};
+  const BRIDGE_TOKEN = __OB_TPL_BRIDGE_TOKEN__;
   const inspectBridge = (fn) => {
     try {
       const result = Function.prototype.toString.call(fn, BRIDGE_TOKEN);
@@ -150,13 +161,13 @@ function buildCssFontLocalGateSource(personaFonts, fontSubsets, options = {}) {
   if (typeof Node === 'undefined' || !Node.prototype) return;
   if (inspectBridge(Node.prototype.appendChild)) return;
 
-  const allowedFamilies = new Set(${allowedSetJson});
-  const fontSubsets = ${fontSubsetsDeclaration};
+  const allowedFamilies = new Set(__OB_TPL_ALLOWED_SET__);
+  const fontSubsets = __OB_TPL_FONT_SUBSETS__;
   // Cross-platform personas need the subset payload so local() resolves on a host that does
   // not ship the family. When the host platform already provides it, appending the trimmed
   // subset shadows the complete system font and every missing glyph falls back per character.
-  const injectSubsets = ${injectSubsetsLiteral};
-  const BLOCKED_FONT = ${JSON.stringify(blockedFont)};
+  const injectSubsets = __OB_TPL_INJECT_SUBSETS__;
+  const BLOCKED_FONT = __OB_TPL_BLOCKED_FONT__;
 
   // Linear scanners replace the two catastrophic regexes this function used to run over
   // page-controlled CSS. /@font-face(?:\\s|\\/\\*[\\s\\S]*?\\*\\/)*\\{([^{}]*)\\}/gi needed
@@ -377,17 +388,51 @@ function buildCssFontLocalGateSource(personaFonts, fontSubsets, options = {}) {
     const fnLength = lengthOverride !== undefined ? lengthOverride : (original ? original.length : wrapper.length);
     let clean;
     if (isConstructor) {
-      clean = wrapper;
-      try { Object.defineProperty(clean, 'name', { configurable: true, value: fnName }); } catch (_) {}
-      try { Object.defineProperty(clean, 'length', { configurable: true, value: fnLength }); } catch (_) {}
+      try { Object.defineProperty(wrapper, 'name', { configurable: true, value: fnName }); } catch (_) {}
+      try { Object.defineProperty(wrapper, 'length', { configurable: true, value: fnLength }); } catch (_) {}
+      clean = new Proxy(wrapper, {});
     } else {
+      let innerClean;
       const holder = {
         [fnName](...args) {
-          return wrapper.apply(this, args);
+          try {
+            const ret = wrapper.apply(this, args);
+            if (ret && typeof ret.then === 'function') {
+              let marker = null;
+              if (typeof Error.captureStackTrace === 'function') {
+                try {
+                  marker = {};
+                  Error.captureStackTrace(marker, innerClean);
+                } catch (_) { marker = null; }
+              }
+              return ret.then(undefined, (err) => {
+                try {
+                  if (err && typeof err.stack === 'string' && marker && typeof marker.stack === 'string') {
+                    const nl = String.fromCharCode(10);
+                    const lines = err.stack.split(nl);
+                    const mLines = marker.stack.split(nl);
+                    const callerTop = mLines[1] || '';
+                    const cutIdx = callerTop ? lines.indexOf(callerTop, 1) : -1;
+                    if (cutIdx > 1) {
+                      err.stack = [lines[0], ...lines.slice(cutIdx)].join(nl);
+                    }
+                  }
+                } catch (_) {}
+                throw err;
+              });
+            }
+            return ret;
+          } catch (err) {
+            if (err && typeof Error.captureStackTrace === 'function') {
+              try { Error.captureStackTrace(err, innerClean); } catch (_) {}
+            }
+            throw err;
+          }
         },
       };
-      clean = holder[fnName];
-      try { Object.defineProperty(clean, 'length', { configurable: true, value: fnLength }); } catch (_) {}
+      innerClean = holder[fnName];
+      try { Object.defineProperty(innerClean, 'length', { configurable: true, value: fnLength }); } catch (_) {}
+      clean = new Proxy(innerClean, {});
     }
     let nativeStr;
     if (typeof original === 'function') {
@@ -404,22 +449,55 @@ function buildCssFontLocalGateSource(personaFonts, fontSubsets, options = {}) {
   };
 
   try {
+    let innerToString;
     const holder = {
       toString(...args) {
         const secret = args[0];
         if (secret === BRIDGE_TOKEN) {
-          if ((args[1] === 'documentInstalled' || args[1] === 'sharedWorkers')) return originalToString.call(this, ...args);
-          if (nativeSource.has(this)) return { bridge: true, nativeText: nativeSource.get(this) };
+          if ((args[1] === 'documentInstalled' || args[1] === 'sharedWorkers' || args[1] === 'registerPeer')) return originalToString.call(this, ...args);
+          if (args[1] === 'resolveNative') {
+            if (nativeSource.has(this)) return { bridge: true, token: BRIDGE_TOKEN, nativeText: nativeSource.get(this) };
+            try {
+              const inherited = originalToString.call(this, ...args);
+              if (inherited && typeof inherited === 'object' && inherited.bridge === true) return inherited;
+            } catch (_) {}
+            return null;
+          }
+          if (args[1] === undefined && nativeSource.has(this)) {
+            return { bridge: true, token: BRIDGE_TOKEN, nativeText: nativeSource.get(this) };
+          }
+          if (nativeSource.has(this) && !args[1]) {
+            return { bridge: true, token: BRIDGE_TOKEN, nativeText: nativeSource.get(this) };
+          }
           try {
-            const inherited = originalToString.call(this, secret);
+            const inherited = originalToString.call(this, ...args);
             if (inherited && typeof inherited === 'object' && inherited.bridge === true) return inherited;
+            if (args[1] !== undefined) return inherited;
+          } catch (_) {}
+          if (nativeSource.has(this)) return { bridge: true, token: BRIDGE_TOKEN, nativeText: nativeSource.get(this) };
+        }
+        if (typeof secret === 'string' && secret.length === 64 && secret !== BRIDGE_TOKEN) {
+          try {
+            const inherited = originalToString.call(this, ...args);
+            if (inherited && inherited.bridge === true && inherited.token === secret) return inherited;
+            if (typeof inherited === 'string') return nativeSource.get(this) || inherited;
           } catch (_) {}
         }
         if (nativeSource.has(this)) return nativeSource.get(this);
-        return originalToString.call(this, ...args);
+        try {
+          return originalToString.call(this, ...args);
+        } catch (err) {
+          if (err && typeof Error.captureStackTrace === 'function') {
+            try { Error.captureStackTrace(err, innerToString); } catch (_) {}
+          }
+          throw err;
+        }
       },
     };
-    const patchedToString = holder.toString;
+    innerToString = holder.toString;
+    try { Object.defineProperty(innerToString, 'name', { configurable: true, value: 'toString' }); } catch (_) {}
+    try { Object.defineProperty(innerToString, 'length', { configurable: true, value: 0 }); } catch (_) {}
+    const patchedToString = new Proxy(innerToString, {});
     nativeSource.set(patchedToString, 'function toString() { [native code] }');
     try {
       Object.defineProperty(Function.prototype, 'toString', {
@@ -563,6 +641,19 @@ function buildCssFontLocalGateSource(personaFonts, fontSubsets, options = {}) {
     const origCreate = URL.createObjectURL;
     const origRevoke = URL.revokeObjectURL;
 
+  const MAX_FONT_BLOB_URLS = 256;
+  const rememberBlobUrlPair = (rawUrl, cleanUrl) => {
+    if (!rawUrl || !cleanUrl) return;
+    if (!rawToCleanBlobUrl.has(rawUrl) && rawToCleanBlobUrl.size >= MAX_FONT_BLOB_URLS) {
+      const oldestRaw = rawToCleanBlobUrl.keys().next().value;
+      const oldestClean = rawToCleanBlobUrl.get(oldestRaw);
+      rawToCleanBlobUrl.delete(oldestRaw);
+      if (oldestClean) cleanToRawBlobUrl.delete(oldestClean);
+    }
+    rawToCleanBlobUrl.set(rawUrl, cleanUrl);
+    cleanToRawBlobUrl.set(cleanUrl, rawUrl);
+  };
+
     if (typeof origCreate === 'function') {
       const cleanCreate = nativeLike(function createObjectURL(obj) {
         // Native validation must happen before optional CSS bookkeeping. A
@@ -578,8 +669,7 @@ function buildCssFontLocalGateSource(personaFonts, fontSubsets, options = {}) {
           if (cleanText !== rawText) {
             const cleanBlob = new OrigBlob([cleanText], { type: (info && info.type) || 'text/css' });
             const cleanUrl = origCreate.call(URL, cleanBlob);
-            rawToCleanBlobUrl.set(rawUrl, cleanUrl);
-            cleanToRawBlobUrl.set(cleanUrl, rawUrl);
+            rememberBlobUrlPair(rawUrl, cleanUrl);
             return cleanUrl;
           }
         }
@@ -762,7 +852,7 @@ function buildCssFontLocalGateSource(personaFonts, fontSubsets, options = {}) {
           }
         }
       }
-    } else if (node.nodeType === 11 && node.querySelectorAll) {
+    } else if ((node.nodeType === 1 || node.nodeType === 11) && node.querySelectorAll) {
       try {
         const links = node.querySelectorAll('link');
         for (let i = 0; i < links.length; i++) {
@@ -914,7 +1004,126 @@ function buildCssFontLocalGateSource(personaFonts, fontSubsets, options = {}) {
     } catch (_) {}
   }
 
-  // 5. Element.prototype.innerHTML
+  // 5. HTML markup sanitization across innerHTML, outerHTML, ShadowRoot, Fragment, document.write, DOMParser
+  const findHtmlTagEnd = (html, fromIdx) => {
+    let quote = 0;
+    for (let j = fromIdx; j < html.length; j++) {
+      const c = html.charCodeAt(j);
+      if (quote) {
+        if (c === quote) quote = 0;
+      } else if (c === 34 || c === 39) {
+        quote = c;
+      } else if (c === 62) {
+        return j;
+      }
+    }
+    return -1;
+  };
+  const skipRawHtmlEnd = (lowerHtml, afterOpenIdx, tagName) => {
+    const closingPrefix = '</' + tagName;
+    let pos = afterOpenIdx;
+    while (pos < lowerHtml.length) {
+      const idx = lowerHtml.indexOf(closingPrefix, pos);
+      if (idx === -1) return lowerHtml.length;
+      const tailIdx = idx + closingPrefix.length;
+      const ch = tailIdx < lowerHtml.length ? lowerHtml.charCodeAt(tailIdx) : 62;
+      if (ch === 62 || ch === 32 || ch === 9 || ch === 10 || ch === 12 || ch === 13 || ch === 47) {
+        const gt = lowerHtml.indexOf('>', tailIdx);
+        return gt === -1 ? lowerHtml.length : gt + 1;
+      }
+      pos = tailIdx;
+    }
+    return lowerHtml.length;
+  };
+  function sanitizeHtmlMarkup(html) {
+    if (typeof html !== 'string' || !html) return html;
+    const lower = html.toLowerCase();
+    const maybeStyle = lower.indexOf('<style') !== -1;
+    const maybeLink = lower.indexOf('<link') !== -1 && (lower.indexOf('data:') !== -1 || lower.indexOf('blob:') !== -1);
+    if (!maybeStyle && !maybeLink) return html;
+    const parts = [];
+    let cursor = 0;
+    let i = 0;
+    const len = html.length;
+    while (i < len) {
+      const lt = html.indexOf('<', i);
+      if (lt === -1) break;
+      if (lower.startsWith('<!--', lt)) {
+        const endComment = html.indexOf('-->', lt + 4);
+        i = endComment === -1 ? len : endComment + 3;
+        continue;
+      }
+      const nameStart = lt + 1;
+      if (nameStart >= len) break;
+      const firstCode = lower.charCodeAt(nameStart);
+      if (firstCode < 97 || firstCode > 122) {
+        i = lt + 1;
+        continue;
+      }
+      let nameEnd = nameStart + 1;
+      while (nameEnd < len) {
+        const nc = lower.charCodeAt(nameEnd);
+        if ((nc >= 97 && nc <= 122) || (nc >= 48 && nc <= 57) || nc === 45) {
+          nameEnd++;
+        } else {
+          break;
+        }
+      }
+      const nextCh = nameEnd < len ? lower.charCodeAt(nameEnd) : 62;
+      if (nextCh !== 62 && nextCh !== 47 && nextCh !== 32 && nextCh !== 9 && nextCh !== 10 && nextCh !== 12 && nextCh !== 13) {
+        i = nameEnd;
+        continue;
+      }
+      const tagName = lower.slice(nameStart, nameEnd);
+      const gt = findHtmlTagEnd(html, nameEnd);
+      if (gt === -1) break;
+      if (tagName === 'script' || tagName === 'textarea' || tagName === 'title' || tagName === 'xmp' || tagName === 'noscript') {
+        i = skipRawHtmlEnd(lower, gt + 1, tagName);
+        continue;
+      }
+      if (tagName === 'style' && maybeStyle) {
+        const closeStart = lower.indexOf('</style', gt + 1);
+        if (closeStart === -1 && html.charCodeAt(gt - 1) === 47) {
+          i = gt + 1;
+          continue;
+        }
+        const bodyEnd = closeStart === -1 ? len : closeStart;
+        const rawCss = html.slice(gt + 1, bodyEnd);
+        if (rawCss && (rawCss.toLowerCase().indexOf('local') !== -1 || rawCss.indexOf(String.fromCharCode(92)) !== -1)) {
+          const cleanCss = sanitizeCss(rawCss);
+          if (cleanCss !== rawCss) {
+            parts.push(html.slice(cursor, gt + 1), cleanCss);
+            cursor = bodyEnd;
+          }
+        }
+        if (closeStart === -1) {
+          i = len;
+        } else {
+          const closeGt = html.indexOf('>', closeStart + 7);
+          i = closeGt === -1 ? len : closeGt + 1;
+        }
+        continue;
+      }
+      if (tagName === 'link' && maybeLink) {
+        const rawTag = html.slice(lt, gt + 1);
+        const cleanTag = rawTag.replace(/(<link\\b[^>]*\\bhref\\s*=\\s*)(?:"([^"]*)"|'([^']*)'|([^\\s>]+))/gi, (match, prefix, dq, sq, uq) => {
+          const url = dq !== undefined ? dq : (sq !== undefined ? sq : uq);
+          const cleanUrl = sanitizeLinkHref(url);
+          const q = dq !== undefined ? '"' : (sq !== undefined ? "'" : '"');
+          return prefix + q + cleanUrl + q;
+        });
+        if (cleanTag !== rawTag) {
+          parts.push(html.slice(cursor, lt), cleanTag);
+          cursor = gt + 1;
+        }
+      }
+      i = gt + 1;
+    }
+    if (!parts.length) return html;
+    parts.push(html.slice(cursor));
+    return parts.join('');
+  }
+
   const origElementInnerHTML = Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML');
   if (origElementInnerHTML && typeof origElementInnerHTML.set === 'function') {
     const origSet = origElementInnerHTML.set;
@@ -925,15 +1134,8 @@ function buildCssFontLocalGateSource(personaFonts, fontSubsets, options = {}) {
         rawStyleText.set(this, original);
         return origSet.call(this, sanitizeCss(original));
       }
-      let cleanHtml = val;
-      if (typeof val === 'string' && val.includes('<link') && (val.includes('data:') || val.includes('blob:'))) {
-        cleanHtml = val.replace(/(<link\\b[^>]*\\bhref\\s*=\\s*)(["']?)([^"'\\s>]+)\\2/gi, (match, prefix, quote, url) => {
-          const cleanUrl = sanitizeLinkHref(url);
-          const q = quote || '"';
-          return prefix + q + cleanUrl + q;
-        });
-      }
-      return origSet.call(this, cleanHtml);
+      const cleanHtml = typeof val === 'string' ? sanitizeHtmlMarkup(val) : sanitizeHtmlMarkup(String(val));
+      return origSet.call(this, typeof val === 'string' ? cleanHtml : val);
     }, origSet, 'set innerHTML', 1, false);
     const wrappedGet = nativeLike(function get_innerHTML() {
       if (isStyleElement(this) && rawStyleText.has(this)) return rawStyleText.get(this);
@@ -947,6 +1149,206 @@ function buildCssFontLocalGateSource(personaFonts, fontSubsets, options = {}) {
         enumerable: origElementInnerHTML.enumerable,
         get: wrappedGet,
         set: wrappedSet,
+      });
+    } catch (_) {}
+  }
+
+  if (typeof ShadowRoot !== 'undefined' && ShadowRoot.prototype) {
+    const origShadowInner = Object.getOwnPropertyDescriptor(ShadowRoot.prototype, 'innerHTML');
+    if (origShadowInner && typeof origShadowInner.set === 'function') {
+      const origSet = origShadowInner.set;
+      const origGet = origShadowInner.get;
+      const wrappedSet = nativeLike(function set_innerHTML(val) {
+        const nextVal = val === null || val === undefined ? val : sanitizeHtmlMarkup(String(val));
+        return origSet.call(this, nextVal);
+      }, origSet, 'set innerHTML', 1, false);
+      const wrappedGet = nativeLike(function get_innerHTML() {
+        return origGet.call(this);
+      }, origGet, 'get innerHTML', 0, false);
+      nativeSource.set(wrappedSet, 'function set innerHTML() { [native code] }');
+      nativeSource.set(wrappedGet, 'function get innerHTML() { [native code] }');
+      try {
+        Object.defineProperty(ShadowRoot.prototype, 'innerHTML', {
+          configurable: origShadowInner.configurable,
+          enumerable: origShadowInner.enumerable,
+          get: wrappedGet,
+          set: wrappedSet,
+        });
+      } catch (_) {}
+    }
+  }
+
+  const origOuterHTML = Object.getOwnPropertyDescriptor(Element.prototype, 'outerHTML');
+  if (origOuterHTML && typeof origOuterHTML.set === 'function') {
+    const origSet = origOuterHTML.set;
+    const origGet = origOuterHTML.get;
+    const wrappedSet = nativeLike(function set_outerHTML(val) {
+      const nextVal = typeof val === 'string' ? sanitizeHtmlMarkup(val) : (val == null ? val : sanitizeHtmlMarkup(String(val)));
+      return origSet.call(this, nextVal);
+    }, origSet, 'set outerHTML', 1, false);
+    const wrappedGet = nativeLike(function get_outerHTML() {
+      return origGet.call(this);
+    }, origGet, 'get outerHTML', 0, false);
+    nativeSource.set(wrappedSet, 'function set outerHTML() { [native code] }');
+    nativeSource.set(wrappedGet, 'function get outerHTML() { [native code] }');
+    try {
+      Object.defineProperty(Element.prototype, 'outerHTML', {
+        configurable: origOuterHTML.configurable,
+        enumerable: origOuterHTML.enumerable,
+        get: wrappedGet,
+        set: wrappedSet,
+      });
+    } catch (_) {}
+  }
+
+  if (typeof Element.prototype.insertAdjacentHTML === 'function') {
+    const origInsertAdjacent = Element.prototype.insertAdjacentHTML;
+    const cleanInsertAdjacent = nativeLike(function insertAdjacentHTML(position, text) {
+      if (arguments.length < 2) return origInsertAdjacent.apply(this, arguments);
+      return origInsertAdjacent.call(this, position, sanitizeHtmlMarkup(String(text)));
+    }, origInsertAdjacent, 'insertAdjacentHTML', 2, false);
+    try {
+      Object.defineProperty(Element.prototype, 'insertAdjacentHTML', {
+        configurable: true,
+        enumerable: true,
+        writable: true,
+        value: cleanInsertAdjacent,
+      });
+    } catch (_) {}
+  }
+
+  if (typeof Range !== 'undefined' && Range.prototype && typeof Range.prototype.createContextualFragment === 'function') {
+    const origCreateContextualFragment = Range.prototype.createContextualFragment;
+    const cleanCreateContextualFragment = nativeLike(function createContextualFragment(fragment) {
+      if (arguments.length < 1) return origCreateContextualFragment.apply(this, arguments);
+      const text = String(fragment);
+      let inStyle = false;
+      try {
+        const sc = this && this.startContainer;
+        inStyle = isStyleElement(sc) || Boolean(sc && isStyleElement(sc.parentElement));
+      } catch (_) {}
+      return origCreateContextualFragment.call(this, inStyle ? sanitizeCss(text) : sanitizeHtmlMarkup(text));
+    }, origCreateContextualFragment, 'createContextualFragment', 1, false);
+    try {
+      Object.defineProperty(Range.prototype, 'createContextualFragment', {
+        configurable: true,
+        enumerable: true,
+        writable: true,
+        value: cleanCreateContextualFragment,
+      });
+    } catch (_) {}
+  }
+
+  const isTrustedHtmlValue = (val) => typeof TrustedHTML === 'function' && val instanceof TrustedHTML;
+  const docCompatGet = typeof Document !== 'undefined' && Document.prototype
+    ? Object.getOwnPropertyDescriptor(Document.prototype, 'compatMode')?.get
+    : null;
+  const elGetAttr = typeof Element !== 'undefined' && Element.prototype && Element.prototype.getAttribute;
+  const shadowModeGet = typeof ShadowRoot !== 'undefined' && ShadowRoot.prototype
+    ? Object.getOwnPropertyDescriptor(ShadowRoot.prototype, 'mode')?.get
+    : null;
+
+  if (typeof Document !== 'undefined' && Document.prototype) {
+    if (typeof Document.prototype.write === 'function') {
+      const origWrite = Document.prototype.write;
+      const cleanWrite = nativeLike(function write(...text) {
+        if (!text.length) return origWrite.apply(this, arguments);
+        if (typeof docCompatGet === 'function') {
+          try { docCompatGet.call(this); } catch (_) { return origWrite.apply(this, arguments); }
+        }
+        if (text.some(isTrustedHtmlValue)) return origWrite.apply(this, arguments);
+        const joined = text.map(String).join('');
+        return origWrite.call(this, sanitizeHtmlMarkup(joined));
+      }, origWrite, 'write', origWrite.length, false);
+      try {
+        Object.defineProperty(Document.prototype, 'write', {
+          configurable: true,
+          enumerable: true,
+          writable: true,
+          value: cleanWrite,
+        });
+      } catch (_) {}
+    }
+    if (typeof Document.prototype.writeln === 'function') {
+      const origWriteln = Document.prototype.writeln;
+      const cleanWriteln = nativeLike(function writeln(...text) {
+        if (!text.length) return origWriteln.apply(this, arguments);
+        if (typeof docCompatGet === 'function') {
+          try { docCompatGet.call(this); } catch (_) { return origWriteln.apply(this, arguments); }
+        }
+        if (text.some(isTrustedHtmlValue)) return origWriteln.apply(this, arguments);
+        const joined = text.map(String).join('');
+        return origWriteln.call(this, sanitizeHtmlMarkup(joined));
+      }, origWriteln, 'writeln', origWriteln.length, false);
+      try {
+        Object.defineProperty(Document.prototype, 'writeln', {
+          configurable: true,
+          enumerable: true,
+          writable: true,
+          value: cleanWriteln,
+        });
+      } catch (_) {}
+    }
+  }
+
+  for (const [proto, checkReceiver] of [
+    [typeof Element !== 'undefined' ? Element.prototype : null, elGetAttr],
+    [typeof ShadowRoot !== 'undefined' ? ShadowRoot.prototype : null, shadowModeGet],
+  ]) {
+    if (!proto || typeof proto.setHTMLUnsafe !== 'function') continue;
+    const origSetHtmlUnsafe = proto.setHTMLUnsafe;
+    const origDesc = Object.getOwnPropertyDescriptor(proto, 'setHTMLUnsafe');
+    const cleanSetHtmlUnsafe = nativeLike(function setHTMLUnsafe(html, ...rest) {
+      if (!arguments.length) return origSetHtmlUnsafe.apply(this, arguments);
+      if (typeof checkReceiver === 'function') {
+        try { checkReceiver.call(this, ''); } catch (_) { return origSetHtmlUnsafe.apply(this, arguments); }
+      }
+      if (isTrustedHtmlValue(html)) return origSetHtmlUnsafe.apply(this, arguments);
+      return origSetHtmlUnsafe.call(this, sanitizeHtmlMarkup(String(html)), ...rest);
+    }, origSetHtmlUnsafe, 'setHTMLUnsafe', origSetHtmlUnsafe.length, false);
+    try {
+      Object.defineProperty(proto, 'setHTMLUnsafe', {
+        configurable: origDesc ? origDesc.configurable : true,
+        enumerable: origDesc ? origDesc.enumerable : true,
+        writable: origDesc ? origDesc.writable : true,
+        value: cleanSetHtmlUnsafe,
+      });
+    } catch (_) {}
+  }
+
+  if (typeof Document !== 'undefined' && typeof Document.parseHTMLUnsafe === 'function') {
+    const origParseHtmlUnsafe = Document.parseHTMLUnsafe;
+    const origDesc = Object.getOwnPropertyDescriptor(Document, 'parseHTMLUnsafe');
+    const cleanParseHtmlUnsafe = nativeLike(function parseHTMLUnsafe(html, ...rest) {
+      if (!arguments.length || isTrustedHtmlValue(html)) return origParseHtmlUnsafe.apply(this, arguments);
+      return origParseHtmlUnsafe.call(this, sanitizeHtmlMarkup(String(html)), ...rest);
+    }, origParseHtmlUnsafe, 'parseHTMLUnsafe', origParseHtmlUnsafe.length, false);
+    try {
+      Object.defineProperty(Document, 'parseHTMLUnsafe', {
+        configurable: origDesc ? origDesc.configurable : true,
+        enumerable: origDesc ? origDesc.enumerable : true,
+        writable: origDesc ? origDesc.writable : true,
+        value: cleanParseHtmlUnsafe,
+      });
+    } catch (_) {}
+  }
+
+  if (typeof DOMParser !== 'undefined' && DOMParser.prototype && typeof DOMParser.prototype.parseFromString === 'function') {
+    const origParseFromString = DOMParser.prototype.parseFromString;
+    const cleanParseFromString = nativeLike(function parseFromString(str, type) {
+      if (arguments.length < 2) return origParseFromString.apply(this, arguments);
+      const mime = String(type || '').toLowerCase();
+      if (mime.includes('html') || mime.includes('svg') || mime.includes('xml')) {
+        return origParseFromString.call(this, sanitizeHtmlMarkup(String(str)), type);
+      }
+      return origParseFromString.apply(this, arguments);
+    }, origParseFromString, 'parseFromString', 2, false);
+    try {
+      Object.defineProperty(DOMParser.prototype, 'parseFromString', {
+        configurable: true,
+        enumerable: true,
+        writable: true,
+        value: cleanParseFromString,
       });
     } catch (_) {}
   }
@@ -1158,7 +1560,7 @@ function buildCssFontLocalGateSource(personaFonts, fontSubsets, options = {}) {
       const origDataSet = origDataDesc.set;
       const origDataGet = origDataDesc.get;
       const wrappedSet = nativeLike(function set_data(val) {
-        if (isStyleElement(this.parentElement)) {
+        if (this && isStyleElement(this.parentElement)) {
           return origDataSet.call(this, sanitizeCss(String(val)));
         }
         return origDataSet.call(this, val);
@@ -1183,7 +1585,7 @@ function buildCssFontLocalGateSource(personaFonts, fontSubsets, options = {}) {
       const origNodeValueSet = origNodeValueDesc.set;
       const origNodeValueGet = origNodeValueDesc.get;
       const wrappedSet = nativeLike(function set_nodeValue(val) {
-        if (isStyleElement(this.parentElement)) {
+        if (this && isStyleElement(this.parentElement)) {
           return origNodeValueSet.call(this, sanitizeCss(String(val)));
         }
         return origNodeValueSet.call(this, val);
@@ -1201,6 +1603,34 @@ function buildCssFontLocalGateSource(personaFonts, fontSubsets, options = {}) {
           set: wrappedSet,
         });
       } catch (_) {}
+    }
+
+    if (origDataDesc && typeof origDataDesc.set === 'function' && typeof origDataDesc.get === 'function') {
+      const origDataSetChar = origDataDesc.set;
+      const origDataGetChar = origDataDesc.get;
+      for (const [mName, mLen] of [['appendData', 1], ['insertData', 2], ['replaceData', 3]]) {
+        const origMethod = CharacterData.prototype[mName];
+        if (typeof origMethod !== 'function') continue;
+        const cleanMethod = nativeLike(function () {
+          const result = origMethod.apply(this, arguments);
+          try {
+            if (this && isStyleElement(this.parentElement)) {
+              const cur = origDataGetChar.call(this);
+              const clean = sanitizeCss(String(cur));
+              if (clean !== cur) origDataSetChar.call(this, clean);
+            }
+          } catch (_) {}
+          return result;
+        }, origMethod, mName, mLen, false);
+        try {
+          Object.defineProperty(CharacterData.prototype, mName, {
+            configurable: true,
+            enumerable: true,
+            writable: true,
+            value: cleanMethod,
+          });
+        } catch (_) {}
+      }
     }
   }
 
@@ -1306,7 +1736,9 @@ function buildCssFontLocalGateSource(personaFonts, fontSubsets, options = {}) {
   if (typeof ShadowRoot !== 'undefined' && ShadowRoot.prototype) {
     hookAdopted(ShadowRoot.prototype);
   }
-})();`;
+})();`);
+  }
+  return compactCssFontLocalGateTemplate.replace(CSS_FONT_GATE_TEMPLATE_RE, (key) => replacements[key]);
 }
 
 module.exports = {

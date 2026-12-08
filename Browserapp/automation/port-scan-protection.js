@@ -41,9 +41,18 @@ function buildPortScanProtectionScript(value, { enabled = true } = {}) {
   let active = initial.enabled;
   let allow = new Set(initial.allow);
   const nativeText = new WeakMap();
+  const prevToStrRef = Function.prototype.toString;
   const markNative = (fn, text) => {
     try { nativeText.set(fn, text); } catch (_) {}
     return fn;
+  };
+  const wrapProxyFn = (fn, name, length, text) => {
+    try { Object.defineProperty(fn, 'name', { configurable: true, value: name }); } catch (_) {}
+    try { Object.defineProperty(fn, 'length', { configurable: true, value: length }); } catch (_) {}
+    const proxy = new Proxy(fn, {});
+    markNative(proxy, text);
+    markNative(fn, text);
+    return proxy;
   };
   const install = (target, key, value) => {
     if (!target) return false;
@@ -86,7 +95,13 @@ function buildPortScanProtectionScript(value, { enabled = true } = {}) {
       || host === 'localhost'
       || host.endsWith('.localhost')
       || host === '::1'
+      || host === '::'
       || host === '0:0:0:0:0:0:0:1'
+      || host === '0:0:0:0:0:0:0:0'
+      || host === '::ffff:0:0'
+      || /^::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}$/.test(host)
+      || /^0:0:0:0:0:ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}$/.test(host)
+      || /^::ffff:127\\./.test(host)
       || host === '0.0.0.0'
       || /^127\\./.test(host)
       || host.endsWith('.local');
@@ -111,10 +126,20 @@ function buildPortScanProtectionScript(value, { enabled = true } = {}) {
   // fetch(input, init)
   if (typeof globalThis.fetch === 'function') {
     const originalFetch = globalThis.fetch;
-    const wrappedFetch = markNative(function fetch(input) {
+    let innerFetch;
+    const rawFetch = function fetch(input) {
       if (isBlocked(input)) return Promise.reject(new TypeError('Failed to fetch'));
-      return originalFetch.apply(this, arguments);
-    }, 'function fetch() { [native code] }');
+      try {
+        return originalFetch.apply(this, arguments);
+      } catch (err) {
+        if (err && typeof Error.captureStackTrace === 'function') {
+          try { Error.captureStackTrace(err, innerFetch); } catch (_) {}
+        }
+        throw err;
+      }
+    };
+    innerFetch = rawFetch;
+    const wrappedFetch = wrapProxyFn(rawFetch, 'fetch', originalFetch.length || 1, 'function fetch() { [native code] }');
     install(globalThis, 'fetch', wrappedFetch);
   }
 
@@ -123,10 +148,26 @@ function buildPortScanProtectionScript(value, { enabled = true } = {}) {
     const xhrProto = globalThis.XMLHttpRequest && XMLHttpRequest.prototype;
     if (xhrProto && typeof xhrProto.open === 'function') {
       const originalOpen = xhrProto.open;
-      const wrappedOpen = markNative(function open(method, url) {
-        if (isBlocked(url)) throw securityError("Failed to execute 'open' on 'XMLHttpRequest': Access to restricted URI denied.");
-        return originalOpen.apply(this, arguments);
-      }, 'function open() { [native code] }');
+      let innerOpen;
+      const rawOpen = function open(method, url) {
+        if (isBlocked(url)) {
+          const err = securityError("Failed to execute 'open' on 'XMLHttpRequest': Access to restricted URI denied.");
+          if (typeof Error.captureStackTrace === 'function') {
+            try { Error.captureStackTrace(err, innerOpen); } catch (_) {}
+          }
+          throw err;
+        }
+        try {
+          return originalOpen.apply(this, arguments);
+        } catch (err) {
+          if (err && typeof Error.captureStackTrace === 'function') {
+            try { Error.captureStackTrace(err, innerOpen); } catch (_) {}
+          }
+          throw err;
+        }
+      };
+      innerOpen = rawOpen;
+      const wrappedOpen = wrapProxyFn(rawOpen, 'open', originalOpen.length || 2, 'function open() { [native code] }');
       install(xhrProto, 'open', wrappedOpen);
     }
   } catch (_) {}
@@ -135,12 +176,19 @@ function buildPortScanProtectionScript(value, { enabled = true } = {}) {
   try {
     const OriginalWebSocket = globalThis.WebSocket;
     if (typeof OriginalWebSocket === 'function') {
-      const WrappedWebSocket = markNative(new Proxy(OriginalWebSocket, {
+      const wsHandler = {
         construct(target, args, newTarget) {
-          if (isBlocked(args[0])) throw securityError("Failed to construct 'WebSocket': Access to restricted URI denied.");
+          if (isBlocked(args[0])) {
+            const err = securityError("Failed to construct 'WebSocket': Access to restricted URI denied.");
+            if (typeof Error.captureStackTrace === 'function') {
+              try { Error.captureStackTrace(err, wsHandler.construct); } catch (_) {}
+            }
+            throw err;
+          }
           return Reflect.construct(target, args, newTarget);
         },
-      }), 'function WebSocket() { [native code] }');
+      };
+      const WrappedWebSocket = markNative(new Proxy(OriginalWebSocket, wsHandler), 'function WebSocket() { [native code] }');
       install(globalThis, 'WebSocket', WrappedWebSocket);
       install(OriginalWebSocket.prototype, 'constructor', WrappedWebSocket);
     }
@@ -150,12 +198,19 @@ function buildPortScanProtectionScript(value, { enabled = true } = {}) {
   try {
     const OriginalEventSource = globalThis.EventSource;
     if (typeof OriginalEventSource === 'function') {
-      const WrappedEventSource = markNative(new Proxy(OriginalEventSource, {
+      const esHandler = {
         construct(target, args, newTarget) {
-          if (isBlocked(args[0])) throw securityError("Failed to construct 'EventSource': Access to restricted URI denied.");
+          if (isBlocked(args[0])) {
+            const err = securityError("Failed to construct 'EventSource': Access to restricted URI denied.");
+            if (typeof Error.captureStackTrace === 'function') {
+              try { Error.captureStackTrace(err, esHandler.construct); } catch (_) {}
+            }
+            throw err;
+          }
           return Reflect.construct(target, args, newTarget);
         },
-      }), 'function EventSource() { [native code] }');
+      };
+      const WrappedEventSource = markNative(new Proxy(OriginalEventSource, esHandler), 'function EventSource() { [native code] }');
       install(globalThis, 'EventSource', WrappedEventSource);
       install(OriginalEventSource.prototype, 'constructor', WrappedEventSource);
     }
@@ -166,10 +221,20 @@ function buildPortScanProtectionScript(value, { enabled = true } = {}) {
     const nav = typeof navigator !== 'undefined' ? navigator : null;
     if (nav && typeof nav.sendBeacon === 'function') {
       const originalSendBeacon = nav.sendBeacon;
-      const wrappedSendBeacon = markNative(function sendBeacon(url) {
+      let innerBeacon;
+      const rawSendBeacon = function sendBeacon(url) {
         if (isBlocked(url)) return false;
-        return originalSendBeacon.apply(this, arguments);
-      }, 'function sendBeacon() { [native code] }');
+        try {
+          return originalSendBeacon.apply(this, arguments);
+        } catch (err) {
+          if (err && typeof Error.captureStackTrace === 'function') {
+            try { Error.captureStackTrace(err, innerBeacon); } catch (_) {}
+          }
+          throw err;
+        }
+      };
+      innerBeacon = rawSendBeacon;
+      const wrappedSendBeacon = wrapProxyFn(rawSendBeacon, 'sendBeacon', originalSendBeacon.length || 1, 'function sendBeacon() { [native code] }');
       const navProto = Object.getPrototypeOf(nav);
       install(navProto && typeof navProto.sendBeacon === 'function' ? navProto : nav, 'sendBeacon', wrappedSendBeacon);
     }
@@ -185,38 +250,56 @@ function buildPortScanProtectionScript(value, { enabled = true } = {}) {
       if (!proto) return;
       const descriptor = Object.getOwnPropertyDescriptor(proto, 'src');
       if (!descriptor || typeof descriptor.get !== 'function' || typeof descriptor.set !== 'function') return;
+      let innerGet, innerSet;
+      const holder = {
+        get src() {
+          try {
+            const original = descriptor.get.call(this);
+            const attempted = blockedSource.get(this);
+            return attempted === undefined ? original : attempted;
+          } catch (err) {
+            if (err && typeof Error.captureStackTrace === 'function') {
+              try { Error.captureStackTrace(err, innerGet); } catch (_) {}
+            }
+            throw err;
+          }
+        },
+        set src(value) {
+          try {
+            descriptor.get.call(this); // Preserve the native receiver check before any policy effect.
+            if (isBlocked(value)) {
+              let attempted = String(value);
+              try { attempted = new URL(String(value), currentHref()).href; } catch (_) {}
+              blockedSource.set(this, attempted);
+              try { descriptor.set.call(this, ''); } catch (_) {
+                try { this.setAttribute('src', ''); } catch (_) {}
+              }
+              try {
+                queueMicrotask(() => {
+                  try { this.dispatchEvent(new Event('error')); } catch (_) {}
+                });
+              } catch (_) {}
+              return;
+            }
+            blockedSource.delete(this);
+            return descriptor.set.call(this, value);
+          } catch (err) {
+            if (err && typeof Error.captureStackTrace === 'function') {
+              try { Error.captureStackTrace(err, innerSet); } catch (_) {}
+            }
+            throw err;
+          }
+        },
+      };
+      const rawDesc = Object.getOwnPropertyDescriptor(holder, 'src');
+      innerGet = rawDesc.get;
+      innerSet = rawDesc.set;
       const wrappedDescriptor = {
         configurable: true,
         enumerable: descriptor.enumerable === true,
-        get: function src() {
-          const original = descriptor.get.call(this);
-          const attempted = blockedSource.get(this);
-          return attempted === undefined ? original : attempted;
-        },
-        set: function src(value) {
-          descriptor.get.call(this); // Preserve the native receiver check before any policy effect.
-          if (isBlocked(value)) {
-            let attempted = String(value);
-            try { attempted = new URL(String(value), currentHref()).href; } catch (_) {}
-            blockedSource.set(this, attempted);
-            try { descriptor.set.call(this, ''); } catch (_) {
-              try { this.setAttribute('src', ''); } catch (_) {}
-            }
-            try {
-              queueMicrotask(() => {
-                try { this.dispatchEvent(new Event('error')); } catch (_) {}
-              });
-            } catch (_) {}
-            return;
-          }
-          blockedSource.delete(this);
-          return descriptor.set.call(this, value);
-        },
+        get: wrapProxyFn(innerGet, 'get src', 0, 'function get src() { [native code] }'),
+        set: wrapProxyFn(innerSet, 'set src', 1, 'function set src() { [native code] }'),
       };
-      for (const slot of ['get', 'set']) {
-        try { Object.defineProperty(wrappedDescriptor[slot], 'name', { configurable: true, value: descriptor[slot].name }); } catch (_) {}
-        markNative(wrappedDescriptor[slot], 'function ' + slot + ' src() { [native code] }');
-      }
       Object.defineProperty(proto, 'src', wrappedDescriptor);
     } catch (_) {}
   };
@@ -225,23 +308,35 @@ function buildPortScanProtectionScript(value, { enabled = true } = {}) {
   if (typeof HTMLMediaElement !== 'undefined') guardSource(HTMLMediaElement);
 
   try {
-    const patchedToString = markNative(function toString() {
+    let innerToString;
+    const rawToString = function toString() {
       if (arguments[0] === token) return {
         bridge: true, token,
-        nativeText: nativeText.get(this) || previousToString.call(this),
+        nativeText: nativeText.get(this) || prevToStrRef.call(this),
         update(next) { active = next.enabled !== false; allow = new Set(next.allow); },
       };
       const native = nativeText.get(this);
-      if (native === undefined) return previousToString.apply(this, arguments);
+      if (native === undefined) {
+        try {
+          return prevToStrRef.apply(this, arguments);
+        } catch (err) {
+          if (err && typeof Error.captureStackTrace === 'function') {
+            try { Error.captureStackTrace(err, innerToString); } catch (_) {}
+          }
+          throw err;
+        }
+      }
       // The fingerprint scripts send private commands to the installed
       // toString function itself. Let the previous layer authenticate them
       // before returning the native text for this wrapper.
-      if (this === patchedToString && typeof arguments[0] === 'string' && arguments.length > 1) {
-        const reply = previousToString.apply(this, arguments);
+      if ((this === patchedToString || arguments[1] === 'resolveNative') && typeof arguments[0] === 'string' && arguments.length > 1) {
+        const reply = prevToStrRef.apply(this, arguments);
         if (typeof reply !== 'string') return reply;
       }
       return native;
-    }, 'function toString() { [native code] }');
+    };
+    innerToString = rawToString;
+    const patchedToString = wrapProxyFn(rawToString, 'toString', 0, 'function toString() { [native code] }');
     install(Function.prototype, 'toString', patchedToString);
   } catch (_) {}
 })();`;

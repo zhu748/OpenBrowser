@@ -38,21 +38,32 @@ ${navigatorGuard}
 ${requestTargetDecl}
       const requestTarget = gpuProto;
 
+      const isSoftwareSpoofGpu = (v, a, d) => /swiftshader|llvmpipe|software/i.test(String(v) + ' ' + String(a) + ' ' + String(d));
       const gpuInfo = CFG.webgpu.gpu && (CFG.webgpu.gpu.vendor || CFG.webgpu.gpu.architecture)
         ? {
           vendor: String(CFG.webgpu.gpu.vendor || ''),
           architecture: String(CFG.webgpu.gpu.architecture || ''),
           device: String(CFG.webgpu.gpu.device || ''),
           description: String(CFG.webgpu.gpu.description || CFG.webgpu.gpu.architecture || ''),
+          ...(isSoftwareSpoofGpu(CFG.webgpu.gpu.vendor || '', CFG.webgpu.gpu.architecture || '', CFG.webgpu.gpu.description || '')
+            ? {}
+            : { isFallbackAdapter: false }),
         }
         : null;
 
+      const patchedGpuProtos = new WeakSet();
       if (gpuMode === 'blocked' && requestTarget) {
-        ${replace}(requestTarget, 'requestAdapter', (origReq) => async function requestAdapter(...args) {
-          // Keep native validation and promise rejections in every realm.
-          await Reflect.apply(origReq, this, args);
-          return null;
-        });
+        const patchBlockedGpuTarget = (target) => {
+          const gProto = (target?.GPU && target.GPU.prototype) || (target?.navigator?.gpu && Object.getPrototypeOf(target.navigator.gpu));
+          if (!gProto || patchedGpuProtos.has(gProto)) return;
+          patchedGpuProtos.add(gProto);
+          ${replace}(gProto, 'requestAdapter', (origReq) => function requestAdapter(...args) {
+            // Keep native validation and promise rejections in every realm.
+            return Reflect.apply(origReq, this, args).then(() => null);
+          });
+        };
+        patchBlockedGpuTarget(globalThis);
+        if (typeof subWindowSyncHooks !== 'undefined') subWindowSyncHooks.push(patchBlockedGpuTarget);
       } else if (gpuMode === 'webgl' && gpuInfo && requestTarget) {
         const infoOverrides = new WeakMap();
         const adapterInfos = new WeakMap();
@@ -60,10 +71,12 @@ ${requestTargetDecl}
         const featureIterators = new WeakMap();
         const patchedIteratorPrototypes = new WeakSet();
         const limitsMap = new WeakMap();
-        const patchedInfoKeys = new Set();
-        let patchedFeaturesProto = false;
-        let patchedLimitsProto = false;
-        let adapterProtoPatched = false;
+        const deviceAdapters = new WeakSet();
+        const patchedInfoKeysByProto = new WeakMap();
+        const patchedFeaturesProtos = new WeakSet();
+        const patchedLimitsProtos = new WeakSet();
+        const patchedAdapterProtos = new WeakSet();
+        const patchedDeviceProtos = new WeakSet();
 
         const targetVendor = String(gpuInfo.vendor || '').toLowerCase().trim();
         const targetArch = String(gpuInfo.architecture || '').toLowerCase().trim();
@@ -193,7 +206,13 @@ ${requestTargetDecl}
           const iProto = iProtoHint
             || (typeof GPUAdapterInfo !== 'undefined' && GPUAdapterInfo.prototype)
             || null;
-          if (!iProto || patchedInfoKeys.has(key)) return false;
+          if (!iProto) return false;
+          let patchedKeys = patchedInfoKeysByProto.get(iProto);
+          if (!patchedKeys) {
+            patchedKeys = new Set();
+            patchedInfoKeysByProto.set(iProto, patchedKeys);
+          }
+          if (patchedKeys.has(key)) return false;
           const descriptor = Object.getOwnPropertyDescriptor(iProto, key);
           if (!descriptor || typeof descriptor.get !== 'function') return false;
           const nativeGet = descriptor.get;
@@ -207,7 +226,7 @@ ${requestTargetDecl}
             }, nativeGet, 'get ' + key, 0),
             set: descriptor.set,
           });
-          patchedInfoKeys.add(key);
+          patchedKeys.add(key);
           return true;
         };
 
@@ -217,8 +236,8 @@ ${requestTargetDecl}
         };
 
         const patchFeaturesAccessors = (fProto) => {
-          if (!fProto || patchedFeaturesProto) return;
-          patchedFeaturesProto = true;
+          if (!fProto || patchedFeaturesProtos.has(fProto)) return;
+          patchedFeaturesProtos.add(fProto);
           const sizeDesc = Object.getOwnPropertyDescriptor(fProto, 'size');
           if (sizeDesc && typeof sizeDesc.get === 'function') {
             const natSizeGet = sizeDesc.get;
@@ -276,8 +295,8 @@ ${requestTargetDecl}
         };
 
         const patchLimitsAccessors = (lProto) => {
-          if (!lProto || patchedLimitsProto) return;
-          patchedLimitsProto = true;
+          if (!lProto || patchedLimitsProtos.has(lProto)) return;
+          patchedLimitsProtos.add(lProto);
           const props = Object.getOwnPropertyNames(lProto);
           for (const key of props) {
             if (key === 'constructor') continue;
@@ -300,9 +319,89 @@ ${requestTargetDecl}
           }
         };
 
+        const patchDeviceProto = (dProto) => {
+          if (!dProto || patchedDeviceProtos.has(dProto)) return;
+          patchedDeviceProtos.add(dProto);
+          const devInfoDesc = Object.getOwnPropertyDescriptor(dProto, 'adapterInfo');
+          if (devInfoDesc && typeof devInfoDesc.get === 'function') {
+            const natDevInfoGet = devInfoDesc.get;
+            Object.defineProperty(dProto, 'adapterInfo', {
+              configurable: devInfoDesc.configurable,
+              enumerable: devInfoDesc.enumerable,
+              get: nativeLike(function adapterInfo() {
+                const info = natDevInfoGet.call(this);
+                if (info && typeof info === 'object' && deviceAdapters.has(this)) {
+                  patchInfoAccessors(Object.getPrototypeOf(info));
+                  infoOverrides.set(info, gpuInfo);
+                }
+                return info;
+              }, natDevInfoGet, 'get adapterInfo', 0),
+              set: devInfoDesc.set,
+            });
+          }
+          const devFeatDesc = Object.getOwnPropertyDescriptor(dProto, 'features');
+          if (devFeatDesc && typeof devFeatDesc.get === 'function') {
+            const natDevFeatGet = devFeatDesc.get;
+            Object.defineProperty(dProto, 'features', {
+              configurable: devFeatDesc.configurable,
+              enumerable: devFeatDesc.enumerable,
+              get: nativeLike(function features() {
+                const f = natDevFeatGet.call(this);
+                if (f && typeof f === 'object' && deviceAdapters.has(this)) {
+                  patchFeaturesAccessors(Object.getPrototypeOf(f));
+                  rememberFeatures(f);
+                }
+                return f;
+              }, natDevFeatGet, 'get features', 0),
+              set: devFeatDesc.set,
+            });
+          }
+          const devLimDesc = Object.getOwnPropertyDescriptor(dProto, 'limits');
+          if (devLimDesc && typeof devLimDesc.get === 'function') {
+            const natDevLimGet = devLimDesc.get;
+            Object.defineProperty(dProto, 'limits', {
+              configurable: devLimDesc.configurable,
+              enumerable: devLimDesc.enumerable,
+              get: nativeLike(function limits() {
+                const l = natDevLimGet.call(this);
+                if (l && typeof l === 'object' && deviceAdapters.has(this)) {
+                  patchLimitsAccessors(Object.getPrototypeOf(l));
+                  if (!limitsMap.has(l)) limitsMap.set(l, resolveLimits(l));
+                }
+                return l;
+              }, natDevLimGet, 'get limits', 0),
+              set: devLimDesc.set,
+            });
+          }
+        };
+
+        const prepareDevice = (device) => {
+          if (!device || typeof device !== 'object') return;
+          deviceAdapters.add(device);
+          patchDeviceProto(Object.getPrototypeOf(device));
+          let info = null;
+          try { info = device.adapterInfo; } catch (_) {}
+          if (info && typeof info === 'object') {
+            patchInfoAccessors(Object.getPrototypeOf(info));
+            infoOverrides.set(info, gpuInfo);
+          }
+          let features = null;
+          try { features = device.features; } catch (_) {}
+          if (features && typeof features === 'object') {
+            patchFeaturesAccessors(Object.getPrototypeOf(features));
+            rememberFeatures(features);
+          }
+          let limits = null;
+          try { limits = device.limits; } catch (_) {}
+          if (limits && typeof limits === 'object') {
+            patchLimitsAccessors(Object.getPrototypeOf(limits));
+            if (!limitsMap.has(limits)) limitsMap.set(limits, resolveLimits(limits));
+          }
+        };
+
         const patchAdapterProto = (aProto) => {
-          if (adapterProtoPatched || !aProto) return;
-          adapterProtoPatched = true;
+          if (!aProto || patchedAdapterProtos.has(aProto)) return;
+          patchedAdapterProtos.add(aProto);
 
           const infoDesc = Object.getOwnPropertyDescriptor(aProto, 'info');
           if (infoDesc && typeof infoDesc.get === 'function') {
@@ -314,8 +413,24 @@ ${requestTargetDecl}
                 const spoofed = adapterInfos.get(this);
                 return spoofed || natInfoGet.call(this);
               }, natInfoGet, 'get info', 0),
-              set: infoDesc.set,
-            });
+                set: infoDesc.set,
+              });
+          }
+
+          if (gpuInfo.isFallbackAdapter === false) {
+            const fallbackDesc = Object.getOwnPropertyDescriptor(aProto, 'isFallbackAdapter');
+            if (fallbackDesc && typeof fallbackDesc.get === 'function' && fallbackDesc.configurable) {
+              const natFallbackGet = fallbackDesc.get;
+              Object.defineProperty(aProto, 'isFallbackAdapter', {
+                configurable: fallbackDesc.configurable,
+                enumerable: fallbackDesc.enumerable,
+                get: nativeLike(function isFallbackAdapter() {
+                  const nativeVal = natFallbackGet.call(this);
+                  return adapterInfos.has(this) ? false : nativeVal;
+                }, natFallbackGet, 'get isFallbackAdapter', 0),
+                set: fallbackDesc.set,
+              });
+            }
           }
 
           const featuresDesc = Object.getOwnPropertyDescriptor(aProto, 'features');
@@ -351,42 +466,37 @@ ${requestTargetDecl}
           }
 
           if (typeof aProto.requestAdapterInfo === 'function') {
-            ${replace}(aProto, 'requestAdapterInfo', (origReqInfo) => async function requestAdapterInfo(...args) {
-              const info = await origReqInfo.apply(this, args);
-              if (!info || typeof info !== 'object') return info;
-              const iProto = (typeof GPUAdapterInfo !== 'undefined' && GPUAdapterInfo.prototype) || Object.getPrototypeOf(info);
-              patchInfoAccessors(iProto);
-              infoOverrides.set(info, gpuInfo);
-              adapterInfos.set(this, info);
-              return info;
+            ${replace}(aProto, 'requestAdapterInfo', (origReqInfo) => function requestAdapterInfo(...args) {
+              const adapterSelf = this;
+              return Reflect.apply(origReqInfo, adapterSelf, args).then((info) => {
+                if (!info || typeof info !== 'object') return info;
+                const iProto = Object.getPrototypeOf(info);
+                patchInfoAccessors(iProto);
+                infoOverrides.set(info, gpuInfo);
+                adapterInfos.set(adapterSelf, info);
+                return info;
+              });
+            });
+          }
+
+          if (typeof aProto.requestDevice === 'function') {
+            ${replace}(aProto, 'requestDevice', (origReqDevice) => function requestDevice(...args) {
+              return Reflect.apply(origReqDevice, this, args).then((device) => {
+                prepareDevice(device);
+                return device;
+              });
             });
           }
         };
 
-        // Pre-patch if global prototypes exist
-        if (typeof GPUAdapterInfo !== 'undefined' && GPUAdapterInfo.prototype) {
-          patchInfoAccessors(GPUAdapterInfo.prototype);
-        }
-        if (typeof GPUSupportedFeatures !== 'undefined' && GPUSupportedFeatures.prototype) {
-          patchFeaturesAccessors(GPUSupportedFeatures.prototype);
-        }
-        if (typeof GPUSupportedLimits !== 'undefined' && GPUSupportedLimits.prototype) {
-          patchLimitsAccessors(GPUSupportedLimits.prototype);
-        }
-        if (typeof GPUAdapter !== 'undefined' && GPUAdapter.prototype) {
-          patchAdapterProto(GPUAdapter.prototype);
-        }
-
         const prepareAdapter = (adapter) => {
           if (!adapter) return;
-          const aProto = (typeof GPUAdapter !== 'undefined' && GPUAdapter.prototype) || Object.getPrototypeOf(adapter);
-          patchAdapterProto(aProto);
+          patchAdapterProto(Object.getPrototypeOf(adapter));
 
           let info = null;
           try { info = adapter.info; } catch (_) {}
           if (info && typeof info === 'object') {
-            const iProto = (typeof GPUAdapterInfo !== 'undefined' && GPUAdapterInfo.prototype) || Object.getPrototypeOf(info);
-            patchInfoAccessors(iProto);
+            patchInfoAccessors(Object.getPrototypeOf(info));
             infoOverrides.set(info, gpuInfo);
             adapterInfos.set(adapter, info);
           }
@@ -394,28 +504,41 @@ ${requestTargetDecl}
           let features = null;
           try { features = adapter.features; } catch (_) {}
           if (features && typeof features === 'object') {
-            const fProto = (typeof GPUSupportedFeatures !== 'undefined' && GPUSupportedFeatures.prototype) || Object.getPrototypeOf(features);
-            patchFeaturesAccessors(fProto);
+            patchFeaturesAccessors(Object.getPrototypeOf(features));
             rememberFeatures(features);
           }
 
           let limits = null;
           try { limits = adapter.limits; } catch (_) {}
           if (limits && typeof limits === 'object') {
-            const lProto = (typeof GPUSupportedLimits !== 'undefined' && GPUSupportedLimits.prototype) || Object.getPrototypeOf(limits);
-            patchLimitsAccessors(lProto);
+            patchLimitsAccessors(Object.getPrototypeOf(limits));
             if (!limitsMap.has(limits)) {
               limitsMap.set(limits, resolveLimits(limits));
             }
           }
         };
 
-        ${replace}(requestTarget, 'requestAdapter', (originalRequestAdapter) => async function requestAdapter(...args) {
-          const adapter = await originalRequestAdapter.apply(this, args);
-          if (!adapter) return adapter;
-          prepareAdapter(adapter);
-          return adapter;
-        });
+        const patchWebGpuTarget = (target) => {
+          try {
+            if (target?.GPUAdapterInfo?.prototype) patchInfoAccessors(target.GPUAdapterInfo.prototype);
+            if (target?.GPUSupportedFeatures?.prototype) patchFeaturesAccessors(target.GPUSupportedFeatures.prototype);
+            if (target?.GPUSupportedLimits?.prototype) patchLimitsAccessors(target.GPUSupportedLimits.prototype);
+            if (target?.GPUAdapter?.prototype) patchAdapterProto(target.GPUAdapter.prototype);
+            if (target?.GPUDevice?.prototype) patchDeviceProto(target.GPUDevice.prototype);
+            const gProto = (target?.GPU && target.GPU.prototype) || (target?.navigator?.gpu && Object.getPrototypeOf(target.navigator.gpu));
+            if (gProto && !patchedGpuProtos.has(gProto)) {
+              patchedGpuProtos.add(gProto);
+              ${replace}(gProto, 'requestAdapter', (originalRequestAdapter) => function requestAdapter(...args) {
+                return Reflect.apply(originalRequestAdapter, this, args).then((adapter) => {
+                  if (adapter) prepareAdapter(adapter);
+                  return adapter;
+                });
+              });
+            }
+          } catch (_) {}
+        };
+        patchWebGpuTarget(globalThis);
+        if (typeof subWindowSyncHooks !== 'undefined') subWindowSyncHooks.push(patchWebGpuTarget);
       }
     } catch (_) {}
   }

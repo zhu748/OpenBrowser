@@ -9,60 +9,74 @@
 // block, and so on. A fragment is dropped only when the same CFG the fragment
 // itself reads proves the whole block cannot execute — pruning must never remove
 // a fragment whose top-level condition could still be true at runtime.
+const { compactRuntimeScript } = require('./compact-runtime-script');
 const documentBootstrap = require('./runtime/document-bootstrap');
-const documentNavigator = require('./runtime/document-navigator');
-const { documentTimezone, documentAudio } = require('./runtime/document-timezone-audio');
-const documentFonts = require('./runtime/document-fonts');
-const documentScreen = require('./runtime/document-screen');
-const documentGraphics = require('./runtime/document-graphics');
-const documentWebrtc = require('./runtime/document-webrtc');
-const documentMedia = require('./runtime/document-media');
+const documentNavigator = compactRuntimeScript(require('./runtime/document-navigator'));
+const { documentTimezone: rawDocumentTimezone, documentAudio: rawDocumentAudio } = require('./runtime/document-timezone-audio');
+const documentTimezone = compactRuntimeScript(rawDocumentTimezone);
+const documentAudio = compactRuntimeScript(rawDocumentAudio);
+const documentFonts = compactRuntimeScript(require('./runtime/document-fonts'));
+const documentScreen = compactRuntimeScript(require('./runtime/document-screen'));
+const documentGraphics = compactRuntimeScript(require('./runtime/document-graphics'));
+const documentWebrtc = compactRuntimeScript(require('./runtime/document-webrtc'), { preserveMarkers: ['--- webrtc ---'] });
+const documentMedia = compactRuntimeScript(require('./runtime/document-media'), { preserveMarkers: ['--- mediaDevices ---'] });
 const { gpuStorageFragment } = require('./runtime/gpu-storage-fragment');
 const workerBootstrap = require('./runtime/worker-bootstrap');
 const workerConstructorPatch = require('./runtime/worker-constructor-patch');
-const workerTimezone = require('./runtime/worker-timezone');
-const workerGraphics = require('./runtime/worker-graphics');
-const workerSessionBootstrap = require('./runtime/worker-session-bootstrap');
-const networkFragment = require('./runtime/network-fragment');
+const workerTimezone = compactRuntimeScript(require('./runtime/worker-timezone'));
+const workerGraphics = compactRuntimeScript(require('./runtime/worker-graphics'));
+const workerSessionBootstrap = compactRuntimeScript(require('./runtime/worker-session-bootstrap'));
+const networkFragment = compactRuntimeScript(require('./runtime/network-fragment'));
 const canvasReadback = require('./runtime/canvas-readback');
 const textMetricsCache = require('./runtime/text-metrics-cache').runtimeSource;
-const audioWriteTracker = require('./runtime/audio-write-tracker').runtimeSource;
+const audioWriteTracker = compactRuntimeScript(require('./runtime/audio-write-tracker').runtimeSource);
 const videoFrameReadback = require('./runtime/video-frame-readback').runtimeSource;
 const canvasEncoding = require('./runtime/canvas-encoding');
 const canvas2dFragment = require('./runtime/canvas-2d-fragment').runtimeSource;
-const canvasHelpers = canvasReadback + textMetricsCache + videoFrameReadback + canvasEncoding.offscreenRuntimeSource + canvas2dFragment;
-const { runtimeSource: nativeArguments } = require('./native-arguments');
-const { runtimeSource: webglCapabilities } = require('./webgl-capabilities');
-const { contextKindSource, contextBlockingSource } = require('./webgl-context-policy');
+const canvasHelpers = compactRuntimeScript(canvasReadback + textMetricsCache + videoFrameReadback + canvasEncoding.offscreenRuntimeSource + canvas2dFragment);
+const canvasHtmlRuntime = compactRuntimeScript(canvasEncoding.htmlRuntimeSource);
+const nativeArguments = compactRuntimeScript(require('./native-arguments').runtimeSource);
+const webglCapabilities = compactRuntimeScript(require('./webgl-capabilities').runtimeSource);
+const { contextKindSource: rawContextKindSource, contextBlockingSource: rawContextBlockingSource } = require('./webgl-context-policy');
+const contextKindSource = compactRuntimeScript(rawContextKindSource);
+const contextBlockingSource = compactRuntimeScript(rawContextBlockingSource);
 
-const documentStorageOnlyGpu = gpuStorageFragment({
+const compactGpuTail = (frag, hasTry) => {
+  const marker = 'const __OB_GPU_START__ = 1;';
+  const prefix = (hasTry ? '(() => {\ntry {\n' : '(() => {\n') + marker + '\n';
+  const compacted = compactRuntimeScript(prefix + frag);
+  const idx = compacted.indexOf(marker);
+  return idx !== -1 ? compacted.slice(idx + marker.length) : frag;
+};
+
+const documentStorageOnlyGpu = compactGpuTail(gpuStorageFragment({
   realm: 'document',
   replaceHelper: 'replaceMethod',
   guardedNavigator: true,
   includeWebgpu: false,
   iifeCloser: `\n} catch (_) {}\n})();`,
-});
-const documentFullGpu = gpuStorageFragment({
+}), true);
+const documentFullGpu = compactGpuTail(gpuStorageFragment({
   realm: 'document',
   replaceHelper: 'replaceMethod',
   guardedNavigator: true,
   includeWebgpu: true,
   iifeCloser: `\n} catch (_) {}\n})();`,
-});
-const workerStorageOnlyGpu = gpuStorageFragment({
+}), true);
+const workerStorageOnlyGpu = compactGpuTail(gpuStorageFragment({
   realm: 'worker',
   replaceHelper: 'replace',
   guardedNavigator: false,
   includeWebgpu: false,
   iifeCloser: `\n})();\n`,
-});
-const workerFullGpu = gpuStorageFragment({
+}), false);
+const workerFullGpu = compactGpuTail(gpuStorageFragment({
   realm: 'worker',
   replaceHelper: 'replace',
   guardedNavigator: false,
   includeWebgpu: true,
   iifeCloser: `\n})();\n`,
-});
+}), false);
 
 // webrtc fragment: only executes for 'disabled' or ('proxy' + address).
 // 'real' (or an absent value) makes every top-level branch dead.
@@ -110,7 +124,7 @@ function buildDocumentRuntime({ config, ...context }) {
     !blockWebgl && webglActive ? webglCapabilities : '',
     blockWebgl || canvasNoise ? contextKindSource : '',
     blockWebgl ? contextBlockingSource : '',
-    canvasNoise ? canvasHelpers + canvasEncoding.htmlRuntimeSource : '',
+    canvasNoise ? canvasHelpers + canvasHtmlRuntime : '',
     documentGraphics,
     webrtcFragmentActive(config) ? documentWebrtc : '',
     mediaFragmentActive(config) ? documentMedia : '',
@@ -145,7 +159,9 @@ function buildWorkerRuntimeFull(context) {
   const closeIdx = body.lastIndexOf('})();');
   if (closeIdx === -1) throw new Error('Worker installer closing expression is missing');
   const complete = body.slice(0, closeIdx) + (context.fontPresenceSource || '') + workerSessionBootstrap + body.slice(closeIdx);
-  return complete.replace(/\(\);\s*$/, '');
+  const trimmed = complete.replace(/\(\);\s*$/, '');
+  const compacted = compactRuntimeScript(trimmed + ';');
+  return compacted.endsWith(';') ? compacted.slice(0, -1) : trimmed;
 }
 
 module.exports = { buildDocumentRuntime, buildWorkerRuntimeFull  };

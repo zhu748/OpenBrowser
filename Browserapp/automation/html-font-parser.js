@@ -31,8 +31,9 @@ function readTag(html, start) {
     if (begin === i) { i += 1; continue; }
     const attrName = html.slice(begin, i).toLowerCase();
     while (SPACE.test(html[i] || '')) i += 1;
-    let startValue = i, endValue = i, value = '';
+    let startValue = i, endValue = i, value = '', hasEquals = false;
     if (html[i] === '=') {
+      hasEquals = true;
       i += 1;
       while (SPACE.test(html[i] || '')) i += 1;
       startValue = i;
@@ -49,7 +50,7 @@ function readTag(html, start) {
       endValue = i;
     }
     // HTML keeps the first occurrence of a duplicated attribute.
-    if (!attrs.has(attrName)) attrs.set(attrName, { value: decodeAttribute(value), start: startValue, end: endValue });
+    if (!attrs.has(attrName)) attrs.set(attrName, { value: decodeAttribute(value), start: startValue, end: endValue, hasEquals });
   }
   return null;
 }
@@ -81,9 +82,12 @@ function rawEnd(html, name, from) {
 
 /** Visit real HTML style/link/meta elements while preserving raw text and
  * comments byte-for-byte. Edits apply to original ranges, never serialized DOM. */
-function rewriteHtmlStyles(html, rewriteCss, rewritePolicy) {
-  if (!/<(?:style|link)(?=[\t\n\f\r />])/i.test(html)) return { html, replacements: [] };
-  const edits = [], replacements = [], policies = [];
+function rewriteHtmlStyles(html, rewriteCss, rewritePolicy, rewriteSrcdoc = null) {
+  const activeTagPattern = rewriteSrcdoc
+    ? /<(?:style|link|iframe|meta)(?=[\t\n\f\r />])/i
+    : /<(?:style|link)(?=[\t\n\f\r />])/i;
+  if (!activeTagPattern.test(html)) return { html, replacements: [], scriptAdditions: [] };
+  const edits = [], replacements = [], policies = [], scriptAdditions = [];
   const cssType = (tag) => !tag.attrs.has('type') || /^\s*(?:text\/css\s*(?:;.*)?)?$/i.test(tag.attrs.get('type').value);
   for (let i = 0; i < html.length;) {
     const start = html.indexOf('<', i);
@@ -105,6 +109,30 @@ function rewriteHtmlStyles(html, rewriteCss, rewritePolicy) {
     if (tag.closing) continue;
     if (tag.name === 'plaintext') break;
     if (RAW.has(tag.name) || tag.name === 'style') {
+      if (tag.name === 'iframe' && rewriteSrcdoc) {
+        const srcdocAttr = tag.attrs.get('srcdoc');
+        if (srcdocAttr) {
+          const sandboxAttr = tag.attrs.get('sandbox');
+          const scriptsAllowed = !sandboxAttr || /(?:^|\s)allow-scripts(?:\s|$)/i.test(sandboxAttr.value);
+          const inner = rewriteHtmlStyles(srcdocAttr.value, rewriteCss, rewritePolicy, rewriteSrcdoc);
+          for (const pair of inner.replacements) replacements.push(pair);
+          for (const added of (inner.scriptAdditions || [])) scriptAdditions.push(added);
+          let nextSrcdoc = inner.html;
+          if (scriptsAllowed) {
+            const rewritten = rewriteSrcdoc(nextSrcdoc, { tag, sandboxAttr, policies });
+            if (rewritten && typeof rewritten === 'object') {
+              nextSrcdoc = rewritten.html;
+              if (rewritten.scriptBody) scriptAdditions.push(rewritten.scriptBody);
+            } else if (typeof rewritten === 'string') {
+              nextSrcdoc = rewritten;
+            }
+          }
+          if (nextSrcdoc !== srcdocAttr.value) {
+            const replacementValue = srcdocAttr.hasEquals ? quoteAttribute(nextSrcdoc) : '=' + quoteAttribute(nextSrcdoc);
+            edits.push({ start: srcdocAttr.start, end: srcdocAttr.end, value: replacementValue });
+          }
+        }
+      }
       const end = rawEnd(html, tag.name, tag.end);
       // A style element ending at EOF is still parsed by the browser.
       const contentEnd = end < 0 ? html.length : end;
@@ -135,13 +163,13 @@ function rewriteHtmlStyles(html, rewriteCss, rewritePolicy) {
     }
   }
   for (const policy of policies) {
-    const rewritten = rewritePolicy(policy.value, replacements);
+    const rewritten = rewritePolicy(policy.value, replacements, scriptAdditions);
     if (rewritten !== policy.value) edits.push({ start: policy.start, end: policy.end, value: quoteAttribute(rewritten) });
   }
   edits.sort((a, b) => a.start - b.start);
   let out = '', cursor = 0;
   for (const edit of edits) { out += html.slice(cursor, edit.start) + edit.value; cursor = edit.end; }
-  return { html: edits.length ? out + html.slice(cursor) : html, replacements };
+  return { html: edits.length ? out + html.slice(cursor) : html, replacements, scriptAdditions };
 }
 
 module.exports = { rewriteHtmlStyles };

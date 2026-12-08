@@ -5,6 +5,7 @@ const path = require('node:path');
 const acornSource = fs.readFileSync(path.join(__dirname, '../../vendor/acorn-runtime.js'), 'utf8');
 const { workerInjectionPosition } = require('../../worker-source-position');
 const { inlineWorkerSourceTools } = require('../../inline-worker-source');
+const { compactRuntimeScript } = require('../compact-runtime-script');
 
 // Serialized into each realm. No flags or source-passing hooks are installed
 // on WorkerGlobalScope. The same-origin registry uses the private bridge.
@@ -265,11 +266,16 @@ function installWorkerConstructors(workerCore, nativeLike, bridgeToken, engine, 
   install('SharedWorker', NativeSharedWorker, true);
 }
 
+const compactInstallerHead = compactRuntimeScript(installWorkerConstructors.toString(), {
+  preserveMarkers: ['PRIVATE_PARSER', 'PRIVATE_INLINE_TOOLS', 'PRIVATE_SOURCE_POSITION'],
+});
+const compactInlineTools = compactRuntimeScript('(' + inlineWorkerSourceTools.toString() + ')');
+const compactSourcePos = compactRuntimeScript('(' + workerInjectionPosition.toString() + ')');
 const parserFactory = `(function () { const exports = {}; const module = { exports };\n${acornSource}\nreturn module.exports; })()`;
-const installerSource = installWorkerConstructors.toString()
+const installerSource = compactInstallerHead
   .replace('/* PRIVATE_PARSER */ null', () => parserFactory)
-  .replace('/* PRIVATE_INLINE_TOOLS */ null', () => inlineWorkerSourceTools.toString())
-  .replace('/* PRIVATE_SOURCE_POSITION */ null', () => '(' + workerInjectionPosition.toString() + ')');
+  .replace('/* PRIVATE_INLINE_TOOLS */ null', () => compactInlineTools)
+  .replace('/* PRIVATE_SOURCE_POSITION */ null', () => compactSourcePos);
 function workerConstructorPatch({ workerSource }) {
   return `\n;(${installerSource})(${JSON.stringify(String(workerSource))}, nativeLike, BRIDGE_TOKEN, CFG.engine, CFG.kernelVersion);\n`;
 }

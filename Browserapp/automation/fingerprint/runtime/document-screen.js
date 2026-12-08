@@ -1,5 +1,7 @@
 'use strict';
 
+const { sboxRuntimeSource, insertBootstrapBeforeScripts } = require('./sbox-bootstrap');
+
 // Ordered fragment of one emitted IIFE; runtime-source.js owns assembly.
 module.exports = `  // --- screen ---
   try {
@@ -131,8 +133,16 @@ module.exports = `  // --- screen ---
     const initialInnerHeight = Number(window.innerHeight) || Number(s.availHeight) || Number(s.height) || 1;
     try { defineWindowMetric('innerWidth', nativeAccessor('innerWidth', { configurable: true, get: () => liveViewportSize('width', initialInnerWidth) })); } catch (_) {}
     try { defineWindowMetric('innerHeight', nativeAccessor('innerHeight', { configurable: true, get: () => liveViewportSize('height', initialInnerHeight) })); } catch (_) {}
-    const getOuterHeight = () => nativeOuterHeight();
-    const getOuterWidth = () => nativeOuterWidth();
+    const isFullscreen = () => Boolean(document && (document.fullscreenElement || document.webkitFullscreenElement));
+    const clampDesktopOuter = (raw, avail, innerFn) => {
+      if (MOBILE || isFullscreen() || !(avail > 0)) return raw;
+      let floor = 0;
+      try { floor = Number(innerFn()) || 0; } catch (_) {}
+      const cap = floor > 0 ? Math.max(avail, floor) : avail;
+      return raw > cap ? cap : raw;
+    };
+    const getOuterHeight = () => clampDesktopOuter(nativeOuterHeight(), Number(window.screen?.availHeight) || baseAvailHeight, () => window.innerHeight);
+    const getOuterWidth = () => clampDesktopOuter(nativeOuterWidth(), Number(window.screen?.availWidth) || baseAvailWidth, () => window.innerWidth);
     try { defineWindowMetric('outerWidth', nativeAccessor('outerWidth', { configurable: true, get: getOuterWidth })); } catch (_) {}
     try { defineWindowMetric('outerHeight', nativeAccessor('outerHeight', { configurable: true, get: getOuterHeight })); } catch (_) {}
     if (MOBILE) {
@@ -210,24 +220,37 @@ module.exports = `  // --- screen ---
             : name.startsWith('max-') ? actual <= expected : Math.abs(actual - expected) < 0.000001;
           return matches ? '(min-resolution: 0.001dppx)' : '(max-resolution: 0dppx)';
         }));
-        const patchedMatchMedia = {
-          matchMedia(query) {
-            const original = String(query);
-            const rewritten = rewriteMediaQuery(original);
-            const result = origMatchMedia(rewritten);
-            if (rewritten !== original) {
-              try { result.addEventListener('change', (event) => {
-                if (event.isTrusted === true) mediaEvents.set(event, original);
-              }); } catch (_) {}
-              try { Object.defineProperty(result, 'media', {
-                configurable: true, enumerable: true,
-                get: nativeLike(function media() { return original; }, null, 'get media', 0),
-              }); } catch (_) {}
-            }
-            return result;
+        const mqlMedia = new WeakMap();
+        try {
+          const mqlProto = typeof MediaQueryList !== 'undefined' ? MediaQueryList.prototype : null;
+          const mqlDesc = mqlProto && Object.getOwnPropertyDescriptor(mqlProto, 'media');
+          if (mqlDesc?.get && mqlDesc.configurable) {
+            const origMqlGet = mqlDesc.get;
+            Object.defineProperty(mqlProto, 'media', { ...mqlDesc,
+              get: nativeLike(function media() {
+                const original = origMqlGet.call(this);
+                return mqlMedia.has(this) ? mqlMedia.get(this) : original;
+              }, origMqlGet, 'get media', 0),
+            });
           }
-        }.matchMedia;
-        nativeSource.set(patchedMatchMedia, "function matchMedia() { [native code] }");
+        } catch (_) {}
+        const rawOrigMatchMedia = window.matchMedia;
+        const patchedMatchMedia = nativeLike(function matchMedia(...args) {
+          if (args.length < 1 || typeof args[0] === 'symbol' || (this !== window && this != null)) return applyNative(rawOrigMatchMedia, this, args);
+          let original = '';
+          let rewritten = '';
+          const converted = typeof args[0] === 'string'
+            ? (original = args[0], rewritten = rewriteMediaQuery(original))
+            : { [Symbol.toPrimitive]() { original = '' + args[0]; rewritten = rewriteMediaQuery(original); return rewritten; } };
+          const result = applyNative(rawOrigMatchMedia, this, [converted]);
+          if (rewritten !== original) {
+            try { result.addEventListener('change', (event) => {
+              if (event.isTrusted === true) mediaEvents.set(event, original);
+            }); } catch (_) {}
+            try { mqlMedia.set(result, original); } catch (_) {}
+          }
+          return result;
+        }, rawOrigMatchMedia, 'matchMedia', 1);
         Object.defineProperty(window, "matchMedia", { configurable: true, writable: true, value: patchedMatchMedia });
       }
     } catch (_) {}
@@ -236,11 +259,19 @@ module.exports = `  // --- screen ---
     const patchSubWindow = (subWin) => {
       if (!subWin || subWin === window) return;
       try {
+        try {
+          const subToString = subWin.Function?.prototype?.toString;
+          if (typeof subToString === 'function') {
+            subToString.call(subToString, BRIDGE_TOKEN, 'registerPeer', Function.prototype.toString);
+            Function.prototype.toString.call(Function.prototype.toString, BRIDGE_TOKEN, 'registerPeer', subToString);
+          }
+        } catch (_) {}
         // A WindowProxy survives navigation. Record the document that received
         // the fallback, and keep an already completed document-start install.
         const subDocument = subWin.document;
-        if (!subDocument || patchedSubDocuments.has(subDocument)) return;
-        patchedSubDocuments.add(subDocument);
+        const trackKey = subDocument || (subWin && subWin.navigator ? subWin : null);
+        if (!trackKey || patchedSubDocuments.has(trackKey)) return;
+        patchedSubDocuments.add(trackKey);
         try {
           const subToString = subWin.Function?.prototype?.toString;
           if (subToString?.call(subToString, BRIDGE_TOKEN, 'documentInstalled') === true) return;
@@ -296,20 +327,58 @@ module.exports = `  // --- screen ---
             }
           }
         }
+        if (!MOBILE) {
+          for (const [key, availKey, innerKey] of [['outerWidth', 'availWidth', 'innerWidth'], ['outerHeight', 'availHeight', 'innerHeight']]) {
+            try {
+              let subOwner = subWin;
+              let origDesc;
+              while (subOwner && !(origDesc = subWin.Object.getOwnPropertyDescriptor(subOwner, key))) subOwner = subWin.Object.getPrototypeOf(subOwner);
+              if (subOwner && origDesc && typeof origDesc.get === 'function' && origDesc.configurable !== false) {
+                const subNativeGet = origDesc.get;
+                subWin.Object.defineProperty(subOwner, key, {
+                  configurable: true,
+                  enumerable: origDesc.enumerable !== false,
+                  get: nativeLike(function () {
+                    const native = subNativeGet.call(this);
+                    if (this !== subWin) return native;
+                    const subAvail = Number(subWin.screen?.[availKey]) || (key === 'outerWidth' ? baseAvailWidth : baseAvailHeight);
+                    return clampDesktopOuter(native, subAvail, () => subWin[innerKey]);
+                  }, subNativeGet, 'get ' + key, 0),
+                });
+              }
+            } catch (_) {}
+          }
+        }
         if (isIosPersona) {
+          try { delete subWin.chrome; } catch (_) {}
           try {
-            Object.defineProperty(subWin.Window?.prototype || Object.prototype, "chrome", {
-              get() { return undefined; },
-              configurable: true,
-            });
+            if (subWin.globalThis && subWin.globalThis !== subWin) {
+              delete subWin.globalThis.chrome;
+            }
           } catch (_) {}
-          try { delete subWin.chrome;
-            try { subWin.chrome = undefined; } catch (_) {} } catch (_) {}
-          if (typeof subWin.chrome !== "undefined" || subWin.chrome) {
-            try { delete subWin.chrome.app; } catch (_) {}
-            try { delete subWin.chrome.loadTimes; } catch (_) {}
-            try { delete subWin.chrome.csi; } catch (_) {}
+          try {
+            if (subWin.Window && subWin.Window.prototype && Object.prototype.hasOwnProperty.call(subWin.Window.prototype, "chrome")) {
+              delete subWin.Window.prototype.chrome;
+            }
+          } catch (_) {}
+          const hasSubChrome = (() => {
+            try { return ("chrome" in subWin) || Object.prototype.hasOwnProperty.call(subWin, "chrome"); } catch (_) { return typeof subWin.chrome !== "undefined"; }
+          })();
+          if (hasSubChrome) {
+            try {
+              Object.defineProperty(subWin.Window?.prototype || Object.prototype, "chrome", {
+                get: nativeGetter("chrome", () => undefined),
+                configurable: true,
+              });
+            } catch (_) {}
+            try { delete subWin.chrome; } catch (_) {}
             try { subWin.chrome = undefined; } catch (_) {}
+            if (typeof subWin.chrome !== "undefined" || subWin.chrome) {
+              try { delete subWin.chrome.app; } catch (_) {}
+              try { delete subWin.chrome.loadTimes; } catch (_) {}
+              try { delete subWin.chrome.csi; } catch (_) {}
+              try { subWin.chrome = undefined; } catch (_) {}
+            }
           }
         } else if (subWin.chrome) {
           if (isAndroidPersona) {
@@ -388,13 +457,25 @@ module.exports = `  // --- screen ---
                     } catch (_) {}
                   }
                   if (nativeSource.has(this)) return nativeSource.get(this);
-                  return origSubToString.call(this, ...args);
+                  const subOut = origSubToString.call(this, ...args);
+                  if (!args.length && (subOut === "function () { [native code] }" || !subOut.includes("[native code]"))) {
+                    const resolved = Function.prototype.toString.call(this, BRIDGE_TOKEN, "resolveNative");
+                    const text = typeof resolved === "string" ? resolved : (resolved && typeof resolved === "object" && resolved.nativeText);
+                    if (typeof text === "string" && text.includes("[native code]") && text !== "function () { [native code] }") {
+                      try { nativeSource.set(this, text); } catch (_) {}
+                      return text;
+                    }
+                  }
+                  return subOut;
                 } finally {
                   subToStringReentryDepth -= 1;
                 }
               }
             };
-            const patchedSubToString = subHolder.toString;
+            const innerSubToString = subHolder.toString;
+            try { Object.defineProperty(innerSubToString, "length", { configurable: true, value: 0 }); } catch (_) {}
+            try { Object.defineProperty(innerSubToString, "name", { configurable: true, value: "toString" }); } catch (_) {}
+            const patchedSubToString = new Proxy(innerSubToString, {});
             nativeSource.set(patchedSubToString, "function toString() { [native code] }");
             Object.defineProperty(subWin.Function.prototype, "toString", {
               configurable: true,
@@ -473,7 +554,7 @@ module.exports = `  // --- screen ---
             const desc = Object.getOwnPropertyDescriptor(subWin.HTMLIFrameElement.prototype, "contentWindow");
             if (desc && typeof desc.get === "function") {
               const origCW = desc.get;
-              let patchedSubCW;
+              let innerSubCW;
               const subHolderCW = {
                 get contentWindow() {
                   try {
@@ -481,14 +562,15 @@ module.exports = `  // --- screen ---
                     if (nestedWin) patchSubWindow(nestedWin);
                     return nestedWin;
                   } catch (err) {
-                    stripStackFrame(err, patchedSubCW, "get contentWindow");
+                    stripStackFrame(err, innerSubCW, "get contentWindow");
                     throw err;
                   }
                 }
               };
-              patchedSubCW = Object.getOwnPropertyDescriptor(subHolderCW, "contentWindow").get;
-              try { Object.defineProperty(patchedSubCW, "name", { configurable: true, value: "get contentWindow" }); } catch (_) {}
-              try { Object.defineProperty(patchedSubCW, "length", { configurable: true, value: 0 }); } catch (_) {}
+              innerSubCW = Object.getOwnPropertyDescriptor(subHolderCW, "contentWindow").get;
+              try { Object.defineProperty(innerSubCW, "name", { configurable: true, value: "get contentWindow" }); } catch (_) {}
+              try { Object.defineProperty(innerSubCW, "length", { configurable: true, value: 0 }); } catch (_) {}
+              const patchedSubCW = new Proxy(innerSubCW, {});
               nativeSource.set(patchedSubCW, "function get contentWindow() { [native code] }");
               Object.defineProperty(subWin.HTMLIFrameElement.prototype, "contentWindow", {
                 configurable: true,
@@ -499,7 +581,7 @@ module.exports = `  // --- screen ---
             const docDesc = Object.getOwnPropertyDescriptor(subWin.HTMLIFrameElement.prototype, "contentDocument");
             if (docDesc && typeof docDesc.get === "function") {
               const origCD = docDesc.get;
-              let patchedSubCD;
+              let innerSubCD;
               const subHolderCD = {
                 get contentDocument() {
                   try {
@@ -507,14 +589,15 @@ module.exports = `  // --- screen ---
                     if (nestedDoc && nestedDoc.defaultView) patchSubWindow(nestedDoc.defaultView);
                     return nestedDoc;
                   } catch (err) {
-                    stripStackFrame(err, patchedSubCD, "get contentDocument");
+                    stripStackFrame(err, innerSubCD, "get contentDocument");
                     throw err;
                   }
                 }
               };
-              patchedSubCD = Object.getOwnPropertyDescriptor(subHolderCD, "contentDocument").get;
-              try { Object.defineProperty(patchedSubCD, "name", { configurable: true, value: "get contentDocument" }); } catch (_) {}
-              try { Object.defineProperty(patchedSubCD, "length", { configurable: true, value: 0 }); } catch (_) {}
+              innerSubCD = Object.getOwnPropertyDescriptor(subHolderCD, "contentDocument").get;
+              try { Object.defineProperty(innerSubCD, "name", { configurable: true, value: "get contentDocument" }); } catch (_) {}
+              try { Object.defineProperty(innerSubCD, "length", { configurable: true, value: 0 }); } catch (_) {}
+              const patchedSubCD = new Proxy(innerSubCD, {});
               nativeSource.set(patchedSubCD, "function get contentDocument() { [native code] }");
               Object.defineProperty(subWin.HTMLIFrameElement.prototype, "contentDocument", {
                 configurable: true,
@@ -552,7 +635,7 @@ module.exports = `  // --- screen ---
         const desc = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, "contentWindow");
         if (desc && typeof desc.get === "function") {
           const origCW = desc.get;
-          let patchedCW;
+          let innerCW;
           const holderCW = {
             get contentWindow() {
               try {
@@ -560,14 +643,15 @@ module.exports = `  // --- screen ---
                 if (subWin) patchSubWindow(subWin);
                 return subWin;
               } catch (err) {
-                stripStackFrame(err, patchedCW, "get contentWindow");
+                stripStackFrame(err, innerCW, "get contentWindow");
                 throw err;
               }
             }
           };
-          patchedCW = Object.getOwnPropertyDescriptor(holderCW, "contentWindow").get;
-          try { Object.defineProperty(patchedCW, "name", { configurable: true, value: "get contentWindow" }); } catch (_) {}
-          try { Object.defineProperty(patchedCW, "length", { configurable: true, value: 0 }); } catch (_) {}
+          innerCW = Object.getOwnPropertyDescriptor(holderCW, "contentWindow").get;
+          try { Object.defineProperty(innerCW, "name", { configurable: true, value: "get contentWindow" }); } catch (_) {}
+          try { Object.defineProperty(innerCW, "length", { configurable: true, value: 0 }); } catch (_) {}
+          const patchedCW = new Proxy(innerCW, {});
           nativeSource.set(patchedCW, "function get contentWindow() { [native code] }");
           Object.defineProperty(HTMLIFrameElement.prototype, "contentWindow", {
             configurable: true,
@@ -578,7 +662,7 @@ module.exports = `  // --- screen ---
         const docDesc = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, "contentDocument");
         if (docDesc && typeof docDesc.get === "function") {
           const origCD = docDesc.get;
-          let patchedCD;
+          let innerCD;
           const holderCD = {
             get contentDocument() {
               try {
@@ -586,14 +670,15 @@ module.exports = `  // --- screen ---
                 if (subDoc && subDoc.defaultView) patchSubWindow(subDoc.defaultView);
                 return subDoc;
               } catch (err) {
-                stripStackFrame(err, patchedCD, "get contentDocument");
+                stripStackFrame(err, innerCD, "get contentDocument");
                 throw err;
               }
             }
           };
-          patchedCD = Object.getOwnPropertyDescriptor(holderCD, "contentDocument").get;
-          try { Object.defineProperty(patchedCD, "name", { configurable: true, value: "get contentDocument" }); } catch (_) {}
-          try { Object.defineProperty(patchedCD, "length", { configurable: true, value: 0 }); } catch (_) {}
+          innerCD = Object.getOwnPropertyDescriptor(holderCD, "contentDocument").get;
+          try { Object.defineProperty(innerCD, "name", { configurable: true, value: "get contentDocument" }); } catch (_) {}
+          try { Object.defineProperty(innerCD, "length", { configurable: true, value: 0 }); } catch (_) {}
+          const patchedCD = new Proxy(innerCD, {});
           nativeSource.set(patchedCD, "function get contentDocument() { [native code] }");
           Object.defineProperty(HTMLIFrameElement.prototype, "contentDocument", {
             configurable: true,
@@ -605,155 +690,251 @@ module.exports = `  // --- screen ---
         let sboxBootstrapCache = null;
         const getSboxBootstrap = () => {
           if (sboxBootstrapCache !== null) return sboxBootstrapCache;
-          sboxBootstrapCache = '<script>(' + String(function(cfg) {
-          try {
-            try {
-              const curScript = document.currentScript;
-              if (curScript && curScript.parentNode) curScript.parentNode.removeChild(curScript);
-            } catch (_) {}
-
-            const sboxNative = new WeakMap();
-            const setSboxNative = (fn, str) => {
-              sboxNative.set(fn, str);
-            };
-
-            const origToString = Function.prototype.toString;
-            const patchedToString = function toString(...args) {
-              if (cfg.bridgeToken && args[0] === cfg.bridgeToken) {
-                if (sboxNative.has(this)) return { bridge: true, nativeText: sboxNative.get(this) };
-                try {
-                  const inherited = origToString.call(this, ...args);
-                  if (inherited && typeof inherited === "object" && inherited.bridge === true) return inherited;
-                } catch (_) {}
-                return null;
-              }
-              if (sboxNative.has(this)) return sboxNative.get(this);
-              return origToString.call(this, ...args);
-            };
-            setSboxNative(patchedToString, "function toString() { [native code] }");
-            try {
-              Object.defineProperty(Function.prototype, "toString", {
-                configurable: true, writable: true, value: patchedToString
-              });
-            } catch (_) {}
-
-            if (typeof Navigator !== "undefined" && Navigator.prototype) {
-              const nav = Navigator.prototype;
-              if (cfg.platform) {
-                const g = () => cfg.platform;
-                setSboxNative(g, "function get platform() { [native code] }");
-                Object.defineProperty(nav, "platform", { configurable: true, enumerable: true, get: g });
-              }
-              if (cfg.hardwareConcurrency != null) {
-                const g = () => cfg.hardwareConcurrency;
-                setSboxNative(g, "function get hardwareConcurrency() { [native code] }");
-                Object.defineProperty(nav, "hardwareConcurrency", { configurable: true, enumerable: true, get: g });
-              }
-              if (cfg.platform === "iPhone") {
-                // Real iOS Safari (WebKit) has no navigator.deviceMemory; mirror the main-frame
-                // and sub-window iOS scrub so srcdoc frames do not resurrect a Chromium-only member.
-                try { delete nav.deviceMemory; } catch (_) {}
-                try { if (typeof navigator !== "undefined") delete navigator.deviceMemory; } catch (_) {}
-              } else if (cfg.deviceMemory != null) {
-                const g = () => Math.min(8, cfg.deviceMemory);
-                setSboxNative(g, "function get deviceMemory() { [native code] }");
-                Object.defineProperty(nav, "deviceMemory", { configurable: true, enumerable: true, get: g });
-              }
-              if (cfg.userAgent) {
-                const g = () => cfg.userAgent;
-                setSboxNative(g, "function get userAgent() { [native code] }");
-                Object.defineProperty(nav, "userAgent", { configurable: true, enumerable: true, get: g });
-              }
-              if (Array.isArray(cfg.languages)) {
-                const frozen = Object.freeze([...cfg.languages]);
-                const gLangs = () => frozen;
-                const gLang = () => frozen[0] || "en-US";
-                setSboxNative(gLangs, "function get languages() { [native code] }");
-                setSboxNative(gLang, "function get language() { [native code] }");
-                Object.defineProperty(nav, "languages", { configurable: true, enumerable: true, get: gLangs });
-                Object.defineProperty(nav, "language", { configurable: true, enumerable: true, get: gLang });
-              }
-            }
-            if (cfg.screen && typeof Screen !== "undefined" && Screen.prototype) {
-              const scr = Screen.prototype;
-              if (cfg.screen.width) {
-                const g = () => cfg.screen.width;
-                setSboxNative(g, "function get width() { [native code] }");
-                Object.defineProperty(scr, "width", { configurable: true, enumerable: true, get: g });
-              }
-              if (cfg.screen.height) {
-                const g = () => cfg.screen.height;
-                setSboxNative(g, "function get height() { [native code] }");
-                Object.defineProperty(scr, "height", { configurable: true, enumerable: true, get: g });
-              }
-            }
-            if (cfg.timezone && typeof Intl !== "undefined" && Intl.DateTimeFormat) {
-              const targetTz = String(cfg.timezone).trim();
-              const OrigDTF = Intl.DateTimeFormat;
-              const PatchedDTF = function DateTimeFormat(locales, options) {
-                const opts = Object.assign({}, options);
-                if (opts.timeZone === undefined) opts.timeZone = targetTz;
-                return Reflect.construct(OrigDTF, [locales, opts], new.target || PatchedDTF);
-              };
-              PatchedDTF.prototype = OrigDTF.prototype;
-              Object.defineProperty(PatchedDTF, "prototype", { value: OrigDTF.prototype, writable: false, enumerable: false, configurable: false });
-              if (OrigDTF.supportedLocalesOf) PatchedDTF.supportedLocalesOf = OrigDTF.supportedLocalesOf;
-              setSboxNative(PatchedDTF, "function DateTimeFormat() { [native code] }");
-              Intl.DateTimeFormat = PatchedDTF;
-
-              const dtf = new OrigDTF("en-US", { timeZone: targetTz, timeZoneName: "longOffset" });
-              const getOffset = (d) => {
-                try {
-                  const parts = dtf.formatToParts(d);
-                  const p = parts.find(x => x.type === "timeZoneName")?.value || "";
-                  const m = p.match(/^GMT([+-])(\\d{2}):(\\d{2})$/);
-                  if (!m) return 0;
-                  const sign = m[1] === "+" ? -1 : 1;
-                  return sign * (parseInt(m[2], 10) * 60 + parseInt(m[3], 10));
-                } catch (_) { return 0; }
-              };
-              if (typeof Date !== "undefined" && Date.prototype) {
-                Date.prototype.getTimezoneOffset = function getTimezoneOffset() {
-                  return getOffset(this);
-                };
-                setSboxNative(Date.prototype.getTimezoneOffset, "function getTimezoneOffset() { [native code] }");
-              }
-            }
-            if (cfg.webgl && typeof WebGLRenderingContext !== "undefined" && WebGLRenderingContext.prototype) {
-              const origGetParam = WebGLRenderingContext.prototype.getParameter;
-              WebGLRenderingContext.prototype.getParameter = function getParameter(param) {
-                if (param === 0x9245 && cfg.webgl.vendor) return cfg.webgl.vendor;
-                if (param === 0x9246 && cfg.webgl.renderer) return cfg.webgl.renderer;
-                return origGetParam.call(this, param);
-              };
-              setSboxNative(WebGLRenderingContext.prototype.getParameter, "function getParameter() { [native code] }");
-            }
-          } catch (_) {}
-        }) + ")(" + JSON.stringify({
-          platform: CFG.platform,
-          userAgent: CFG.userAgent,
-          hardwareConcurrency: CFG.hardwareConcurrency,
-          deviceMemory: CFG.deviceMemory,
-          languages: CFG.languages,
-          timezone: CFG.timezone,
-          screen: CFG.screen,
-          webgl: { vendor: CFG.webgl?.vendor, renderer: CFG.webgl?.renderer }, bridgeToken: BRIDGE_TOKEN
-        }).replace(/</g, "\\u003c") + ");<\/script>";
+          const claimedOs = String(CFG.os || "").toLowerCase();
+          sboxBootstrapCache = '<script>' + ${JSON.stringify(sboxRuntimeSource)} + '(' + JSON.stringify({
+            platform: CFG.platform,
+            vendor: CFG.vendor,
+            userAgent: CFG.userAgent,
+            hardwareConcurrency: CFG.hardwareConcurrency,
+            maxTouchPoints: CFG.maxTouchPoints,
+            deviceMemory: CFG.deviceMemory,
+            isMobile: MOBILE,
+            isTouch: Boolean(CFG.mobile || CFG.mobileDevice),
+            isIos: isIosPersona,
+            os: CFG.os || "",
+            languages: CFG.languages,
+            timezone: CFG.timezone,
+            screen: CFG.screen,
+            mediaPrefs: CFG.mediaPreferences || null,
+            uaData: !isIosPersona && CFG.uaMeta ? CFG.uaMeta : null,
+            webrtc: CFG.webrtc === "disabled"
+              ? { mode: "disabled" }
+              : (CFG.webrtc === "proxy" && CFG.webrtcAddress
+                ? { mode: "proxy", address: String(CFG.webrtcAddress), localMdns: String(CFG.webrtcLocalMdns || "") }
+                : null),
+            webgpu: !isIosPersona && CFG.webgpu && CFG.webgpu.mode && CFG.webgpu.mode !== "real"
+              ? { mode: CFG.webgpu.mode, gpu: CFG.webgpu.gpu || null }
+              : null,
+            connection: !isIosPersona && CFG.connection ? CFG.connection : null,
+            battery: !isIosPersona && CFG.battery && CFG.battery.mode && CFG.battery.mode !== "real"
+              ? CFG.battery : null,
+            mediaDevices: CFG.mediaDevices && ((CFG.mediaDevices.mode && CFG.mediaDevices.mode !== "real") || CFG.mediaDevices.blockCapture)
+              ? CFG.mediaDevices : null,
+            speech: CFG.speech && (CFG.speech.mode === "blocked" || (CFG.speech.mode === "noise" && Array.isArray(CFG.speech.voices)))
+              ? CFG.speech : null,
+            webgl: CFG.webgl && (CFG.webgl.mode === "blocked" || CFG.webgl.mode === "noise" || (CFG.webgl.metaMode && CFG.webgl.metaMode !== "real"))
+              ? { mode: CFG.webgl.mode || "real", metaMode: CFG.webgl.metaMode || "real", vendor: CFG.webgl.vendor || "", renderer: CFG.webgl.renderer || "", gpu: CFG.webgl.gpu || null }
+              : null,
+            fonts: CFG.fonts && ((Array.isArray(CFG.fonts.list) && CFG.fonts.list.length) || (Array.isArray(CFG.fonts.foreign) && CFG.fonts.foreign.length))
+              ? { list: CFG.fonts.list || [], foreign: CFG.fonts.foreign || [], blocked: CFG.fonts.blocked || "" }
+              : null,
+            audio: CFG.audio && CFG.audio.mode === "noise" && (claimedOs.includes("win") || claimedOs.includes("linux") || claimedOs.includes("mac"))
+              ? { os: CFG.os || "" }
+              : null,
+            bridgeToken: BRIDGE_TOKEN
+          }).replace(/</g, "\\u003c") + ');<\/script>';
           return sboxBootstrapCache;
         };
 
-        const isSrcdocName = (name) => name === "srcdoc" || (typeof name === "string" && name.length === 6 && name.toLowerCase() === "srcdoc");
-        const cleanSrcdoc = (val) => {
-          if (typeof val !== "string") return val;
-          const marker = "</script>";
-          const idx = val.indexOf(marker);
-          if (idx !== -1 && val.startsWith("<script>(") && (val.includes(BRIDGE_TOKEN) || val.includes("sboxNative") || val.includes("setSboxNative"))) {
-            return val.slice(idx + marker.length);
+        const allowedSrcdocFonts = new Set(
+          CFG.fonts && Array.isArray(CFG.fonts.list)
+            ? CFG.fonts.list.map((n) => String(n || "").trim().replace(/\\s+/g, " ").toLowerCase()).filter(Boolean)
+            : []
+        );
+        const blockedSrcdocFont = String((CFG.fonts && CFG.fonts.blocked) || "SysFallback0000");
+        const sanitizeSrcdocCssBlock = (css) => {
+          if (!allowedSrcdocFonts.size || typeof css !== "string") return css;
+          const lower = css.toLowerCase();
+          if (lower.indexOf("@font-face") === -1 || lower.indexOf("local") === -1) return css;
+          let out = "", cursor = 0, search = 0;
+          while (search < css.length) {
+            const at = lower.indexOf("@font-face", search);
+            if (at === -1) break;
+            let i = at + 10;
+            while (i < css.length && /\\s/.test(css[i])) i += 1;
+            if (css[i] !== "{") { search = at + 10; continue; }
+            const bodyStart = i + 1;
+            let j = bodyStart, depth = 1;
+            while (j < css.length && depth > 0) {
+              const ch = css[j];
+              if (ch === '"' || ch === "'") {
+                j += 1;
+                while (j < css.length && css[j] !== ch) { if (css[j] === "\\\\") j += 1; j += 1; }
+              } else if (ch === "{") depth += 1;
+              else if (ch === "}") { depth -= 1; if (depth === 0) break; }
+              j += 1;
+            }
+            if (depth !== 0) break;
+            const cleanBody = css.slice(bodyStart, j).replace(/\\blocal\\s*\\(\\s*(?:"([^"]*)"|'([^']*)'|([^)'"]*))\\s*\\)/gi, (tok, a, b, c) => {
+              const fam = String(a ?? b ?? c ?? "").trim().replace(/\\s+/g, " ").toLowerCase();
+              return allowedSrcdocFonts.has(fam) ? tok : 'local("' + blockedSrcdocFont + '")';
+            });
+            out += css.slice(cursor, bodyStart) + cleanBody + "}";
+            cursor = j + 1;
+            search = cursor;
           }
-          return val;
+          return cursor === 0 ? css : out + css.slice(cursor);
+        };
+        const sanitizeSrcdocFontStyles = (html) => {
+          if (!allowedSrcdocFonts.size || typeof html !== "string") return html;
+          const low = html.toLowerCase();
+          if (low.indexOf("@font-face") === -1 || low.indexOf("local") === -1) return html;
+          return html.replace(/(<style\\b[^>]*>)([\\s\\S]*?)(<\\/style>)/gi, (_m, open, body, close) => open + sanitizeSrcdocCssBlock(body) + close);
+        };
+
+        const isSrcdocName = (name) => name === "srcdoc" || (typeof name === "string" && name.length === 6 && name.toLowerCase() === "srcdoc");
+        ${String(insertBootstrapBeforeScripts)}
+        const cleanSrcdoc = (val) => {
+          if (typeof val !== "string" || (!val.includes(BRIDGE_TOKEN) && !val.includes("sboxNative") && !val.includes("setSboxNative"))) return val;
+          let out = val;
+          while (true) {
+            const lower = out.toLowerCase();
+            const start = lower.indexOf("<script");
+            if (start === -1) break;
+            let cur = start;
+            let matched = false;
+            while (cur !== -1) {
+              const gt = out.indexOf(">", cur + 7);
+              if (gt === -1) break;
+              const end = lower.indexOf("</script>", gt + 1);
+              if (end === -1) break;
+              const head = out.slice(cur, gt + 1);
+              const body = out.slice(gt + 1, end);
+              if (/^<script(?:[\\s]+nonce="[A-Za-z0-9+\\/_=-]*")?>$/i.test(head) && body.startsWith("(") && (body.includes(BRIDGE_TOKEN) || body.includes("sboxNative") || body.includes("setSboxNative"))) {
+                out = out.slice(0, cur) + out.slice(end + 9);
+                matched = true;
+                break;
+              }
+              cur = lower.indexOf("<script", cur + 7);
+            }
+            if (!matched) break;
+          }
+          return out;
+        };
+
+        const decodeBasicHtmlAttr = (value) => value.replace(/&(#x[\\da-f]+|#\\d+|amp|quot|apos|lt|gt);/gi, (match, ent) => {
+          const low = ent.toLowerCase();
+          if (low === "amp") return "&";
+          if (low === "quot") return '"';
+          if (low === "apos") return "'";
+          if (low === "lt") return "<";
+          if (low === "gt") return ">";
+          if (low[0] === "#") {
+            const code = low[1] === "x" ? parseInt(low.slice(2), 16) : parseInt(low.slice(1), 10);
+            if (!Number.isFinite(code) || code <= 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return match;
+            return String.fromCodePoint(code);
+          }
+          return match;
+        });
+        const quoteHtmlAttr = (value) => '"' + String(value).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;") + '"';
+        const isHtmlSpace = (ch) => ch === " " || ch === "\\t" || ch === "\\n" || ch === "\\r" || ch === "\\f";
+        const isTagEndBoundary = (ch) => !ch || isHtmlSpace(ch) || ch === "/" || ch === ">";
+        const RAW_TAGS = new Set(["script", "style", "textarea", "title", "xmp", "noembed", "noframes", "noscript"]);
+        const transformSrcdocHtml = (html, mode) => {
+          if (typeof html !== "string" || !html) return html;
+          if (mode === "inject") {
+            if (html.toLowerCase().indexOf("srcdoc") === -1) return html;
+          } else {
+            if (!html.includes(BRIDGE_TOKEN) && !html.includes("sboxNative") && !html.includes("setSboxNative")) return html;
+          }
+          const edits = [];
+          const len = html.length;
+          for (let i = 0; i < len;) {
+            const start = html.indexOf("<", i);
+            if (start < 0) break;
+            if (html.startsWith("<!--", start)) {
+              const closeIdx = html.indexOf("-->", start + 4);
+              if (closeIdx < 0) break;
+              i = closeIdx + 3;
+              continue;
+            }
+            if (html[start + 1] === "!" || html[start + 1] === "?") {
+              const gt = html.indexOf(">", start + 2);
+              if (gt < 0) break;
+              i = gt + 1;
+              continue;
+            }
+            let p = start + 1;
+            const closing = html[p] === "/";
+            if (closing) p += 1;
+            const nameStart = p;
+            if (!/[a-z]/i.test(html[p] || "")) { i = start + 1; continue; }
+            while (p < len && !isTagEndBoundary(html[p])) p += 1;
+            const tagName = html.slice(nameStart, p).toLowerCase();
+            let srcdocSpan = null;
+            let tagEnd = -1;
+            while (p < len) {
+              while (p < len && (isHtmlSpace(html[p]) || html[p] === "/")) p += 1;
+              if (html[p] === ">") { tagEnd = p + 1; break; }
+              if (p >= len) break;
+              const aBegin = p;
+              while (p < len && !isHtmlSpace(html[p]) && html[p] !== "/" && html[p] !== "=" && html[p] !== "<" && html[p] !== ">") p += 1;
+              if (aBegin === p) { p += 1; continue; }
+              const attrName = html.slice(aBegin, p).toLowerCase();
+              while (p < len && isHtmlSpace(html[p])) p += 1;
+              let valStart = p, valEnd = p, rawVal = "";
+              if (html[p] === "=") {
+                p += 1;
+                while (p < len && isHtmlSpace(html[p])) p += 1;
+                valStart = p;
+                if (html[p] === '"' || html[p] === "'") {
+                  const q = html[p++];
+                  const from = p;
+                  while (p < len && html[p] !== q) p += 1;
+                  if (p >= len) { tagEnd = -1; break; }
+                  rawVal = html.slice(from, p++);
+                } else {
+                  const from = p;
+                  while (p < len && !isHtmlSpace(html[p]) && html[p] !== ">") p += 1;
+                  rawVal = html.slice(from, p);
+                }
+                valEnd = p;
+              }
+              if (!closing && tagName === "iframe" && attrName === "srcdoc" && !srcdocSpan && valStart < valEnd) {
+                srcdocSpan = { start: valStart, end: valEnd, decoded: decodeBasicHtmlAttr(rawVal) };
+              }
+            }
+            if (tagEnd < 0) { i = start + 1; continue; }
+            i = tagEnd;
+            if (closing) continue;
+            if (tagName === "plaintext") break;
+            if (srcdocSpan) {
+              const cur = srcdocSpan.decoded;
+              const cleanedCur = cleanSrcdoc(cur);
+              const next = mode === "inject"
+                ? (cleanedCur.length > 0 ? insertBootstrapBeforeScripts(transformSrcdocHtml(sanitizeSrcdocFontStyles(cleanedCur), "inject"), getSboxBootstrap()) : cur)
+                : transformSrcdocHtml(cleanedCur, "clean");
+              if (next !== cur) {
+                edits.push({ start: srcdocSpan.start, end: srcdocSpan.end, value: quoteHtmlAttr(next) });
+              }
+            }
+            if (RAW_TAGS.has(tagName) || tagName === "iframe") {
+              const closeTag = new RegExp("</" + tagName + "(?=[\\\\t\\\\n\\\\f\\\\r />])", "gi");
+              closeTag.lastIndex = tagEnd;
+              const mClose = closeTag.exec(html);
+              if (!mClose) break;
+              const gtClose = html.indexOf(">", mClose.index);
+              i = gtClose >= 0 ? gtClose + 1 : mClose.index + tagName.length + 3;
+            }
+          }
+          if (!edits.length) return html;
+          let out = "", cursor = 0;
+          for (let e = 0; e < edits.length; e += 1) {
+            out += html.slice(cursor, edits[e].start) + edits[e].value;
+            cursor = edits[e].end;
+          }
+          return out + html.slice(cursor);
         };
 
         const rawSrcdocMap = new WeakMap();
+        const patchSrcdocValue = (el, val) => {
+          rawSrcdocMap.set(el, String(val));
+          if (typeof val === "string" && val.length > 0) {
+            const sanitized = transformSrcdocHtml(sanitizeSrcdocFontStyles(cleanSrcdoc(val)), "inject");
+            return insertBootstrapBeforeScripts(sanitized, getSboxBootstrap());
+          }
+          return val;
+        };
         const srcdocDesc = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, "srcdoc");
         if (srcdocDesc && typeof srcdocDesc.set === "function") {
           const origSetSrcdoc = srcdocDesc.set;
@@ -766,13 +947,8 @@ module.exports = `  // --- screen ---
               return cleanSrcdoc(origGetSrcdoc.call(this));
             }),
             set: nativeSetter("srcdoc", function(val) {
-              rawSrcdocMap.set(this, val);
               let patched = val;
-              try {
-                if (typeof val === "string" && val.length > 0) {
-                  patched = getSboxBootstrap() + val;
-                }
-              } catch (_) {}
+              try { patched = patchSrcdocValue(this, val); } catch (_) {}
               return origSetSrcdoc.call(this, patched);
             }),
           });
@@ -820,17 +996,310 @@ module.exports = `  // --- screen ---
           const origSetAttribute = Element.prototype.setAttribute;
           Element.prototype.setAttribute = nativeLike(function setAttribute(name, val, ...args) {
             if (isSrcdocName(name) && typeof HTMLIFrameElement !== "undefined" && this instanceof HTMLIFrameElement) {
-              rawSrcdocMap.set(this, String(val));
               let patched = val;
-              try {
-                if (typeof val === "string" && val.length > 0) {
-                  patched = getSboxBootstrap() + val;
-                }
-              } catch (_) {}
+              try { patched = patchSrcdocValue(this, val); } catch (_) {}
               return origSetAttribute.call(this, name, patched, ...args);
             }
             return origSetAttribute.call(this, name, val, ...args);
           }, origSetAttribute, "setAttribute", 2);
+        }
+        if (typeof Element !== "undefined" && Element.prototype.setAttributeNS) {
+          const origSetAttributeNS = Element.prototype.setAttributeNS;
+          Element.prototype.setAttributeNS = nativeLike(function setAttributeNS(ns, name, val, ...args) {
+            if (!ns && isSrcdocName(name) && typeof HTMLIFrameElement !== "undefined" && this instanceof HTMLIFrameElement) {
+              let patched = val;
+              try { patched = patchSrcdocValue(this, val); } catch (_) {}
+              return origSetAttributeNS.call(this, ns, name, patched, ...args);
+            }
+            return origSetAttributeNS.call(this, ns, name, val, ...args);
+          }, origSetAttributeNS, "setAttributeNS", 3);
+        }
+        for (const methodName of ["setAttributeNode", "setAttributeNodeNS"]) {
+          if (typeof Element !== "undefined" && typeof Element.prototype[methodName] === "function") {
+            const origSetNode = Element.prototype[methodName];
+            Element.prototype[methodName] = nativeLike(function (attr, ...args) {
+              if (attr && isSrcdocName(attr.name) && typeof HTMLIFrameElement !== "undefined" && this instanceof HTMLIFrameElement) {
+                const rawVal = String(attr.value || "");
+                const patched = patchSrcdocValue(this, rawVal);
+                if (patched !== rawVal) {
+                  try { attr.value = patched; } catch (_) {}
+                }
+                const res = origSetNode.call(this, attr, ...args);
+                try {
+                  Object.defineProperty(attr, "value", {
+                    configurable: true,
+                    enumerable: true,
+                    get: nativeLike(function value() { return rawVal; }, null, "value", 0),
+                  });
+                } catch (_) {}
+                return res;
+              }
+              return origSetNode.call(this, attr, ...args);
+            }, origSetNode, methodName, 1);
+          }
+        }
+        if (typeof Element !== "undefined" && typeof Element.prototype.removeAttribute === "function") {
+          const origRemoveAttr = Element.prototype.removeAttribute;
+          Element.prototype.removeAttribute = nativeLike(function removeAttribute(name, ...args) {
+            if (isSrcdocName(name)) rawSrcdocMap.delete(this);
+            return origRemoveAttr.call(this, name, ...args);
+          }, origRemoveAttr, "removeAttribute", 1);
+        }
+        if (typeof Element !== "undefined" && typeof Element.prototype.removeAttributeNS === "function") {
+          const origRemoveAttrNS = Element.prototype.removeAttributeNS;
+          Element.prototype.removeAttributeNS = nativeLike(function removeAttributeNS(ns, name, ...args) {
+            if (!ns && isSrcdocName(name)) rawSrcdocMap.delete(this);
+            return origRemoveAttrNS.call(this, ns, name, ...args);
+          }, origRemoveAttrNS, "removeAttributeNS", 2);
+        }
+        for (const [proto, propName] of [
+          [typeof Element !== "undefined" ? Element.prototype : null, "innerHTML"],
+          [typeof Element !== "undefined" ? Element.prototype : null, "outerHTML"],
+          [typeof ShadowRoot !== "undefined" ? ShadowRoot.prototype : null, "innerHTML"],
+        ]) {
+          if (!proto) continue;
+          const desc = Object.getOwnPropertyDescriptor(proto, propName);
+          if (!desc || typeof desc.set !== "function" || typeof desc.get !== "function" || !desc.configurable) continue;
+          const origGet = desc.get;
+          const origSet = desc.set;
+          Object.defineProperty(proto, propName, {
+            configurable: desc.configurable,
+            enumerable: desc.enumerable,
+            get: nativeLike(function () {
+              return transformSrcdocHtml(origGet.call(this), "clean");
+            }, origGet, "get " + propName, 0),
+            set: nativeLike(function (val) {
+              const rewritten = typeof val === "string" ? transformSrcdocHtml(val, "inject") : val;
+              return origSet.call(this, rewritten);
+            }, origSet, "set " + propName, 1),
+          });
+        }
+        if (typeof Element !== "undefined" && typeof Element.prototype.insertAdjacentHTML === "function") {
+          const origInsertAdj = Element.prototype.insertAdjacentHTML;
+          Element.prototype.insertAdjacentHTML = nativeLike(function insertAdjacentHTML(position, text) {
+            const rewritten = typeof text === "string" ? transformSrcdocHtml(text, "inject") : text;
+            return origInsertAdj.call(this, position, rewritten);
+          }, origInsertAdj, "insertAdjacentHTML", 2);
+        }
+        if (typeof Range !== "undefined" && Range.prototype && typeof Range.prototype.createContextualFragment === "function") {
+          const origCreateFrag = Range.prototype.createContextualFragment;
+          Range.prototype.createContextualFragment = nativeLike(function createContextualFragment(fragment) {
+            const rewritten = typeof fragment === "string" ? transformSrcdocHtml(fragment, "inject") : fragment;
+            return origCreateFrag.call(this, rewritten);
+          }, origCreateFrag, "createContextualFragment", 1);
+        }
+        if (typeof DOMParser !== "undefined" && DOMParser.prototype && typeof DOMParser.prototype.parseFromString === "function") {
+          const origParse = DOMParser.prototype.parseFromString;
+          DOMParser.prototype.parseFromString = nativeLike(function parseFromString(str, type) {
+            const isHtmlType = type === "text/html" || type === "application/xhtml+xml";
+            const rewritten = isHtmlType && typeof str === "string" ? transformSrcdocHtml(str, "inject") : str;
+            return origParse.call(this, rewritten, type);
+          }, origParse, "parseFromString", 2);
+        }
+        const elGetAttrForSrcdoc = typeof Element !== "undefined" && Element.prototype && Element.prototype.getAttribute;
+        const shadowModeGetForSrcdoc = typeof ShadowRoot !== "undefined" && ShadowRoot.prototype
+          ? Object.getOwnPropertyDescriptor(ShadowRoot.prototype, "mode")?.get
+          : null;
+        const docCompatGetForSrcdoc = typeof Document !== "undefined" && Document.prototype
+          ? Object.getOwnPropertyDescriptor(Document.prototype, "compatMode")?.get
+          : null;
+        const isTrustedHtmlValue = (val) => typeof TrustedHTML === "function" && val instanceof TrustedHTML;
+        for (const [proto, label, checkReceiver] of [
+          [typeof Element !== "undefined" ? Element.prototype : null, "Element", elGetAttrForSrcdoc],
+          [typeof ShadowRoot !== "undefined" ? ShadowRoot.prototype : null, "ShadowRoot", shadowModeGetForSrcdoc],
+        ]) {
+          if (!proto || typeof proto.setHTMLUnsafe !== "function") continue;
+          const origDesc = Object.getOwnPropertyDescriptor(proto, "setHTMLUnsafe");
+          const origSetHtmlUnsafe = proto.setHTMLUnsafe;
+          const wrappedSetHtmlUnsafe = nativeLike(function setHTMLUnsafe(html, ...rest) {
+            if (!arguments.length) return origSetHtmlUnsafe.apply(this, arguments);
+            if (typeof checkReceiver === "function") {
+              try { checkReceiver.call(this, ""); } catch (_) { return origSetHtmlUnsafe.apply(this, arguments); }
+            }
+            if (isTrustedHtmlValue(html)) return origSetHtmlUnsafe.apply(this, arguments);
+            const rawHtml = typeof html === "string" ? html : String(html);
+            const rewritten = transformSrcdocHtml(rawHtml, "inject");
+            return origSetHtmlUnsafe.call(this, rewritten, ...rest);
+          }, origSetHtmlUnsafe, "setHTMLUnsafe", origSetHtmlUnsafe.length);
+          try {
+            Object.defineProperty(proto, "setHTMLUnsafe", {
+              configurable: origDesc ? origDesc.configurable : true,
+              enumerable: origDesc ? origDesc.enumerable : true,
+              writable: origDesc ? origDesc.writable : true,
+              value: wrappedSetHtmlUnsafe,
+            });
+          } catch (_) {}
+        }
+        if (typeof Document !== "undefined" && typeof Document.parseHTMLUnsafe === "function") {
+          const origParseUnsafe = Document.parseHTMLUnsafe;
+          const origDesc = Object.getOwnPropertyDescriptor(Document, "parseHTMLUnsafe");
+          const wrappedParseUnsafe = nativeLike(function parseHTMLUnsafe(html, ...rest) {
+            if (!arguments.length || isTrustedHtmlValue(html)) return origParseUnsafe.apply(this, arguments);
+            const rawHtml = typeof html === "string" ? html : String(html);
+            const rewritten = transformSrcdocHtml(rawHtml, "inject");
+            return origParseUnsafe.call(this, rewritten, ...rest);
+          }, origParseUnsafe, "parseHTMLUnsafe", origParseUnsafe.length);
+          try {
+            Object.defineProperty(Document, "parseHTMLUnsafe", {
+              configurable: origDesc ? origDesc.configurable : true,
+              enumerable: origDesc ? origDesc.enumerable : true,
+              writable: origDesc ? origDesc.writable : true,
+              value: wrappedParseUnsafe,
+            });
+          } catch (_) {}
+        }
+        for (const docWriteName of ["write", "writeln"]) {
+          if (typeof Document !== "undefined" && Document.prototype && typeof Document.prototype[docWriteName] === "function") {
+            const origDocWrite = Document.prototype[docWriteName];
+            Document.prototype[docWriteName] = nativeLike(function (...chunks) {
+              if (!chunks.length) return origDocWrite.apply(this, arguments);
+              if (typeof docCompatGetForSrcdoc === "function") {
+                try { docCompatGetForSrcdoc.call(this); } catch (_) { return origDocWrite.apply(this, arguments); }
+              }
+              if (chunks.some(isTrustedHtmlValue)) return origDocWrite.apply(this, arguments);
+              const joined = chunks.map((c) => (typeof c === "string" ? c : String(c))).join("");
+              const rewritten = transformSrcdocHtml(joined, "inject");
+              return origDocWrite.call(this, rewritten);
+            }, origDocWrite, docWriteName, origDocWrite.length);
+          }
+        }
+        if ((isIosPersona || allowedSrcdocFonts.size) && typeof Blob === "function" && typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
+          const OrigHtmlBlob = Blob;
+          const nativeBlobTypeGet = Object.getOwnPropertyDescriptor(OrigHtmlBlob.prototype, "type")?.get;
+          const htmlBlobInfo = new WeakMap();
+          const rawToCleanHtmlBlob = new Map();
+          const cleanToRawHtmlBlob = new Map();
+          const extractHtmlBlobText = (parts) => {
+            if (!Array.isArray(parts) || Object.getPrototypeOf(parts) !== Array.prototype) return null;
+            if (Object.getOwnPropertyDescriptor(parts, Symbol.iterator)) return null;
+            try {
+              const chunks = [];
+              let totalLen = 0;
+              for (let i = 0; i < parts.length; i += 1) {
+                const d = Object.getOwnPropertyDescriptor(parts, String(i));
+                if (!d || !Object.prototype.hasOwnProperty.call(d, "value")) return null;
+                const p = d.value;
+                if (typeof p === "string") {
+                  const enc = new TextEncoder().encode(p);
+                  chunks.push(enc); totalLen += enc.byteLength;
+                } else if (p instanceof ArrayBuffer) {
+                  const u8 = new Uint8Array(p);
+                  chunks.push(u8); totalLen += u8.byteLength;
+                } else if (ArrayBuffer.isView(p)) {
+                  const u8 = new Uint8Array(p.buffer, p.byteOffset, p.byteLength);
+                  chunks.push(u8); totalLen += u8.byteLength;
+                } else if (p && htmlBlobInfo.has(p)) {
+                  const enc = new TextEncoder().encode(htmlBlobInfo.get(p).text);
+                  chunks.push(enc); totalLen += enc.byteLength;
+                } else {
+                  return null;
+                }
+                if (totalLen > 2097152) return null;
+              }
+              const joined = new Uint8Array(totalLen);
+              let off = 0;
+              for (let i = 0; i < chunks.length; i += 1) { joined.set(chunks[i], off); off += chunks[i].byteLength; }
+              return new TextDecoder("utf-8").decode(joined);
+            } catch (_) { return null; }
+          };
+          const looksLikeHtmlText = (t) => {
+            if (typeof t !== "string") return false;
+            const trimmed = t.trimStart();
+            return trimmed.startsWith("<") && /<(?:!doctype|html|head|body|script|style|iframe)\\b/i.test(trimmed);
+          };
+          let PatchedHtmlBlob;
+          PatchedHtmlBlob = new Proxy(OrigHtmlBlob, {
+            construct(target, args, newTarget) {
+              const instance = Reflect.construct(target, args, newTarget === PatchedHtmlBlob ? target : newTarget);
+              let typeStr = "";
+              try { typeStr = typeof nativeBlobTypeGet === "function" ? nativeBlobTypeGet.call(instance) : String(instance.type || ""); } catch (_) {}
+              const lowType = typeStr.toLowerCase();
+              if (!lowType || lowType.includes("text/html") || lowType.includes("xhtml")) {
+                const text = extractHtmlBlobText(args[0]);
+                if (text !== null && (lowType.includes("html") || looksLikeHtmlText(text))) {
+                  htmlBlobInfo.set(instance, { text, type: typeStr || "text/html" });
+                }
+              }
+              return instance;
+            },
+          });
+          nativeLike(PatchedHtmlBlob, OrigHtmlBlob, "Blob", OrigHtmlBlob.length, true);
+          try {
+            const bDesc = Object.getOwnPropertyDescriptor(window, "Blob");
+            if (bDesc) Object.defineProperty(window, "Blob", { ...bDesc, value: PatchedHtmlBlob });
+            const cDesc = Object.getOwnPropertyDescriptor(OrigHtmlBlob.prototype, "constructor");
+            if (cDesc) Object.defineProperty(OrigHtmlBlob.prototype, "constructor", { ...cDesc, value: PatchedHtmlBlob });
+          } catch (_) {}
+
+          const origCreateBlobUrl = URL.createObjectURL;
+          const origRevokeBlobUrl = URL.revokeObjectURL;
+          const rememberHtmlBlobPair = (rawUrl, cleanUrl) => {
+            if (!rawUrl || !cleanUrl) return;
+            if (!rawToCleanHtmlBlob.has(rawUrl) && rawToCleanHtmlBlob.size >= 256) {
+              const oldRaw = rawToCleanHtmlBlob.keys().next().value;
+              const oldClean = rawToCleanHtmlBlob.get(oldRaw);
+              rawToCleanHtmlBlob.delete(oldRaw);
+              if (oldClean) cleanToRawHtmlBlob.delete(oldClean);
+            }
+            rawToCleanHtmlBlob.set(rawUrl, cleanUrl);
+            cleanToRawHtmlBlob.set(cleanUrl, rawUrl);
+          };
+          const iosBlobChromeCleaner = "<script>(function(){try{delete window.chrome;delete globalThis.chrome;var s=document.currentScript;if(s&&s.parentNode)s.parentNode.removeChild(s)}catch(_){}})()<" + "/script>";
+          const createUrlDesc = Object.getOwnPropertyDescriptor(URL, "createObjectURL");
+          const wrappedCreateUrl = nativeLike(function createObjectURL(obj) {
+            const rawUrl = origCreateBlobUrl.apply(this, arguments);
+            const info = htmlBlobInfo.get(obj);
+            if (!info) return rawUrl;
+            let clean = info.text;
+            if (allowedSrcdocFonts.size) clean = sanitizeSrcdocFontStyles(clean);
+            if (isIosPersona && (info.type.toLowerCase().includes("html") || looksLikeHtmlText(clean)) && !clean.includes("delete window.chrome")) {
+              clean = insertBootstrapBeforeScripts(clean, iosBlobChromeCleaner);
+            }
+            if (clean !== info.text) {
+              const cleanBlob = new OrigHtmlBlob([clean], { type: info.type || "text/html" });
+              const cleanUrl = origCreateBlobUrl.call(URL, cleanBlob);
+              rememberHtmlBlobPair(rawUrl, cleanUrl);
+              return cleanUrl;
+            }
+            return rawUrl;
+          }, origCreateBlobUrl, "createObjectURL", 1);
+          try {
+            Object.defineProperty(URL, "createObjectURL", {
+              configurable: createUrlDesc ? createUrlDesc.configurable : true,
+              enumerable: createUrlDesc ? createUrlDesc.enumerable : true,
+              writable: createUrlDesc ? createUrlDesc.writable : true,
+              value: wrappedCreateUrl,
+            });
+          } catch (_) {}
+          if (typeof origRevokeBlobUrl === "function") {
+            const revokeDesc = Object.getOwnPropertyDescriptor(URL, "revokeObjectURL");
+            const wrappedRevokeUrl = nativeLike(function revokeObjectURL(url) {
+              let normalized;
+              const args = Array.from(arguments);
+              if (args.length) args[0] = { [Symbol.toPrimitive]() { normalized = "" + url; return normalized; } };
+              const res = origRevokeBlobUrl.apply(this, args);
+              if (cleanToRawHtmlBlob.has(normalized)) {
+                const rawUrl = cleanToRawHtmlBlob.get(normalized);
+                cleanToRawHtmlBlob.delete(normalized);
+                rawToCleanHtmlBlob.delete(rawUrl);
+                origRevokeBlobUrl.call(URL, rawUrl);
+              } else if (rawToCleanHtmlBlob.has(normalized)) {
+                const cleanUrl = rawToCleanHtmlBlob.get(normalized);
+                rawToCleanHtmlBlob.delete(normalized);
+                cleanToRawHtmlBlob.delete(cleanUrl);
+                origRevokeBlobUrl.call(URL, cleanUrl);
+              }
+              return res;
+            }, origRevokeBlobUrl, "revokeObjectURL", 1);
+            try {
+              Object.defineProperty(URL, "revokeObjectURL", {
+                configurable: revokeDesc ? revokeDesc.configurable : true,
+                enumerable: revokeDesc ? revokeDesc.enumerable : true,
+                writable: revokeDesc ? revokeDesc.writable : true,
+                value: wrappedRevokeUrl,
+              });
+            } catch (_) {}
+          }
         }
       }
       if (typeof window !== "undefined" && typeof window.open === "function") {
@@ -841,7 +1310,8 @@ module.exports = `  // --- screen ---
           if (subWin) {
             try {
               const targetUrl = typeof args[0] === "string" ? args[0].trim() : "";
-              if (!targetUrl || targetUrl === "about:blank") {
+              const baseTargetUrl = targetUrl.split(/[?#]/, 1)[0];
+              if (!targetUrl || baseTargetUrl === "about:blank" || baseTargetUrl.startsWith("blob:")) {
                 patchSubWindow(subWin);
               }
             } catch (_) {}
@@ -928,55 +1398,38 @@ module.exports = `  // --- screen ---
       forceDocFlag('webkitFullscreenEnabled');
     } catch (_) {}
     try {
-      const ensureIframeFullscreen = (node) => {
-        if (!node || node.nodeType !== 1 || node.tagName !== 'IFRAME') return;
-        try {
-          if (!node.hasAttribute('allowfullscreen')) node.setAttribute('allowfullscreen', 'true');
-          if (!node.hasAttribute('webkitallowfullscreen')) node.setAttribute('webkitallowfullscreen', 'true');
-          const curAllow = node.getAttribute('allow') || '';
-          if (!curAllow.includes('fullscreen')) {
-            node.setAttribute('allow', (curAllow ? curAllow + '; ' : '') + 'fullscreen *; autoplay *');
-          }
-        } catch (_) {}
-      };
-      try {
-        if (typeof document.querySelectorAll === 'function') {
-          document.querySelectorAll('iframe').forEach(ensureIframeFullscreen);
-        }
-      } catch (_) {}
-      if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', () => {
-          try {
-            document.querySelectorAll('iframe').forEach(ensureIframeFullscreen);
-          } catch (_) {}
-        }, { once: true });
-      }
+      const listenedSubFrames = new WeakSet();
       const ensureSubWindow = (node) => {
         if (!node || node.nodeType !== 1) return;
         if (node.tagName === 'IFRAME' || node.tagName === 'FRAME') {
           try {
             if (node.contentWindow) patchSubWindow(node.contentWindow);
           } catch (_) {}
+          if (!listenedSubFrames.has(node)) {
+            listenedSubFrames.add(node);
+            try {
+              node.addEventListener('load', () => {
+                try { if (node.contentWindow) patchSubWindow(node.contentWindow); } catch (_) {}
+              }, true);
+            } catch (_) {}
+          }
         }
       };
-      if (typeof MutationObserver === 'function' && document.documentElement) {
+      const observeRoot = document || document.documentElement;
+      if (typeof MutationObserver === 'function' && observeRoot) {
         const observer = new MutationObserver((mutations) => {
           for (const m of mutations) {
             for (const n of m.addedNodes) {
-              ensureIframeFullscreen(n);
               ensureSubWindow(n);
               if (n.nodeType === 1 && n.firstElementChild && n.querySelectorAll) {
                 try {
-                  n.querySelectorAll('iframe, frame').forEach((sub) => {
-                    ensureIframeFullscreen(sub);
-                    ensureSubWindow(sub);
-                  });
+                  n.querySelectorAll('iframe, frame').forEach(ensureSubWindow);
                 } catch (_) {}
               }
             }
           }
         });
-        observer.observe(document.documentElement, { childList: true, subtree: true });
+        observer.observe(observeRoot, { childList: true, subtree: true });
       }
     } catch (_) {}
   } catch (_) {}

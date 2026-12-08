@@ -132,6 +132,21 @@ function createSandbox(allow) {
     assert.strictEqual(socket.url, 'ws://example.test:9999/');
   });
 
+  await checkAsync('IPv4-mapped IPv6 and IPv6 unspecified local probes are blocked', async () => {
+    assert.throws(
+      () => new allow8080.context.WebSocket('ws://[::ffff:7f00:1]:9999/'),
+      (error) => error && error.name === 'SecurityError'
+    );
+    assert.throws(
+      () => new allow8080.context.WebSocket('ws://[::]:9999/'),
+      (error) => error && error.name === 'SecurityError'
+    );
+    await assert.rejects(
+      () => allow8080.context.fetch('http://[::ffff:127.0.0.1]:9999/'),
+      (error) => error && error.name === 'TypeError'
+    );
+  });
+
   const failed = results.filter((item) => !item.ok);
   if (!failed.length) console.log(`port-scan-protection-selftest: OK ${results.length}/${results.length}`);
   else {

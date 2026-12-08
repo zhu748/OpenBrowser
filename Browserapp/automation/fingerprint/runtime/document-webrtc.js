@@ -3,13 +3,69 @@
 // Ordered fragment of one emitted IIFE; runtime-source.js owns assembly.
 module.exports = `  // --- webrtc ---
   if (CFG.webrtc === 'disabled') {
-    try {
-      const blocked = nativeLike(function RTCPeerConnection() {
-        throw new DOMException('WebRTC is disabled by permissions policy', 'NotAllowedError');
-      }, globalThis.RTCPeerConnection, 'RTCPeerConnection', 0, true);
-      if (globalThis.RTCPeerConnection) window.RTCPeerConnection = blocked;
-      if (globalThis.webkitRTCPeerConnection) window.webkitRTCPeerConnection = blocked;
-    } catch (_) {}
+    const patchDisabledRtc = (targetWin) => {
+      try {
+        if (!targetWin || typeof targetWin.RTCPeerConnection !== 'function') return;
+        const OrigRTC = targetWin.RTCPeerConnection;
+        const origProto = OrigRTC.prototype;
+        const PatchedDisabledRTC = function RTCPeerConnection(...args) {
+          if (!new.target) {
+            try {
+              return OrigRTC.apply(this, args);
+            } catch (err) {
+              if (err && typeof Error.captureStackTrace === 'function') {
+                try { Error.captureStackTrace(err, PatchedDisabledRTC); } catch (_) {}
+              }
+              throw err;
+            }
+          }
+          const denied = new (targetWin.DOMException || DOMException)('WebRTC is disabled by permissions policy', 'NotAllowedError');
+          if (typeof Error.captureStackTrace === 'function') {
+            try { Error.captureStackTrace(denied, PatchedDisabledRTC); } catch (_) {}
+          }
+          throw denied;
+        };
+        if (origProto) {
+          try {
+            Object.defineProperty(PatchedDisabledRTC, 'prototype', {
+              value: origProto,
+              writable: false,
+              enumerable: false,
+              configurable: false,
+            });
+          } catch (_) {
+            PatchedDisabledRTC.prototype = origProto;
+          }
+        }
+        try { Object.setPrototypeOf(PatchedDisabledRTC, Object.getPrototypeOf(OrigRTC)); } catch (_) {}
+        for (const key of Object.getOwnPropertyNames(OrigRTC)) {
+          if (key === 'prototype' || key === 'name' || key === 'length') continue;
+          try {
+            const desc = Object.getOwnPropertyDescriptor(OrigRTC, key);
+            if (desc) Object.defineProperty(PatchedDisabledRTC, key, desc);
+          } catch (_) {}
+        }
+        const blocked = nativeLike(PatchedDisabledRTC, OrigRTC, 'RTCPeerConnection', 0, true);
+        if (origProto) {
+          try {
+            Object.defineProperty(origProto, 'constructor', {
+              value: blocked,
+              writable: true,
+              configurable: true,
+              enumerable: false,
+            });
+          } catch (_) {
+            try { origProto.constructor = blocked; } catch (_) {}
+          }
+        }
+        targetWin.RTCPeerConnection = blocked;
+        if (targetWin.webkitRTCPeerConnection) targetWin.webkitRTCPeerConnection = blocked;
+      } catch (_) {}
+    };
+    patchDisabledRtc(window);
+    if (typeof subWindowSyncHooks !== 'undefined' && Array.isArray(subWindowSyncHooks)) {
+      subWindowSyncHooks.push(patchDisabledRtc);
+    }
   } else if (CFG.webrtc === 'proxy' && CFG.webrtcAddress) {
     // NOTE: the bundled 148 kernel refuses to construct a peer connection at all (NotSupportedError,
     // for every webrtc_policy value), so this layer is only ever observed through a stock Chromium
@@ -174,13 +230,13 @@ module.exports = `  // --- webrtc ---
           try { return descriptor.get.call(pc); } catch (_) { return null; }
         };
         if (pcProto.createOffer) {
-          replaceMethod(pcProto, 'createOffer', (orig) => async function createOffer(...args) {
-            return rewriteSdp(await orig.apply(this, args));
+          replaceMethod(pcProto, 'createOffer', (orig) => function createOffer(...args) {
+            return orig.apply(this, args).then((offer) => rewriteSdp(offer));
           });
         }
         if (pcProto.createAnswer) {
-          replaceMethod(pcProto, 'createAnswer', (orig) => async function createAnswer(...args) {
-            return rewriteSdp(await orig.apply(this, args));
+          replaceMethod(pcProto, 'createAnswer', (orig) => function createAnswer(...args) {
+            return orig.apply(this, args).then((answer) => rewriteSdp(answer));
           });
         }
         // Descriptions the page hands in come back exactly as they went in. Rewriting them would let
@@ -190,20 +246,21 @@ module.exports = `  // --- webrtc ---
         // the page-supplied ones are recorded here and handed back untouched by the getters.
         const verbatimDescriptions = new WeakSet();
         if (pcProto.setLocalDescription) {
-          replaceMethod(pcProto, 'setLocalDescription', (orig) => async function setLocalDescription(desc, ...args) {
+          replaceMethod(pcProto, 'setLocalDescription', (orig) => function setLocalDescription(desc, ...args) {
             // setLocalDescription() with no argument is the documented modern form: the engine
             // builds and applies the offer itself, so there is nothing to record.
             const supplied = Boolean(desc) && typeof desc.sdp === 'string';
-            const result = await orig.call(this, desc, ...args);
-            if (supplied) {
-              for (const key of ['localDescription', 'pendingLocalDescription', 'currentLocalDescription']) {
-                try {
-                  const raw = rawDescription(key, this);
-                  if (raw && typeof raw === 'object') verbatimDescriptions.add(raw);
-                } catch (_) {}
+            return orig.call(this, desc, ...args).then((result) => {
+              if (supplied) {
+                for (const key of ['localDescription', 'pendingLocalDescription', 'currentLocalDescription']) {
+                  try {
+                    const raw = rawDescription(key, this);
+                    if (raw && typeof raw === 'object') verbatimDescriptions.add(raw);
+                  } catch (_) {}
+                }
               }
-            }
-            return result;
+              return result;
+            });
           });
         }
         // The engine-produced descriptions funnel through the local getters: the no-argument form and
@@ -419,19 +476,20 @@ module.exports = `  // --- webrtc ---
           }
         } catch (_) {}
         if (pcProto.getStats) {
-          replaceMethod(pcProto, 'getStats', (orig) => async function getStats(...args) {
-            const report = await orig.apply(this, args);
-            try {
-              if (report && typeof report === 'object' && statsNativeForEach) {
-                const map = new Map();
-                statsNativeForEach.call(report, (entry) => {
-                  const rewritten = rewriteStatsEntry(entry);
-                  if (rewritten !== entry && entry && entry.id !== undefined) map.set(entry.id, rewritten);
-                });
-                if (map.size) statsEntries.set(report, map);
-              }
-            } catch (_) {}
-            return report;
+          replaceMethod(pcProto, 'getStats', (orig) => function getStats(...args) {
+            return orig.apply(this, args).then((report) => {
+              try {
+                if (report && typeof report === 'object' && statsNativeForEach) {
+                  const map = new Map();
+                  statsNativeForEach.call(report, (entry) => {
+                    const rewritten = rewriteStatsEntry(entry);
+                    if (rewritten !== entry && entry && entry.id !== undefined) map.set(entry.id, rewritten);
+                  });
+                  if (map.size) statsEntries.set(report, map);
+                }
+              } catch (_) {}
+              return report;
+            });
           });
         }
       }

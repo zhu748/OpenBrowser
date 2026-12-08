@@ -55,17 +55,26 @@ function buildWorkerFontPresenceSource(fp) {
       const fnLength = lengthOverride !== undefined ? lengthOverride : (original ? original.length : wrapper.length);
       let clean;
       if (isConstructor) {
-        clean = wrapper;
-        try { Object.defineProperty(clean, 'name', { configurable: true, value: fnName }); } catch (_) {}
-        try { Object.defineProperty(clean, 'length', { configurable: true, value: fnLength }); } catch (_) {}
+        try { Object.defineProperty(wrapper, 'name', { configurable: true, value: fnName }); } catch (_) {}
+        try { Object.defineProperty(wrapper, 'length', { configurable: true, value: fnLength }); } catch (_) {}
+        clean = new Proxy(wrapper, {});
       } else {
+        let innerClean;
         const holder = {
           [fnName](...args) {
-            return wrapper.apply(this, args);
+            try {
+              return wrapper.apply(this, args);
+            } catch (err) {
+              if (err && typeof Error.captureStackTrace === 'function') {
+                try { Error.captureStackTrace(err, innerClean); } catch (_) {}
+              }
+              throw err;
+            }
           },
         };
-        clean = holder[fnName];
-        try { Object.defineProperty(clean, 'length', { configurable: true, value: fnLength }); } catch (_) {}
+        innerClean = holder[fnName];
+        try { Object.defineProperty(innerClean, 'length', { configurable: true, value: fnLength }); } catch (_) {}
+        clean = new Proxy(innerClean, {});
       }
       let nativeStr;
       if (typeof original === 'function') {
@@ -83,22 +92,42 @@ function buildWorkerFontPresenceSource(fp) {
 
     try {
       if (!nativeSource.has(Function.prototype.toString)) {
+        let innerToString;
         const holder = {
           toString(...args) {
             const secret = args[0];
             if (secret === BRIDGE_TOKEN) {
               if ((args[1] === 'documentInstalled' || args[1] === 'sharedWorkers') || args[1] === 'workerInstalled') return originalToString.call(this, ...args);
-              if (nativeSource.has(this)) return { bridge: true, nativeText: nativeSource.get(this) };
+              if (nativeSource.has(this) && !args[1]) return { bridge: true, token: BRIDGE_TOKEN, nativeText: nativeSource.get(this) };
               try {
-                const inherited = originalToString.call(this, secret);
+                const inherited = originalToString.call(this, ...args);
                 if (inherited && typeof inherited === 'object' && inherited.bridge === true) return inherited;
+                if (args[1] !== undefined) return inherited;
+              } catch (_) {}
+              if (nativeSource.has(this)) return { bridge: true, token: BRIDGE_TOKEN, nativeText: nativeSource.get(this) };
+            }
+            if (typeof secret === 'string' && secret.length === 64 && secret !== BRIDGE_TOKEN) {
+              try {
+                const inherited = originalToString.call(this, ...args);
+                if (inherited && inherited.bridge === true && inherited.token === secret) return inherited;
+                if (typeof inherited === 'string') return nativeSource.get(this) || inherited;
               } catch (_) {}
             }
             if (nativeSource.has(this)) return nativeSource.get(this);
-            return originalToString.call(this, ...args);
+            try {
+              return originalToString.call(this, ...args);
+            } catch (err) {
+              if (err && typeof Error.captureStackTrace === 'function') {
+                try { Error.captureStackTrace(err, innerToString); } catch (_) {}
+              }
+              throw err;
+            }
           },
         };
-        const patchedToString = holder.toString;
+        innerToString = holder.toString;
+        try { Object.defineProperty(innerToString, 'name', { configurable: true, value: 'toString' }); } catch (_) {}
+        try { Object.defineProperty(innerToString, 'length', { configurable: true, value: 0 }); } catch (_) {}
+        const patchedToString = new Proxy(innerToString, {});
         nativeSource.set(patchedToString, 'function toString() { [native code] }');
         try {
           Object.defineProperty(Function.prototype, 'toString', {
@@ -188,11 +217,31 @@ function buildWorkerFontPresenceSource(fp) {
       value: cleanCtor,
     });
 
+    const cleanRejectedPromise = (promise) => {
+      if (!promise || typeof promise.then !== 'function') return promise;
+      const nl = String.fromCharCode(10);
+      const callFrames = (new Error().stack || '').split(nl);
+      const outerFrame = callFrames[2] || callFrames[1] || '';
+      const bridgeFrame = callFrames[3] || '';
+      return promise.then(undefined, (err) => {
+        if (err && typeof err.stack === 'string') {
+          const lines = err.stack.split(nl);
+          const cutIdx = (bridgeFrame && lines.indexOf(bridgeFrame, 1) !== -1)
+            ? lines.indexOf(bridgeFrame, 1)
+            : (outerFrame ? lines.indexOf(outerFrame, 1) : -1);
+          if (cutIdx !== -1) {
+            try { err.stack = [lines[0], ...lines.slice(cutIdx + 1)].join(nl); } catch (_) {}
+          }
+        }
+        throw err;
+      });
+    };
+
     const nativeLoad = NativeFontFace.prototype.load;
     if (typeof nativeLoad === 'function') {
       const replacedLoad = nativeLike(function load() {
         const family = localOnlyFamily.get(this);
-        if (family === undefined) return nativeLoad.apply(this, arguments);
+        if (family === undefined) return cleanRejectedPromise(nativeLoad.apply(this, arguments));
         if (ownFamilies.has(family.toLowerCase())) {
           forcedStatus.set(this, 'loaded');
           return resolvedFor(this);
@@ -291,7 +340,7 @@ function buildWorkerFontPresenceSource(fp) {
               if (!authorFace) return Promise.resolve([]);
             }
           } catch (_) {}
-          return origLoad.apply(this, arguments);
+          return cleanRejectedPromise(origLoad.apply(this, arguments));
         }, origLoad, 'load', 1, false);
         try {
           Object.defineProperty(fontSetProto, 'load', {

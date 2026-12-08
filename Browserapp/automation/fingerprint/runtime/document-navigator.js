@@ -93,12 +93,6 @@ module.exports = `  // --- hide automation (navigator.webdriver / AutomationCont
         if ("GPU" in window) delete window.GPU;
         if ("GPUAdapter" in window) delete window.GPUAdapter;
         if ("GPUDevice" in window) delete window.GPUDevice;
-        try {
-          Object.defineProperty(Window.prototype, "chrome", {
-            get() { return undefined; },
-            configurable: true,
-          });
-        } catch (_) {}
         try { delete window.chrome; } catch (_) {}
         try { delete globalThis.chrome; } catch (_) {}
         if (typeof window.chrome !== "undefined" || window.chrome) {
@@ -124,13 +118,21 @@ module.exports = `  // --- hide automation (navigator.webdriver / AutomationCont
           [Symbol.toStringTag]: { value: "GestureEvent", configurable: true },
         });
         Object.defineProperty(FakeGestureEvent, "prototype", { writable: false, enumerable: false, configurable: false });
-        nativeLike(FakeGestureEvent, null, "GestureEvent", 1, true);
+        const WrappedGestureEvent = nativeLike(FakeGestureEvent, null, "GestureEvent", 1, true);
+        try {
+          Object.defineProperty(FakeGestureEvent.prototype, "constructor", {
+            value: WrappedGestureEvent,
+            writable: true,
+            configurable: true,
+            enumerable: false,
+          });
+        } catch (_) {}
         nativeSource.set(FakeGestureEvent, "function GestureEvent() { [native code] }");
         Object.defineProperty(window, "GestureEvent", {
           configurable: true,
           writable: true,
           enumerable: false,
-          value: FakeGestureEvent,
+          value: WrappedGestureEvent,
         });
       } catch (_) {}
     }
@@ -327,37 +329,40 @@ module.exports = `  // --- hide automation (navigator.webdriver / AutomationCont
       Backslash: String.fromCharCode(92), Semicolon: ";", Quote: String.fromCharCode(39), Comma: ",", Period: ".", Slash: "/",
       IntlBackslash: "§",
     };
-    replaceMethod(Keyboard.prototype, "getLayoutMap", (origGetLayoutMap) => async function getLayoutMap() {
-      const realMap = await origGetLayoutMap.call(this);
-      if (!realMap || typeof realMap.get !== "function") return realMap;
-      const targetLayout = US_KEYBOARD_LAYOUT;
-      const layoutMapInstance = new Map(Object.entries(targetLayout));
-      const origGet = realMap.get.bind(realMap);
-      const origHas = realMap.has.bind(realMap);
-      realMap.get = nativeLike(function get(key) {
-        if (key in targetLayout) return targetLayout[key];
-        return origGet(key);
-      }, realMap.get, "get", 1);
-      realMap.has = nativeLike(function has(key) {
-        if (key in targetLayout) return true;
-        return origHas ? Boolean(origHas(key)) : false;
-      }, realMap.has, "has", 1);
-      realMap.entries = nativeLike(function entries() {
-        return layoutMapInstance.entries();
-      }, realMap.entries, "entries", 0);
-      realMap.keys = nativeLike(function keys() {
-        return layoutMapInstance.keys();
-      }, realMap.keys, "keys", 0);
-      realMap.values = nativeLike(function values() {
-        return layoutMapInstance.values();
-      }, realMap.values, "values", 0);
-      realMap.forEach = nativeLike(function forEach(callback, thisArg) {
-        for (const [k, v] of layoutMapInstance.entries()) {
-          callback.call(thisArg, v, k, realMap);
-        }
-      }, realMap.forEach, "forEach", 1);
-      realMap[Symbol.iterator] = realMap.entries;
-      return realMap;
+    replaceMethod(Keyboard.prototype, "getLayoutMap", (origGetLayoutMap) => function getLayoutMap() {
+      const invoked = origGetLayoutMap.apply(this, arguments);
+      if (!invoked || typeof invoked.then !== "function") return invoked;
+      return invoked.then((realMap) => {
+        if (!realMap || typeof realMap.get !== "function") return realMap;
+        const targetLayout = US_KEYBOARD_LAYOUT;
+        const layoutMapInstance = new Map(Object.entries(targetLayout));
+        const origGet = realMap.get.bind(realMap);
+        const origHas = realMap.has.bind(realMap);
+        realMap.get = nativeLike(function get(key) {
+          if (key in targetLayout) return targetLayout[key];
+          return origGet(key);
+        }, realMap.get, "get", 1);
+        realMap.has = nativeLike(function has(key) {
+          if (key in targetLayout) return true;
+          return origHas ? Boolean(origHas(key)) : false;
+        }, realMap.has, "has", 1);
+        realMap.entries = nativeLike(function entries() {
+          return layoutMapInstance.entries();
+        }, realMap.entries, "entries", 0);
+        realMap.keys = nativeLike(function keys() {
+          return layoutMapInstance.keys();
+        }, realMap.keys, "keys", 0);
+        realMap.values = nativeLike(function values() {
+          return layoutMapInstance.values();
+        }, realMap.values, "values", 0);
+        realMap.forEach = nativeLike(function forEach(callback, thisArg) {
+          for (const [k, v] of layoutMapInstance.entries()) {
+            callback.call(thisArg, v, k, realMap);
+          }
+        }, realMap.forEach, "forEach", 1);
+        realMap[Symbol.iterator] = realMap.entries;
+        return realMap;
+      });
     });
   }
 
@@ -369,84 +374,104 @@ module.exports = `  // --- hide automation (navigator.webdriver / AutomationCont
   try {
     if (CFG.engine !== 'firefox' && typeof window !== "undefined") {
       if (isIosPersona) {
+        try { delete window.chrome; } catch (_) {}
         try {
-          Object.defineProperty(window, "chrome", {
-            value: undefined,
-            writable: false,
-          });
-        } catch (_) {
-          try { window.chrome = undefined; } catch (_) {}
-        }
+          if (typeof globalThis !== "undefined" && globalThis !== window) {
+            delete globalThis.chrome;
+          }
+        } catch (_) {}
         try {
-          if (typeof Window !== "undefined" && Window.prototype) {
+          if (typeof Window !== "undefined" && Window.prototype && Object.prototype.hasOwnProperty.call(Window.prototype, "chrome")) {
             delete Window.prototype.chrome;
           }
         } catch (_) {}
-        try { delete globalThis.chrome; } catch (_) {}
-        if (typeof window.chrome !== "undefined" && window.chrome) {
-          try { delete window.chrome.app; } catch (_) {}
-          try { delete window.chrome.loadTimes; } catch (_) {}
-          try { delete window.chrome.csi; } catch (_) {}
-          try { window.chrome = undefined; } catch (_) {}
-        }
-        try {
-          replaceMethod(Object.prototype, "hasOwnProperty", (orig) => function hasOwnProperty(prop) {
-            if (this === window && (prop === "chrome" || prop === "loadTimes" || prop === "csi" || prop === "app")) return false;
-            return orig.call(this, prop);
-          });
-          if (typeof Object.hasOwn === "function") {
-            const origHasOwn = Object.hasOwn;
-            Object.defineProperty(Object, "hasOwn", {
-              configurable: true,
-              writable: true,
-              value: nativeLike(function hasOwn(obj, prop) {
-                if (obj === window && (prop === "chrome" || prop === "loadTimes" || prop === "csi" || prop === "app")) return false;
-                return origHasOwn(obj, prop);
-              }, origHasOwn, "hasOwn", 2),
-            });
+        const stillHasChrome = (() => {
+          try {
+            return ("chrome" in window) || Object.prototype.hasOwnProperty.call(window, "chrome");
+          } catch (_) {
+            return typeof window.chrome !== "undefined";
           }
-          const origGetDesc = Object.getOwnPropertyDescriptor;
-          Object.defineProperty(Object, "getOwnPropertyDescriptor", {
-            configurable: true,
-            writable: true,
-            value: nativeLike(function getOwnPropertyDescriptor(obj, prop) {
-              if (obj === window && prop === "chrome") return undefined;
-              return origGetDesc(obj, prop);
-            }, origGetDesc, "getOwnPropertyDescriptor", 2),
-          });
-          if (typeof Reflect !== "undefined" && typeof Reflect.getOwnPropertyDescriptor === "function") {
-            const origReflectGetDesc = Reflect.getOwnPropertyDescriptor;
-            Object.defineProperty(Reflect, "getOwnPropertyDescriptor", {
+        })();
+        if (stillHasChrome) {
+          try {
+            Object.defineProperty(window, "chrome", {
+              value: undefined,
+              writable: false,
+            });
+          } catch (_) {
+            try { window.chrome = undefined; } catch (_) {}
+          }
+          try {
+            if (typeof Window !== "undefined" && Window.prototype) {
+              delete Window.prototype.chrome;
+            }
+          } catch (_) {}
+          try { delete globalThis.chrome; } catch (_) {}
+          if (typeof window.chrome !== "undefined" && window.chrome) {
+            try { delete window.chrome.app; } catch (_) {}
+            try { delete window.chrome.loadTimes; } catch (_) {}
+            try { delete window.chrome.csi; } catch (_) {}
+            try { window.chrome = undefined; } catch (_) {}
+          }
+          try {
+            replaceMethod(Object.prototype, "hasOwnProperty", (orig) => function hasOwnProperty(prop) {
+              if (this === window && (prop === "chrome" || prop === "loadTimes" || prop === "csi" || prop === "app")) return false;
+              return orig.call(this, prop);
+            });
+            if (typeof Object.hasOwn === "function") {
+              const origHasOwn = Object.hasOwn;
+              Object.defineProperty(Object, "hasOwn", {
+                configurable: true,
+                writable: true,
+                value: nativeLike(function hasOwn(obj, prop) {
+                  if (obj === window && (prop === "chrome" || prop === "loadTimes" || prop === "csi" || prop === "app")) return false;
+                  return origHasOwn(obj, prop);
+                }, origHasOwn, "hasOwn", 2),
+              });
+            }
+            const origGetDesc = Object.getOwnPropertyDescriptor;
+            Object.defineProperty(Object, "getOwnPropertyDescriptor", {
               configurable: true,
               writable: true,
               value: nativeLike(function getOwnPropertyDescriptor(obj, prop) {
                 if (obj === window && prop === "chrome") return undefined;
-                return origReflectGetDesc(obj, prop);
-              }, origReflectGetDesc, "getOwnPropertyDescriptor", 2),
+                return origGetDesc(obj, prop);
+              }, origGetDesc, "getOwnPropertyDescriptor", 2),
             });
-          }
-          if (typeof Reflect !== "undefined" && typeof Reflect.has === "function") {
-            const origReflectHas = Reflect.has;
-            Object.defineProperty(Reflect, "has", {
+            if (typeof Reflect !== "undefined" && typeof Reflect.getOwnPropertyDescriptor === "function") {
+              const origReflectGetDesc = Reflect.getOwnPropertyDescriptor;
+              Object.defineProperty(Reflect, "getOwnPropertyDescriptor", {
+                configurable: true,
+                writable: true,
+                value: nativeLike(function getOwnPropertyDescriptor(obj, prop) {
+                  if (obj === window && prop === "chrome") return undefined;
+                  return origReflectGetDesc(obj, prop);
+                }, origReflectGetDesc, "getOwnPropertyDescriptor", 2),
+              });
+            }
+            if (typeof Reflect !== "undefined" && typeof Reflect.has === "function") {
+              const origReflectHas = Reflect.has;
+              Object.defineProperty(Reflect, "has", {
+                configurable: true,
+                writable: true,
+                value: nativeLike(function has(obj, prop) {
+                  if (obj === window && prop === "chrome") return false;
+                  return origReflectHas(obj, prop);
+                }, origReflectHas, "has", 2),
+              });
+            }
+            const origGetNames = Object.getOwnPropertyNames;
+            Object.defineProperty(Object, "getOwnPropertyNames", {
               configurable: true,
               writable: true,
-              value: nativeLike(function has(obj, prop) {
-                if (obj === window && prop === "chrome") return false;
-                return origReflectHas(obj, prop);
-              }, origReflectHas, "has", 2),
+              value: nativeLike(function getOwnPropertyNames(obj) {
+                const names = origGetNames(obj);
+                if (obj === window) return names.filter((n) => n !== "chrome");
+                return names;
+              }, origGetNames, "getOwnPropertyNames", 1),
             });
-          }
-          const origGetNames = Object.getOwnPropertyNames;
-          Object.defineProperty(Object, "getOwnPropertyNames", {
-            configurable: true,
-            writable: true,
-            value: nativeLike(function getOwnPropertyNames(obj) {
-              const names = origGetNames(obj);
-              if (obj === window) return names.filter((n) => n !== "chrome");
-              return names;
-            }, origGetNames, "getOwnPropertyNames", 1),
-          });
-        } catch (_) {}
+          } catch (_) {}
+        }
       } else {
         if (!window.chrome) window.chrome = {};
         if (isAndroidPersona) {

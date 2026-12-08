@@ -62,6 +62,7 @@ function buildWorkerInjectionScript(fp, options = {}) {
     webgl,
     webgpu: fp.webgpu || null,
     canvas,
+    fonts: (fp.fonts && Array.isArray(fp.fonts.foreign) && fp.fonts.foreign.length) ? { foreign: fp.fonts.foreign } : null,
     seed: fp.seed,
     stability: injectionStability(fp),
   });

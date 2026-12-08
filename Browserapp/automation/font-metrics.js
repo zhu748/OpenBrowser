@@ -14,6 +14,9 @@
 const fs = require('fs');
 const path = require('path');
 const { deriveBridgeToken } = require('./font-placeholder');
+const { compactRuntimeScript } = require('./fingerprint/compact-runtime-script');
+let compactFontMetricsTemplate = null;
+const FONT_METRICS_TEMPLATE_RE = /__OB_TPL_(?:BRIDGE_TOKEN|FONT_DATA)__/g;
 
 const FONT_SUBSET_ROOT = path.join(__dirname, '..', 'assets', 'font-subsets');
 
@@ -110,10 +113,15 @@ function buildFontMetricsScript(platformKey, options = {}) {
   }
   const payloadExpression = options.payloadVar ? String(options.payloadVar) : JSON.stringify(payload);
 
-  return `(() => {
+  const replacements = {
+    __OB_TPL_BRIDGE_TOKEN__: JSON.stringify(bridgeToken),
+    __OB_TPL_FONT_DATA__: payloadExpression,
+  };
+  if (!compactFontMetricsTemplate) {
+    compactFontMetricsTemplate = compactRuntimeScript(`(() => {
   try {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
-    const BRIDGE_TOKEN = ${JSON.stringify(bridgeToken)};
+    const BRIDGE_TOKEN = __OB_TPL_BRIDGE_TOKEN__;
     const inspectBridge = (fn) => {
       try {
         const result = Function.prototype.toString.call(fn, BRIDGE_TOKEN);
@@ -127,17 +135,28 @@ function buildFontMetricsScript(platformKey, options = {}) {
     if (inspectBridge(origFontsDesc.get)) return;
     if (typeof FontFace !== 'function' || !document || !document.fonts) return;
 
-    const fontData = ${payloadExpression};
+    const fontData = __OB_TPL_FONT_DATA__;
     if (!fontData || !fontData.length) return;
 
     const internalFaces = new WeakSet();
     const shieldedFontsMap = new WeakMap();
+    const proxyToRealFonts = new WeakMap();
     const boundMethodCache = new Map();
     const nativeMap = new WeakMap();
     const origToString = Function.prototype.toString;
 
     if (origFontsDesc && typeof origFontsDesc.get === 'function') {
       const origFontsGet = origFontsDesc.get;
+
+      const wrapProxy = (fn, name, length, nativeStr) => {
+        if (typeof fn !== 'function') return fn;
+        try { Object.defineProperty(fn, 'name', { value: name, configurable: true }); } catch (_) {}
+        try { Object.defineProperty(fn, 'length', { value: length, configurable: true }); } catch (_) {}
+        const p = new Proxy(fn, {});
+        try { nativeMap.set(p, nativeStr); } catch (_) {}
+        try { nativeMap.set(fn, nativeStr); } catch (_) {}
+        return p;
+      };
 
       const createShieldedProxy = (realFonts) => {
         const wrapIterator = (rawIterator, isEntries) => {
@@ -147,7 +166,7 @@ function buildFontMetricsScript(platformKey, options = {}) {
             get(iterTarget, iterProp, iterReceiver) {
               if (iterProp === 'next') {
                 if (!cachedNext) {
-                  cachedNext = function next() {
+                  const rawNext = function next() {
                     while (true) {
                       const res = iterTarget.next();
                       if (res.done) return res;
@@ -156,18 +175,13 @@ function buildFontMetricsScript(platformKey, options = {}) {
                       return res;
                     }
                   };
-                  try { Object.defineProperty(cachedNext, 'name', { value: 'next', configurable: true }); } catch (_) {}
-                  try { Object.defineProperty(cachedNext, 'length', { value: 0, configurable: true }); } catch (_) {}
-                  nativeMap.set(cachedNext, 'function next() { [native code] }');
+                  cachedNext = wrapProxy(rawNext, 'next', 0, 'function next() { [native code] }');
                 }
                 return cachedNext;
               }
               if (iterProp === Symbol.iterator) {
                 if (!cachedIter) {
-                  cachedIter = function () { return iterReceiver; };
-                  try { Object.defineProperty(cachedIter, 'name', { value: '[Symbol.iterator]', configurable: true }); } catch (_) {}
-                  try { Object.defineProperty(cachedIter, 'length', { value: 0, configurable: true }); } catch (_) {}
-                  nativeMap.set(cachedIter, 'function [Symbol.iterator]() { [native code] }');
+                  cachedIter = wrapProxy(function () { return iterReceiver; }, '[Symbol.iterator]', 0, 'function [Symbol.iterator]() { [native code] }');
                 }
                 return cachedIter;
               }
@@ -183,16 +197,13 @@ function buildFontMetricsScript(platformKey, options = {}) {
         const getOrCreateMethod = (name, factory, length = 0) => {
           let fn = boundMethodCache.get(name);
           if (!fn) {
-            fn = factory();
-            try { Object.defineProperty(fn, 'name', { value: name, configurable: true }); } catch (_) {}
-            try { Object.defineProperty(fn, 'length', { value: length, configurable: true }); } catch (_) {}
-            nativeMap.set(fn, 'function ' + name + '() { [native code] }');
+            fn = wrapProxy(factory(), name, length, 'function ' + name + '() { [native code] }');
             boundMethodCache.set(name, fn);
           }
           return fn;
         };
 
-        return new Proxy(realFonts, {
+        const shieldedProxy = new Proxy(realFonts, {
           getOwnPropertyDescriptor(target, prop) {
             return Reflect.getOwnPropertyDescriptor(target, prop);
           },
@@ -208,31 +219,47 @@ function buildFontMetricsScript(platformKey, options = {}) {
               return count;
             }
             if (prop === 'has') {
+              const targetHas = target.has;
               return getOrCreateMethod('has', () => function has(face) {
+                const real = proxyToRealFonts.get(this);
+                if (!real) return targetHas.apply(this, arguments);
                 if (internalFaces.has(face)) return false;
-                return target.has(face);
+                return targetHas.call(real, face);
               }, 1);
             }
             if (prop === 'entries') {
+              const targetEntries = target.entries;
               return getOrCreateMethod('entries', () => function entries() {
-                return wrapIterator(target.entries(), true);
+                const real = proxyToRealFonts.get(this);
+                if (!real) return targetEntries.apply(this, arguments);
+                return wrapIterator(real.entries(), true);
               }, 0);
             }
             if (prop === 'keys') {
+              const targetKeys = target.keys;
               return getOrCreateMethod('keys', () => function keys() {
-                return wrapIterator(target.keys(), false);
+                const real = proxyToRealFonts.get(this);
+                if (!real) return targetKeys.apply(this, arguments);
+                return wrapIterator(real.keys(), false);
               }, 0);
             }
             if (prop === 'values' || prop === Symbol.iterator) {
+              const targetValues = target.values;
               return getOrCreateMethod('values', () => function values() {
-                return wrapIterator(target.values(), false);
+                const real = proxyToRealFonts.get(this);
+                if (!real) return targetValues.apply(this, arguments);
+                return wrapIterator(real.values(), false);
               }, 0);
             }
             if (prop === 'forEach') {
+              const targetForEach = target.forEach;
               return getOrCreateMethod('forEach', () => function forEach(callback, thisArg) {
-                for (const face of target) {
+                const real = proxyToRealFonts.get(this);
+                if (!real) return targetForEach.apply(this, arguments);
+                if (typeof callback !== 'function') return targetForEach.apply(real, arguments);
+                for (const face of real) {
                   if (!internalFaces.has(face)) {
-                    callback.call(thisArg, face, face, receiver);
+                    callback.call(thisArg, face, face, this);
                   }
                 }
               }, 1);
@@ -241,18 +268,10 @@ function buildFontMetricsScript(platformKey, options = {}) {
               let bound = boundMethodCache.get('check');
               if (!bound) {
                 const targetCheck = target.check;
-                // check() must answer exactly like a stock build. Chromium's native implementation
-                // answers true for any family it can fall back on -- it is not a font-enumeration
-                // oracle -- so filtering by the persona list here cannot hide anything, it only
-                // creates a page-visible difference (stock: true, injected: false) that flags the
-                // browser as instrumented. The real FontFaceSet already holds the injected faces,
-                // so delegating with the real receiver is both correct and sufficient.
-                bound = function check(font, text) {
-                  return targetCheck.apply(target, arguments);
-                };
-                try { Object.defineProperty(bound, 'name', { value: 'check', configurable: true }); } catch (_) {}
-                try { Object.defineProperty(bound, 'length', { value: targetCheck ? targetCheck.length : 1, configurable: true }); } catch (_) {}
-                nativeMap.set(bound, 'function check() { [native code] }');
+                bound = wrapProxy(function check(font, text) {
+                  const real = proxyToRealFonts.get(this);
+                  return targetCheck.apply(real || this, arguments);
+                }, 'check', targetCheck ? targetCheck.length : 1, 'function check() { [native code] }');
                 boundMethodCache.set('check', bound);
               }
               return bound;
@@ -261,17 +280,15 @@ function buildFontMetricsScript(platformKey, options = {}) {
               let bound = boundMethodCache.get('load');
               if (!bound) {
                 const targetLoad = target.load;
-                bound = function load(font, text) {
+                bound = wrapProxy(function load(font, text) {
+                  const real = proxyToRealFonts.get(this);
                   let pending;
-                  try { pending = targetLoad.apply(target, arguments); } catch (error) { return Promise.reject(error); }
+                  try { pending = targetLoad.apply(real || this, arguments); } catch (error) { return Promise.reject(error); }
                   return Promise.resolve(pending).then((faces) => {
                     if (!Array.isArray(faces)) return faces;
                     return faces.filter((face) => !internalFaces.has(face));
                   });
-                };
-                try { Object.defineProperty(bound, 'name', { value: 'load', configurable: true }); } catch (_) {}
-                try { Object.defineProperty(bound, 'length', { value: targetLoad ? targetLoad.length : 1, configurable: true }); } catch (_) {}
-                nativeMap.set(bound, 'function load() { [native code] }');
+                }, 'load', targetLoad ? targetLoad.length : 1, 'function load() { [native code] }');
                 boundMethodCache.set('load', bound);
               }
               return bound;
@@ -280,13 +297,12 @@ function buildFontMetricsScript(platformKey, options = {}) {
               let bound = boundMethodCache.get('delete');
               if (!bound) {
                 const targetDelete = target.delete;
-                bound = function delete_(face) {
+                bound = wrapProxy(function delete_(face) {
+                  const real = proxyToRealFonts.get(this);
+                  if (!real) return targetDelete.apply(this, arguments);
                   if (internalFaces.has(face)) return false;
-                  return targetDelete.call(target, face);
-                };
-                try { Object.defineProperty(bound, 'name', { value: 'delete', configurable: true }); } catch (_) {}
-                try { Object.defineProperty(bound, 'length', { value: targetDelete ? targetDelete.length : 1, configurable: true }); } catch (_) {}
-                nativeMap.set(bound, 'function delete() { [native code] }');
+                  return targetDelete.call(real, face);
+                }, 'delete', targetDelete ? targetDelete.length : 1, 'function delete() { [native code] }');
                 boundMethodCache.set('delete', bound);
               }
               return bound;
@@ -295,14 +311,13 @@ function buildFontMetricsScript(platformKey, options = {}) {
               let bound = boundMethodCache.get('clear');
               if (!bound) {
                 const targetClear = target.clear;
-                bound = function clear() {
-                  for (const face of Array.from(target)) {
-                    if (!internalFaces.has(face)) target.delete(face);
+                bound = wrapProxy(function clear() {
+                  const real = proxyToRealFonts.get(this);
+                  if (!real) return targetClear.apply(this, arguments);
+                  for (const face of Array.from(real)) {
+                    if (!internalFaces.has(face)) real.delete(face);
                   }
-                };
-                try { Object.defineProperty(bound, 'name', { value: 'clear', configurable: true }); } catch (_) {}
-                try { Object.defineProperty(bound, 'length', { value: targetClear ? targetClear.length : 0, configurable: true }); } catch (_) {}
-                nativeMap.set(bound, 'function clear() { [native code] }');
+                }, 'clear', targetClear ? targetClear.length : 0, 'function clear() { [native code] }');
                 boundMethodCache.set('clear', bound);
               }
               return bound;
@@ -311,10 +326,11 @@ function buildFontMetricsScript(platformKey, options = {}) {
             if (typeof val === 'function') {
               let bound = boundMethodCache.get(val);
               if (!bound) {
-                bound = val.bind(target);
-                try { Object.defineProperty(bound, 'name', { value: val.name, configurable: true }); } catch (_) {}
-                try { Object.defineProperty(bound, 'length', { value: val.length, configurable: true }); } catch (_) {}
-                nativeMap.set(bound, 'function ' + val.name + '() { [native code] }');
+                bound = wrapProxy(function () {
+                  const real = proxyToRealFonts.get(this);
+                  const ret = val.apply(real || this, arguments);
+                  return (ret === real && real) ? this : ret;
+                }, val.name, val.length, 'function ' + val.name + '() { [native code] }');
                 boundMethodCache.set(val, bound);
               }
               return bound;
@@ -322,31 +338,31 @@ function buildFontMetricsScript(platformKey, options = {}) {
             return val;
           }
         });
+        proxyToRealFonts.set(shieldedProxy, realFonts);
+        return shieldedProxy;
       };
 
-      const patchedFontsGet = function getFonts() {
-        const isDoc = this === document || (typeof Document !== 'undefined' && this instanceof Document) ||
-          Object.prototype.toString.call(this) === '[object HTMLDocument]' ||
-          Object.prototype.toString.call(this) === '[object Document]';
-        if (!isDoc) {
-          throw new TypeError('Illegal invocation');
+      let innerFontsGet;
+      const fontsHolder = {
+        get fonts() {
+          try {
+            const realFonts = origFontsGet.call(this);
+            let shielded = shieldedFontsMap.get(this);
+            if (!shielded) {
+              shielded = createShieldedProxy(realFonts);
+              shieldedFontsMap.set(this, shielded);
+            }
+            return shielded;
+          } catch (err) {
+            if (err && typeof Error.captureStackTrace === 'function') {
+              try { Error.captureStackTrace(err, innerFontsGet); } catch (_) {}
+            }
+            throw err;
+          }
         }
-        const realFonts = origFontsGet.call(this);
-        let shielded = shieldedFontsMap.get(this);
-        if (!shielded) {
-          shielded = createShieldedProxy(realFonts);
-          shieldedFontsMap.set(this, shielded);
-        }
-        return shielded;
       };
-
-      try {
-        Object.defineProperty(patchedFontsGet, 'name', { configurable: true, value: 'get fonts' });
-      } catch (_) {}
-      try {
-        Object.defineProperty(patchedFontsGet, 'length', { configurable: true, value: 0 });
-      } catch (_) {}
-      nativeMap.set(patchedFontsGet, 'function get fonts() { [native code] }');
+      innerFontsGet = Object.getOwnPropertyDescriptor(fontsHolder, 'fonts').get;
+      const patchedFontsGet = wrapProxy(innerFontsGet, 'get fonts', 0, 'function get fonts() { [native code] }');
 
       // Page frameworks (core-js and friends) replace Function.prototype.toString themselves. If
       // our wrapper falls back to whatever implementation is installed and that implementation
@@ -354,32 +370,51 @@ function buildFontMetricsScript(platformKey, options = {}) {
       // tab lives. The depth guard answers a re-entrant call from the bridge cache only, so the
       // cycle terminates at the second hop instead of spinning.
       let toStringReentryDepth = 0;
-      const customToString = function toString(...args) {
-        const secret = args[0];
-        if (toStringReentryDepth > 0) {
-          if (nativeMap.has(this)) {
-            if (secret === BRIDGE_TOKEN) return { bridge: true, nativeText: nativeMap.get(this) };
-            return nativeMap.get(this);
+      let innerToString;
+      const toStrHolder = {
+        toString(...args) {
+          const secret = args[0];
+          if (toStringReentryDepth > 0) {
+            if (nativeMap.has(this)) {
+              if (secret === BRIDGE_TOKEN) return { bridge: true, token: BRIDGE_TOKEN, nativeText: nativeMap.get(this) };
+              return nativeMap.get(this);
+            }
+            return 'function ' + (this && typeof this.name === 'string' ? this.name : 'toString') + '() { [native code] }';
           }
-          return 'function ' + (this && typeof this.name === 'string' ? this.name : 'toString') + '() { [native code] }';
-        }
-        toStringReentryDepth += 1;
-        try {
-          if (secret === BRIDGE_TOKEN) {
-            if ((args[1] === 'documentInstalled' || args[1] === 'sharedWorkers')) return origToString.call(this, ...args);
-            if (nativeMap.has(this)) return { bridge: true, nativeText: nativeMap.get(this) };
+          toStringReentryDepth += 1;
+          try {
+            if (secret === BRIDGE_TOKEN) {
+              if ((args[1] === 'documentInstalled' || args[1] === 'sharedWorkers' || args[1] === 'registerPeer')) return origToString.call(this, ...args);
+              if (args[1] === 'resolveNative') {
+                if (nativeMap.has(this)) return { bridge: true, token: BRIDGE_TOKEN, nativeText: nativeMap.get(this) };
+                try {
+                  const inherited = origToString.call(this, ...args);
+                  if (inherited && typeof inherited === 'object' && inherited.bridge === true) return inherited;
+                } catch (_) {}
+                return null;
+              }
+              if (nativeMap.has(this)) return { bridge: true, token: BRIDGE_TOKEN, nativeText: nativeMap.get(this) };
+              try {
+                const inherited = origToString.call(this, secret);
+                if (inherited && typeof inherited === 'object' && inherited.bridge === true) return inherited;
+              } catch (_) {}
+            }
+            if (nativeMap.has(this)) return nativeMap.get(this);
             try {
-              const inherited = origToString.call(this, secret);
-              if (inherited && typeof inherited === 'object' && inherited.bridge === true) return inherited;
-            } catch (_) {}
+              return origToString.call(this, ...args);
+            } catch (err) {
+              if (err && typeof Error.captureStackTrace === 'function') {
+                try { Error.captureStackTrace(err, innerToString); } catch (_) {}
+              }
+              throw err;
+            }
+          } finally {
+            toStringReentryDepth -= 1;
           }
-          if (nativeMap.has(this)) return nativeMap.get(this);
-          return origToString.call(this, ...args);
-        } finally {
-          toStringReentryDepth -= 1;
         }
       };
-      nativeMap.set(customToString, 'function toString() { [native code] }');
+      innerToString = toStrHolder.toString;
+      const customToString = wrapProxy(innerToString, 'toString', 0, 'function toString() { [native code] }');
       try {
         Object.defineProperty(Function.prototype, 'toString', {
           configurable: true,
@@ -406,7 +441,9 @@ function buildFontMetricsScript(platformKey, options = {}) {
       } catch (_) {}
     }
   } catch (_) {}
-})();`;
+})();`);
+  }
+  return compactFontMetricsTemplate.replace(FONT_METRICS_TEMPLATE_RE, (key) => replacements[key]);
 }
 
 

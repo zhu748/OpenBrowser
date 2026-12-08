@@ -1,15 +1,9 @@
 'use strict';
 
-const { runtimeSource: stabilityRuntime } = require('../noise-policy');
-const { runtimeSource: canvasNoiseRuntime } = require('./canvas-noise');
-
-// Ordered fragment of one emitted IIFE; runtime-source.js owns assembly.
-module.exports = function bootstrap({ uaScript, json, bridgeToken, canvasNoise }) {
-  return `${uaScript}
-(() => {
-  try {
-  const CFG = ${json};
-  const nativeTypeError = TypeError;
+const { compactRuntimeScript } = require('../compact-runtime-script');
+const stabilityRuntime = compactRuntimeScript(require('../noise-policy').runtimeSource);
+const canvasNoiseRuntime = compactRuntimeScript(require('./canvas-noise').runtimeSource);
+const bootstrapPreamble = compactRuntimeScript(`  const nativeTypeError = TypeError;
   const applyNative = Reflect.apply;
   const nativeNavigator = typeof navigator !== 'undefined' ? navigator : null;
   const nativeScreen = typeof screen !== 'undefined' ? screen : null;
@@ -22,12 +16,8 @@ module.exports = function bootstrap({ uaScript, json, bridgeToken, canvasNoise }
   const noise = (n) => {
     let x = Math.sin((n + 1) * seedNum) * 10000;
     return x - Math.floor(x);
-  };
-${stabilityRuntime}
-${canvasNoise ? canvasNoiseRuntime : ''}
-  const originalToString = Function.prototype.toString;
-  const BRIDGE_TOKEN = ${JSON.stringify(bridgeToken)};
-  const nativeSource = new WeakMap();
+  };`);
+const bootstrapTail = compactRuntimeScript(`  const nativeSource = new WeakMap();
   let documentInstallationComplete = false;
   let sharedWorkerRegistry;
   const subWindowSyncHooks = [];
@@ -95,15 +85,40 @@ ${canvasNoise ? canvasNoiseRuntime : ''}
     const fnLength = lengthOverride !== undefined ? lengthOverride : (original ? original.length : wrapper.length);
     let clean;
     if (isConstructor) {
-      clean = wrapper;
-      try { Object.defineProperty(clean, "name", { configurable: true, value: fnName }); } catch (_) {}
-      try { Object.defineProperty(clean, "length", { configurable: true, value: fnLength }); } catch (_) {}
+      try { Object.defineProperty(wrapper, "name", { configurable: true, value: fnName }); } catch (_) {}
+      try { Object.defineProperty(wrapper, "length", { configurable: true, value: fnLength }); } catch (_) {}
+      clean = new Proxy(wrapper, {});
     } else {
       let innerClean;
       const holder = {
         [fnName](...args) {
           try {
-            return wrapper.apply(this, args);
+            const ret = wrapper.apply(this, args);
+            if (ret && typeof ret.then === "function") {
+              let marker = null;
+              if (typeof Error.captureStackTrace === "function") {
+                try {
+                  marker = {};
+                  Error.captureStackTrace(marker, innerClean);
+                } catch (_) { marker = null; }
+              }
+              return ret.then(undefined, (err) => {
+                try {
+                  if (typeof Error.prepareStackTrace !== "function" && err && typeof err.stack === "string" && marker && typeof marker.stack === "string") {
+                    const nl = String.fromCharCode(10);
+                    const lines = err.stack.split(nl);
+                    const mLines = marker.stack.split(nl);
+                    const callerTop = mLines[1] || "";
+                    const cutIdx = callerTop ? lines.indexOf(callerTop, 1) : -1;
+                    if (cutIdx > 1) {
+                      err.stack = [lines[0], ...lines.slice(cutIdx)].join(nl);
+                    }
+                  }
+                } catch (_) {}
+                throw err;
+              });
+            }
+            return ret;
           } catch (err) {
             stripStackFrame(err, innerClean, fnName);
             throw cleanStack(err, fnName);
@@ -215,21 +230,93 @@ ${canvasNoise ? canvasNoiseRuntime : ''}
   };
   const nativeSetter = (key, fn) => {
     if (typeof fn !== "function") return fn;
-    try { Object.defineProperty(fn, "name", { configurable: true, value: "set " + key }); } catch (_) {}
-    try { Object.defineProperty(fn, "length", { configurable: true, value: 1 }); } catch (_) {}
-    try { nativeSource.set(fn, "function set " + key + "() { [native code] }"); } catch (_) {}
-    return fn;
+    let innerSetter;
+    const holder = {
+      set [key](value) {
+        try {
+          return fn.call(this, value);
+        } catch (err) {
+          stripStackFrame(err, innerSetter, "set " + key);
+          throw err;
+        }
+      }
+    };
+    innerSetter = Object.getOwnPropertyDescriptor(holder, key).set;
+    try { Object.defineProperty(innerSetter, "name", { configurable: true, value: "set " + key }); } catch (_) {}
+    try { Object.defineProperty(innerSetter, "length", { configurable: true, value: 1 }); } catch (_) {}
+    const setter = new Proxy(innerSetter, {});
+    try { nativeSource.set(setter, "function set " + key + "() { [native code] }"); } catch (_) {}
+    return setter;
   };
   const nativeAccessor = (key, desc) => {
     if (desc && typeof desc.get === "function") desc.get = nativeGetter(key, desc.get);
-    if (desc && typeof desc.set === "function") {
-      try { Object.defineProperty(desc.set, "name", { configurable: true, value: "set " + key }); } catch (_) {}
-      try { nativeSource.set(desc.set, "function set " + key + "() { [native code] }"); } catch (_) {}
-    }
+    if (desc && typeof desc.set === "function") desc.set = nativeSetter(key, desc.set);
     return desc;
   };
+  const peerToStrings = [];
+  const peerSet = new WeakSet();
+  const visitingPeers = new WeakSet();
+  const registerPeer = (fn) => {
+    if (typeof fn !== "function" || peerSet.has(fn)) return false;
+    try { peerSet.add(fn); } catch (_) { return false; }
+    if (peerToStrings.length < 64) peerToStrings.push(fn);
+    return true;
+  };
+  let patchedToString;
+  const queryLocalChain = (fn) => {
+    if (typeof fn !== "function" || visitingPeers.has(fn)) return null;
+    visitingPeers.add(fn);
+    try {
+      const localOuter = globalThis.Function?.prototype?.toString;
+      if (typeof localOuter === "function" && localOuter !== patchedToString) {
+        try {
+          const res = localOuter.call(fn, BRIDGE_TOKEN, "resolveNative", "local");
+          const text = typeof res === "string" ? res : (res && typeof res === "object" && res.nativeText);
+          if (typeof text === "string" && text.includes("[native code]") && text !== "function () { [native code] }") {
+            return text;
+          }
+        } catch (_) {}
+      }
+      if (nativeSource.has(fn)) return nativeSource.get(fn);
+      try {
+        const inherited = originalToString.call(fn, BRIDGE_TOKEN, "resolveNative", "local");
+        const text = typeof inherited === "string" ? inherited : (inherited && typeof inherited === "object" && inherited.nativeText);
+        if (typeof text === "string" && text.includes("[native code]") && text !== "function () { [native code] }") {
+          return text;
+        }
+      } catch (_) {}
+    } finally {
+      visitingPeers.delete(fn);
+    }
+    return null;
+  };
+  const resolveFromPeers = (fn) => {
+    if (typeof fn !== "function" || visitingPeers.has(fn)) return null;
+    const localHit = queryLocalChain(fn);
+    if (localHit) {
+      try { nativeSource.set(fn, localHit); } catch (_) {}
+      return localHit;
+    }
+    visitingPeers.add(fn);
+    try {
+      for (let i = 0; i < peerToStrings.length; i += 1) {
+        const peer = peerToStrings[i];
+        try {
+          const res = peer.call(fn, BRIDGE_TOKEN, "resolveNative");
+          const text = typeof res === "string" ? res : (res && typeof res === "object" && res.nativeText);
+          if (typeof text === "string" && text.includes("[native code]") && text !== "function () { [native code] }") {
+            try { nativeSource.set(fn, text); } catch (_) {}
+            return text;
+          }
+        } catch (_) {}
+      }
+    } finally {
+      visitingPeers.delete(fn);
+    }
+    return null;
+  };
   try {
-    let patchedToString;
+    let innerToString;
     const holder = {
       toString(...args) {
         const secret = args[0];
@@ -246,6 +333,21 @@ ${canvasNoise ? canvasNoiseRuntime : ''}
             nativeSource.set(args[2], args[3]);
             return true;
           }
+          if (args[1] === "registerPeer" && typeof args[2] === "function") {
+            return registerPeer(args[2]);
+          }
+          if (args[1] === "resolveNative") {
+            if (nativeSource.has(this)) return { bridge: true, token: BRIDGE_TOKEN, nativeText: nativeSource.get(this) };
+            if (args[2] === "local") {
+              try {
+                const inherited = originalToString.call(this, ...args);
+                if (inherited && typeof inherited === "object" && inherited.bridge === true) return inherited;
+              } catch (_) {}
+              return null;
+            }
+            const resolved = queryLocalChain(this);
+            return resolved ? { bridge: true, token: BRIDGE_TOKEN, nativeText: resolved } : null;
+          }
           if (nativeSource.has(this)) return { bridge: true, token: BRIDGE_TOKEN, nativeText: nativeSource.get(this) };
           try {
             const inherited = originalToString.call(this, secret);
@@ -261,18 +363,39 @@ ${canvasNoise ? canvasNoiseRuntime : ''}
           } catch (_) {}
         }
         if (nativeSource.has(this)) return nativeSource.get(this);
-        return originalToString.call(this, ...args);
+        try {
+          const out = originalToString.call(this, ...args);
+          if (!args.length && (out === "function () { [native code] }" || !out.includes("[native code]"))) {
+            const resolved = resolveFromPeers(this);
+            if (resolved) return resolved;
+          }
+          return out;
+        } catch (err) {
+          stripStackFrame(err, innerToString, "toString");
+          throw err;
+        }
       }
     };
-    patchedToString = holder.toString;
+    innerToString = holder.toString;
+    try { Object.defineProperty(innerToString, "length", { configurable: true, value: 0 }); } catch (_) {}
+    try { Object.defineProperty(innerToString, "name", { configurable: true, value: "toString" }); } catch (_) {}
+    patchedToString = new Proxy(innerToString, {});
     nativeSource.set(patchedToString, "function toString() { [native code] }");
-    try { Object.defineProperty(patchedToString, "length", { configurable: true, value: 0 }); } catch (_) {}
-    try { Object.defineProperty(patchedToString, "name", { configurable: true, value: "toString" }); } catch (_) {}
     Object.defineProperty(Function.prototype, "toString", {
       configurable: true,
       writable: true,
       value: patchedToString,
     });
+    for (const rel of [globalThis.parent, globalThis.top, globalThis.opener]) {
+      try {
+        if (!rel || rel === globalThis || rel.closed) continue;
+        const relToStr = rel.Function?.prototype?.toString;
+        if (typeof relToStr === "function") {
+          registerPeer(relToStr);
+          try { relToStr.call(relToStr, BRIDGE_TOKEN, "registerPeer", patchedToString); } catch (_) {}
+        }
+      } catch (_) {}
+    }
   } catch (_) {}
   // Replacements only answer for the receiver they are meant to serve. Anything else is handed to
   // the native implementation, so brand checks, thrown error types and rejection messages stay
@@ -319,7 +442,18 @@ ${canvasNoise ? canvasNoiseRuntime : ''}
       });
       return original;
     } catch (_) { return null; }
-  };
+  };`);
 
-`;
+// Ordered fragment of one emitted IIFE; runtime-source.js owns assembly.
+module.exports = function bootstrap({ uaScript, json, bridgeToken, canvasNoise }) {
+  return `${uaScript}
+(() => {
+  try {
+  const CFG = ${json};
+${bootstrapPreamble}
+${stabilityRuntime}
+${canvasNoise ? canvasNoiseRuntime : ''}
+  const originalToString = Function.prototype.toString;
+  const BRIDGE_TOKEN = ${JSON.stringify(bridgeToken)};
+${bootstrapTail}\n`;
 };

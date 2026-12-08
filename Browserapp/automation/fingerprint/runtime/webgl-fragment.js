@@ -88,17 +88,19 @@ ${blockedBlock}
       const patchWebglProto = (proto) => {
         if (!proto) return;
         if (metaMode !== 'real') {
+          const nativeIsContextLost = proto.isContextLost;
           if (proto.getParameter) {
             ${replace}(proto, 'getParameter', (original) => function(param) {
               const queried = readWebglParameter(original, this, arguments);
               const native = queried.value;
               const enumValue = queried.param;
-              if (native === null) return native;
               if (enumValue === 0x9245 || enumValue === 0x9246) {
                 if (!enabledDebugExts.has(this)) return native;
+                try { if (typeof nativeIsContextLost === 'function' && nativeIsContextLost.call(this)) return null; } catch (_) {}
                 if (metaMode === 'blocked') return '';
                 return enumValue === 0x9245 ? CFG.webgl.vendor : CFG.webgl.renderer;
               }
+              if (native === null) return native;
               const limits = CFG.webgl && CFG.webgl.limits;
               if (limits) {
                 const key = enumValue === 0x0d3a ? 0x84e8 : enumValue;
@@ -145,9 +147,16 @@ ${blockedBlock}
         }
         if (proto.getExtension) {
           ${replace}(proto, 'getExtension', (original) => function(name) {
+            if (!arguments.length) return original.apply(this, arguments);
             const extName = String(name || '').toLowerCase();
-            if (metaMode === 'blocked' && extName === 'webgl_debug_renderer_info') return null;
-            if (isDisallowedVendorExtension(extName)) return null;
+            if (metaMode === 'blocked' && extName === 'webgl_debug_renderer_info') {
+              original.call(this, '__ob_noop_check__');
+              return null;
+            }
+            if (isDisallowedVendorExtension(extName)) {
+              original.call(this, '__ob_noop_check__');
+              return null;
+            }
             let ext = original.apply(this, arguments);
             if (extName === 'webgl_debug_renderer_info') {
               if (!ext && metaMode !== 'blocked' && metaMode !== 'real' && (CFG.webgl?.vendor || CFG.webgl?.renderer)) {

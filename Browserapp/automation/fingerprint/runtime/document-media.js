@@ -6,10 +6,12 @@ module.exports = `  // --- media capture policy ---
     try {
       const receiver = navigator.mediaDevices;
       const proto = typeof MediaDevices !== 'undefined' ? MediaDevices.prototype : receiver;
+      const mdBrand = proto && Object.getOwnPropertyDescriptor(proto, 'ondevicechange')?.get;
+      const isMdReceiver = (value) => isPlatformObject(value, receiver, mdBrand);
       const denied = function getUserMedia() {
         return Promise.reject(new DOMException('Media capture is unavailable for this profile', CFG.mediaDevices.blockCapture ? 'NotAllowedError' : 'NotFoundError'));
       };
-      if (receiver && proto) replaceMethod(proto, 'getUserMedia', (original) => guardReceiver(original, (value) => value === receiver, denied));
+      if (receiver && proto) replaceMethod(proto, 'getUserMedia', (original) => guardReceiver(original, isMdReceiver, denied));
     } catch (_) {}
   }
   // --- mediaDevices ---
@@ -99,9 +101,10 @@ module.exports = `  // --- media capture policy ---
       };
       const mdProto = typeof MediaDevices !== 'undefined' ? MediaDevices.prototype : null;
       const realMediaDevices = (() => { try { return navigator.mediaDevices || null; } catch (_) { return null; } })();
-      const isRealMediaDevices = (receiver) => receiver === realMediaDevices;
-      const wrapEnumeration = (original) => guardReceiver(original, isRealMediaDevices, async function enumerateDevices(...args) {
-        return enumerateForPermission(await original.apply(this, args));
+      const mdBrand = mdProto && Object.getOwnPropertyDescriptor(mdProto, 'ondevicechange')?.get;
+      const isRealMediaDevices = (receiver) => isPlatformObject(receiver, realMediaDevices, mdBrand);
+      const wrapEnumeration = (original) => guardReceiver(original, isRealMediaDevices, function enumerateDevices(...args) {
+        return original.apply(this, args).then((list) => enumerateForPermission(list));
       });
       if (mdProto && mdProto.enumerateDevices) {
         replaceMethod(mdProto, 'enumerateDevices', wrapEnumeration);
@@ -239,17 +242,18 @@ module.exports = `  // --- media capture policy ---
 
       const wrapGetUserMedia = (origGUM) => {
         if (typeof origGUM !== 'function') return origGUM;
-        return nativeLike(async function getUserMedia(constraints) {
-          const stream = await origGUM.call(this, constraints);
-          try {
-            if (stream && typeof stream.getTracks === 'function') {
-              for (const track of stream.getTracks()) {
-                assignTrackInfo(track, constraints);
+        return function getUserMedia(constraints) {
+          return origGUM.call(this, constraints).then((stream) => {
+            try {
+              if (stream && typeof stream.getTracks === 'function') {
+                for (const track of stream.getTracks()) {
+                  assignTrackInfo(track, constraints);
+                }
               }
-            }
-          } catch (_) {}
-          return stream;
-        }, origGUM, 'getUserMedia', origGUM.length);
+            } catch (_) {}
+            return stream;
+          });
+        };
       };
 
       if (mdProto && mdProto.getUserMedia) {
@@ -316,7 +320,10 @@ module.exports = `  // --- media capture policy ---
           }
         };
         const patchedStructuredClone = nativeLike(function structuredClone(value, options) {
-          if (voicesExposed) checkVoiceClone(value);
+          if (voicesExposed && arguments.length > 0 && value && typeof value === "object") {
+            origStructuredClone.call(this, undefined);
+            checkVoiceClone(value);
+          }
           return origStructuredClone.apply(this, arguments);
         }, origStructuredClone, "structuredClone", 1);
         try {
@@ -484,7 +491,7 @@ module.exports = `  // --- media capture policy ---
         return Promise.reject(new DOMException('Battery status is not allowed by Permissions Policy', 'NotAllowedError'));
       };
       const navProto = typeof Navigator !== "undefined" ? Navigator.prototype : null;
-      const isNavigatorReceiver = (receiver) => receiver === navigator;
+      const isNavigatorReceiver = (receiver) => isPlatformObject(receiver, nativeNavigator, nativeNavBrand);
       if (navProto && navProto.getBattery) {
         replaceMethod(navProto, 'getBattery', (original) => guardReceiver(original, isNavigatorReceiver, blocked));
       } else if (navigator.getBattery) {
@@ -533,7 +540,7 @@ module.exports = `  // --- media capture policy ---
         });
       };
       const navProto = typeof Navigator !== "undefined" ? Navigator.prototype : null;
-      const isNavigatorReceiver = (receiver) => receiver === navigator;
+      const isNavigatorReceiver = (receiver) => isPlatformObject(receiver, nativeNavigator, nativeNavBrand);
       if (navProto && navProto.getBattery) {
         replaceMethod(navProto, 'getBattery', (original) => guardReceiver(original, isNavigatorReceiver, serveBattery(original)));
       } else if (navigator.getBattery) {
@@ -548,17 +555,41 @@ module.exports = `  // --- media capture policy ---
   if (CFG.bluetooth && CFG.bluetooth.mode === 'blocked') {
     try {
       const receiver = navigator.bluetooth;
-      const btProto = typeof Bluetooth !== 'undefined' ? Bluetooth.prototype : null;
-      const isBluetoothReceiver = (value) => value === receiver;
-      if (receiver && btProto && typeof btProto.getAvailability === 'function') {
-        replaceMethod(btProto, 'getAvailability', (original) => guardReceiver(original, isBluetoothReceiver, function getAvailability() {
-          return Promise.resolve(false);
-        }));
-      }
-      if (receiver && btProto && typeof btProto.requestDevice === 'function') {
-        replaceMethod(btProto, 'requestDevice', (original) => guardReceiver(original, isBluetoothReceiver, function requestDevice() {
-          return Promise.reject(new DOMException('Bluetooth adapter not available.', 'NotFoundError'));
-        }));
+      const btProto = (typeof Bluetooth !== 'undefined' && Bluetooth.prototype) || (receiver && Object.getPrototypeOf(receiver)) || null;
+      const btBrand = btProto && (Object.getOwnPropertyDescriptor(btProto, 'onavailabilitychanged')?.get
+        || Object.getOwnPropertyDescriptor(btProto, 'referringDevice')?.get);
+      const isBluetoothReceiver = (value) => isPlatformObject(value, receiver, btBrand);
+      const patchedBtProtos = new WeakSet();
+      const deniedAvailability = function getAvailability() {
+        return Promise.resolve(false);
+      };
+      const deniedRequestDevice = function requestDevice() {
+        return Promise.reject(new DOMException('Bluetooth adapter not available.', 'NotFoundError'));
+      };
+      const patchBluetoothWindow = (targetWin) => {
+        if (!targetWin) return;
+        let subBt = null;
+        try { subBt = targetWin.navigator && targetWin.navigator.bluetooth; } catch (_) {}
+        if (subBt) {
+          try { crossRealmApproved.add(subBt); } catch (_) {}
+        }
+        let proto = null;
+        try {
+          proto = (typeof targetWin.Bluetooth !== 'undefined' && targetWin.Bluetooth.prototype)
+            || (subBt && Object.getPrototypeOf(subBt));
+        } catch (_) {}
+        if (!proto || patchedBtProtos.has(proto)) return;
+        try { patchedBtProtos.add(proto); } catch (_) {}
+        if (typeof proto.getAvailability === 'function') {
+          replaceMethod(proto, 'getAvailability', (original) => guardReceiver(original, isBluetoothReceiver, deniedAvailability));
+        }
+        if (typeof proto.requestDevice === 'function') {
+          replaceMethod(proto, 'requestDevice', (original) => guardReceiver(original, isBluetoothReceiver, deniedRequestDevice));
+        }
+      };
+      if (receiver) {
+        patchBluetoothWindow(globalThis);
+        if (typeof subWindowSyncHooks !== 'undefined') subWindowSyncHooks.push(patchBluetoothWindow);
       }
     } catch (_) {}
   }

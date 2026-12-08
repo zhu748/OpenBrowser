@@ -22,6 +22,9 @@ const fs = require('fs');
 const path = require('path');
 const { OS_FONTS } = require('./device-personas');
 const { deriveBridgeToken } = require('./font-placeholder');
+const { compactRuntimeScript } = require('./fingerprint/compact-runtime-script');
+let compactQueryLocalFontBlobGateTemplate = null;
+const QUERY_BLOB_GATE_TEMPLATE_RE = /__OB_TPL_(?:BRIDGE_TOKEN|IS_LAZY|TIMEOUT_MS|CHANNEL_NAME|PERSONA_FONTS|TARGET_OS|ASSET_PAYLOAD|FAMILY_TO_ASSET|DEFAULT_ASSET|FONT_METADATA|BLOB_TYPE)__/g;
 
 // Cache structures for subset index and binary payloads
 let fontSubsetIndexCache = null;
@@ -535,12 +538,26 @@ function buildQueryLocalFontBlobGateSource(options = {}) {
     ? options.blobType
     : (typeof options.mimeType === 'string' ? options.mimeType : '');
 
-  return `(() => {
+  const replacements = {
+    __OB_TPL_BRIDGE_TOKEN__: JSON.stringify(bridgeToken),
+    __OB_TPL_IS_LAZY__: JSON.stringify(isLazy),
+    __OB_TPL_TIMEOUT_MS__: String(Number(timeoutMs)),
+    __OB_TPL_CHANNEL_NAME__: JSON.stringify(channelName),
+    __OB_TPL_PERSONA_FONTS__: JSON.stringify(personaFonts),
+    __OB_TPL_TARGET_OS__: JSON.stringify(targetOs),
+    __OB_TPL_ASSET_PAYLOAD__: JSON.stringify(assetPayload),
+    __OB_TPL_FAMILY_TO_ASSET__: JSON.stringify(familyToAssetMap),
+    __OB_TPL_DEFAULT_ASSET__: JSON.stringify(defaultFallback),
+    __OB_TPL_FONT_METADATA__: JSON.stringify(fontMetadata),
+    __OB_TPL_BLOB_TYPE__: JSON.stringify(blobType),
+  };
+  if (!compactQueryLocalFontBlobGateTemplate) {
+    compactQueryLocalFontBlobGateTemplate = compactRuntimeScript(`(() => {
   'use strict';
   try {
     const globalObj = typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : this);
     if (!globalObj) return;
-    const BRIDGE_TOKEN = ${JSON.stringify(bridgeToken)};
+    const BRIDGE_TOKEN = __OB_TPL_BRIDGE_TOKEN__;
     const inspectBridge = (fn) => {
       try {
         const result = Function.prototype.toString.call(fn, BRIDGE_TOKEN);
@@ -551,16 +568,16 @@ function buildQueryLocalFontBlobGateSource(options = {}) {
     // main injector, so it is a reliable closure-only idempotence probe.
     if (inspectBridge(globalObj.FontData?.prototype?.blob)) return;
 
-    const isLazy = ${JSON.stringify(isLazy)};
-    const timeoutMs = ${Number(timeoutMs)};
-    const channelName = ${JSON.stringify(channelName)};
-    const personaFonts = ${JSON.stringify(personaFonts)};
-    const targetOs = ${JSON.stringify(targetOs)};
-    const assetPayload = ${JSON.stringify(assetPayload)};
-    const familyToAsset = ${JSON.stringify(familyToAssetMap)};
-    const defaultAsset = ${JSON.stringify(defaultFallback)};
-    const fontMetadata = ${JSON.stringify(fontMetadata)};
-    const blobType = ${JSON.stringify(blobType)};
+    const isLazy = __OB_TPL_IS_LAZY__;
+    const timeoutMs = __OB_TPL_TIMEOUT_MS__;
+    const channelName = __OB_TPL_CHANNEL_NAME__;
+    const personaFonts = __OB_TPL_PERSONA_FONTS__;
+    const targetOs = __OB_TPL_TARGET_OS__;
+    const assetPayload = __OB_TPL_ASSET_PAYLOAD__;
+    const familyToAsset = __OB_TPL_FAMILY_TO_ASSET__;
+    const defaultAsset = __OB_TPL_DEFAULT_ASSET__;
+    const fontMetadata = __OB_TPL_FONT_METADATA__;
+    const blobType = __OB_TPL_BLOB_TYPE__;
 
     let payloadLoaded = !isLazy;
     let pendingFetch = null;
@@ -670,13 +687,47 @@ function buildQueryLocalFontBlobGateSource(options = {}) {
         try { Object.defineProperty(clean, 'name', { configurable: true, value: fnName }); } catch (_) {}
         try { Object.defineProperty(clean, 'length', { configurable: true, value: fnLength }); } catch (_) {}
       } else {
+        let innerClean;
         const holder = {
           [fnName](...args) {
-            return wrapper.apply(this, args);
+            try {
+              const ret = wrapper.apply(this, args);
+              if (ret && typeof ret.then === 'function') {
+                let marker = null;
+                if (typeof Error.captureStackTrace === 'function') {
+                  try {
+                    marker = {};
+                    Error.captureStackTrace(marker, innerClean);
+                  } catch (_) { marker = null; }
+                }
+                return ret.then(undefined, (err) => {
+                  try {
+                    if (err && typeof err.stack === 'string' && marker && typeof marker.stack === 'string') {
+                      const nl = String.fromCharCode(10);
+                      const lines = err.stack.split(nl);
+                      const mLines = marker.stack.split(nl);
+                      const callerTop = mLines[1] || '';
+                      const cutIdx = callerTop ? lines.indexOf(callerTop, 1) : -1;
+                      if (cutIdx > 1) {
+                        err.stack = [lines[0], ...lines.slice(cutIdx)].join(nl);
+                      }
+                    }
+                  } catch (_) {}
+                  throw err;
+                });
+              }
+              return ret;
+            } catch (err) {
+              if (err && typeof Error.captureStackTrace === 'function') {
+                try { Error.captureStackTrace(err, innerClean); } catch (_) {}
+              }
+              throw err;
+            }
           }
         };
-        clean = holder[fnName];
-        try { Object.defineProperty(clean, 'length', { configurable: true, value: fnLength }); } catch (_) {}
+        innerClean = holder[fnName];
+        try { Object.defineProperty(innerClean, 'length', { configurable: true, value: fnLength }); } catch (_) {}
+        clean = new Proxy(innerClean, {});
       }
       let nativeStr;
       if (typeof original === 'function') {
@@ -706,11 +757,20 @@ function buildQueryLocalFontBlobGateSource(options = {}) {
         // realms an earlier layer (fingerprint.js) may already own Function.prototype.toString,
         // and the previous native implementation is what we must fall back to for normal calls.
         const prev = Function.prototype.toString;
+        let innerToString;
         const holder = {
           toString(...args) {
             const secret = args[0];
             if (secret === BRIDGE_TOKEN) {
-              if ((args[1] === 'documentInstalled' || args[1] === 'sharedWorkers')) return prev.call(this, ...args);
+              if ((args[1] === 'documentInstalled' || args[1] === 'sharedWorkers' || args[1] === 'registerPeer')) return prev.call(this, ...args);
+              if (args[1] === 'resolveNative') {
+                if (nativeSource.has(this)) return { bridge: true, token: BRIDGE_TOKEN, nativeText: nativeSource.get(this) };
+                try {
+                  const inherited = prev.call(this, ...args);
+                  if (inherited && typeof inherited === 'object' && inherited.bridge === true) return inherited;
+                } catch (_) {}
+                return null;
+              }
               const action = args[1];
               if (action === 'provideBytes' || action === 'injectPayload') {
                 const payload = args[2];
@@ -730,13 +790,21 @@ function buildQueryLocalFontBlobGateSource(options = {}) {
               } catch (_) {}
             }
             if (nativeSource.has(this)) return nativeSource.get(this);
-            return prev.call(this, ...args);
+            try {
+              return prev.call(this, ...args);
+            } catch (err) {
+              if (err && typeof Error.captureStackTrace === 'function') {
+                try { Error.captureStackTrace(err, innerToString); } catch (_) {}
+              }
+              throw err;
+            }
           }
         };
-        const patchedToString = holder.toString;
+        innerToString = holder.toString;
+        try { Object.defineProperty(innerToString, 'name', { configurable: true, value: 'toString' }); } catch (_) {}
+        try { Object.defineProperty(innerToString, 'length', { configurable: true, value: 0 }); } catch (_) {}
+        const patchedToString = new Proxy(innerToString, {});
         try { gateToStringWrappers.add(patchedToString); } catch (_) {}
-        try { Object.defineProperty(patchedToString, 'name', { configurable: true, value: 'toString' }); } catch (_) {}
-        try { Object.defineProperty(patchedToString, 'length', { configurable: true, value: 0 }); } catch (_) {}
         // Register the wrapper so a layer probing this slot with the token can recognise an
         // existing bridge rather than blindly stacking another one on top. The bridge replies
         // below also carry a 'token' field, because fingerprint.js's re-inject guard
@@ -848,6 +916,26 @@ function buildQueryLocalFontBlobGateSource(options = {}) {
 
     const fakeBlobMap = new WeakMap();
 
+    const cleanRejectedPromise = (promise) => {
+      if (!promise || typeof promise.then !== 'function') return promise;
+      const nl = String.fromCharCode(10);
+      const callFrames = (new Error().stack || '').split(nl);
+      const outerFrame = callFrames[2] || callFrames[1] || '';
+      const bridgeFrame = callFrames[3] || '';
+      return promise.then(undefined, (err) => {
+        if (err && typeof err.stack === 'string') {
+          const lines = err.stack.split(nl);
+          const cutIdx = (bridgeFrame && lines.indexOf(bridgeFrame, 1) !== -1)
+            ? lines.indexOf(bridgeFrame, 1)
+            : (outerFrame ? lines.indexOf(outerFrame, 1) : -1);
+          if (cutIdx !== -1) {
+            try { err.stack = [lines[0], ...lines.slice(cutIdx + 1)].join(nl); } catch (_) {}
+          }
+        }
+        throw err;
+      });
+    };
+
     // Hook FontData.prototype.blob to maintain prototype invocation parity
     let origProtoBlob = null;
     if (typeof globalObj.FontData !== 'undefined' && globalObj.FontData.prototype) {
@@ -857,7 +945,7 @@ function buildQueryLocalFontBlobGateSource(options = {}) {
           return fakeBlobMap.get(this)();
         }
         if (origProtoBlob) {
-          return origProtoBlob.apply(this, arguments);
+          return cleanRejectedPromise(origProtoBlob.apply(this, arguments));
         }
         throw new TypeError("Failed to execute 'blob' on 'FontData': Illegal invocation");
       }, origProtoBlob, 'blob', 0);
@@ -875,6 +963,7 @@ function buildQueryLocalFontBlobGateSource(options = {}) {
       const origQueryLocalFonts = globalObj.queryLocalFonts;
 
       const patchedQuery = nativeLike(async function queryLocalFonts(options) {
+        const answered = await cleanRejectedPromise(origQueryLocalFonts.apply(this, arguments));
         if (isLazy && !payloadLoaded) {
           try {
             const wantedList = options && Array.isArray(options.postscriptNames)
@@ -883,8 +972,6 @@ function buildQueryLocalFontBlobGateSource(options = {}) {
             await ensureFontPayload(wantedList);
           } catch (_) {}
         }
-
-        const answered = await origQueryLocalFonts.apply(this || globalObj, arguments);
         if (!answered || !Array.isArray(answered)) return answered;
 
         const wanted = options && Array.isArray(options.postscriptNames)
@@ -893,17 +980,17 @@ function buildQueryLocalFontBlobGateSource(options = {}) {
 
         const wrapEntry = (entry, family) => {
           const actualFamily = family || entry.family || 'Arial';
-          const syntheticBlobFn = nativeLike(function blob() {
+          const syntheticBlobFn = !origProtoBlob ? nativeLike(function blob() {
             if (isLazy && !payloadLoaded) {
               return ensureFontPayload().then(() => getRealFontBlob(actualFamily));
             }
             return Promise.resolve(getRealFontBlob(actualFamily));
-          }, origProtoBlob || entry.blob, 'blob', 0);
+          }, entry.blob, 'blob', 0) : null;
 
           const proxy = new Proxy(entry, {
-            get(target, prop, receiver) {
-              if (prop === 'blob') return syntheticBlobFn;
-              return Reflect.get(target, prop, receiver);
+            get(target, prop) {
+              if (prop === 'blob' && syntheticBlobFn) return syntheticBlobFn;
+              return Reflect.get(target, prop, target);
             }
           });
 
@@ -931,12 +1018,12 @@ function buildQueryLocalFontBlobGateSource(options = {}) {
               const ps = postscriptNameOf(fam);
               const baseTarget = (answered && answered.length) ? answered[0] : Object.create(fontDataProto);
               return new Proxy(baseTarget, {
-                get(target, prop, receiver) {
+                get(target, prop) {
                   if (prop === 'family' || prop === 'fullName') return fam;
                   if (prop === 'postscriptName') return ps;
                   if (prop === 'style') return 'Regular';
                   if (prop === Symbol.toStringTag) return 'FontData';
-                  return Reflect.get(target, prop, receiver);
+                  return Reflect.get(target, prop, target);
                 },
                 has(target, prop) {
                   if (prop === 'family' || prop === 'fullName' || prop === 'postscriptName' || prop === 'style') return true;
@@ -963,7 +1050,9 @@ function buildQueryLocalFontBlobGateSource(options = {}) {
       });
     }
   } catch (_) {}
-})();`;
+})();`, { preserveMarkers: ['FontData#blob belongs only to this gate'] });
+  }
+  return compactQueryLocalFontBlobGateTemplate.replace(QUERY_BLOB_GATE_TEMPLATE_RE, (key) => replacements[key]);
 }
 
 module.exports = {

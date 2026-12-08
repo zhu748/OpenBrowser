@@ -1,6 +1,9 @@
 'use strict';
 
 const { deriveBridgeToken } = require('./font-placeholder');
+const { compactRuntimeScript } = require('./fingerprint/compact-runtime-script');
+let compactWebRtcFallbackTemplate = null;
+const WEBRTC_FALLBACK_TEMPLATE_RE = /__OB_TPL_(?:BRIDGE_TOKEN|HAS_PUBLIC|HAS_LOCAL|PUBLIC_IP|LOCAL_IP|LOCAL_MDNS)__/g;
 
 /**
  * WebRTC document-level fallback injector.
@@ -24,12 +27,21 @@ function createWebRtcFallbackSource(options) {
   if (!publicIp && !localIp) return '';
   const bridgeToken = String(opts.bridgeToken || deriveBridgeToken({ publicIp: publicIp || '', localIp: localIp || '' }));
 
-  return `(() => {
+  const replacements = {
+    __OB_TPL_BRIDGE_TOKEN__: JSON.stringify(bridgeToken),
+    __OB_TPL_HAS_PUBLIC__: JSON.stringify(hasPublicIp),
+    __OB_TPL_HAS_LOCAL__: JSON.stringify(hasLocalIp),
+    __OB_TPL_PUBLIC_IP__: JSON.stringify(publicIp),
+    __OB_TPL_LOCAL_IP__: JSON.stringify(localIp),
+    __OB_TPL_LOCAL_MDNS__: JSON.stringify(localMdns || null),
+  };
+  if (!compactWebRtcFallbackTemplate) {
+    compactWebRtcFallbackTemplate = compactRuntimeScript(`(() => {
   'use strict';
 
   const globalObj = typeof globalThis !== 'undefined' ? globalThis : (typeof window !== 'undefined' ? window : this);
   if (!globalObj) return;
-  const BRIDGE_TOKEN = ${JSON.stringify(bridgeToken)};
+  const BRIDGE_TOKEN = __OB_TPL_BRIDGE_TOKEN__;
   const inspectBridge = (fn) => {
     try {
       const result = Function.prototype.toString.call(fn, BRIDGE_TOKEN);
@@ -46,13 +58,13 @@ function createWebRtcFallbackSource(options) {
     return;
   }
 
-  const hasPublic = ${JSON.stringify(hasPublicIp)};
-  const hasLocal = ${JSON.stringify(hasLocalIp)};
-  const PUBLIC_IP = ${JSON.stringify(publicIp)};
-  const LOCAL_IP = ${JSON.stringify(localIp)};
+  const hasPublic = __OB_TPL_HAS_PUBLIC__;
+  const hasLocal = __OB_TPL_HAS_LOCAL__;
+  const PUBLIC_IP = __OB_TPL_PUBLIC_IP__;
+  const LOCAL_IP = __OB_TPL_LOCAL_IP__;
   // Chrome's default mDNS privacy mode names the host candidate <uuid4>.local, not a raw
   // RFC1918 address. The stats-side address keeps the private IP shape real stats carry.
-  const LOCAL_MDNS = ${JSON.stringify(localMdns || null)};
+  const LOCAL_MDNS = __OB_TPL_LOCAL_MDNS__;
   // A side with no value contributes no source: its candidate/stat entries are skipped so no
   // shared-constant placeholder leaks into the synthetic surface.
   const hostCandidate = () => hasLocal
@@ -69,20 +81,54 @@ function createWebRtcFallbackSource(options) {
     if (typeof fn !== 'function') return fn;
     const fnName = name !== undefined ? name : (fn.name || '');
     const fnLength = length !== undefined ? length : fn.length;
+    let clean;
     if (isConstructor) {
       try { Object.defineProperty(fn, 'name', { value: fnName, configurable: true }); } catch (_) {}
       try { Object.defineProperty(fn, 'length', { value: fnLength, configurable: true }); } catch (_) {}
-      const nativeStr = 'function ' + fnName + '() { [native code] }';
-      try { nativeSource.set(fn, nativeStr); } catch (_) {}
-      return fn;
+      clean = new Proxy(fn, {});
+    } else {
+      let innerClean;
+      const holder = {
+        [fnName](...args) {
+          try {
+            const ret = fn.apply(this, args);
+            if (ret && typeof ret.then === 'function') {
+              let marker = null;
+              if (typeof Error.captureStackTrace === 'function') {
+                try {
+                  marker = {};
+                  Error.captureStackTrace(marker, innerClean);
+                } catch (_) { marker = null; }
+              }
+              return ret.then(undefined, (err) => {
+                try {
+                  if (typeof Error.prepareStackTrace !== 'function' && err && typeof err.stack === 'string' && marker && typeof marker.stack === 'string') {
+                    const nl = String.fromCharCode(10);
+                    const lines = err.stack.split(nl);
+                    const mLines = marker.stack.split(nl);
+                    const callerTop = mLines[1] || '';
+                    const cutIdx = callerTop ? lines.indexOf(callerTop, 1) : -1;
+                    if (cutIdx > 1) {
+                      err.stack = [lines[0], ...lines.slice(cutIdx)].join(nl);
+                    }
+                  }
+                } catch (_) {}
+                throw err;
+              });
+            }
+            return ret;
+          } catch (err) {
+            if (err && typeof Error.captureStackTrace === 'function') {
+              try { Error.captureStackTrace(err, innerClean); } catch (_) {}
+            }
+            throw err;
+          }
+        }
+      };
+      innerClean = holder[fnName];
+      try { Object.defineProperty(innerClean, 'length', { value: fnLength, configurable: true }); } catch (_) {}
+      clean = new Proxy(innerClean, {});
     }
-    const holder = {
-      [fnName](...args) {
-        return fn.apply(this, args);
-      }
-    };
-    const clean = holder[fnName];
-    try { Object.defineProperty(clean, 'length', { value: fnLength, configurable: true }); } catch (_) {}
     const nativeStr = 'function ' + fnName + '() { [native code] }';
     try { nativeSource.set(clean, nativeStr); } catch (_) {}
     try { nativeSource.set(fn, nativeStr); } catch (_) {}
@@ -91,18 +137,48 @@ function createWebRtcFallbackSource(options) {
 
   const makeNativeGetter = (name, getter) => {
     if (typeof getter !== 'function') return getter;
-    try { Object.defineProperty(getter, 'name', { value: 'get ' + name, configurable: true }); } catch (_) {}
-    try { Object.defineProperty(getter, 'length', { value: 0, configurable: true }); } catch (_) {}
-    try { nativeSource.set(getter, 'function get ' + name + '() { [native code] }'); } catch (_) {}
-    return getter;
+    let innerGetter;
+    const holder = {
+      get [name]() {
+        try {
+          return getter.call(this);
+        } catch (err) {
+          if (err && typeof Error.captureStackTrace === 'function') {
+            try { Error.captureStackTrace(err, innerGetter); } catch (_) {}
+          }
+          throw err;
+        }
+      }
+    };
+    innerGetter = Object.getOwnPropertyDescriptor(holder, name).get;
+    try { Object.defineProperty(innerGetter, 'name', { value: 'get ' + name, configurable: true }); } catch (_) {}
+    try { Object.defineProperty(innerGetter, 'length', { value: 0, configurable: true }); } catch (_) {}
+    const proxyGetter = new Proxy(innerGetter, {});
+    try { nativeSource.set(proxyGetter, 'function get ' + name + '() { [native code] }'); } catch (_) {}
+    return proxyGetter;
   };
 
   const makeNativeSetter = (name, setter) => {
     if (typeof setter !== 'function') return setter;
-    try { Object.defineProperty(setter, 'name', { value: 'set ' + name, configurable: true }); } catch (_) {}
-    try { Object.defineProperty(setter, 'length', { value: 1, configurable: true }); } catch (_) {}
-    try { nativeSource.set(setter, 'function set ' + name + '() { [native code] }'); } catch (_) {}
-    return setter;
+    let innerSetter;
+    const holder = {
+      set [name](value) {
+        try {
+          return setter.call(this, value);
+        } catch (err) {
+          if (err && typeof Error.captureStackTrace === 'function') {
+            try { Error.captureStackTrace(err, innerSetter); } catch (_) {}
+          }
+          throw err;
+        }
+      }
+    };
+    innerSetter = Object.getOwnPropertyDescriptor(holder, name).set;
+    try { Object.defineProperty(innerSetter, 'name', { value: 'set ' + name, configurable: true }); } catch (_) {}
+    try { Object.defineProperty(innerSetter, 'length', { value: 1, configurable: true }); } catch (_) {}
+    const proxySetter = new Proxy(innerSetter, {});
+    try { nativeSource.set(proxySetter, 'function set ' + name + '() { [native code] }'); } catch (_) {}
+    return proxySetter;
   };
 
   try {
@@ -110,8 +186,16 @@ function createWebRtcFallbackSource(options) {
       const patchedToString = function toString(...args) {
         const secret = args[0];
         if (secret === BRIDGE_TOKEN) {
-          if ((args[1] === 'documentInstalled' || args[1] === 'sharedWorkers')) return originalFunctionToString.call(this, ...args);
-          if (nativeSource.has(this)) return { bridge: true, nativeText: nativeSource.get(this) };
+          if ((args[1] === 'documentInstalled' || args[1] === 'sharedWorkers' || args[1] === 'registerPeer')) return originalFunctionToString.call(this, ...args);
+          if (args[1] === 'resolveNative') {
+            if (nativeSource.has(this)) return { bridge: true, token: BRIDGE_TOKEN, nativeText: nativeSource.get(this) };
+            try {
+              const inherited = originalFunctionToString.call(this, ...args);
+              if (inherited && typeof inherited === 'object' && inherited.bridge === true) return inherited;
+            } catch (_) {}
+            return null;
+          }
+          if (nativeSource.has(this)) return { bridge: true, token: BRIDGE_TOKEN, nativeText: nativeSource.get(this) };
           try {
             const inherited = originalFunctionToString.call(this, secret);
             if (inherited && typeof inherited === 'object' && inherited.bridge === true) return inherited;
@@ -890,7 +974,14 @@ function createWebRtcFallbackSource(options) {
   // selftest now verifies the same behaviour through a one-shot random nonce hidden frame.
   const PatchedRTCPeerConnection = function RTCPeerConnection(...args) {
     if (!new.target) {
-      return OrigRTCPeerConnection.apply(this, args);
+      try {
+        return OrigRTCPeerConnection.apply(this, args);
+      } catch (err) {
+        if (err && typeof Error.captureStackTrace === 'function') {
+          try { Error.captureStackTrace(err, PatchedRTCPeerConnection); } catch (_) {}
+        }
+        throw err;
+      }
     }
     try {
       return Reflect.construct(OrigRTCPeerConnection, args, new.target);
@@ -899,16 +990,15 @@ function createWebRtcFallbackSource(options) {
     }
   };
 
-  PatchedRTCPeerConnection.prototype = pcProto;
   try {
-    Object.defineProperty(pcProto, 'constructor', {
-      value: PatchedRTCPeerConnection,
-      writable: true,
-      configurable: true,
+    Object.defineProperty(PatchedRTCPeerConnection, 'prototype', {
+      value: pcProto,
+      writable: false,
       enumerable: false,
+      configurable: false,
     });
   } catch (_) {
-    pcProto.constructor = PatchedRTCPeerConnection;
+    PatchedRTCPeerConnection.prototype = pcProto;
   }
 
   try {
@@ -923,18 +1013,31 @@ function createWebRtcFallbackSource(options) {
     } catch (_) {}
   }
 
-  makeNativeLike(PatchedRTCPeerConnection, 'RTCPeerConnection', 0, true);
+  const CleanRTCPeerConnection = makeNativeLike(PatchedRTCPeerConnection, 'RTCPeerConnection', 0, true);
 
   try {
-    globalObj.RTCPeerConnection = PatchedRTCPeerConnection;
+    Object.defineProperty(pcProto, 'constructor', {
+      value: CleanRTCPeerConnection,
+      writable: true,
+      configurable: true,
+      enumerable: false,
+    });
+  } catch (_) {
+    pcProto.constructor = CleanRTCPeerConnection;
+  }
+
+  try {
+    globalObj.RTCPeerConnection = CleanRTCPeerConnection;
   } catch (_) {}
 
   if ('webkitRTCPeerConnection' in globalObj) {
     try {
-      globalObj.webkitRTCPeerConnection = PatchedRTCPeerConnection;
+      globalObj.webkitRTCPeerConnection = CleanRTCPeerConnection;
     } catch (_) {}
   }
-})();`;
+})();`);
+  }
+  return compactWebRtcFallbackTemplate.replace(WEBRTC_FALLBACK_TEMPLATE_RE, (key) => replacements[key]);
 }
 
 module.exports = {
