@@ -297,21 +297,11 @@ print("OK")
   return result.status === 0 && fs.existsSync(outPng) && fs.statSync(outPng).size > 64;
 }
 
-const CRC_TABLE = (() => {
-  const table = new Uint32Array(256);
-  for (let i = 0; i < 256; i += 1) {
-    let value = i;
-    for (let bit = 0; bit < 8; bit += 1) value = (value & 1) ? (0xedb88320 ^ (value >>> 1)) : (value >>> 1);
-    table[i] = value >>> 0;
-  }
-  return table;
-})();
-
-function crc32(buffer) {
-  let crc = 0xffffffff;
-  for (const byte of buffer) crc = CRC_TABLE[(crc ^ byte) & 0xff] ^ (crc >>> 8);
-  return (crc ^ 0xffffffff) >>> 0;
-}
+// CRC-32 (IEEE): zlib.crc32 is the single source of truth (Node >= 20.15;
+// engines floor is ^22.13). The two hand-rolled table builders that used to
+// live here and in zip-writer.js drifted apart (Uint32 vs Int32 tables) and
+// were both drop-in equivalent to the builtin.
+const crc32 = (buffer) => zlib.crc32(buffer);
 
 function pngChunk(type, data = Buffer.alloc(0)) {
   const name = Buffer.from(type, 'ascii');

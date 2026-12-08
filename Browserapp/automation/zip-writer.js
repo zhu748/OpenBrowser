@@ -1,19 +1,10 @@
 'use strict';
 // Shared in-memory ZIP builder for owned runtime extensions and format fixtures.
 const zlib=require('node:zlib');
+// CRC-32 (IEEE) via zlib.crc32 (single source of truth; the hand-rolled
+// lazy-table builder here used to drift from env-icon.js's copy).
 function crc32(buf) {
-  let table = crc32.table;
-  if (!table) {
-    table = crc32.table = new Int32Array(256);
-    for (let i = 0; i < 256; i += 1) {
-      let c = i;
-      for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-      table[i] = c;
-    }
-  }
-  let crc = -1;
-  for (let i = 0; i < buf.length; i += 1) crc = (crc >>> 8) ^ table[(crc ^ buf[i]) & 0xff];
-  return (crc ^ -1) >>> 0;
+  return zlib.crc32(buf);
 }
 
 /** Build a zip archive from [{name, data, method}] entries. */

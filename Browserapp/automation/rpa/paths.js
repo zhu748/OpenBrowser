@@ -4,13 +4,10 @@ const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
+// Shared security predicate (see automation/path-guard.js) — re-exported so
+// rpa-engine keeps its import surface unchanged.
+const { isPathInsideRoot } = require('../path-guard');
 const OUTPUT_DIRECTORY = path.join(process.cwd(), 'rpa-output');
-
-function isPathInsideRoot(candidate, root) {
-  const normalize = (value) => process.platform === 'win32' ? value.toLowerCase() : value;
-  const child = normalize(path.resolve(candidate)); const base = normalize(path.resolve(root));
-  return child === base || child.startsWith(base + path.sep);
-}
 
 /** Resolve existing ancestors too, so new files cannot escape via a linked parent. */
 function physicalPath(candidate) {

@@ -6,6 +6,9 @@ const fsp = require('node:fs/promises');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
+// Shared security predicate (see automation/path-guard.js) — re-exported so
+// existing consumers (browser-kernel) keep their import surface unchanged.
+const { isPathInsideRoot } = require('../path-guard');
 const execFileAsync = promisify(execFile);
 const MAX_ARCHIVE_ENTRIES = 100000;
 
@@ -92,13 +95,6 @@ async function assertSafeExtractedTree(root) {
       else if (!stat.isFile()) throw new Error('Extracted kernel contains a special file');
     }
   }
-}
-
-function isPathInsideRoot(candidate, root) {
-  const child = path.resolve(candidate);
-  const base = path.resolve(root);
-  const normalize = (value) => process.platform === 'win32' ? value.toLowerCase() : value;
-  return normalize(child) === normalize(base) || normalize(child).startsWith(normalize(base) + path.sep);
 }
 
 function safeInstalledBinary(candidate, root) {
