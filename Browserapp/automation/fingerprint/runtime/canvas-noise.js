@@ -29,8 +29,11 @@ function createCanvasPixelNoise(stability, stableNow, amplitudeNow, noise, delta
 const runtimeSource = `
   const CanvasBytes = Uint8Array;
   const canvasTypedArrayProto = Object.getPrototypeOf(CanvasBytes.prototype);
-  const canvasArrayTag = Object.getOwnPropertyDescriptor(canvasTypedArrayProto, Symbol.toStringTag).get;
-  const canvasArrayLength = Object.getOwnPropertyDescriptor(canvasTypedArrayProto, 'length').get;
+  // Optional-chained descriptor reads: a stripped-down host or a prior extension
+  // that redefined %TypedArray% members must degrade to the plain .data path,
+  // not throw at install time and silently drop every canvas patch after it.
+  const canvasArrayTag = Object.getOwnPropertyDescriptor(canvasTypedArrayProto, Symbol.toStringTag)?.get || null;
+  const canvasArrayLength = Object.getOwnPropertyDescriptor(canvasTypedArrayProto, 'length')?.get || null;
   const canvasImageProto = globalThis.ImageData?.prototype;
   const canvasImageGetter = (key) => canvasImageProto && Object.getOwnPropertyDescriptor(canvasImageProto, key)?.get;
   const canvasImageData = canvasImageGetter('data');
@@ -39,7 +42,8 @@ const runtimeSource = `
   const canvasImageColorSpace = canvasImageGetter('colorSpace');
   const canvasBytePixels = (image) => {
     const data = canvasImageData ? canvasImageData.call(image) : image?.data;
-    const type = canvasArrayTag.call(data);
+    if (!data) return null;
+    const type = canvasArrayTag ? canvasArrayTag.call(data) : (data.constructor && data.constructor.name);
     return type === 'Uint8Array' || type === 'Uint8ClampedArray' ? data : null;
   };
   const canvasPixelNoise = (${createCanvasPixelNoise.toString()})(CFG.stability, stabilityActiveNow, noiseAmplitudeNow, noise, noiseDelta);

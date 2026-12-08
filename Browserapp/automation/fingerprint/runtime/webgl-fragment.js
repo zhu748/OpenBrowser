@@ -85,8 +85,69 @@ ${blockedBlock}
         }
       };
 
+      // WebGL2 PBO readPixels defers the bytes to the pack buffer; the noise is
+      // applied when getBufferSubData hands them back to JS. Track the pending
+      // geometry per context so the readback perturbs the same pixels the direct
+      // readPixels path would (FNV-style coordinates, same mark and amplitude).
+      const pboReads = new WeakMap();
+      const recordPboRead = (ctx, args, nativeGetParameter) => {
+        const width = Math.trunc(Number(args[2]) || 0);
+        const height = Math.trunc(Number(args[3]) || 0);
+        const format = Number(args[4]);
+        const type = Number(args[5]);
+        const byteOffset = Math.trunc(Number(args[6]) || 0);
+        if (width <= 0 || height <= 0 || byteOffset < 0) return;
+        if (format !== 0x1908 /* RGBA */ || type !== 0x1401 /* UNSIGNED_BYTE */) return;
+        let buffer = null;
+        try { buffer = nativeGetParameter.call(ctx, 0x88ED /* PIXEL_PACK_BUFFER_BINDING */); } catch (_) { return; }
+        if (!buffer) return;
+        let queue = pboReads.get(ctx);
+        if (!queue) { queue = []; pboReads.set(ctx, queue); }
+        queue.push({ buffer, width, height });
+        if (queue.length > 8) queue.shift();
+      };
+      const applyPboReadbackNoise = (ctx, args, nativeGetParameter, mark, amplitudeNow, stabilityActiveNow, noiseFn, deltaFor, edgeNoiseFn) => {
+        if (Number(args[0]) !== 0x88EB /* PIXEL_PACK_BUFFER */) return;
+        const dst = args[2];
+        if (!dst || !ArrayBuffer.isView(dst)) return;
+        const tag = Object.prototype.toString.call(dst);
+        if (tag !== '[object Uint8Array]' && tag !== '[object Uint8ClampedArray]') return;
+        const queue = pboReads.get(ctx);
+        if (!queue || !queue.length) return;
+        let buffer = null;
+        try { buffer = nativeGetParameter.call(ctx, 0x88ED); } catch (_) { return; }
+        if (!buffer) return;
+        let entryIdx = -1;
+        for (let i = queue.length - 1; i >= 0; i -= 1) {
+          if (queue[i].buffer === buffer) { entryIdx = i; break; }
+        }
+        if (entryIdx === -1) return;
+        const entry = queue[entryIdx];
+        queue.splice(entryIdx, 1);
+        const dstOffset = args.length >= 4 ? Math.trunc(Number(args[3]) || 0) : 0;
+        if (dstOffset < 0) return;
+        const copyLen = args.length >= 5 && Number(args[4]) !== undefined ? Math.trunc(Number(args[4]) || 0) : (dst.length - dstOffset);
+        // Partial readbacks smaller than the recorded rectangle have no stable
+        // geometry; the common full-rectangle form is the fingerprinting path.
+        if (copyLen < entry.width * entry.height * 4) return;
+        stabilityActiveNow();
+        edgeNoiseFn(dst, entry.width, entry.height, mark, {
+          byteOffset: dstOffset,
+          maxWidth: 600,
+          maxHeight: 600,
+          amplitude: amplitudeNow(),
+          mask: 1,
+          noise: noiseFn,
+          deltaFor,
+          skipEqualRedAlpha: true,
+        });
+      };
+
       const patchWebglProto = (proto) => {
         if (!proto) return;
+        // Captured before any patching below: the PBO tracker needs the native
+        // parameter getter to ask for the bound pack buffer.
+        const nativeGetParameter = proto.getParameter;
         if (metaMode !== 'real') {
           const nativeIsContextLost = proto.isContextLost;
           if (proto.getParameter) {
@@ -98,7 +159,17 @@ ${blockedBlock}
                 if (!enabledDebugExts.has(this)) return native;
                 try { if (typeof nativeIsContextLost === 'function' && nativeIsContextLost.call(this)) return null; } catch (_) {}
                 if (metaMode === 'blocked') return '';
-                return enumValue === 0x9245 ? CFG.webgl.vendor : CFG.webgl.renderer;
+                if (enumValue === 0x9245) {
+                  if (CFG.webgl.vendor) return CFG.webgl.vendor;
+                  // A persona may carry only a renderer; a stock build never answers
+                  // an empty vendor, so derive the family string from the GPU identity.
+                  if (targetGpuVendor === 'nvidia') return 'Google Inc. (NVIDIA)';
+                  if (targetGpuVendor === 'amd') return 'Google Inc. (AMD)';
+                  if (targetGpuVendor === 'intel') return 'Google Inc. (Intel)';
+                  if (targetGpuVendor === 'apple') return 'Google Inc. (Apple)';
+                  return 'Google Inc.';
+                }
+                return CFG.webgl.renderer || CFG.webgl.vendor || '';
               }
               if (native === null) return native;
               const limits = CFG.webgl && CFG.webgl.limits;
@@ -148,6 +219,9 @@ ${blockedBlock}
         if (proto.getExtension) {
           ${replace}(proto, 'getExtension', (original) => function(name) {
             if (!arguments.length) return original.apply(this, arguments);
+            // Blink answers extension lookups case-insensitively (verified on a
+            // stock build: 'webgl_debug_renderer_info' resolves too), so the
+            // lowercase comparison below matches the engine instead of diverging.
             const extName = String(name || '').toLowerCase();
             if (metaMode === 'blocked' && extName === 'webgl_debug_renderer_info') {
               original.call(this, '__ob_noop_check__');
@@ -189,7 +263,22 @@ ${blockedBlock}
           ${replace}(proto, 'readPixels', (original) => function readPixels(...args) {
             const result = original.apply(this, args);
             try {
-              applyWebglReadPixelsNoise(args, mark, noiseAmplitudeNow, stabilityActiveNow, noise, noiseDelta, perturbOpaqueEdgePixels);
+              // WebGL2 7-argument form writes into the bound PIXEL_PACK_BUFFER;
+              // the typed array is absent, so the direct perturbation cannot run.
+              if (args.length >= 7 && typeof args[6] === 'number') {
+                recordPboRead(this, args, nativeGetParameter);
+              } else {
+                applyWebglReadPixelsNoise(args, mark, noiseAmplitudeNow, stabilityActiveNow, noise, noiseDelta, perturbOpaqueEdgePixels);
+              }
+            } catch (_) {}
+            return result;
+          });
+        }
+        if (pixelNoise && proto.getBufferSubData) {
+          ${replace}(proto, 'getBufferSubData', (original) => function getBufferSubData(...args) {
+            const result = original.apply(this, args);
+            try {
+              applyPboReadbackNoise(this, args, nativeGetParameter, mark, noiseAmplitudeNow, stabilityActiveNow, noise, noiseDelta, perturbOpaqueEdgePixels);
             } catch (_) {}
             return result;
           });

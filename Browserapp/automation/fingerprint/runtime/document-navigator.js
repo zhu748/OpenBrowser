@@ -490,29 +490,40 @@ module.exports = `  // --- hide automation (navigator.webdriver / AutomationCont
         }
         if (typeof window.chrome.csi !== 'function') {
           try {
-            window.chrome.csi = nativeLike(function csi() {
+            // The real chrome.csi is an anonymous native function; a named
+            // replacement answers fn.name differently and flags the shim.
+            window.chrome.csi = nativeLike(function () {
               const timing = (typeof performance !== 'undefined' && performance.timing) || {};
               const startE = timing.navigationStart || Date.now();
               const onloadT = timing.loadEventEnd || timing.domContentLoadedEventEnd || startE;
               const pageT = (typeof performance !== 'undefined' && performance['now']) ? performance['now']() : (Date.now() - startE);
               return { startE, onloadT, pageT, tran: 15 };
-            }, null, 'csi', 0);
+            }, null, '', 0);
           } catch (_) {}
         }
         if (typeof window.chrome.loadTimes !== 'function') {
           try {
-            window.chrome.loadTimes = nativeLike(function loadTimes() {
+            window.chrome.loadTimes = nativeLike(function () {
               const timing = (typeof performance !== 'undefined' && performance.timing) || {};
               const navStart = (timing.navigationStart || Date.now()) / 1000;
+              const commit = (timing.responseStart || timing.domLoading || timing.navigationStart || Date.now()) / 1000;
               const loadEnd = (timing.loadEventEnd || timing.domContentLoadedEventEnd || Date.now()) / 1000;
+              let firstPaint = 0;
+              try {
+                const paint = typeof performance !== 'undefined' && performance.getEntriesByType
+                  ? performance.getEntriesByType('paint') : [];
+                const fp = paint && paint.length ? paint[0] : null;
+                if (fp && Number.isFinite(fp.startTime)) firstPaint = fp.startTime / 1000;
+              } catch (_) {}
+              if (!firstPaint) firstPaint = Math.max(commit - navStart, 0.01);
               return {
                 requestTime: navStart,
                 startLoadTime: navStart,
-                commitLoadTime: 0,
+                commitLoadTime: commit || navStart,
                 finishDocumentLoadTime: loadEnd,
                 finishLoadTime: loadEnd,
-                firstPaintTime: 0,
-                firstPaintAfterLoadTime: 0,
+                firstPaintTime: navStart + firstPaint,
+                firstPaintAfterLoadTime: navStart + firstPaint,
                 navigationType: 'Other',
                 wasFetchedViaSpdy: false,
                 wasNpnNegotiated: false,
@@ -520,7 +531,7 @@ module.exports = `  // --- hide automation (navigator.webdriver / AutomationCont
                 wasAlternateProtocolAvailable: false,
                 connectionInfo: 'unknown',
               };
-            }, null, 'loadTimes', 0);
+            }, null, '', 0);
           } catch (_) {}
         }
       }

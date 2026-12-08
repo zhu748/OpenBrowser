@@ -13,6 +13,9 @@ class WorkerScriptPrefixer {
     this.requestStage = new Map();
     this.inFlight = new Map();
     this.fulfilledUrls = new Set();
+    // Long sessions accumulated one entry per fulfilled worker script URL with no
+    // ceiling; cap the set and drop the oldest quarter when it is reached.
+    this.maxFulfilledUrls = Math.max(64, Number(options.maxFulfilledUrls) || 2048);
     this.destroyed = false;
     this.logger = typeof options.logger === 'function' ? options.logger : null;
   }
@@ -42,6 +45,16 @@ class WorkerScriptPrefixer {
     if (this.destroyed || !this.source || !event.params?.requestId) return;
     const key = this.key(event);
     if (!this.requestStage.has(key) && !this.inFlight.has(key)) {
+      // Browser-level pauses carry an empty sessionId whose cleanup never runs;
+      // requests that never reach a response-stage pause (cache hits on some
+      // versions) would accumulate forever. Cap and drop the oldest quarter.
+      if (this.requestStage.size >= 512) {
+        let drop = 128;
+        for (const staleKey of this.requestStage.keys()) {
+          this.requestStage.delete(staleKey);
+          if ((drop -= 1) <= 0) break;
+        }
+      }
       this.requestStage.set(key, { sessionId: event.sessionId, networkId: event.params.networkId, canceled: false, source: this.source });
     }
   }
@@ -122,7 +135,16 @@ class WorkerScriptPrefixer {
       await send('Fetch.fulfillRequest', { requestId, responseCode: params.responseStatusCode,
         responseHeaders: rewrittenScriptHeaders(params.responseHeaders, body.length), body: body.toString('base64') });
       if (state.canceled || this.destroyed) return true;
-      if (state.source === this.source) this.fulfilledUrls.add(url);
+      if (state.source === this.source) {
+        if (this.fulfilledUrls.size >= this.maxFulfilledUrls) {
+          let drop = Math.ceil(this.maxFulfilledUrls / 4);
+          for (const url of this.fulfilledUrls) {
+            this.fulfilledUrls.delete(url);
+            if ((drop -= 1) <= 0) break;
+          }
+        }
+        this.fulfilledUrls.add(url);
+      }
       try { this.logger?.({ type: 'worker-script-prefixed', url }); } catch (_) {}
       return true;
     } catch (error) {

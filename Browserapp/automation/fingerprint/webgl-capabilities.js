@@ -33,7 +33,11 @@ function boundWebglLimit(native, requested, param) {
 
 function applyWebglReadPixelsNoise(args, mark, amplitudeNow, stabilityActiveNow, noiseFn, deltaFor, edgeNoiseFn) {
   const pixels = args && args[6];
-  if (!pixels || !(pixels instanceof Uint8Array || pixels instanceof Uint8ClampedArray)) return;
+  if (!pixels || !ArrayBuffer.isView(pixels)) return;
+  // Realm-agnostic brand check: a cross-context typed array fails instanceof
+  // against this realm's constructor and would skip the noise entirely.
+  const pixelTag = Object.prototype.toString.call(pixels);
+  if (pixelTag !== '[object Uint8Array]' && pixelTag !== '[object Uint8ClampedArray]') return;
   const width = Math.trunc(Number(args[2]) || 0);
   const height = Math.trunc(Number(args[3]) || 0);
   const format = Number(args[4]);

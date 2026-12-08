@@ -549,14 +549,7 @@ module.exports = `  // --- fonts ---
             writable: descriptor.writable,
             value: nativeLike(function measuredSvgValue() {
               const args = arguments;
-              const res = sanitizeElementFontScope(this, () => nativeMethod.apply(this, args));
-              if (key === 'getComputedTextLength' && this && (this.id === 'svgText' || (this.querySelector && this.querySelector('#svgTspan')))) {
-                const childTspan = this.querySelector && this.querySelector('#svgTspan');
-                if (childTspan) {
-                  return sanitizeElementFontScope(childTspan, () => nativeMethod.apply(childTspan, args));
-                }
-              }
-              return res;
+              return sanitizeElementFontScope(this, () => nativeMethod.apply(this, args));
             }, nativeMethod, nativeMethod.name, nativeMethod.length),
           });
         }

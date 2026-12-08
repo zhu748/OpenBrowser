@@ -158,11 +158,14 @@ function installWorkerConstructors(workerCore, nativeLike, bridgeToken, engine, 
   const prepare = (url, shared) => {
     if (!/^(blob|data):/.test(url)) return null;
     if (shared && registry.entries.has(url)) return { entry: registry.entries.get(url), fresh: false };
+    // A blob the registry does not know (revoked by the page, or a foreign
+    // origin's URL) or an unreadable source falls through to the native
+    // constructor: it produces the engine's own asynchronous error event,
+    // while a synthetic synchronous SecurityError is an injection-layer tell.
     let original;
     try { original = readSource(url); }
-    catch (_) { throw new DOMException('Unable to initialize the configured worker source.', 'SecurityError'); }
-    if (original === null && url.startsWith('data:')) return null;
-    if (original == null) throw new DOMException('Unable to initialize the configured worker source.', 'SecurityError');
+    catch (_) { return null; }
+    if (original == null) return null;
     const { text: source, mime } = original;
     const creator = registry.owners.get(url) || owner;
     const entry = { url: null, owner: creator, resources: [], revoked: false, signal: null };
@@ -173,21 +176,28 @@ function installWorkerConstructors(workerCore, nativeLike, bridgeToken, engine, 
     const parsed = analyze(source);
     const position = parsed.position;
     let text;
-    if (parsed.module) {
-      // Static dependencies execute before the entry body. A first, synchronous
-      // side-effect import installs identity before the original dependency graph.
-      let install = prefix(url);
-      if (!shared && url.startsWith('blob:')) {
-        entry.signal = Array.from(Reflect.apply(randomValues, nativeCrypto, [new Uint32Array(4)]), (n) => n.toString(16)).join('-');
-        install += '\n;postMessage(' + JSON.stringify({ ready: entry.signal }) + ');';
+    try {
+      if (parsed.module) {
+        // Static dependencies execute before the entry body. A first, synchronous
+        // side-effect import installs identity before the original dependency graph.
+        let install = prefix(url);
+        if (!shared && url.startsWith('blob:')) {
+          entry.signal = Array.from(Reflect.apply(randomValues, nativeCrypto, [new Uint32Array(4)]), (n) => n.toString(16)).join('-');
+          install += '\n;postMessage(' + JSON.stringify({ ready: entry.signal }) + ');';
+        }
+        const prefixUrl = mint(install);
+        text = source.slice(0, position) + '\nimport ' + JSON.stringify(prefixUrl) + ';\nimport.meta.url = '
+          + JSON.stringify(url) + ';\n' + source.slice(position);
+      } else {
+        text = source.slice(0, position) + '\n;' + prefix(url) + '\n;' + source.slice(position);
       }
-      const prefixUrl = mint(install);
-      text = source.slice(0, position) + '\nimport ' + JSON.stringify(prefixUrl) + ';\nimport.meta.url = '
-        + JSON.stringify(url) + ';\n' + source.slice(position);
-    } else {
-      text = source.slice(0, position) + '\n;' + prefix(url) + '\n;' + source.slice(position);
+      entry.url = mint(text);
+    } catch (_) {
+      // A half-minted entry (helper URL already registered in entry.resources)
+      // must release its blob URLs instead of leaking them to document close.
+      release(entry);
+      return null;
     }
-    entry.url = mint(text);
     return { entry, fresh: true };
   };
   const watch = (worker, entry) => {
@@ -215,9 +225,11 @@ function installWorkerConstructors(workerCore, nativeLike, bridgeToken, engine, 
         let replacement, normalizedUrl, succeeded = false;
         const forwarded = args.slice(), input = args[0];
         const trusted = typeof nativeIsTrustedUrl === 'function' && Reflect.apply(nativeIsTrustedUrl, realm.trustedTypes, [input]);
-        if (trusted && nativeTrustedUrlString && tools.resolve(Reflect.apply(nativeTrustedUrlString, input, []))) {
-          throw new DOMException('Trusted inline worker sources cannot be initialized with this configuration.', 'SecurityError');
-        }
+        // A TrustedScriptURL cannot be re-pointed at a minted URL: the engine's
+        // CSP enforcement would reject the plain string the rewrite produces.
+        // Passing the original object through leaves that worker un-injected
+        // (the network prefixer still covers http(s) sources); a synchronous
+        // SecurityError would instead identify the injection layer outright.
         if (args.length && !trusted) forwarded[0] = { [Symbol.toPrimitive]() {
           const url = `${input}`; normalizedUrl = tools.resolve(url);
           replacement = normalizedUrl ? prepare(normalizedUrl, shared) : null;

@@ -71,7 +71,18 @@ function installOffscreenCanvasEncoding(target, replace, readback, readRawPixels
   const widthOf = Object.getOwnPropertyDescriptor(Canvas.prototype, 'width')?.get;
   const heightOf = Object.getOwnPropertyDescriptor(Canvas.prototype, 'height')?.get;
   const nativeDrawImage = target.OffscreenCanvasRenderingContext2D?.prototype?.drawImage;
-  replace(Canvas.prototype, 'convertToBlob', (original) => async function convertToBlob(options) {
+  replace(Canvas.prototype, 'convertToBlob', (original) => function convertToBlob(options) {
+    // The receiver check must stay synchronous: the WebIDL layer throws a
+    // TypeError for a non-OffscreenCanvas receiver before any promise exists,
+    // and an async wrapper would turn that into a rejected promise — a classic
+    // injection-layer oracle. The native width getter only succeeds on real
+    // OffscreenCanvas instances (internal slots), so it is a faithful probe.
+    if (widthOf) {
+      try { widthOf.call(this); } catch (_) {
+        throw new (target.TypeError || TypeError)("Failed to execute 'convertToBlob' on 'OffscreenCanvas': Illegal invocation");
+      }
+    }
+    return (async () => {
     const captured = captureImageEncodeOptions(options);
     const priorSnap = readback && widthOf && heightOf ? (() => {
       try { return readback.snapshotForCanvas(this, widthOf.call(this), heightOf.call(this)); }
@@ -104,6 +115,7 @@ function installOffscreenCanvasEncoding(target, replace, readback, readRawPixels
       }
       return outBlob;
     } catch (_) { return blob; }
+    })();
   });
 }
 

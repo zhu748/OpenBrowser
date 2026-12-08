@@ -243,6 +243,23 @@ module.exports = `  // --- media capture policy ---
       const wrapGetUserMedia = (origGUM) => {
         if (typeof origGUM !== 'function') return origGUM;
         return function getUserMedia(constraints) {
+          // A persona without devices of a requested kind models a machine that has
+          // none: letting the native call through would hand out the real hardware
+          // label and deviceId through the track, contradicting enumerateDevices().
+          // Stock Chrome rejects with NotFoundError ("Requested device not found").
+          try {
+            if (constraints && typeof constraints === 'object') {
+              const wants = (value) => value !== undefined && value !== false;
+              const missingVideo = wants(constraints.video) && !videoDevices.length;
+              const missingAudio = wants(constraints.audio) && !audioDevices.length;
+              if (missingVideo || missingAudio) {
+                const DOMEx = typeof DOMException !== 'undefined' ? DOMException : Error;
+                // No pre-attached catch: a machine without the device rejects the
+                // native call the same way, including the unhandledrejection path.
+                return Promise.reject(new DOMEx('Requested device not found', 'NotFoundError'));
+              }
+            }
+          } catch (_) {}
           return origGUM.call(this, constraints).then((stream) => {
             try {
               if (stream && typeof stream.getTracks === 'function') {

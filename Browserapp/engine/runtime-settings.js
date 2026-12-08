@@ -270,6 +270,8 @@ module.exports = {
         }
         applied.add(tab.id);
         verifiedTabs += 1;
+        // A recovered tab clears its watch-phase failure history.
+        if (watch && trackOn?.fpTabFailures?.has(tab.id)) trackOn.fpTabFailures.delete(tab.id);
       } catch (error) {
         signal?.throwIfAborted();
         const replaced = () => flat ? hasVerifiedReplacement(tab.id, flat.sessionId)
@@ -291,7 +293,25 @@ module.exports = {
         signal?.throwIfAborted();
         if (replaced()) continue;
         applied.delete(tab.id);
-        if (liveTabs && !liveTabs.some((entry) => entry.id === tab.id)) continue;
+        if (liveTabs && !liveTabs.some((entry) => entry.id === tab.id)) {
+          trackOn?.fpTabFailures?.delete(tab.id);
+          continue;
+        }
+        // Watch-phase tolerance: a transient timeout or probe exception on one live
+        // tab (long task blocking the 8s evaluate, a site replacing the probe
+        // surface) must not take the whole environment down on its first occurrence.
+        // The tab is retried on the next sweep and the failure only escalates after
+        // consecutive sweeps - startup phases and explicit verification passes
+        // (verifyApplied) keep the immediate fail-closed throw.
+        if (watch && !options.verifyApplied && trackOn) {
+          const failures = trackOn.fpTabFailures || (trackOn.fpTabFailures = new Map());
+          const count = (failures.get(tab.id) || 0) + 1;
+          failures.set(tab.id, count);
+          if (count < 3) {
+            await log('inject.tab-retry', { phase, profileId: profile.id, tabId: tab.id, attempt: count });
+            continue;
+          }
+        }
         throw error;
       }
       // Only verified targets enter the applied set.

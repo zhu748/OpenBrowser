@@ -513,6 +513,37 @@ const AUDIO_CORE = `  // --- audio ---
           const mockSampleRate = isMacAudio ? 44100 : 48000;
           const mockBaseLatency = 128 / mockSampleRate;
 
+          // An AudioContext accepts an explicit sampleRate option; masking it with the
+          // persona default would answer a value the constructor never produced, so
+          // contexts built with an explicit rate keep their real rate (and the real
+          // baseLatency that follows from it). The constructor wrapper only records
+          // the option - construction itself stays the native one, so subclassing,
+          // instanceof and the thrown error shapes are untouched.
+          const explicitRateContexts = new WeakSet();
+          for (const [ctorName, ctorRef] of [['AudioContext', targetWin.AudioContext], ['webkitAudioContext', targetWin.webkitAudioContext]]) {
+            const NativeCtor = ctorRef;
+            if (typeof NativeCtor !== 'function' || inspectBridge(NativeCtor)) continue;
+            try {
+              const wrapped = new Proxy(NativeCtor, {
+                construct(target, args, newTarget) {
+                  const instance = Reflect.construct(target, args, newTarget);
+                  try {
+                    const opts = args[0];
+                    if (opts && typeof opts === 'object' && Number.isFinite(Number(opts.sampleRate))) {
+                      explicitRateContexts.add(instance);
+                    }
+                  } catch (_) {}
+                  return instance;
+                },
+              });
+              const cleanCtor = nativeLike(wrapped, NativeCtor, ctorName, NativeCtor.length, true);
+              const descriptor = Object.getOwnPropertyDescriptor(targetWin, ctorName);
+              if (descriptor) {
+                Object.defineProperty(targetWin, ctorName, { ...descriptor, value: cleanCtor });
+              }
+            } catch (_) {}
+          }
+
           const patchedRateProtos = new WeakSet();
           const patchedLatProtos = new WeakSet();
           for (const ctor of [targetWin.AudioContext, targetWin.webkitAudioContext].filter(Boolean)) {
@@ -533,6 +564,7 @@ const AUDIO_CORE = `  // --- audio ---
                     || Object.prototype.toString.call(this) === '[object OfflineAudioContext]') {
                     return realRate;
                   }
+                  if (explicitRateContexts.has(this)) return realRate;
                   return mockSampleRate;
                 };
                 const cleanRateGetter = nativeGetter('sampleRate', rateGetter);
@@ -550,7 +582,8 @@ const AUDIO_CORE = `  // --- audio ---
                 patchedLatProtos.add(latOwnerProto);
                 const origGetLat = descLat.get;
                 const latGetter = function baseLatency() {
-                  origGetLat.call(this);
+                  const realLatency = origGetLat.call(this);
+                  if (explicitRateContexts.has(this)) return realLatency;
                   return mockBaseLatency;
                 };
                 const cleanLatGetter = nativeGetter('baseLatency', latGetter);

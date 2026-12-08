@@ -12,10 +12,16 @@ module.exports = `
     const encodedBlobs = new WeakMap();
     const encodedBlobUrls = new Map();
     const encodedBitmaps = new WeakMap();
+    // drawImage hashes the full data: URL on every call; a sprite-sheet-sized URL
+    // (several MB) at animation frame rate burned CPU and was measurable next to
+    // a reference browser. Cache the digest per source element and URL.
+    const urlKeyCache = new WeakMap();
     let encodedUrlBytes = 0;
+    let encodedBlobUrlBytes = 0;
     const MAX_ENCODED_URLS = 32;
     const MAX_ENCODED_BYTES = 8 * 1024 * 1024;
     const MAX_BLOB_URLS = 64;
+    const MAX_BLOB_URL_BYTES = 16 * 1024 * 1024;
     const MAX_SNAPSHOT_BYTES = 4 * 1024 * 1024;
 
     const hashUrlKey = (str) => {
@@ -27,6 +33,15 @@ module.exports = `
         h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b);
       }
       return str.length + ':' + (h1 >>> 0).toString(16) + ':' + (h2 >>> 0).toString(16);
+    };
+
+    const cachedUrlKey = (source, url) => {
+      let entry = null;
+      try { entry = urlKeyCache.get(source); } catch (_) { entry = null; }
+      if (entry && entry.url === url) return entry.key;
+      const key = hashUrlKey(url);
+      try { urlKeyCache.set(source, { url, key }); } catch (_) {}
+      return key;
     };
 
     const makeSnapshot = (width, height, colorSpace, data) => {
@@ -41,7 +56,7 @@ module.exports = `
         return imageOrSnap.data.length <= MAX_SNAPSHOT_BYTES ? imageOrSnap : null;
       }
       const data = canvasBytePixels(imageOrSnap);
-      const len = data && canvasArrayLength.call(data);
+      const len = data && (canvasArrayLength ? canvasArrayLength.call(data) : data.length);
       if (!data || !len || len > MAX_SNAPSHOT_BYTES) return null;
       return makeSnapshot(
         canvasImageWidth ? canvasImageWidth.call(imageOrSnap) : imageOrSnap.width,
@@ -85,7 +100,7 @@ module.exports = `
       const rh = canvasImageHeight ? canvasImageHeight.call(image) : Math.trunc(Number(args[3]) || 0);
       if ((canvasImageColorSpace?.call(image) ?? 'srgb') !== (last.colorSpace ?? 'srgb')) return false;
       const data = canvasBytePixels(image);
-      const length = data && canvasArrayLength.call(data);
+      const length = data && (canvasArrayLength ? canvasArrayLength.call(data) : data.length);
       if (!data || length !== rw * rh * 4) return false;
 
       if (rx === last.x && ry === last.y && rw === last.width && rh === last.height) {
@@ -132,7 +147,7 @@ module.exports = `
       if (w !== snap.width || h !== snap.height) return false;
       if ((canvasImageColorSpace?.call(image) ?? 'srgb') !== (snap.colorSpace ?? 'srgb')) return false;
       const data = canvasBytePixels(image);
-      const len = data && canvasArrayLength.call(data);
+      const len = data && (canvasArrayLength ? canvasArrayLength.call(data) : data.length);
       if (!data || len !== snap.data.length) return false;
       return bytesEqual(data, 0, snap.data, 0, len);
     };
@@ -156,7 +171,7 @@ module.exports = `
       if (typeof urlGetter === 'function') {
         const url = urlGetter(source);
         if (typeof url === 'string' && url) {
-          if (url.startsWith('data:')) return encodedUrls.get(hashUrlKey(url)) || null;
+          if (url.startsWith('data:')) return encodedUrls.get(cachedUrlKey(source, url)) || null;
           if (url.startsWith('blob:')) return encodedBlobUrls.get(url) || null;
         }
       }
@@ -218,8 +233,21 @@ module.exports = `
       },
       recordBlobUrl(blobUrl, blob) {
         if (typeof blobUrl !== 'string' || !blob || !encodedBlobs.has(blob)) return;
-        if (encodedBlobUrls.size >= MAX_BLOB_URLS) encodedBlobUrls.delete(encodedBlobUrls.keys().next().value);
-        encodedBlobUrls.set(blobUrl, encodedBlobs.get(blob));
+        const snap = encodedBlobs.get(blob);
+        if (encodedBlobUrls.has(blobUrl)) {
+          const prev = encodedBlobUrls.get(blobUrl);
+          encodedBlobUrlBytes -= prev.data.length;
+          encodedBlobUrls.delete(blobUrl);
+        }
+        while (encodedBlobUrls.size >= MAX_BLOB_URLS
+          || (encodedBlobUrlBytes + snap.data.length > MAX_BLOB_URL_BYTES && encodedBlobUrls.size > 0)) {
+          const oldest = encodedBlobUrls.keys().next().value;
+          const oldSnap = encodedBlobUrls.get(oldest);
+          encodedBlobUrlBytes -= oldSnap.data.length;
+          encodedBlobUrls.delete(oldest);
+        }
+        encodedBlobUrls.set(blobUrl, snap);
+        encodedBlobUrlBytes += snap.data.length;
       },
       recordBitmap(bitmap, snap) {
         if (bitmap && typeof bitmap === 'object' && snap) encodedBitmaps.set(bitmap, snap);

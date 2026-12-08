@@ -177,6 +177,7 @@ function sboxRuntimeFn(cfg) {
       };
       if (cfg.platform) patchSboxNav('platform', () => cfg.platform);
       if (cfg.vendor !== undefined) patchSboxNav('vendor', () => cfg.vendor);
+      if (cfg.appVersion) patchSboxNav('appVersion', () => cfg.appVersion);
       if (cfg.hardwareConcurrency != null) patchSboxNav('hardwareConcurrency', () => cfg.hardwareConcurrency);
       if (cfg.maxTouchPoints != null) patchSboxNav('maxTouchPoints', () => cfg.maxTouchPoints);
       patchSboxNav('webdriver', () => false);
@@ -1179,6 +1180,30 @@ function sboxRuntimeFn(cfg) {
       if (acOs.includes('win') || acOs.includes('linux') || acOs.includes('mac')) {
         const mockRate = acOs.includes('mac') ? 44100 : 48000;
         const mockLat = 128 / mockRate;
+        // Contexts built with an explicit sampleRate option keep their real rate:
+        // masking them would answer a value the constructor never produced.
+        const explicitRateCtx = new WeakSet();
+        for (const ctorName of ['AudioContext', 'webkitAudioContext']) {
+          const NativeCtor = globalThis[ctorName];
+          if (typeof NativeCtor !== 'function') continue;
+          try {
+            const wrapped = new Proxy(NativeCtor, {
+              construct(target, args, newTarget) {
+                const instance = Reflect.construct(target, args, newTarget);
+                try {
+                  const opts = args[0];
+                  if (opts && typeof opts === 'object' && Number.isFinite(Number(opts.sampleRate))) {
+                    explicitRateCtx.add(instance);
+                  }
+                } catch (_) {}
+                return instance;
+              },
+            });
+            setSboxNative(wrapped, 'function ' + ctorName + '() { [native code] }');
+            const descriptor = Object.getOwnPropertyDescriptor(globalThis, ctorName);
+            if (descriptor) Object.defineProperty(globalThis, ctorName, { ...descriptor, value: wrapped });
+          } catch (_) {}
+        }
         const acProto = AudioContext.prototype;
         const baseProto = typeof BaseAudioContext !== 'undefined' ? BaseAudioContext.prototype : null;
         const rateProto = (baseProto && Object.getOwnPropertyDescriptor(baseProto, 'sampleRate')) ? baseProto : acProto;
@@ -1194,6 +1219,7 @@ function sboxRuntimeFn(cfg) {
                 || Object.prototype.toString.call(this) === '[object OfflineAudioContext]') {
                 return nativeRate;
               }
+              if (explicitRateCtx.has(this)) return nativeRate;
               return mockRate;
             }, origRate),
           });
@@ -1204,7 +1230,10 @@ function sboxRuntimeFn(cfg) {
           Object.defineProperty(latProto, 'baseLatency', {
             configurable: true,
             enumerable: lDesc.enumerable !== false,
-            get: makeSboxGetter('baseLatency', function () { return mockLat; }, origLat),
+            get: makeSboxGetter('baseLatency', function (nativeLat) {
+              if (explicitRateCtx.has(this)) return nativeLat;
+              return mockLat;
+            }, origLat),
           });
         }
       }
@@ -1784,6 +1813,28 @@ function sboxRuntimeFn(cfg) {
                   return report;
                 });
               });
+              // Sender/receiver-level getStats() carry the same local-candidate
+              // entries; leave them alone and a detector reading only
+              // sender.getStats() sees the machine's real candidates.
+              for (const statsOwner of [globalThis.RTCRtpSender, globalThis.RTCRtpReceiver]) {
+                const ownerProto = statsOwner && statsOwner.prototype;
+                if (ownerProto && typeof ownerProto.getStats === 'function') {
+                  const origOwnerStats = ownerProto.getStats;
+                  ownerProto.getStats = makeSboxMethod('getStats', origOwnerStats.length, function (...args) {
+                    return origOwnerStats.apply(this, args).then((report) => {
+                      if (report && typeof report === 'object' && natForEach) {
+                        const m = new Map();
+                        natForEach.call(report, (e) => {
+                          const rw = rwEntry(e);
+                          if (rw !== e && e && e.id !== undefined) m.set(e.id, rw);
+                        });
+                        if (m.size) statsEntries.set(report, m);
+                      }
+                      return report;
+                    });
+                  });
+                }
+              }
             }
           }
           const tpProto = typeof RTCIceTransport !== 'undefined' ? RTCIceTransport.prototype : null;
@@ -2053,6 +2104,9 @@ function buildSandboxConfig(fp = {}, bridgeToken = '') {
     platform: fp.platform,
     vendor: fp.vendor,
     userAgent: fp.userAgent,
+    // The document runtime patches navigator.appVersion; a srcdoc frame that
+    // only the sandbox layer covers would otherwise answer the host value.
+    appVersion: fp.uaProfile?.appVersion || String(fp.userAgent || '').replace(/^Mozilla\//, ''),
     hardwareConcurrency: fp.hardwareConcurrency,
     maxTouchPoints: fp.maxTouchPoints,
     deviceMemory: fp.deviceMemory,

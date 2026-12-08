@@ -358,6 +358,7 @@ module.exports = `  // --- webrtc ---
             // A relay allocation names the TURN server, so its own address stays; every other type
             // names this machine or its exit.
             const relay = String(entry.candidateType || '') === 'relay';
+            const candidateType = String(entry.candidateType || '');
             const address = String(entry.address || entry.ip || '');
             const related = String(entry.relatedAddress || '');
             const needsAddress = !relay && Boolean(address) && address !== targetIp;
@@ -367,9 +368,13 @@ module.exports = `  // --- webrtc ---
             if (!needsAddress && !needsRelated) return entry;
             const copy = {};
             for (const key of Object.keys(entry)) copy[key] = entry[key];
+            // A host candidate is published under its mDNS name (Chrome's default privacy
+            // mode) exactly like the candidate line / SDP rewrite above, or the same
+            // candidate would answer .local in onicecandidate and the exit IP here.
+            const nextAddr = (candidateType === 'host' && localMdnsName) ? localMdnsName : targetIp;
             if (needsAddress) {
-              if ('address' in copy) copy.address = targetIp;
-              if ('ip' in copy) copy.ip = targetIp;
+              if ('address' in copy) copy.address = nextAddr;
+              if ('ip' in copy) copy.ip = nextAddr;
             }
             if (needsRelated && ('relatedAddress' in copy)) copy.relatedAddress = '0.0.0.0';
             // The engine derives a candidate foundation from its address, so the entry has to carry
@@ -378,7 +383,7 @@ module.exports = `  // --- webrtc ---
               try {
                 const probe = new RTCIceCandidate({
                   candidate: 'candidate:' + String(entry.foundation || '1') + ' 1 udp '
-                    + String(entry.priority || 0) + ' ' + targetIp + ' ' + String(entry.port || 0)
+                    + String(entry.priority || 0) + ' ' + nextAddr + ' ' + String(entry.port || 0)
                     + ' typ ' + String(entry.candidateType || 'host'),
                 });
                 if (probe && probe.foundation) copy.foundation = probe.foundation;
@@ -478,19 +483,35 @@ module.exports = `  // --- webrtc ---
         if (pcProto.getStats) {
           replaceMethod(pcProto, 'getStats', (orig) => function getStats(...args) {
             return orig.apply(this, args).then((report) => {
-              try {
-                if (report && typeof report === 'object' && statsNativeForEach) {
-                  const map = new Map();
-                  statsNativeForEach.call(report, (entry) => {
-                    const rewritten = rewriteStatsEntry(entry);
-                    if (rewritten !== entry && entry && entry.id !== undefined) map.set(entry.id, rewritten);
-                  });
-                  if (map.size) statsEntries.set(report, map);
-                }
-              } catch (_) {}
+              try { populateStatsMap(report); } catch (_) {}
               return report;
             });
           });
+        }
+        // RTCRtpSender/RTCRtpReceiver expose their own getStats(); the reports carry
+        // the same local-candidate entries the connection-level call does, and a
+        // detector that only reads sender.getStats() would otherwise see the
+        // machine's real candidates.
+        const populateStatsMap = (report) => {
+          if (report && typeof report === 'object' && statsNativeForEach) {
+            const map = new Map();
+            statsNativeForEach.call(report, (entry) => {
+              const rewritten = rewriteStatsEntry(entry);
+              if (rewritten !== entry && entry && entry.id !== undefined) map.set(entry.id, rewritten);
+            });
+            if (map.size) statsEntries.set(report, map);
+          }
+        };
+        for (const statsOwner of [globalThis.RTCRtpSender, globalThis.RTCRtpReceiver]) {
+          const rtpStatsProto = statsOwner && statsOwner.prototype;
+          if (rtpStatsProto && rtpStatsProto.getStats) {
+            replaceMethod(rtpStatsProto, 'getStats', (orig) => function getStats(...args) {
+              return orig.apply(this, args).then((report) => {
+                try { populateStatsMap(report); } catch (_) {}
+                return report;
+              });
+            });
+          }
         }
       }
     } catch (_) {}

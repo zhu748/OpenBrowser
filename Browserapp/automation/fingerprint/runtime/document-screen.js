@@ -366,10 +366,15 @@ module.exports = `  // --- screen ---
           })();
           if (hasSubChrome) {
             try {
-              Object.defineProperty(subWin.Window?.prototype || Object.prototype, "chrome", {
-                get: nativeGetter("chrome", () => undefined),
-                configurable: true,
-              });
+              // Never fall back to the main realm's Object.prototype: a missing
+              // Window constructor must skip the patch, not define "chrome" on
+              // every object in the frame tree.
+              if (subWin.Window?.prototype) {
+                Object.defineProperty(subWin.Window.prototype, "chrome", {
+                  get: nativeGetter("chrome", () => undefined),
+                  configurable: true,
+                });
+              }
             } catch (_) {}
             try { delete subWin.chrome; } catch (_) {}
             try { subWin.chrome = undefined; } catch (_) {}
@@ -386,29 +391,38 @@ module.exports = `  // --- screen ---
           }
           if (typeof subWin.chrome.csi !== 'function') {
             try {
-              subWin.chrome.csi = nativeLike(function csi() {
+              subWin.chrome.csi = nativeLike(function () {
                 const timing = (typeof performance !== 'undefined' && performance.timing) || {};
                 const startE = timing.navigationStart || Date.now();
                 const onloadT = timing.loadEventEnd || timing.domContentLoadedEventEnd || startE;
                 const pageT = (typeof performance !== 'undefined' && performance['now']) ? performance['now']() : (Date.now() - startE);
                 return { startE, onloadT, pageT, tran: 15 };
-              }, null, 'csi', 0);
+              }, null, '', 0);
             } catch (_) {}
           }
           if (typeof subWin.chrome.loadTimes !== 'function') {
             try {
-              subWin.chrome.loadTimes = nativeLike(function loadTimes() {
+              subWin.chrome.loadTimes = nativeLike(function () {
                 const timing = (typeof performance !== 'undefined' && performance.timing) || {};
                 const navStart = (timing.navigationStart || Date.now()) / 1000;
+                const commit = (timing.responseStart || timing.domLoading || timing.navigationStart || Date.now()) / 1000;
                 const loadEnd = (timing.loadEventEnd || timing.domContentLoadedEventEnd || Date.now()) / 1000;
+                let firstPaint = 0;
+                try {
+                  const paint = typeof performance !== 'undefined' && performance.getEntriesByType
+                    ? performance.getEntriesByType('paint') : [];
+                  const fp = paint && paint.length ? paint[0] : null;
+                  if (fp && Number.isFinite(fp.startTime)) firstPaint = fp.startTime / 1000;
+                } catch (_) {}
+                if (!firstPaint) firstPaint = Math.max(commit - navStart, 0.01);
                 return {
                   requestTime: navStart,
                   startLoadTime: navStart,
-                  commitLoadTime: 0,
+                  commitLoadTime: commit || navStart,
                   finishDocumentLoadTime: loadEnd,
                   finishLoadTime: loadEnd,
-                  firstPaintTime: 0,
-                  firstPaintAfterLoadTime: 0,
+                  firstPaintTime: navStart + firstPaint,
+                  firstPaintAfterLoadTime: navStart + firstPaint,
                   navigationType: 'Other',
                   wasFetchedViaSpdy: false,
                   wasNpnNegotiated: false,
@@ -416,7 +430,7 @@ module.exports = `  // --- screen ---
                   wasAlternateProtocolAvailable: false,
                   connectionInfo: 'unknown',
                 };
-              }, null, 'loadTimes', 0);
+              }, null, '', 0);
             } catch (_) {}
           }
         } else if (!subWin.chrome && typeof window !== "undefined" && window.chrome) {
@@ -830,8 +844,12 @@ module.exports = `  // --- screen ---
         const isHtmlSpace = (ch) => ch === " " || ch === "\\t" || ch === "\\n" || ch === "\\r" || ch === "\\f";
         const isTagEndBoundary = (ch) => !ch || isHtmlSpace(ch) || ch === "/" || ch === ">";
         const RAW_TAGS = new Set(["script", "style", "textarea", "title", "xmp", "noembed", "noframes", "noscript"]);
-        const transformSrcdocHtml = (html, mode) => {
+        const transformSrcdocHtml = (html, mode, depth = 0) => {
           if (typeof html !== "string" || !html) return html;
+          // Pathological nesting (hundreds of nested srcdoc iframes) would overflow
+          // the stack through this recursive rewrite and break the page's own
+          // innerHTML access; hand deeply nested values through unchanged.
+          if (depth >= 16) return html;
           if (mode === "inject") {
             if (html.toLowerCase().indexOf("srcdoc") === -1) return html;
           } else {
@@ -902,8 +920,8 @@ module.exports = `  // --- screen ---
               const cur = srcdocSpan.decoded;
               const cleanedCur = cleanSrcdoc(cur);
               const next = mode === "inject"
-                ? (cleanedCur.length > 0 ? insertBootstrapBeforeScripts(transformSrcdocHtml(sanitizeSrcdocFontStyles(cleanedCur), "inject"), getSboxBootstrap()) : cur)
-                : transformSrcdocHtml(cleanedCur, "clean");
+                ? (cleanedCur.length > 0 ? insertBootstrapBeforeScripts(transformSrcdocHtml(sanitizeSrcdocFontStyles(cleanedCur), "inject", depth + 1), getSboxBootstrap()) : cur)
+                : transformSrcdocHtml(cleanedCur, "clean", depth + 1);
               if (next !== cur) {
                 edits.push({ start: srcdocSpan.start, end: srcdocSpan.end, value: quoteHtmlAttr(next) });
               }

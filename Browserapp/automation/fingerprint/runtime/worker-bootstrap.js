@@ -317,6 +317,11 @@ ${canvasNoise ? canvasNoiseRuntime : ''}
             delete self.GPUAdapter;
             delete self.GPUDevice;
             delete self.NetworkInformation;
+            // The document realm deletes window.NavigatorUAData for iOS personas;
+            // real iOS Safari workers do not expose the interface object either,
+            // so leaving it here answers typeof NavigatorUAData differently
+            // between the page and its workers.
+            delete self.NavigatorUAData;
           }
         } catch (_) {}
       }

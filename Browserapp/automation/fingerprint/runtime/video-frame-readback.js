@@ -11,9 +11,12 @@ function installVideoFrameCopy(proto, replace, applyNoise) {
   const widthOf = rectProto && Object.getOwnPropertyDescriptor(rectProto, 'width')?.get;
   const heightOf = rectProto && Object.getOwnPropertyDescriptor(rectProto, 'height')?.get;
   const typed = Object.getPrototypeOf(Uint8Array.prototype);
-  const typedGet = ['buffer', 'byteOffset', 'byteLength'].map((key) => Object.getOwnPropertyDescriptor(typed, key).get);
-  const dataViewGet = ['buffer', 'byteOffset', 'byteLength'].map((key) => Object.getOwnPropertyDescriptor(DataView.prototype, key).get);
+  // Optional-chained descriptor reads with .length fallbacks: a redefined
+  // %TypedArray% member must degrade, not throw and abort the install.
+  const typedGet = ['buffer', 'byteOffset', 'byteLength'].map((key) => Object.getOwnPropertyDescriptor(typed, key)?.get);
+  const dataViewGet = ['buffer', 'byteOffset', 'byteLength'].map((key) => Object.getOwnPropertyDescriptor(DataView.prototype, key)?.get);
   const isView = ArrayBuffer.isView;
+  const viewField = (getters, view, index) => (getters[index] ? getters[index].call(view) : view[['buffer', 'byteOffset', 'byteLength'][index]]);
   const primitive = (value) => value === null || (typeof value !== 'object' && typeof value !== 'function');
   const captureNumber = (value, save) => {
     if (primitive(value)) {
@@ -52,8 +55,9 @@ function installVideoFrameCopy(proto, replace, applyNoise) {
   const byteView = (destination) => {
     if (!isView(destination)) return new Uint8Array(destination);
     let getters = typedGet;
-    try { typedGet[0].call(destination); } catch (_) { getters = dataViewGet; }
-    return new Uint8Array(getters[0].call(destination), getters[1].call(destination), getters[2].call(destination));
+    try { if (!typedGet[0]) throw new Error('missing'); typedGet[0].call(destination); } catch (_) { getters = dataViewGet; }
+    if (!getters[0]) return new Uint8Array(destination.buffer || destination);
+    return new Uint8Array(viewField(getters, destination, 0), viewField(getters, destination, 1), viewField(getters, destination, 2));
   };
   replace(proto, 'copyTo', (original) => function copyTo(destination, options) {
     const captured = captureOptions(options), forwarded = Array.from(arguments);

@@ -5,6 +5,7 @@ const { buildWorkerDeliveryProbe } = require('./fingerprint/worker-injection');
 const { canonicalBridgeToken } = require('./fingerprint/shared');
 const { NETWORK_INFO_FIELDS } = require('./fingerprint/delivery-probe');
 const { WORKER_RUNTIME_REVISION } = require('./fingerprint/runtime-revision');
+const { injectionDeviceMemory } = require('./fingerprint/injection-config');
 const { MAX_WORKER_BYTES, injectionPosition } = require('./worker-source');
 const syntax = require('./vendor/acorn-runtime');
 const { normalizeNetworkInformation } = require('../shared/profile-values');
@@ -21,18 +22,21 @@ function cachedWorkerIdentities(script) {
   while (true) {
     const header = /^[\s;]*(\(function installWorkerIdentity\(originalWorkerUrl, constructorInstaller\) \{)/.exec(text.slice(position));
     if (!header) break;
-    if (identities.length === 16) throw new Error('Too many cached Service Worker injection prefixes');
+    // A hostile script can embed lookalike prefixes to force a delivery abort
+    // (the SW would then never activate in this browser, which is itself a
+    // probe). Unparseable or partial prefixes are treated as application code:
+    // the final delivery probe still fails closed on a genuine identity clash.
+    if (identities.length === 16) break;
     const start = position + header[0].length - header[1].length;
     let end;
     try { end = syntax.parseExpressionAt(text, start, { ecmaVersion: 'latest', sourceType: 'module' }).end; }
-    catch (_) { throw new Error('Unrecognized cached Service Worker injection prefix'); }
+    catch (_) { break; }
     // Inspect only our prefix expression. Similar text in application code or
     // string literals must not affect delivery or be interpreted as a token.
     const prefix = text.slice(start, end);
     const token = /const BRIDGE_TOKEN = "([a-f0-9]{32}(?:[a-f0-9]{32})?)";/.exec(prefix)?.[1];
     const revision = /\.call\(Function\.prototype\.toString, BRIDGE_TOKEN, 'workerInstalled'\) === (\d+)\) return;/.exec(prefix)?.[1];
-    if (!token && !revision) break; // an application may reuse the function name
-    if (!token || !revision) throw new Error('Unrecognized cached Service Worker injection prefix');
+    if (!token || !revision) break; // partial or crafted lookalike: application code
     identities.push([token, Number(revision)]);
     position = end;
   }
@@ -108,7 +112,10 @@ class ServiceWorkerScriptGate {
     if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description || result.exceptionDetails.text || 'Service Worker fingerprint execution failed');
     const expected = {
       cores: this.fingerprint.hardwareConcurrency,
-      memory: this.fingerprint.deviceMemory,
+      // The injected CFG snaps deviceMemory to legal quantised tiers; the probe
+      // must compare against the same normalized value or every non-tier value
+      // (6 GB, 16 GB) would fail SW delivery permanently.
+      memory: injectionDeviceMemory(this.fingerprint),
       ua: this.fingerprint.userAgent,
       platform: this.fingerprint.platform,
       languages: this.fingerprint.languages,
