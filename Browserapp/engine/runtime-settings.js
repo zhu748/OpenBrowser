@@ -303,7 +303,16 @@ module.exports = {
         // The tab is retried on the next sweep and the failure only escalates after
         // consecutive sweeps - startup phases and explicit verification passes
         // (verifyApplied) keep the immediate fail-closed throw.
-        if (watch && !options.verifyApplied && trackOn) {
+        // Tolerable is only the *verification* class: a CDP timeout
+        // (connection.command deadline) or a delivery-verification failure
+        // (probe ran, values mismatched / surface replaced). Transport-level
+        // errors - the command itself rejecting, a dropped socket, a broken
+        // session - mean delivery cannot run at all and stay fail-closed:
+        // swallowing them would silently leave a tab un-fingerprinted while
+        // reporting the environment as healthy (reinject-guard contract).
+        const transientDeliveryFailure = error?.code === 'FINGERPRINT_DELIVERY_FAILED'
+          || /^CDP timeout:/.test(String(error?.message || ''));
+        if (watch && !options.verifyApplied && transientDeliveryFailure && trackOn) {
           const failures = trackOn.fpTabFailures || (trackOn.fpTabFailures = new Map());
           const count = (failures.get(tab.id) || 0) + 1;
           failures.set(tab.id, count);

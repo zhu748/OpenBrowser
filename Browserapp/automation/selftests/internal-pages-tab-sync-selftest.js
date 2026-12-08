@@ -77,6 +77,11 @@ Module._load = function(req, _isMain) {
       globalShortcut: {},
       ipcMain: { handle: () => {}, on: () => {} },
       nativeImage: {},
+      // main.js registers the obui privileged scheme through host-bridge's
+      // protocol export during module load; without this member the require
+      // of main.js crashed before any check could run (on every machine,
+      // not just ones without Electron).
+      protocol: { registerSchemesAsPrivileged: () => {} },
       screen: {},
       session: {},
       shell: {},
@@ -96,6 +101,14 @@ const {
   canDomLiveSyncTabUrl,
   MAX_SYNC_TABS,
 } = mainModule;
+
+// The live section of this selftest needs the unpacked macos-x64 kernel
+// launcher; skip cleanly (exit 2) instead of dying on an unhandled spawn
+// ENOENT outside the dev machine.
+if (!fs.existsSync(path.join(__dirname, '..', '../kernels', 'macos-x64', 'launch_openbrowser.sh'))) {
+  console.log('internal-pages-tab-sync-selftest: SKIP kernel launcher unavailable (kernels/macos-x64)');
+  process.exit(2);
+}
 
 async function runLiveBrowser(profileName) {
   const kernelRoot = path.join(__dirname, '..', '../kernels', 'macos-x64');

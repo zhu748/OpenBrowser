@@ -154,6 +154,40 @@ const ok = (name, cond) => { assert.ok(cond, name); console.log('  PASS  ' + nam
       }
     } finally { cdp.call = healthyCall; }
 
+    // Transient verification-class failures (CDP timeouts, probe surface
+    // replaced) tolerate two sweeps and only escalate on the third; a bare
+    // transport error above proves the fail-closed side, this pins the
+    // tolerant side so neither contract silently regresses again.
+    const healthyCall2 = cdp.call;
+    cdp.call = async (url, method, ...args) => {
+      if (method === 'Runtime.evaluate') {
+        const error = new Error('probe surface replaced');
+        error.code = 'FINGERPRINT_DELIVERY_FAILED';
+        throw error;
+      }
+      return healthyCall2(url, method, ...args);
+    };
+    try {
+      const state = { targetId: 'T1', connection: attachedConnection, ready: true, reason: null };
+      const trackOn = { workerFingerprintConnection: attachedConnection,
+        fingerprintSessionStates: new Map([['attached', state]]),
+        fingerprintTargetSessions: new Map([['attached', { targetId: 'T1', type: 'page' }]]) };
+      await run(fpB, { appliedTargetIds: new Set(['T2']), trackOn, phase: 'watch-ensure' });
+      await run(fpB, { appliedTargetIds: new Set(['T2']), trackOn, phase: 'watch-ensure' });
+      await assert.rejects(run(fpB, { appliedTargetIds: new Set(['T2']), trackOn, phase: 'watch-ensure' }), /probe surface replaced/);
+      ok('transient verification failures tolerate two sweeps then escalate on the third', true);
+      // A CDP timeout is the same tolerable class.
+      cdp.call = async (url, method, ...args) => {
+        if (method === 'Runtime.evaluate') throw new Error('CDP timeout: Runtime.evaluate');
+        return healthyCall2(url, method, ...args);
+      };
+      const trackOn2 = { workerFingerprintConnection: attachedConnection,
+        fingerprintSessionStates: new Map([['attached', { targetId: 'T1', connection: attachedConnection, ready: true, reason: null }]]),
+        fingerprintTargetSessions: new Map([['attached', { targetId: 'T1', type: 'page' }]]) };
+      await run(fpB, { appliedTargetIds: new Set(['T2']), trackOn: trackOn2, phase: 'watch-ensure' });
+      ok('a CDP evaluate timeout is tolerated on its first sweep', true);
+    } finally { cdp.call = healthyCall2; }
+
     const log = fs.existsSync(process.env.OPENBROWSER_FP_LOG)
       ? await fsp.readFile(process.env.OPENBROWSER_FP_LOG, 'utf8')
       : '';

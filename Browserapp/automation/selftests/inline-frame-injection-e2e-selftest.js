@@ -28,6 +28,12 @@ const kinit = require('../kernel-init-sync');
 
 const KERNEL_ROOT = path.join(__dirname, '..', '../kernels', 'macos-x64');
 const LAUNCHER = path.join(KERNEL_ROOT, 'launch_openbrowser.sh');
+// The live probe needs the unpacked macos-x64 kernel; skip cleanly (exit 2)
+// instead of dying on an unhandled spawn ENOENT outside the dev machine.
+if (!fs.existsSync(LAUNCHER)) {
+  console.log('inline-frame-injection-e2e-selftest: SKIP kernel launcher unavailable (kernels/macos-x64)');
+  process.exit(2);
+}
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const PROFILE = {

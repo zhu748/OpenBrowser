@@ -34,6 +34,12 @@ const { writeOpenBrowserKernelInit } = require('../kernel-init-sync');
 const appRoot = path.join(__dirname, '..', '..'); // Browserapp/ — selftests moved one level deeper in 30dbbea
 const kernelRoot = path.join(appRoot, 'kernels', 'macos-x64');
 const launcher = path.join(kernelRoot, 'launch_openbrowser.sh');
+// Live sections need the unpacked macos-x64 kernel; skip cleanly (exit 2)
+// instead of dying on an unhandled spawn ENOENT outside the dev machine.
+if (!fs.existsSync(launcher)) {
+  console.log('worker-webgpu-fingerprint-e2e-selftest: SKIP kernel launcher unavailable (kernels/macos-x64)');
+  process.exit(2);
+}
 
 const WINDOWS_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36';
 const MACOS_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36';
