@@ -143,7 +143,7 @@ jobs:
           sparse-checkout-cone-mode: false
       # toolchain is a required input at this SHA — without it the job dies
       # at "Process completed with exit code 1" before fmt/clippy ever run.
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: stable
           components: rustfmt, clippy
@@ -456,7 +456,7 @@ jobs:
             /*
             !/Browserapp/kernels/
           sparse-checkout-cone-mode: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: stable
           components: clippy
