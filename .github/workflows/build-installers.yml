@@ -156,7 +156,7 @@ jobs:
           if [[ "$expected_arch" == x86_64 ]]; then expected_arch=x64; fi
           test "$(node -p process.arch)" = "$expected_arch"
           npm ci --include=dev
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # stable
         with:
           toolchain: stable
           components: rustfmt, clippy
