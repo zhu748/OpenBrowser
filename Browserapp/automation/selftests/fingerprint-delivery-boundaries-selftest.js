@@ -18,6 +18,7 @@ const { importProfileCookies } = require('../../engine/profile-store-api');
 const { sanitizeProfile } = require('../../engine/profile-sanitizer');
 const { buildFingerprint } = require('../fingerprint');
 const { RequestHeaderRewriter, evaluateFingerprintDelivery, normalizePlatformFamily, detectUaPlatform, normalizeTimezone } = require('../request-header-rewriter');
+const { PersistentConnection } = require('../../network/cdp-connection');
 const { ImageSizeFilter } = require('../image-size-filter');
 const { LIVE_PROBE_EXPRESSION } = require('../fingerprint-debug-log');
 const { BidiConnection } = require('../../network/bidi-connection');
@@ -257,6 +258,68 @@ async function startupHarness(fault) {
     assert.ok(commands.every((call) => call.params.headers.some((header) => header.name === 'User-Agent' && header.value === fp.userAgent)));
     gate.resolve({}); await Promise.all([first, other]);
     assert.equal(rewriter.inFlight.size, 0);
+  });
+  await test('late header cleanup never drops a replacement with the same request id', async () => {
+    const rewriter = new RequestHeaderRewriter({ profile, fingerprint: fp });
+    const connection = new PersistentConnection('ws://test', { socket: { send() {}, close() {} } });
+    try {
+      const first = rewriter.handleEvent(paused(), connection);
+      rewriter.cleanupSession('s1');
+      const second = rewriter.handleEvent(paused(), connection);
+      await first;
+      assert.equal(connection.pending.size, 1);
+      assert.equal(rewriter.handleEvent(paused(), connection), second);
+      assert.equal(rewriter.inFlightBySession.get('s1').size, 1);
+      rewriter.destroy();
+      await second;
+      assert.equal(connection.pending.size, 0);
+    } finally { rewriter.destroy(); connection.close(); }
+  });
+  await test('a detached image read and queued work cannot delay or retire their replacements', async () => {
+    const filter = new ImageSizeFilter({ limit: 8 });
+    const event = paused();
+    event.params.responseStatusCode = 200;
+    const read = deferred(), resumed = deferred();
+    const calls = [];
+    const connection = { command(method, params, { signal }) {
+      calls.push(method);
+      if (method === 'Fetch.takeResponseBodyAsStream') return { stream: 'image' };
+      if (method === 'IO.read') {
+        if (calls.length === 2) { read.resolve(signal); return new Promise(() => {}); }
+        return resumed.promise;
+      }
+      return {};
+    } };
+    const old = filter.handlePaused(event, connection);
+    const signal = await read.promise;
+    const queued = filter.handlePaused(paused('queued'), connection);
+    filter.cleanupSession('queued');
+    await queued;
+    filter.cleanupSession('s1');
+    const fresh = filter.handlePaused(event, connection);
+    await old;
+    await turn();
+    assert.ok(signal.aborted);
+    assert.deepEqual(calls, ['Fetch.takeResponseBodyAsStream', 'IO.read', 'Fetch.takeResponseBodyAsStream', 'IO.read']);
+    assert.equal(filter.handlePaused(event, connection), fresh);
+    resumed.resolve({ data: '12345678', eof: true });
+    await fresh;
+    assert.deepEqual(calls.slice(4), ['Fetch.fulfillRequest', 'IO.close']);
+    assert.equal(filter.operations.size, 0);
+  });
+  await test('overflow cannot start a second image stream while the first is busy', async () => {
+    const filter = new ImageSizeFilter({ limit: 8 });
+    let calls = 0;
+    const connection = { command() { calls++; return new Promise(() => {}); } };
+    const queued = Array.from({ length: 512 }, (_, i) => filter.handlePaused(paused(String(i)), connection));
+    await assert.rejects(filter.handlePaused(paused('overflow'), connection), /queue exceeds/);
+    filter.cleanupSession('1');
+    queued.push(filter.handlePaused(paused('next'), connection));
+    await turn();
+    assert.equal(calls, 1);
+    filter.destroy();
+    await Promise.all(queued);
+    assert.equal(filter.operations.size, 0);
   });
   await test('rejected header overrides block requests without retrying raw headers', async () => {
     const commands = [];
@@ -539,8 +602,13 @@ async function startupHarness(fault) {
     const hash = injection.fingerprintConfigHash(fp);
     for (const successor of ['closed-tab', 'missing', 'pending', 'different-config', 'verified']) {
       const started = deferred(), reply = deferred(), applied = new Set([tab.id]);
-      const previous = { async command(method, _params, { sessionId }) {
-        assert.equal(method, 'Runtime.evaluate');assert.equal(sessionId, 'old');
+      const previous = { async command(method, params, { sessionId }) {
+        assert.equal(sessionId, 'old');
+        if (method === 'Runtime.addBinding') {
+          assert.equal(params.name, fp.fontBlobBridge.channelName);
+          return {};
+        }
+        assert.equal(method, 'Runtime.evaluate');
         started.resolve();return reply.promise;
       } };
       const current = {};

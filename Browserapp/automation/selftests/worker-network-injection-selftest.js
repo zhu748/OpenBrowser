@@ -1,7 +1,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
-const { injectWorkerSource, isJavaScriptMime } = require('../worker-source');
+const { injectWorkerSource, isJavaScriptMime, MAX_WORKER_BYTES } = require('../worker-source');
 const { WorkerScriptPrefixer } = require('../worker-script-prefixer');
 
 async function main() {
@@ -62,6 +62,29 @@ async function main() {
   const before = calls.length, pending = prefixer.handlePaused(late, connection);
   await Promise.resolve(); prefixer.cleanupSession('s'); release(); await pending;
   assert.deepEqual(calls.slice(before).map((c) => c.method), ['Fetch.getResponseBody'], 'detached session cannot fulfill late');
+  const hanging = event('hanging', { networkId: 'lost' });
+  prefixer.track(hanging);
+  let activeSignal;
+  const interrupted = prefixer.handlePaused(hanging, { command(method, params, options) {
+    activeSignal = options.signal;
+    return new Promise(() => {});
+  } });
+  await Promise.resolve();
+  prefixer.cleanupFailedRequest({ sessionId: 's', params: { requestId: 'lost' } });
+  assert.ok(activeSignal.aborted);
+  assert.equal(await interrupted, true);
+  assert.equal(prefixer.inFlight.size, 0);
+  for (const base64Encoded of [false, true]) {
+    const huge = event('huge');
+    prefixer.track(huge);
+    const methods = [];
+    const body = base64Encoded ? 'AAAA'.repeat(Math.ceil(MAX_WORKER_BYTES / 3)) : '界'.repeat(Math.ceil(MAX_WORKER_BYTES / 3));
+    await assert.rejects(prefixer.handlePaused(huge, { command(method) {
+      methods.push(method);
+      return { body, base64Encoded };
+    } }), /exceeds byte limit/);
+    assert.deepEqual(methods, ['Fetch.getResponseBody', 'Fetch.failRequest']);
+  }
   const broken = event('broken'); prefixer.track(broken);
   const failed = [];
   await assert.rejects(prefixer.handlePaused(broken, { command: async (method) => {

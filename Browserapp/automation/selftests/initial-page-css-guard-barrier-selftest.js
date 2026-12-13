@@ -34,9 +34,6 @@ const { writeOpenBrowserKernelInit } = require('../kernel-init-sync');
 const cdp = require('../../cdp');
 
 const appRoot = path.join(__dirname, '..', '..'); // Browserapp/ — selftests moved one level deeper in 30dbbea
-// The barrier lives in engine/fingerprint-injection.js since the engine was
-// decomposed; the legacy engine.js shell no longer carries it.
-const enginePath = path.join(appRoot, 'engine', 'fingerprint-injection.js');
 const kernelRoot = path.join(appRoot, 'kernels', 'macos-x64');
 const launcher = path.join(kernelRoot, 'launch_openbrowser.sh');
 
@@ -45,9 +42,9 @@ const WINDOWS_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36
 const isMutateMode = process.argv.includes('--mutate') || process.env.MUTATE === '1';
 
 const results = [];
-const check = (name, fn) => {
+const check = async (name, fn) => {
   try {
-    fn();
+    await fn();
     results.push({ name, ok: true });
     console.log(`  PASS  ${name}`);
   } catch (error) {
@@ -57,75 +54,16 @@ const check = (name, fn) => {
   }
 };
 
-const skip = (name, why) => {
-  results.push({ name, ok: true });
-  console.log(`  SKIP  ${name}${why ? ' - ' + why : ''}`);
-};
+function report(skipped = false) {
+  const passed = results.filter(r => r.ok).length;
+  const failed = results.length - passed;
+  const status = failed ? 'FAILED' : (skipped ? 'PARTIAL' : 'OK');
+  console.log('initial-page-css-guard-barrier-selftest: ' + status + ' ' + passed + '/' + results.length
+    + (skipped ? ' (live kernel skipped)' : ''));
+  if (failed) process.exitCode = 1;
+}
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-function extractMethodSource(fullSource, methodName) {
-  const methodRegex = new RegExp(`async\\s+${methodName}\\s*\\([^)]*\\)\\s*\\{`);
-  const match = methodRegex.exec(fullSource);
-  if (!match) return '';
-  const startIndex = match.index;
-  let depth = 0;
-  let inString = false;
-  let stringChar = '';
-  let inComment = false;
-  let inBlockComment = false;
-
-  for (let i = startIndex; i < fullSource.length; i++) {
-    const char = fullSource[i];
-    const next = fullSource[i + 1];
-
-    if (inComment) {
-      if (char === '\n') inComment = false;
-      continue;
-    }
-    if (inBlockComment) {
-      if (char === '*' && next === '/') {
-        inBlockComment = false;
-        i += 1;
-      }
-      continue;
-    }
-    if (inString) {
-      if (char === '\\') {
-        i += 1;
-      } else if (char === stringChar) {
-        inString = false;
-      }
-      continue;
-    }
-
-    if (char === '/' && next === '/') {
-      inComment = true;
-      i += 1;
-      continue;
-    }
-    if (char === '/' && next === '*') {
-      inBlockComment = true;
-      i += 1;
-      continue;
-    }
-    if (char === "'" || char === '"' || char === '`') {
-      inString = true;
-      stringChar = char;
-      continue;
-    }
-
-    if (char === '{') {
-      depth += 1;
-    } else if (char === '}') {
-      depth -= 1;
-      if (depth === 0) {
-        return fullSource.slice(startIndex, i + 1);
-      }
-    }
-  }
-  return '';
-}
 
 async function stopChild(child, dir) {
   try { process.kill(-child.pid, 'SIGKILL'); } catch (_) {}
@@ -252,125 +190,81 @@ function buildProbeScript() {
   })()`;
 }
 
-async function testZeroInitialTargetsBehavior() {
-  // Test that if no initial targets exist, the barrier resolves immediately without waiting for timeout
-  const pendingInitialTargets = new Set();
-  let _barrierSettled = false;
-  let _barrierTimer = null;
-  let barrierResolved = false;
-
-  const barrierPromise = new Promise((resolve) => {
-    if (pendingInitialTargets.size === 0) {
-      _barrierSettled = true;
-      barrierResolved = true;
-      resolve();
+// Drive the production barrier with a controllable transport. Do not copy
+// its state machine into the test or depend on the method's source formatting.
+async function exerciseBarrier(scenario) {
+  const savedConnect = cdp.connect;
+  const profile = { id: 'barrier', os: 'Windows', privacy: { fontListMode: 'persona' } };
+  const fp = buildFingerprint(profile, { kernelVersion: '156.0.0.0' });
+  const item = { profile, cdpConnection: { webSocketUrl: 'ws://localhost/test' } };
+  const targetInfo = { targetId: 'initial', type: 'page', url: 'about:blank' };
+  const calls = [];
+  let dispatch;
+  const fetch = Promise.withResolvers();
+  const connection = {
+    close() { this.closed = true; },
+    async command(method, params, options = {}) {
+      calls.push(method);
+      if (method === 'Target.getTargets') return { targetInfos: scenario === 'empty' ? [] : [targetInfo] };
+      if (method === 'Target.setAutoAttach' && !options.sessionId && scenario !== 'empty') {
+        if (scenario === 'disconnect') {
+          connection.close();
+        } else if (scenario === 'destroy') {
+          dispatch({ method: 'Target.targetDestroyed', params: { targetId: 'initial' } }, connection);
+        } else if (scenario !== 'timeout') {
+          void dispatch({ method: 'Target.attachedToTarget',
+            params: { sessionId: 'initial-session', targetInfo, waitingForDebugger: true } }, connection);
+        }
+      }
+      if (method === 'Fetch.enable' && options.sessionId) {
+        assert.ok(params.patterns.some(pattern => pattern.resourceType === 'Document'));
+        calls.push('page-fetch');
+        return fetch.promise;
+      }
+      if (method === 'Target.closeTarget') return { success: true };
+      return {};
+    },
+  };
+  cdp.connect = async (_url, options) => { dispatch = options.onEvent; return connection; };
+  const engine = {
+    emit() {},
+    async applyFingerprintToSession() {
+      calls.push('page-apply');
+      if (scenario === 'failure') throw new Error('fixture error');
+    },
+  };
+  let deadline;
+  try {
+    const start = BrowserEngine.prototype.startWorkerFingerprintInjection.call(engine, item, fp);
+    const bounded = Promise.race([start, new Promise((_, reject) => {
+      deadline = setTimeout(() => reject(new Error('barrier harness timed out')), scenario === 'timeout' ? 10000 : 2000);
+    })]);
+    if (scenario === 'timeout') return await assert.rejects(bounded, /timed out.*targets: initial/i);
+    if (scenario === 'failure') return await assert.rejects(bounded, /initial.*fixture error/i);
+    if (scenario === 'disconnect') return await assert.rejects(bounded, /connection closed/i);
+    if (scenario === 'ordered') {
+      let settled = false;
+      bounded.then(() => { settled = true; }, () => { settled = true; });
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(settled, false);
+      assert.ok(calls.includes('page-apply') && calls.indexOf('page-apply') < calls.indexOf('page-fetch'));
+      assert.ok(!calls.includes('Runtime.runIfWaitingForDebugger'));
+      fetch.resolve({});
+    }
+    assert.equal(await bounded, connection);
+    assert.ok(calls.includes('Target.getTargets') && calls.indexOf('Target.getTargets') < calls.indexOf('Target.setAutoAttach'));
+    if (scenario === 'ordered') {
+      assert.ok(item.fpAppliedTargets.has('initial'));
+      assert.ok(calls.includes('Runtime.runIfWaitingForDebugger'));
     } else {
-      _barrierTimer = setTimeout(() => resolve(), 8000);
+      assert.ok(!calls.includes('page-apply'));
     }
-  });
-
-  const t0 = Date.now();
-  await barrierPromise;
-  const elapsed = Date.now() - t0;
-  assert.strictEqual(barrierResolved, true, 'Zero initial targets must resolve immediately');
-  assert.ok(elapsed < 100, `Zero targets barrier must settle in <100ms, took ${elapsed}ms`);
-}
-
-async function testConnectionCloseResilienceBehavior() {
-  // Test that closing connection rejects barrier immediately and clears timer
-  const _pendingInitialTargets = new Set(['target_123']);
-  let barrierSettled = false;
-  let barrierReject;
-  let timerCleared = false;
-
-  let timer = setTimeout(() => {}, 8000);
-  const barrierPromise = new Promise((_, reject) => {
-    barrierReject = reject;
-  });
-
-  const settleBarrier = (err) => {
-    if (barrierSettled) return;
-    barrierSettled = true;
-    clearTimeout(timer);
-    timerCleared = true;
-    barrierReject(err);
-  };
-
-  // Simulate close
-  settleBarrier(new Error('CDP connection closed before initial target barrier resolved'));
-
-  let caught = null;
-  try {
-    await barrierPromise;
-  } catch (err) {
-    caught = err;
+  } finally {
+    clearTimeout(deadline);
+    fetch.resolve({});
+    connection.close();
+    cdp.connect = savedConnect;
   }
-
-  assert.ok(caught, 'Must reject on connection close');
-  assert.ok(caught.message.includes('CDP connection closed'), 'Error must specify connection closed');
-  assert.strictEqual(timerCleared, true, 'Timeout timer must be cleared');
-}
-
-async function testTargetDestroyedBehavior() {
-  // Test that targetDestroyed unblocks barrier without timing out
-  const pendingInitialTargets = new Set(['target_closing']);
-  let barrierSettled = false;
-  let barrierResolve;
-
-  const barrierPromise = new Promise((resolve) => {
-    barrierResolve = resolve;
-  });
-
-  const settleBarrier = () => {
-    if (barrierSettled) return;
-    barrierSettled = true;
-    barrierResolve();
-  };
-
-  // Simulate Target.targetDestroyed
-  const destroyedId = 'target_closing';
-  if (pendingInitialTargets.has(destroyedId)) {
-    pendingInitialTargets.delete(destroyedId);
-    if (pendingInitialTargets.size === 0) {
-      settleBarrier();
-    }
-  }
-
-  const t0 = Date.now();
-  await barrierPromise;
-  const elapsed = Date.now() - t0;
-  assert.strictEqual(barrierSettled, true, 'Target destruction must settle barrier');
-  assert.ok(elapsed < 100, `Target destroyed must settle barrier in <100ms, took ${elapsed}ms`);
-}
-
-async function testDiagnosticFailureBehavior() {
-  // Test that failure rejects clearly rather than silently leaking
-  const _pendingInitialTargets = new Set(['target_err']);
-  let barrierSettled = false;
-  let barrierReject;
-
-  const barrierPromise = new Promise((_, reject) => {
-    barrierReject = reject;
-  });
-
-  const settleBarrier = (err) => {
-    if (barrierSettled) return;
-    barrierSettled = true;
-    barrierReject(err);
-  };
-
-  // Simulate initial target failure
-  settleBarrier(new Error('Initial target session attach failed for target_err: Simulated CDP error'));
-
-  let caught = null;
-  try {
-    await barrierPromise;
-  } catch (err) {
-    caught = err;
-  }
-
-  assert.ok(caught, 'Initial target failure must reject');
-  assert.ok(caught.message.includes('Initial target session attach failed for target_err'), 'Must identify target');
 }
 
 async function runLiveBarrierTest(serverPort, mutate) {
@@ -515,94 +409,19 @@ async function runLiveBarrierTest(serverPort, mutate) {
 (async () => {
   console.log(`Starting initial page CSS guard barrier selftest (mode: ${isMutateMode ? 'MUTATION' : 'NORMAL'})...\n`);
 
-  const engineSource = fs.readFileSync(enginePath, 'utf8');
-  const methodSource = extractMethodSource(engineSource, 'startWorkerFingerprintInjection');
-
-  // Check 1: Engine discovers targets before setAutoAttach to establish barrier
-  check('engine.js queries existing targets before invoking Target.setAutoAttach', () => {
-    assert.ok(methodSource.includes('Target.getTargets'), 'Method must query Target.getTargets');
-    assert.ok(methodSource.includes('Target.setAutoAttach'), 'Method must invoke Target.setAutoAttach');
-    const getTargetsIdx = methodSource.indexOf('Target.getTargets');
-    const browserAutoAttachIdx = methodSource.lastIndexOf("connection.command('Target.setAutoAttach'");
-    assert.ok(getTargetsIdx < browserAutoAttachIdx, 'Target.getTargets must precede browser Target.setAutoAttach');
-  });
-
-  // Check 2: Initial pre-existing targets are filtered and tracked
-  check('startWorkerFingerprintInjection filters pre-existing page/iframe targets into pending set', () => {
-    assert.ok(methodSource.includes('pendingInitialTargets'), 'Must track pendingInitialTargets');
-    assert.ok(methodSource.includes("pageLikeTypes.has(ttype) || workerTypes.has(ttype)"), 'Must include page, iframe and worker targets in the startup barrier');
-  });
-
-  // Check 3: Barrier promise is constructed and awaited
-  check('startWorkerFingerprintInjection constructs and awaits barrierPromise before return', () => {
-    assert.ok(methodSource.includes('barrierPromise'), 'Must define barrierPromise');
-    assert.ok(methodSource.includes('await barrierPromise'), 'Must await barrierPromise before method returns');
-  });
-
-  // Check 4: Both applyFingerprintToSession and fontResponseRewriter.enable complete before barrier resolution
-  check('applyFingerprintToSession and fontResponseRewriter.enable are awaited before unblocking initial target', () => {
-    const attachedIdx = methodSource.indexOf("if (event.method !== 'Target.attachedToTarget')");
-    assert.ok(attachedIdx !== -1, 'Target.attachedToTarget handler must be present');
-    const attachedBranch = methodSource.slice(attachedIdx);
-    const applyIdx = attachedBranch.indexOf('this.applyFingerprintToSession');
-    const enableIdx = attachedBranch.indexOf('fontResponseRewriter.enable');
-    const deleteIdx = attachedBranch.indexOf('pendingInitialTargets.delete');
-    assert.ok(applyIdx !== -1, 'applyFingerprintToSession must be present in attached branch');
-    assert.ok(enableIdx !== -1, 'fontResponseRewriter.enable must be present in attached branch');
-    assert.ok(deleteIdx !== -1, 'pendingInitialTargets.delete must be present in attached branch');
-    assert.ok(applyIdx < deleteIdx, 'applyFingerprintToSession must precede initial target completion');
-    assert.ok(enableIdx < deleteIdx, 'fontResponseRewriter.enable must precede initial target completion');
-  });
-
-  // Check 5: Diagnostic timeout guard prevents infinite hanging
-  check('barrier has a diagnostic timeout guard with pending target details', () => {
-    assert.ok(methodSource.includes('8000'), 'Must specify timeout');
-    assert.ok(methodSource.includes('barrierTimer'), 'Must use barrierTimer');
-    assert.ok(methodSource.includes('clearTimeout'), 'Must clear timer on resolution');
-  });
-
-  // Check 6: Idempotent barrier settlement prevents duplicate resolutions
-  check('settleBarrier is idempotent and guards against duplicate settlement', () => {
-    assert.ok(methodSource.includes('barrierSettled'), 'Must check barrierSettled flag');
-    assert.ok(methodSource.includes('completedInitialTargets'), 'Must track completedInitialTargets');
-  });
-
-  // Check 7: Connection closure unblocks barrier cleanly without deadlocks
-  check('disconnect and error handlers unblock barrier on connection drop', () => {
-    assert.ok(methodSource.includes('onDisconnect'), 'Must handle onDisconnect');
-    assert.ok(methodSource.includes('settleBarrier'), 'onDisconnect must invoke settleBarrier to prevent hanging');
-    assert.ok(methodSource.includes('origClose'), 'connection.close must be wrapped to settle barrier on manual close');
-  });
-
-  // Check 8: Target destruction before attach unblocks pending barrier
-  check('Target.targetDestroyed unblocks pending target to prevent stale barrier hanging', () => {
-    assert.ok(methodSource.includes('Target.targetDestroyed'), 'Must listen to Target.targetDestroyed');
-  });
-
-  // Check 9: Behavior unit test: Zero initial targets does not deadlock
-  check('Behavior: Zero initial targets resolves immediately without deadlocking', async () => {
-    await testZeroInitialTargetsBehavior();
-  });
-
-  // Check 10: Behavior unit test: Connection close rejects barrier immediately
-  check('Behavior: Connection close rejects barrier cleanly without hanging', async () => {
-    await testConnectionCloseResilienceBehavior();
-  });
-
-  // Check 11: Behavior unit test: Target destroyed cleans up pending target
-  check('Behavior: Target destroyed unblocks barrier without waiting for timeout', async () => {
-    await testTargetDestroyedBehavior();
-  });
-
-  // Check 12: Behavior unit test: Diagnostic failure rejects clearly
-  check('Behavior: Target session failure rejects barrier with target ID diagnosis', async () => {
-    await testDiagnosticFailureBehavior();
-  });
-
-  // Check 13: Real browser kernel availability probe
+  for (const [scenario, description] of [
+    ['ordered', 'discovery precedes auto-attach and page Fetch registration blocks resume and startup'],
+    ['empty', 'empty discovery completes without waiting for a page'],
+    ['disconnect', 'connection close rejects pending startup'],
+    ['destroy', 'target destruction releases startup'],
+    ['failure', 'failed setup identifies the initial target'],
+    ['timeout', 'missing attach times out with the pending target ID'],
+  ]) {
+    await check(description, () => exerciseBarrier(scenario));
+  }
   if (process.platform !== 'darwin' || !fs.existsSync(launcher)) {
-    skip('macos-x64 kernel launcher available', 'platform or launcher missing');
-    console.log(`\ninitial-page-css-guard-barrier-selftest: OK ${results.length}/${results.length}`);
+    console.log('  SKIP  macos-x64 kernel launcher unavailable');
+    report(true);
     return;
   }
 
@@ -629,21 +448,21 @@ async function runLiveBarrierTest(serverPort, mutate) {
 
   if (isMutateMode) {
     // Mutation mode assertions: verify that removing the barrier causes host font leakage
-    check('MUTATION CHECK: Static inline <style> leaks host font when barrier is bypassed', () => {
+    await check('MUTATION CHECK: Static inline <style> leaks host font when barrier is bypassed', () => {
       assert.strictEqual(probe.fonts.foreign_style, 1, 'Static <style> must leak host font in mutate mode');
     });
 
-    check('MUTATION CHECK: Static external <link> leaks host font when barrier is bypassed', () => {
+    await check('MUTATION CHECK: Static external <link> leaks host font when barrier is bypassed', () => {
       assert.strictEqual(probe.fonts.foreign_link, 1, 'Static <link> must leak host font in mutate mode');
     });
 
-    check('MUTATION CHECK: Canvas text layout measures native host font width when barrier is bypassed', () => {
+    await check('MUTATION CHECK: Canvas text layout measures native host font width when barrier is bypassed', () => {
       assert.strictEqual(probe.canvas.usesHost, true, 'Canvas must match native host font width in mutate mode');
       assert.strictEqual(probe.canvas.hostFontNeutralized, false, 'Unpatched canvas must expose the native host width');
       assert.strictEqual(probe.canvas.usesMonospace, false, 'Canvas must not fallback to monospace in mutate mode');
     });
 
-    check('MUTATION CHECK: CSSOM preserves unmitigated Helvetica Neue local declaration in mutate mode', () => {
+    await check('MUTATION CHECK: CSSOM preserves unmitigated Helvetica Neue local declaration in mutate mode', () => {
       const rules = probe.cssom.rules || [];
       const styleRule = rules.find((r) => r.includes('foreign_style'));
       assert.ok(styleRule, 'foreign_style rule must exist in CSSOM');
@@ -653,29 +472,29 @@ async function runLiveBarrierTest(serverPort, mutate) {
     // Normal mode assertions: verify synchronization barrier completely neutralizes 0-delay race condition
 
     // Check 14: Barrier synchronization confirms initial target session was prepared before return
-    check('Production barrier: Initial target session attached and fingerprint tracked before startWorkerFingerprintInjection returns', () => {
+    await check('Production barrier: Initial target session attached and fingerprint tracked before startWorkerFingerprintInjection returns', () => {
       assert.ok(fpAppliedTargetsCountAtReturn > 0, 'item.fpAppliedTargets must contain initial target at return time');
       assert.ok(startInjectionDuration > 0, 'startWorkerFingerprintInjection must wait for initial target barrier');
     });
 
     // Check 15: Static HTML <style> foreign local font blocked with NetworkError on 0-delay navigate
-    check('Production barrier: 0-delay navigation blocks static HTML parser <style> foreign local font with NetworkError', () => {
+    await check('Production barrier: 0-delay navigation blocks static HTML parser <style> foreign local font with NetworkError', () => {
       assert.strictEqual(probe.fonts.foreign_style, 'ERR:NetworkError', 'Foreign font in static <style> must reject with NetworkError');
     });
 
     // Check 16: Static external <link> foreign local font blocked with NetworkError on 0-delay navigate
-    check('Production barrier: 0-delay navigation blocks static external <link> foreign local font with NetworkError', () => {
+    await check('Production barrier: 0-delay navigation blocks static external <link> foreign local font with NetworkError', () => {
       assert.strictEqual(probe.fonts.foreign_link, 'ERR:NetworkError', 'Foreign font in external <link> must reject with NetworkError');
     });
 
     // Check 17: Whitelisted persona fonts load successfully
-    check('Production barrier: Allowed persona local font Arial loads successfully in static style and link', () => {
+    await check('Production barrier: Allowed persona local font Arial loads successfully in static style and link', () => {
       assert.strictEqual(probe.fonts.allowed_arial, 1, 'Allowed local font in static <style> must load');
       assert.strictEqual(probe.fonts.allowed_link_arial, 1, 'Allowed local font in external <link> must load');
     });
 
     // Check 18: Canvas layout measurement falls back to monospace
-    check('Production barrier: Canvas text metrics fall back to monospace and hide native host font metrics', () => {
+    await check('Production barrier: Canvas text metrics fall back to monospace and hide native host font metrics', () => {
       assert.strictEqual(probe.canvas.usesMonospace, true, 'Canvas must match monospace fallback width');
       // Hardened contract: an in-page measurement of a host-only family is itself rewritten to
       // the persona fallback, so the page can no longer obtain a native host-metric baseline.
@@ -683,7 +502,7 @@ async function runLiveBarrierTest(serverPort, mutate) {
     });
 
     // Check 19: CSSOM rules verified sanitized to local("__ob_font_blocked__")
-    check('Production barrier: CSSOM rules verified sanitized to local("__ob_font_blocked__") without host font', () => {
+    await check('Production barrier: CSSOM rules verified sanitized to local("__ob_font_blocked__") without host font', () => {
       const rules = probe.cssom.rules || [];
       const styleRule = rules.find((r) => r.includes('foreign_style'));
       const linkRule = rules.find((r) => r.includes('foreign_link'));
@@ -698,7 +517,7 @@ async function runLiveBarrierTest(serverPort, mutate) {
     });
 
     // Check 20: Fetch rewrite events were recorded and non-empty
-    check('Production barrier: Fetch rewrite events recorded on production engine connection are non-empty', () => {
+    await check('Production barrier: Fetch rewrite events recorded on production engine connection are non-empty', () => {
       assert.ok(rewriteEvents.length > 0, 'Must record at least one rewritten event via logger');
       const docRewrite = rewriteEvents.find((e) => e.resourceType === 'Document');
       const cssRewrite = rewriteEvents.find((e) => e.resourceType === 'Stylesheet');
@@ -707,22 +526,20 @@ async function runLiveBarrierTest(serverPort, mutate) {
     });
 
     // Check 21: Stability and cleanliness
-    check('Production barrier: No Fetch paused deadlocks (zero in-flight requests) and error-free execution', () => {
+    await check('Production barrier: No Fetch paused deadlocks (zero in-flight requests) and error-free execution', () => {
       assert.strictEqual(inFlightCount, 0, 'In-flight requests must be 0 after all responses settle');
       assert.strictEqual(cssFontResponseRewriteError, undefined, 'cssFontResponseRewriteError must be undefined');
       assert.strictEqual(workerFingerprintError, undefined, 'workerFingerprintError must be undefined');
     });
 
     // Check 22: Normal startup does not regress
-    check('Production barrier: Normal start-page navigation with keepDefaultTab completes cleanly', () => {
+    await check('Production barrier: Normal start-page navigation with keepDefaultTab completes cleanly', () => {
       assert.strictEqual(keepDefaultTabSuccess, true, 'keepDefaultTab must execute successfully');
     });
   }
 
-  const passed = results.filter((r) => r.ok).length;
-  const total = results.length;
-  console.log(`\ninitial-page-css-guard-barrier-selftest: OK ${passed}/${total}`);
-  if (passed !== total) {
-    process.exit(1);
-  }
-})();
+  report();
+})().catch(error => {
+  console.error('initial-page-css-guard-barrier-selftest: FAILED', error);
+  process.exitCode = 1;
+});

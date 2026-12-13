@@ -112,7 +112,7 @@ module.exports = `  // --- canvas ---
             : context.getImageData(0, 0, width, height);
         };
 
-        installVideoFrameCopy(targetWin.VideoFrame?.prototype, replaceMethod, (data, width, height) => canvasPixelNoise(data, width, height, mark));
+        installVideoFrameCopy(targetWin.VideoFrame?.prototype, replaceMethod, (data, width, height, layout) => canvasPixelNoise(data, width, height, mark, { layout }));
 
         const gpuQueueProto = targetWin.GPUQueue ? targetWin.GPUQueue.prototype : null;
         if (gpuQueueProto && typeof gpuQueueProto.copyExternalImageToTexture === 'function') {

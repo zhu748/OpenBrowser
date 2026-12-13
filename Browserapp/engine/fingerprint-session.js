@@ -1,5 +1,7 @@
 'use strict';
 
+const { runCancellable } = require('../network/cdp-operation');
+
 // Cancel a setup operation as soon as its session loses ownership. Commands
 // already sent cannot be recalled, but their late results cannot continue setup.
 class FingerprintSession {
@@ -7,15 +9,14 @@ class FingerprintSession {
     Object.assign(this, { sessionId, targetId, targetType, item, connection });
     this.ready = false;
     this.reason = null;
-    this.cancelled = new Promise((_resolve, reject) => { this.rejectCancellation = reject; });
-    this.cancelled.catch(() => {});
+    this.controller = new AbortController();
   }
 
   cancel(reason, message = 'Fingerprint target session ' + reason) {
     if (this.reason) return;
     this.reason = reason;
     this.error = Object.assign(new Error(message), { code: 'FINGERPRINT_SESSION_CANCELLED', reason });
-    this.rejectCancellation(this.error);
+    this.controller.abort(this.error);
   }
 
   assertActive() {
@@ -23,16 +24,22 @@ class FingerprintSession {
     if (this.reason) throw this.error;
   }
 
-  async run(operation) {
+  async run(operation, callerSignal) {
     this.assertActive();
-    const pending = Promise.resolve().then(() => { this.assertActive();return operation(); });
-    const result = await Promise.race([pending, this.cancelled]);
+    const signal = callerSignal ? AbortSignal.any([this.controller.signal, callerSignal]) : this.controller.signal;
+    const result = await runCancellable(signal, () => Promise.resolve().then(() => {
+      this.assertActive();
+      signal.throwIfAborted();
+      return operation(signal);
+    }));
     this.assertActive();
     return result;
   }
 
   command(method, params = {}, options = {}) {
-    return this.run(() => this.connection.command(method, params, { ...options, sessionId: this.sessionId }));
+    return this.run(signal => this.connection.command(method, params, {
+      ...options, sessionId: this.sessionId, signal,
+    }), options.signal);
   }
 }
 

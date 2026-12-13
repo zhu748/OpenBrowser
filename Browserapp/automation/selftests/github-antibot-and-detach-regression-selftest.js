@@ -1455,6 +1455,30 @@ async function testRound7HtmlSinksWebglGpuAndBluetooth() {
       await delay(80);
     }
     assert.ok(ready, 'Round 7 live page must finish loading');
+    const attributes = await evaluate(page, `(() => {
+      'use strict';
+      const frame = document.createElement('iframe');
+      frame.srcdoc = 'first';
+      const attr = frame.getAttributeNode('srcdoc');
+      attr.value = 'second';
+      const edited = [frame.srcdoc, frame.getAttribute('srcdoc'), attr.value];
+      frame.toggleAttribute('srcdoc', false);
+      const removed = [frame.hasAttribute('srcdoc'), frame.getAttribute('srcdoc'), frame.srcdoc];
+      attr.value = 'third';
+      frame.setAttributeNode(attr);
+      const reattached = frame.srcdoc;
+      const replacement = document.createAttribute('srcdoc');
+      replacement.value = 'fourth';
+      frame.setAttributeNode(replacement);
+      replacement.value = 'fifth';
+      const replaced = [frame.srcdoc, attr.value, frame.getAttributeNS(null, 'srcdoc')];
+      frame.removeAttributeNode(replacement);
+      return {edited, removed, reattached, replaced, final: frame.getAttribute('srcdoc')};
+    })()`);
+    assert.deepStrictEqual(attributes, {
+      edited: ['second', 'second', 'second'], removed: [false, null, ''], reattached: 'third',
+      replaced: ['fifth', 'third', 'fifth'], final: null,
+    });
     const out = await evaluate(page, `(async () => {
       const staticIf = document.getElementById('static_if');
       const dynIf = document.createElement('iframe');
@@ -1587,6 +1611,34 @@ async function testRound8SandboxBlobAndScreenBounds() {
         await delay(80);
       }
       assert.ok(ready, 'Round 8 Windows page must finish loading');
+      const bufferCheck = await evaluate(page, `(() => {
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 64;
+        const gl = canvas.getContext('webgl2');
+        if (!gl) return null;
+        const target = gl.PIXEL_PACK_BUFFER;
+        const bytes = 64 * 64 * 4;
+        const storage = new Uint8Array(2 * bytes);
+        for (let i = 0; i < bytes; i += 4) storage.set([i % 243, 80, 92, 255], i);
+        gl.bindBuffer(target, gl.createBuffer());
+        gl.bufferData(target, storage, gl.STREAM_READ);
+        const read = offset => {
+          gl.readPixels(0, 0, 64, 64, gl.RGBA, gl.UNSIGNED_BYTE, offset);
+        };
+        const unchanged = () => {
+          const out = new Uint8Array(bytes);
+          gl.getBufferSubData(target, 0, out);
+          return out.every((v, i) => v === storage[i]);
+        };
+        read(bytes);
+        const unrelated = unchanged();
+        read(0);
+        gl.bufferSubData(target, 0, storage);
+        const overwritten = unchanged();
+        return { unrelated, overwritten, error: gl.getError() };
+      })()`);
+      if (bufferCheck) assert.deepStrictEqual(bufferCheck, { unrelated: true, overwritten: true, error: 0 });
+      else console.log('  SKIP  WebGL2 buffer integrity (context unavailable)');
       const winOut = await evaluate(page, `(async () => {
         const mainGeom = {
           outerW: window.outerWidth, outerH: window.outerHeight,

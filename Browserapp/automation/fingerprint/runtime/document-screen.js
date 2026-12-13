@@ -1,5 +1,6 @@
 'use strict';
 
+const { MAX_HTML_BYTES, MAX_SRCDOC_DEPTH, quoteSrcdoc } = require('../../html-font-parser');
 const { sboxRuntimeSource, insertBootstrapBeforeScripts } = require('./sbox-bootstrap');
 
 // Ordered fragment of one emitted IIFE; runtime-source.js owns assembly.
@@ -840,16 +841,22 @@ module.exports = `  // --- screen ---
           }
           return match;
         });
-        const quoteHtmlAttr = (value) => '"' + String(value).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;") + '"';
+        ${quoteSrcdoc.toString()}
         const isHtmlSpace = (ch) => ch === " " || ch === "\\t" || ch === "\\n" || ch === "\\r" || ch === "\\f";
         const isTagEndBoundary = (ch) => !ch || isHtmlSpace(ch) || ch === "/" || ch === ">";
         const RAW_TAGS = new Set(["script", "style", "textarea", "title", "xmp", "noembed", "noframes", "noscript"]);
-        const transformSrcdocHtml = (html, mode, depth = 0) => {
+        const htmlLimit = ${MAX_HTML_BYTES};
+        const htmlEncoder = new TextEncoder();
+        const htmlBytes = value => htmlEncoder.encode(value).length;
+        const transformSrcdocHtml = (html, mode) => {
           if (typeof html !== "string" || !html) return html;
-          // Pathological nesting (hundreds of nested srcdoc iframes) would overflow
-          // the stack through this recursive rewrite and break the page's own
-          // innerHTML access; hand deeply nested values through unchanged.
-          if (depth >= 16) return html;
+          if (mode === "inject" && (html.length > htmlLimit || !/srcdoc/i.test(html))) return html;
+          const remaining = mode === "inject" ? htmlLimit - htmlBytes(html) : Infinity;
+          if (remaining < 0) return html;
+          return rewriteSrcdocTree(html, mode, 0, remaining) ?? html;
+        };
+        const rewriteSrcdocTree = (html, mode, depth, remaining) => {
+          if (depth > ${MAX_SRCDOC_DEPTH}) return mode === "inject" ? null : html;
           if (mode === "inject") {
             if (html.toLowerCase().indexOf("srcdoc") === -1) return html;
           } else {
@@ -919,11 +926,17 @@ module.exports = `  // --- screen ---
             if (srcdocSpan) {
               const cur = srcdocSpan.decoded;
               const cleanedCur = cleanSrcdoc(cur);
-              const next = mode === "inject"
-                ? (cleanedCur.length > 0 ? insertBootstrapBeforeScripts(transformSrcdocHtml(sanitizeSrcdocFontStyles(cleanedCur), "inject", depth + 1), getSboxBootstrap()) : cur)
-                : transformSrcdocHtml(cleanedCur, "clean", depth + 1);
+              const inject = mode === "inject" && cleanedCur.length > 0;
+              const child = rewriteSrcdocTree(inject ? sanitizeSrcdocFontStyles(cleanedCur) : cleanedCur, mode, depth + 1, remaining);
+              if (child === null) return null;
+              const next = inject ? insertBootstrapBeforeScripts(child, getSboxBootstrap()) : child;
               if (next !== cur) {
-                edits.push({ start: srcdocSpan.start, end: srcdocSpan.end, value: quoteHtmlAttr(next) });
+                const { start, end } = srcdocSpan;
+                const oldBytes = mode === "inject" ? htmlBytes(html.slice(start, end)) : 0;
+                const result = quoteSrcdoc(next, remaining + oldBytes, htmlBytes);
+                if (!result) return null;
+                remaining -= Math.max(0, result.bytes - oldBytes);
+                edits.push({ start, end, value: result.quoted });
               }
             }
             if (RAW_TAGS.has(tagName) || tagName === "iframe") {
@@ -944,14 +957,46 @@ module.exports = `  // --- screen ---
           return out + html.slice(cursor);
         };
 
+        // Validate cached originals against the current DOM value. Native
+        // removal, replacement and Attr edits may bypass Element setters.
         const rawSrcdocMap = new WeakMap();
-        const patchSrcdocValue = (el, val) => {
-          rawSrcdocMap.set(el, String(val));
-          if (typeof val === "string" && val.length > 0) {
-            const sanitized = transformSrcdocHtml(sanitizeSrcdocFontStyles(cleanSrcdoc(val)), "inject");
-            return insertBootstrapBeforeScripts(sanitized, getSboxBootstrap());
-          }
-          return val;
+        const readSrcdoc = (el, current) => {
+          const entry = rawSrcdocMap.get(el);
+          if (entry && current === entry.patched) return entry.raw;
+          if (entry) rawSrcdocMap.delete(el);
+          return cleanSrcdoc(current);
+        };
+        const patchSrcdocValue = (val) => {
+          if (typeof val !== "string" || !val || val.length > htmlLimit) return val;
+          const sanitized = sanitizeSrcdocFontStyles(cleanSrcdoc(val));
+          const tag = getSboxBootstrap();
+          const remaining = htmlLimit - htmlBytes(sanitized) - htmlBytes(tag);
+          if (remaining < 0) return val;
+          const child = rewriteSrcdocTree(sanitized, "inject", 1, remaining);
+          return child === null ? val : insertBootstrapBeforeScripts(child, tag);
+        };
+        const writeSrcdoc = (el, raw, write) => {
+          let patched = raw;
+          try { patched = patchSrcdocValue(raw); } catch (_) {}
+          const result = write(patched);
+          if (patched !== raw) rawSrcdocMap.set(el, { raw, patched });
+          else rawSrcdocMap.delete(el);
+          return result;
+        };
+        const attrValue = typeof Attr !== "undefined" && Object.getOwnPropertyDescriptor(Attr.prototype, "value");
+        const bindSrcdocAttr = (attr) => {
+          if (!attrValue?.get || !attrValue?.set || Object.hasOwn(attr, "value")) return;
+          try {
+            Object.defineProperty(attr, "value", {
+              configurable: true, enumerable: attrValue.enumerable,
+              get() { return readSrcdoc(this.ownerElement, attrValue.get.call(this)); },
+              set(val) {
+                const el = this.ownerElement;
+                if (!(el instanceof HTMLIFrameElement)) return attrValue.set.call(this, val);
+                return writeSrcdoc(el, val, patched => attrValue.set.call(this, patched));
+              },
+            });
+          } catch (_) {}
         };
         const srcdocDesc = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, "srcdoc");
         if (srcdocDesc && typeof srcdocDesc.set === "function") {
@@ -961,13 +1006,10 @@ module.exports = `  // --- screen ---
             configurable: true,
             enumerable: true,
             get: nativeGetter("srcdoc", function() {
-              if (rawSrcdocMap.has(this)) return rawSrcdocMap.get(this);
-              return cleanSrcdoc(origGetSrcdoc.call(this));
+              return readSrcdoc(this, origGetSrcdoc.call(this));
             }),
             set: nativeSetter("srcdoc", function(val) {
-              let patched = val;
-              try { patched = patchSrcdocValue(this, val); } catch (_) {}
-              return origSetSrcdoc.call(this, patched);
+              return writeSrcdoc(this, val, patched => origSetSrcdoc.call(this, patched));
             }),
           });
         }
@@ -975,10 +1017,7 @@ module.exports = `  // --- screen ---
           const origGetAttribute = Element.prototype.getAttribute;
           Element.prototype.getAttribute = nativeLike(function getAttribute(name, ...args) {
             const val = origGetAttribute.call(this, name, ...args);
-            if (isSrcdocName(name)) {
-              if (rawSrcdocMap.has(this)) return rawSrcdocMap.get(this);
-              return cleanSrcdoc(val);
-            }
+            if (isSrcdocName(name)) return readSrcdoc(this, val);
             return val;
           }, origGetAttribute, "getAttribute", 1);
         }
@@ -986,10 +1025,7 @@ module.exports = `  // --- screen ---
           const origGetAttributeNS = Element.prototype.getAttributeNS;
           Element.prototype.getAttributeNS = nativeLike(function getAttributeNS(ns, name, ...args) {
             const val = origGetAttributeNS.call(this, ns, name, ...args);
-            if (isSrcdocName(name)) {
-              if (rawSrcdocMap.has(this)) return rawSrcdocMap.get(this);
-              return cleanSrcdoc(val);
-            }
+            if (!ns && isSrcdocName(name)) return readSrcdoc(this, val);
             return val;
           }, origGetAttributeNS, "getAttributeNS", 2);
         }
@@ -997,16 +1033,7 @@ module.exports = `  // --- screen ---
           const origGetAttributeNode = Element.prototype.getAttributeNode;
           Element.prototype.getAttributeNode = nativeLike(function getAttributeNode(name, ...args) {
             const node = origGetAttributeNode.call(this, name, ...args);
-            if (node && isSrcdocName(name)) {
-              const rawVal = rawSrcdocMap.has(this) ? rawSrcdocMap.get(this) : cleanSrcdoc(node.value);
-              try {
-                Object.defineProperty(node, "value", {
-                  configurable: true,
-                  enumerable: true,
-                  get: nativeLike(function value() { return rawVal; }, null, "value", 0),
-                });
-              } catch (_) {}
-            }
+            if (node && !node.namespaceURI && isSrcdocName(name)) bindSrcdocAttr(node);
             return node;
           }, origGetAttributeNode, "getAttributeNode", 1);
         }
@@ -1014,9 +1041,7 @@ module.exports = `  // --- screen ---
           const origSetAttribute = Element.prototype.setAttribute;
           Element.prototype.setAttribute = nativeLike(function setAttribute(name, val, ...args) {
             if (isSrcdocName(name) && typeof HTMLIFrameElement !== "undefined" && this instanceof HTMLIFrameElement) {
-              let patched = val;
-              try { patched = patchSrcdocValue(this, val); } catch (_) {}
-              return origSetAttribute.call(this, name, patched, ...args);
+              return writeSrcdoc(this, val, patched => origSetAttribute.call(this, name, patched, ...args));
             }
             return origSetAttribute.call(this, name, val, ...args);
           }, origSetAttribute, "setAttribute", 2);
@@ -1025,9 +1050,7 @@ module.exports = `  // --- screen ---
           const origSetAttributeNS = Element.prototype.setAttributeNS;
           Element.prototype.setAttributeNS = nativeLike(function setAttributeNS(ns, name, val, ...args) {
             if (!ns && isSrcdocName(name) && typeof HTMLIFrameElement !== "undefined" && this instanceof HTMLIFrameElement) {
-              let patched = val;
-              try { patched = patchSrcdocValue(this, val); } catch (_) {}
-              return origSetAttributeNS.call(this, ns, name, patched, ...args);
+              return writeSrcdoc(this, val, patched => origSetAttributeNS.call(this, ns, name, patched, ...args));
             }
             return origSetAttributeNS.call(this, ns, name, val, ...args);
           }, origSetAttributeNS, "setAttributeNS", 3);
@@ -1036,21 +1059,19 @@ module.exports = `  // --- screen ---
           if (typeof Element !== "undefined" && typeof Element.prototype[methodName] === "function") {
             const origSetNode = Element.prototype[methodName];
             Element.prototype[methodName] = nativeLike(function (attr, ...args) {
-              if (attr && isSrcdocName(attr.name) && typeof HTMLIFrameElement !== "undefined" && this instanceof HTMLIFrameElement) {
-                const rawVal = String(attr.value || "");
-                const patched = patchSrcdocValue(this, rawVal);
-                if (patched !== rawVal) {
-                  try { attr.value = patched; } catch (_) {}
-                }
-                const res = origSetNode.call(this, attr, ...args);
-                try {
-                  Object.defineProperty(attr, "value", {
-                    configurable: true,
-                    enumerable: true,
-                    get: nativeLike(function value() { return rawVal; }, null, "value", 0),
-                  });
-                } catch (_) {}
-                return res;
+              if (attr && !attr.ownerElement && !attr.namespaceURI && isSrcdocName(attr.name)
+                && this instanceof HTMLIFrameElement && attrValue?.set) {
+                const raw = attr.value;
+                const result = writeSrcdoc(this, raw, patched => {
+                  if (patched !== raw) attrValue.set.call(attr, patched);
+                  try { return origSetNode.call(this, attr, ...args); }
+                  catch (error) {
+                    if (patched !== raw) attrValue.set.call(attr, raw);
+                    throw error;
+                  }
+                });
+                bindSrcdocAttr(attr);
+                return result;
               }
               return origSetNode.call(this, attr, ...args);
             }, origSetNode, methodName, 1);

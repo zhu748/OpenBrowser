@@ -70,8 +70,10 @@ async function applyWorkerNetworkOverride(runCommand, sessionId, requestHeaderRe
 async function ensureFontBlobBridgeBinding(invoke, fontBlobBridge) {
   if (!fontBlobBridge?.channelName) return;
   try {
-    await invoke('Runtime.addBinding', { name: fontBlobBridge.channelName }).catch(() => {});
-  } catch (_) {}
+    await invoke('Runtime.addBinding', { name: fontBlobBridge.channelName });
+  } catch (error) {
+    if (!/already (exists|registered|bound)/i.test(error?.message || '')) throw error;
+  }
 }
 
 // Stable identity of the document-start config. Two inject payloads built from the same
@@ -117,6 +119,7 @@ module.exports = {
     // stylesheet or sandboxed srcdoc iframe. It complements document hooks, which only see dynamic writes.
     // Keep Fetch interception gated on fontsEnabled so fontListMode="real" preserves incremental HTML streaming.
     const fontsEnabled = Boolean(fingerprint?.fonts && Array.isArray(fingerprint.fonts.list));
+    let reportedRewriteLimit = false;
     const fontResponseRewriter = createCssFontResponseRewriter({
       enabled: fontsEnabled,
       fontsEnabled,
@@ -125,6 +128,10 @@ module.exports = {
       sandboxConfig: fingerprint && typeof fingerprint === 'object' ? fingerprint : null,
       blockedFont: deriveFontPlaceholder(fingerprint),
       logger: (details) => {
+        if (details?.type === 'skip-rewrite-budget' && !reportedRewriteLimit) {
+          reportedRewriteLimit = true;
+          void fpLog('rewrite.budget-exceeded', { profileId: item.profile.id, resourceType: details.resourceType });
+        }
         if (['handle-error', 'enable-error', 'fulfill-error', 'continue-error'].includes(details?.type)) {
           const errMsg = String(details?.error || '');
           if (/Can only get response body|No resource with given identifier/i.test(errMsg)) {
@@ -236,7 +243,9 @@ module.exports = {
     const ownsConnection = (connection) => item.workerFingerprintConnection === connection;
     const isActive = (connection) => ownsConnection(connection)
       && !connection.closed && !item.stopping && !item.cleanedUp;
+    // Watch must defer to recovery from detach through the last attach reply.
     const pendingDetachChecks = new Map();
+    item.fingerprintRecoveries = pendingDetachChecks;
     const cancelDetachCheck = targetId => {
       const controller = pendingDetachChecks.get(targetId);
       pendingDetachChecks.delete(targetId);
@@ -311,7 +320,7 @@ module.exports = {
         batch.controller.abort();
       });
     };
-    const confirmDetachedTargetNeedsSession = async (state, connection) => {
+    const confirmDetachedTargetNeedsSession = async (state, connection, recover) => {
       if (!isActive(connection) || replacementFor(state)) return false;
       const { targetId } = state;
       cancelDetachCheck(targetId);
@@ -334,7 +343,9 @@ module.exports = {
         await delay(TARGET_DETACH_GRACE_MS, undefined, { signal: checkSignal });
         if (obsolete()) return false;
         const remaining = await needsSession();
-        return !obsolete() && remaining;
+        if (obsolete() || !remaining) return false;
+        if (recover) await recover(checkSignal, obsolete);
+        return true;
       } catch (error) {
         if (checkSignal.aborted) return false;
         throw error;
@@ -342,40 +353,43 @@ module.exports = {
         if (pendingDetachChecks.get(targetId) === controller) pendingDetachChecks.delete(targetId);
       }
     };
-    const confirmLostReadySession = async (state, connection) => {
-      if (!await confirmDetachedTargetNeedsSession(state, connection) || !isActive(connection) || replacementFor(state)) return;
-      try {
-        const reattached = await connection.command('Target.attachToTarget', {
-          targetId: state.targetId,
-          flatten: true,
-        }, { timeout: 3000, trackTimeouts: false });
-        if (!isActive(connection) || replacementFor(state)) return;
+    const confirmLostReadySession = (state, connection) => confirmDetachedTargetNeedsSession(
+      state, connection, async (signal, obsolete) => {
+        const { targetId } = state;
+        let reattached;
+        try {
+          reattached = await connection.command('Target.attachToTarget', {
+            targetId, flatten: true,
+          }, { timeout: 3000, trackTimeouts: false, signal });
+        } catch (error) {
+          if (obsolete() || /no target with given id|target closed/i.test(error.message)) return;
+          // A refused attach alone does not establish that the target closed.
+          const snapshot = await readTargets(connection, signal);
+          if (obsolete() || !targetNeedsSession(snapshot, state)) return;
+        }
+        if (obsolete()) return;
         if (reattached?.sessionId) {
-          if (!sessionStates.has(reattached.sessionId) && !targetSetup.has(reattached.sessionId)) {
-            const snapshot = await readTargets(connection);
-            const targetInfo = snapshot?.get(state.targetId) || {
-              targetId: state.targetId,
-              type: state.targetType || 'page',
-              url: '',
-            };
+          const { sessionId } = reattached;
+          if (targetSetup.has(sessionId)) return;
+          const snapshot = await readTargets(connection, signal);
+          if (obsolete() || !targetNeedsSession(snapshot, state) || targetSetup.has(sessionId)) return;
+          // A real attach event normally arrives before the command reply.
+          // Only synthesize it for a target confirmed to still exist.
+          const targetInfo = snapshot?.get(targetId);
+          if (targetInfo) {
             await onAttached({
               method: 'Target.attachedToTarget',
-              params: { sessionId: reattached.sessionId, targetInfo, waitingForDebugger: false },
+              params: { sessionId, targetInfo, waitingForDebugger: false },
             }, connection);
+            return;
           }
-          return;
         }
-      } catch (error) {
-        if (!isActive(connection) || replacementFor(state)) return;
-        if (/no target with given id|target closed|not found|cannot attach|session with given id/i.test(String(error?.message || error))) {
-          return;
-        }
-      }
-      if (!isActive(connection) || replacementFor(state)) return;
-      await this.handleBrowserGone(item.profile.id, item, 'fingerprint-session-detached', {
-        expected: false, error: 'A live target lost its verified fingerprint session', kill: true, waitForExit: true,
-      });
-    };
+        if (obsolete()) return;
+        await this.handleBrowserGone(item.profile.id, item, 'fingerprint-session-detached', {
+          expected: false, error: 'A live target lost its verified fingerprint session', kill: true, waitForExit: true,
+        });
+      },
+    );
 
     const onAttached = (event, connection) => {
       if (!isActive(connection)) return;
@@ -399,6 +413,8 @@ module.exports = {
       if (event?.method === 'Runtime.bindingCalled') {
         const bridge = item?.fontBlobBridge || item?.fingerprint?.fontBlobBridge || fingerprint?.fontBlobBridge;
         if (bridge?.channelName && event.params?.name === bridge.channelName) {
+          const owner = sessionStates.get(event.sessionId);
+          if (event.sessionId && !owner) return;
           (async () => {
             try {
               let parsed = null;
@@ -432,25 +448,18 @@ module.exports = {
                   : Function.prototype.toString;
                 Function.prototype.toString.call(targetFn, ${JSON.stringify(token)}, 'provideBytes', ${JSON.stringify(payload)});
               } catch (_) {}`;
-              const targetSessionId = event.sessionId;
-              const cmdOptions = targetSessionId ? { sessionId: targetSessionId, timeout: 8000 } : { timeout: 8000 };
-              const evalParams = {
-                expression: expr,
-                awaitPromise: false,
-                returnByValue: false,
-              };
-              if (event.params?.executionContextId != null) {
-                evalParams.contextId = event.params.executionContextId;
-              }
-              await connection.command('Runtime.evaluate', evalParams, cmdOptions).catch(async () => {
-                if (evalParams.contextId != null) {
-                  await connection.command('Runtime.evaluate', {
-                    expression: expr,
-                    awaitPromise: false,
-                    returnByValue: false,
-                  }, cmdOptions).catch(() => {});
+              const evaluate = params => owner
+                ? owner.command('Runtime.evaluate', params, { timeout: 8000 })
+                : connection.command('Runtime.evaluate', params, { timeout: 8000 });
+              const params = { expression: expr, awaitPromise: false, returnByValue: false };
+              const contextId = event.params?.executionContextId;
+              if (contextId == null) await evaluate(params);
+              else {
+                try { await evaluate({ ...params, contextId }); }
+                catch (_) {
+                  if (!owner?.reason && isActive(connection)) await evaluate(params);
                 }
-              });
+              }
             } catch (_) {}
           })();
           return;
@@ -544,6 +553,7 @@ module.exports = {
         forgetFingerprintTarget(connection, `target:${destroyedId}`);
         closePageFingerprintConnection(item, destroyedId);
         item.fpAppliedTargets?.delete(destroyedId);
+        item.fpTabFailures?.delete(destroyedId);
         if (destroyedId && item.attachedWorkerTargets) {
           item.attachedWorkerTargets.delete(destroyedId);
         }
@@ -753,6 +763,7 @@ module.exports = {
           if (pageLikeTypes.has(targetInfo.type) && targetId) {
             if (!item.fpAppliedTargets) item.fpAppliedTargets = new Set();
             item.fpAppliedTargets.add(targetId);
+            item.fpTabFailures?.delete(targetId);
             item.startupTabReadiness?.ready(targetId);
           }
           if (isInitial && !completedInitialTargets.has(targetId)) {

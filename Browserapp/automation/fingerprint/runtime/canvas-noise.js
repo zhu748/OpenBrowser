@@ -6,18 +6,12 @@ function createCanvasPixelNoise(stability, stableNow, amplitudeNow, noise, delta
   const maxWidth = Number(stability?.maxWidth) || 600;
   const maxHeight = Number(stability?.maxHeight) || 600;
 
-  return function applyCanvasPixelNoise(data, width, height, mark, originX = 0, originY = 0, neighborData = null, neighborWidth = 0, neighborHeight = 0, neighborOriginX = 0, neighborOriginY = 0) {
+  return function applyCanvasPixelNoise(data, width, height, mark, options = {}) {
     stableNow();
     perturbOpaqueEdgePixels(data, width, height, mark, {
-      originX,
-      originY,
+      ...options,
       maxWidth,
       maxHeight,
-      neighborData,
-      neighborWidth,
-      neighborHeight,
-      neighborOriginX,
-      neighborOriginY,
       amplitude: amplitudeNow(),
       mask: 1,
       noise,
@@ -55,13 +49,7 @@ const runtimeSource = `
         canvasImageWidth ? canvasImageWidth.call(image) : image.width,
         canvasImageHeight ? canvasImageHeight.call(image) : image.height,
         mark,
-        originX,
-        originY,
-        neighborData,
-        neighborWidth,
-        neighborHeight,
-        neighborOriginX,
-        neighborOriginY,
+        { originX, originY, neighborData, neighborWidth, neighborHeight, neighborOriginX, neighborOriginY },
       );
     } catch (_) {}
     return image;

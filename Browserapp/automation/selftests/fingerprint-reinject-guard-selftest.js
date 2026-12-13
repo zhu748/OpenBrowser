@@ -26,13 +26,17 @@ const ok = (name, cond) => { assert.ok(cond, name); console.log('  PASS  ' + nam
   const fpPath = require.resolve('../fingerprint');
   const realFingerprint = require(fpPath);
   const injectCalls = [];
+  let injectFailure;
   require.cache[fpPath] = {
     id: fpPath,
     filename: fpPath,
     loaded: true,
     exports: {
       ...realFingerprint,
-      applyFingerprintToTab: async (...args) => { injectCalls.push(args); },
+      applyFingerprintToTab: async (...args) => {
+        if (injectFailure) throw injectFailure;
+        injectCalls.push(args);
+      },
     },
   };
 
@@ -141,6 +145,14 @@ const ok = (name, cond) => { assert.ok(cond, name); console.log('  PASS  ' + nam
       ok('an attach owner appearing after the target snapshot also prevents competing injection', injectCalls.length === 0);
     } finally { cdp.tabs = steadyTabs; }
 
+    for (const method of ['Network.enable', 'Runtime.evaluate']) {
+      injectFailure = new Error('CDP timeout: ' + method);
+      try {
+        await assert.rejects(run(fpB, { appliedTargetIds: new Set(), trackOn: {}, phase: 'watch-ensure' }), injectFailure);
+        ok('an installation timeout rejects immediately: ' + method, true);
+      } finally { injectFailure = null; }
+    }
+
     const healthyCall = cdp.call;
     cdp.call = async (url, method, ...args) => { if (method === 'Runtime.evaluate') throw Error('intentional live delivery failure');return healthyCall(url, method, ...args); };
     try {
@@ -185,13 +197,22 @@ const ok = (name, cond) => { assert.ok(cond, name); console.log('  PASS  ' + nam
         fingerprintSessionStates: new Map([['attached', { targetId: 'T1', connection: attachedConnection, ready: true, reason: null }]]),
         fingerprintTargetSessions: new Map([['attached', { targetId: 'T1', type: 'page' }]]) };
       await run(fpB, { appliedTargetIds: new Set(['T2']), trackOn: trackOn2, phase: 'watch-ensure' });
-      ok('a CDP evaluate timeout is tolerated on its first sweep', true);
+      ok('a CDP evaluate timeout is tolerated on its first sweep', trackOn2.fpTabFailures.get('T1') === 1);
+      const timeout = Object.assign(new Error('deadline exceeded'), { code: 'CDP_COMMAND_TIMEOUT', method: 'Runtime.evaluate' });
+      cdp.call = async () => { throw timeout; };
+      await run(fpB, { appliedTargetIds: new Set(['T2']), trackOn: trackOn2, phase: 'watch-ensure' });
+      ok('a structured probe timeout does not depend on the message', trackOn2.fpTabFailures.get('T1') === 2);
+      await assert.rejects(run(fpB, { trackOn: trackOn2, phase: 'watch-ensure', verifyApplied: true }), timeout);
+      ok('explicit validation rejects immediately without incrementing the retry count', trackOn2.fpTabFailures.get('T1') === 2);
+      trackOn2.fpTabFailures.set('closed', 1);
+      await run(fpB, { trackOn: trackOn2, phase: 'watch-ensure', observedTabs: [] });
+      ok('the steady-state path prunes only disappeared targets', !trackOn2.fpTabFailures.has('closed') && trackOn2.fpTabFailures.has('T1'));
     } finally { cdp.call = healthyCall2; }
 
-    const log = fs.existsSync(process.env.OPENBROWSER_FP_LOG)
-      ? await fsp.readFile(process.env.OPENBROWSER_FP_LOG, 'utf8')
-      : '';
-    ok('guard passes stay out of the diagnostic log', !log.includes('"phase":"watch-ensure"') || log.split('\n').filter(Boolean).length < 40);
+    const logSize = () => fs.statSync(process.env.OPENBROWSER_FP_LOG).size;
+    const before = logSize();
+    await run(fpB, { appliedTargetIds: tracked.fpAppliedTargets, trackOn: tracked, phase: 'watch-ensure' });
+    ok('guard passes stay out of the diagnostic log', logSize() === before);
   } finally {
     cdp.tabs = originalTabs;
     cdp.call = originalCall;

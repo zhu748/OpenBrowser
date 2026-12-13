@@ -247,7 +247,9 @@ async function testLivenessReadsDoNotChangeCommandTimeouts() {
   socket.open();
   await opening;
   const expire = async (method, options) => {
-    const failed = assert.rejects(connection.command(method, {}, options), /CDP timeout/);
+    const failed = assert.rejects(connection.command(method, {}, options), {
+      code: 'CDP_COMMAND_TIMEOUT', method, message: 'CDP timeout: ' + method,
+    });
     connection.expireCommand(socket.sent.at(-1).id);
     await failed;
   };

@@ -50,7 +50,7 @@ module.exports = `  const canvasMark = Number(CFG.canvas?.mark) || 1;
       offscreen: true,
     });
     installBlobAndBitmapHooks(globalThis, replace, readback);
-    installVideoFrameCopy(globalThis.VideoFrame?.prototype, replace, (data, width, height) => canvasPixelNoise(data, width, height, canvasMark));
+    installVideoFrameCopy(globalThis.VideoFrame?.prototype, replace, (data, width, height, layout) => canvasPixelNoise(data, width, height, canvasMark, { layout }));
   }
   let sanitizeWorkerCanvasFont = null;
   if (CFG.fonts && Array.isArray(CFG.fonts.foreign) && CFG.fonts.foreign.length && globalThis.OffscreenCanvasRenderingContext2D?.prototype) {

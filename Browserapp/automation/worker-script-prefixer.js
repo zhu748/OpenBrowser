@@ -2,6 +2,7 @@
 
 // Chromium worker response delivery through the page Fetch domain. Request
 // headers have a separate owner; every response tracked here is released once.
+const { runCancellable } = require('../network/cdp-operation');
 const { injectWorkerSource, rewrittenScriptHeaders, isJavaScriptMime, MAX_WORKER_BYTES } = require('./worker-source');
 const WORKER_SCRIPT_PATTERN = /\.(?:js|mjs)(?:[?#]|$)/i;
 const TRANSIENT_ERRORS = /No resource with given identifier|Session (?:closed|with given id not found)|Target closed|Invalid InterceptionId/i;
@@ -55,7 +56,7 @@ class WorkerScriptPrefixer {
           if ((drop -= 1) <= 0) break;
         }
       }
-      this.requestStage.set(key, { sessionId: event.sessionId, networkId: event.params.networkId, canceled: false, source: this.source });
+      this.requestStage.set(key, { sessionId: event.sessionId, networkId: event.params.networkId, source: this.source });
     }
   }
 
@@ -74,16 +75,16 @@ class WorkerScriptPrefixer {
 
   cancelWhere(matches) {
     for (const map of [this.requestStage, this.inFlight]) {
-      for (const [key, state] of map) if (matches(state)) { state.canceled = true; map.delete(key); }
+      for (const [key, state] of map) if (matches(state)) {
+        map.delete(key);
+        state.controller?.abort();
+      }
     }
   }
 
   destroy() {
     this.destroyed = true;
-    for (const map of [this.requestStage, this.inFlight]) {
-      for (const state of map.values()) state.canceled = true;
-      map.clear();
-    }
+    this.cancelWhere(() => true);
     this.fulfilledUrls.clear();
   }
 
@@ -96,6 +97,7 @@ class WorkerScriptPrefixer {
     const state = this.requestStage.get(key);
     if (!state || this.destroyed) return Promise.resolve(false);
     this.requestStage.delete(key);
+    state.controller = new AbortController();
     this.inFlight.set(key, state);
     state.operation = Promise.resolve().then(() => this.rewrite(event, connection, state)).finally(() => {
       if (this.inFlight.get(key) === state) this.inFlight.delete(key);
@@ -107,9 +109,12 @@ class WorkerScriptPrefixer {
     const params = event.params;
     const requestId = params.requestId;
     const url = params.request?.url || '';
+    const { signal } = state.controller;
     const send = async (method, values) => {
-      if (state.canceled || this.destroyed) return null;
-      return connection.command(method, values, { sessionId: event.sessionId, timeout: this.commandTimeout });
+      if (signal.aborted || this.destroyed) return null;
+      return runCancellable(signal, () => connection.command(method, values, {
+        sessionId: event.sessionId, timeout: this.commandTimeout, signal,
+      }));
     };
     // Page scripts, redirects, failed responses, partial bodies and non-JS
     // extensionless resources must keep their original headers and native errors.
@@ -127,14 +132,17 @@ class WorkerScriptPrefixer {
       }
       if (Number(this.header(params, 'content-length')) > MAX_WORKER_BYTES) throw new Error('Worker response exceeds byte limit');
       const result = await send('Fetch.getResponseBody', { requestId });
-      if (state.canceled || this.destroyed) return true;
+      if (signal.aborted || this.destroyed) return true;
       if (!result || typeof result.body !== 'string') throw new Error('Worker response body is unavailable');
-      const original = Buffer.from(result.body, result.base64Encoded ? 'base64' : 'utf8');
-      if (original.length > MAX_WORKER_BYTES) throw new Error('Worker response exceeds byte limit');
+      // Content-Length can be absent or describe compressed bytes. Check the
+      // decoded size before allocating a buffer, and reuse CDP text directly.
+      const bytes = Buffer.byteLength(result.body, result.base64Encoded ? 'base64' : 'utf8');
+      if (bytes > MAX_WORKER_BYTES) throw new Error('Worker response exceeds byte limit');
+      const original = result.base64Encoded ? Buffer.from(result.body, 'base64') : result.body;
       const body = injectWorkerSource(original, state.source);
       await send('Fetch.fulfillRequest', { requestId, responseCode: params.responseStatusCode,
         responseHeaders: rewrittenScriptHeaders(params.responseHeaders, body.length), body: body.toString('base64') });
-      if (state.canceled || this.destroyed) return true;
+      if (signal.aborted || this.destroyed) return true;
       if (state.source === this.source) {
         if (this.fulfilledUrls.size >= this.maxFulfilledUrls) {
           let drop = Math.ceil(this.maxFulfilledUrls / 4);
@@ -148,10 +156,11 @@ class WorkerScriptPrefixer {
       try { this.logger?.({ type: 'worker-script-prefixed', url }); } catch (_) {}
       return true;
     } catch (error) {
-      if (state.canceled || this.destroyed || TRANSIENT_ERRORS.test(String(error.message))) return true;
+      if (signal.aborted || this.destroyed || TRANSIENT_ERRORS.test(String(error.message))) return true;
       try { await send('Fetch.failRequest', { requestId, errorReason: 'Aborted' }); }
       catch (failure) {
-        if (!TRANSIENT_ERRORS.test(String(failure.message)) && !state.canceled && !this.destroyed) error.fatal = true;
+        if (signal.aborted || this.destroyed) return true;
+        if (!TRANSIENT_ERRORS.test(String(failure.message))) error.fatal = true;
       }
       throw error;
     }

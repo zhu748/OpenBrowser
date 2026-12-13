@@ -1,5 +1,7 @@
 'use strict';
 
+const MAX_HTML_BYTES = 10 * 1024 * 1024;
+const MAX_SRCDOC_DEPTH = 16;
 const SPACE = /[\t\n\f\r ]/;
 const RAW = new Set(['script', 'textarea', 'title', 'xmp', 'iframe', 'noembed', 'noframes', 'noscript']);
 const entities = { amp: '&', quot: '"', apos: "'", lt: '<', gt: '>', colon: ':', comma: ',', Tab: '\t', NewLine: '\n' };
@@ -11,6 +13,25 @@ function decodeAttribute(value) {
   });
 }
 const quoteAttribute = (value) => '"' + value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;') + '"';
+// This function is also serialized into the document runtime. Count escaping
+// before allocating the expanded attribute, including both surrounding quotes.
+function quoteSrcdoc(value, limit, byteLength) {
+  let bytes = 2;
+  if (Number.isFinite(limit)) {
+    if (value.length + bytes > limit) return null;
+    bytes += byteLength(value);
+    if (bytes > limit) return null;
+    const pattern = /[&"<]/g;
+    let match;
+    while ((match = pattern.exec(value))) {
+      bytes += match[0] === '"' ? 5 : match[0] === '&' ? 4 : 3;
+      if (bytes > limit) return null;
+    }
+  }
+  const quoted = '"' + value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;') + '"';
+  return { quoted, bytes };
+}
+
 const boundary = (ch) => ch !== undefined && (SPACE.test(ch) || ch === '/' || ch === '>');
 
 function readTag(html, start) {
@@ -82,14 +103,27 @@ function rawEnd(html, name, from) {
 
 /** Visit real HTML style/link/meta elements while preserving raw text and
  * comments byte-for-byte. Edits apply to original ranges, never serialized DOM. */
-function rewriteHtmlStyles(html, rewriteCss, rewritePolicy, rewriteSrcdoc = null) {
+function rewriteHtmlStyles(html, rewriteCss, rewritePolicy, rewriteSrcdoc = null, maxBytes = MAX_HTML_BYTES) {
+  return rewriteDocument(html, rewriteCss, rewritePolicy, rewriteSrcdoc, maxBytes - Buffer.byteLength(html), 0);
+}
+
+// A child inherits the available space by value. Its serialized attribute
+// already includes all descendant growth, so only charge that to the parent.
+function rewriteDocument(html, rewriteCss, rewritePolicy, rewriteSrcdoc, remaining, depth) {
+  if (depth > MAX_SRCDOC_DEPTH || remaining < 0) return null;
   const activeTagPattern = rewriteSrcdoc
     ? /<(?:style|link|iframe|meta)(?=[\t\n\f\r />])/i
     : /<(?:style|link)(?=[\t\n\f\r />])/i;
   if (!activeTagPattern.test(html)) return { html, replacements: [], scriptAdditions: [] };
   const edits = [], replacements = [], policies = [], scriptAdditions = [];
+  const addEdit = (start, end, value) => {
+    const growth = Buffer.byteLength(value) - Buffer.byteLength(html.slice(start, end));
+    remaining -= Math.max(0, growth);
+    if (remaining >= 0) edits.push({ start, end, value });
+  };
   const cssType = (tag) => !tag.attrs.has('type') || /^\s*(?:text\/css\s*(?:;.*)?)?$/i.test(tag.attrs.get('type').value);
   for (let i = 0; i < html.length;) {
+    if (remaining < 0) return null;
     const start = html.indexOf('<', i);
     if (start < 0) break;
     if (html.startsWith('<!--', start)) {
@@ -114,7 +148,8 @@ function rewriteHtmlStyles(html, rewriteCss, rewritePolicy, rewriteSrcdoc = null
         if (srcdocAttr) {
           const sandboxAttr = tag.attrs.get('sandbox');
           const scriptsAllowed = !sandboxAttr || /(?:^|\s)allow-scripts(?:\s|$)/i.test(sandboxAttr.value);
-          const inner = rewriteHtmlStyles(srcdocAttr.value, rewriteCss, rewritePolicy, rewriteSrcdoc);
+          const inner = rewriteDocument(srcdocAttr.value, rewriteCss, rewritePolicy, rewriteSrcdoc, remaining, depth + 1);
+          if (!inner) return null;
           for (const pair of inner.replacements) replacements.push(pair);
           for (const added of (inner.scriptAdditions || [])) scriptAdditions.push(added);
           let nextSrcdoc = inner.html;
@@ -128,8 +163,13 @@ function rewriteHtmlStyles(html, rewriteCss, rewritePolicy, rewriteSrcdoc = null
             }
           }
           if (nextSrcdoc !== srcdocAttr.value) {
-            const replacementValue = srcdocAttr.hasEquals ? quoteAttribute(nextSrcdoc) : '=' + quoteAttribute(nextSrcdoc);
-            edits.push({ start: srcdocAttr.start, end: srcdocAttr.end, value: replacementValue });
+            const { start, end, hasEquals } = srcdocAttr;
+            const prefix = hasEquals ? '' : '=';
+            const oldBytes = Buffer.byteLength(html.slice(start, end));
+            const result = quoteSrcdoc(nextSrcdoc, remaining + oldBytes - prefix.length, Buffer.byteLength);
+            if (!result) return null;
+            remaining -= Math.max(0, result.bytes + prefix.length - oldBytes);
+            edits.push({ start, end, value: prefix + result.quoted });
           }
         }
       }
@@ -139,7 +179,7 @@ function rewriteHtmlStyles(html, rewriteCss, rewritePolicy, rewriteSrcdoc = null
       if (tag.name === 'style' && cssType(tag)) {
         const oldContent = html.slice(tag.end, contentEnd), newContent = rewriteCss(oldContent);
         if (newContent !== oldContent) {
-          edits.push({ start: tag.end, end: contentEnd, value: newContent });
+          addEdit(tag.end, contentEnd, newContent);
           replacements.push({ oldContent, newContent });
         }
       }
@@ -154,8 +194,8 @@ function rewriteHtmlStyles(html, rewriteCss, rewritePolicy, rewriteSrcdoc = null
         const base64 = /;base64$/i.test(meta);
         const css = base64 ? Buffer.from(raw, 'base64').toString('utf8') : decodeURIComponent(raw);
         const rewritten = rewriteCss(css);
-        if (rewritten !== css) edits.push({ start: href.start, end: href.end,
-          value: quoteAttribute(meta + ',' + (base64 ? Buffer.from(rewritten).toString('base64') : encodeURIComponent(rewritten))) });
+        if (rewritten !== css) addEdit(href.start, href.end,
+          quoteAttribute(meta + ',' + (base64 ? Buffer.from(rewritten).toString('base64') : encodeURIComponent(rewritten))));
       } catch (_) { /* preserve malformed data URLs */ }
     } else if (tag.name === 'meta'
       && /^content-security-policy$/i.test(tag.attrs.get('http-equiv')?.value || '')) {
@@ -163,13 +203,15 @@ function rewriteHtmlStyles(html, rewriteCss, rewritePolicy, rewriteSrcdoc = null
     }
   }
   for (const policy of policies) {
+    if (remaining < 0) return null;
     const rewritten = rewritePolicy(policy.value, replacements, scriptAdditions);
-    if (rewritten !== policy.value) edits.push({ start: policy.start, end: policy.end, value: quoteAttribute(rewritten) });
+    if (rewritten !== policy.value) addEdit(policy.start, policy.end, quoteAttribute(rewritten));
   }
+  if (remaining < 0) return null;
   edits.sort((a, b) => a.start - b.start);
   let out = '', cursor = 0;
   for (const edit of edits) { out += html.slice(cursor, edit.start) + edit.value; cursor = edit.end; }
   return { html: edits.length ? out + html.slice(cursor) : html, replacements, scriptAdditions };
 }
 
-module.exports = { rewriteHtmlStyles };
+module.exports = { rewriteHtmlStyles, quoteSrcdoc, MAX_HTML_BYTES, MAX_SRCDOC_DEPTH };

@@ -8,6 +8,7 @@
  */
 
 const cdp = require('../cdp');
+const { isCommandTimeout } = require('../network/cdp-connection');
 const { applyFingerprintToTab, buildFingerprint } = require('../automation/fingerprint');
 const { resolveProfileTimezone } = require('../automation/locale-from-country');
 const { fpLog, summarizeFp, logPath: fingerprintLogPath } = require('../automation/fingerprint-debug-log');
@@ -33,7 +34,7 @@ module.exports = {
     signal?.throwIfAborted();
     const watch = phase === 'watch-ensure';
     const trackOn = options.trackOn;
-    const pending = new Set();
+    const pending = new Set(watch ? trackOn?.fingerprintRecoveries?.keys() : undefined);
     if (watch) for (const state of trackOn?.fingerprintSessionStates?.values() || []) {
       if (!state.ready && isActiveFingerprintSession(trackOn, state)) pending.add(state.targetId);
     }
@@ -42,6 +43,7 @@ module.exports = {
     // Recheck the live owner only on the direct fallback path.
     function hasAttachedOwner(targetId) {
       if (!watch) return false;
+      if (trackOn?.fingerprintRecoveries?.has(targetId)) return true;
       for (const state of trackOn?.fingerprintSessionStates?.values() || []) {
         if (state.targetId === targetId && isActiveFingerprintSession(trackOn, state)) return true;
       }
@@ -79,6 +81,9 @@ module.exports = {
     }
     function pruneAppliedTargets() {
       const liveIds = liveTargetIds();
+      for (const id of trackOn?.fpTabFailures?.keys() || []) {
+        if (!liveIds.has(id)) trackOn.fpTabFailures.delete(id);
+      }
       for (const id of applied) {
         if (!liveIds.has(id)) applied.delete(id);
       }
@@ -87,7 +92,10 @@ module.exports = {
     // previous behaviour, while a real config change forces every live tab to be re-applied.
     const configChanged = Boolean(options.appliedFingerprintHash)
       && options.appliedFingerprintHash !== fpHash();
-    if (configChanged) applied.clear();
+    if (configChanged) {
+      applied.clear();
+      trackOn?.fpTabFailures?.clear();
+    }
     // The browser-level Fetch owner handles access policy and persona headers
     // together. Startup may validate it on blank tabs before that owner exists;
     // all subsequent restricted browsing requires the live owner.
@@ -124,7 +132,10 @@ module.exports = {
     }
     async function invokeFlat(targetId, sessionId, method, params, timeout) {
       assertFlatTarget(targetId, sessionId);
-      const result = await flatConnection.command(method, params, { sessionId, timeout, signal });
+      const owner = trackOn.fingerprintSessionStates?.get(sessionId);
+      const result = owner?.connection === flatConnection && owner.command
+        ? await owner.command(method, params, { timeout, signal })
+        : await flatConnection.command(method, params, { sessionId, timeout, signal });
       assertFlatTarget(targetId, sessionId);
       return result;
     }
@@ -218,6 +229,7 @@ module.exports = {
         await log('inject.skip-tab', { phase, profileId: profile.id, tabId: tab.id, url: tab.url, reason: 'already-applied' });
         continue;
       }
+      let verifying = false;
       try {
         const connection = flat ? flatConnection : await openFallback(tab);
         const invoke = (method, params, timeout = 8000) => flat
@@ -238,6 +250,7 @@ module.exports = {
         // installation check. Verify live values there, and require the
         // installation check on documents owned by the browser or workspace.
         const controlled = isEphemeralDocumentUrl(tab.url) || this.isStartPageUrl?.(tab.url);
+        verifying = true;
         const probe = await invoke('Runtime.evaluate', {
           expression: controlled ? (controlledProbe ??= buildDocumentDeliveryProbe(fp)) : LIVE_PROBE_EXPRESSION,
           returnByValue: true, awaitPromise: true,
@@ -251,6 +264,7 @@ module.exports = {
           error.mismatches = verified.mismatches;
           throw error;
         }
+        verifying = false;
         if (options.trackOn && verified.warnings.length) {
           options.trackOn.fingerprintWarnings = [...new Set([
             ...(options.trackOn.fingerprintWarnings || []), ...verified.warnings,
@@ -271,10 +285,11 @@ module.exports = {
         applied.add(tab.id);
         verifiedTabs += 1;
         // A recovered tab clears its watch-phase failure history.
-        if (watch && trackOn?.fpTabFailures?.has(tab.id)) trackOn.fpTabFailures.delete(tab.id);
+        trackOn?.fpTabFailures?.delete(tab.id);
       } catch (error) {
         signal?.throwIfAborted();
-        const replaced = () => flat ? hasVerifiedReplacement(tab.id, flat.sessionId)
+        const replaced = () => flat
+          ? ((watch && !options.verifyApplied && trackOn?.fingerprintRecoveries?.has(tab.id)) || hasVerifiedReplacement(tab.id, flat.sessionId))
           : (error?.code === 'FINGERPRINT_FALLBACK_RETIRED' || hasAttachedOwner(tab.id));
         if (replaced()) {
           await log('inject.defer-tab', { phase, profileId: profile.id, tabId: tab.id, reason: 'auto-attach-owner' });
@@ -297,22 +312,11 @@ module.exports = {
           trackOn?.fpTabFailures?.delete(tab.id);
           continue;
         }
-        // Watch-phase tolerance: a transient timeout or probe exception on one live
-        // tab (long task blocking the 8s evaluate, a site replacing the probe
-        // surface) must not take the whole environment down on its first occurrence.
-        // The tab is retried on the next sweep and the failure only escalates after
-        // consecutive sweeps - startup phases and explicit verification passes
-        // (verifyApplied) keep the immediate fail-closed throw.
-        // Tolerable is only the *verification* class: a CDP timeout
-        // (connection.command deadline) or a delivery-verification failure
-        // (probe ran, values mismatched / surface replaced). Transport-level
-        // errors - the command itself rejecting, a dropped socket, a broken
-        // session - mean delivery cannot run at all and stay fail-closed:
-        // swallowing them would silently leave a tab un-fingerprinted while
-        // reporting the environment as healthy (reinject-guard contract).
-        const transientDeliveryFailure = error?.code === 'FINGERPRINT_DELIVERY_FAILED'
-          || /^CDP timeout:/.test(String(error?.message || ''));
-        if (watch && !options.verifyApplied && transientDeliveryFailure && trackOn) {
+        // Only the final probe may be retried. Installing the script also
+        // calls Runtime.evaluate, but a timeout there leaves execution unknown.
+        const transientProbe = verifying && (error?.code === 'FINGERPRINT_DELIVERY_FAILED'
+          || isCommandTimeout(error, 'Runtime.evaluate'));
+        if (watch && !options.verifyApplied && transientProbe && trackOn) {
           const failures = trackOn.fpTabFailures || (trackOn.fpTabFailures = new Map());
           const count = (failures.get(tab.id) || 0) + 1;
           failures.set(tab.id, count);

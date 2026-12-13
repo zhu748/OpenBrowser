@@ -1,5 +1,15 @@
 'use strict';
 
+function commandTimeout(method) {
+  return Object.assign(new Error(`CDP timeout: ${method}`), { code: 'CDP_COMMAND_TIMEOUT', method });
+}
+
+// Dedicated transports and older integrations may provide only the message.
+function isCommandTimeout(error, method) {
+  if (error?.code) return error.code === 'CDP_COMMAND_TIMEOUT' && error.method === method;
+  return error?.message === 'CDP timeout: ' + method;
+}
+
 /** A multiplexed CDP transport. Pooling and browser discovery live in cdp.js. */
 class PersistentConnection {
   constructor(webSocketUrl, options = {}) {
@@ -84,7 +94,7 @@ class PersistentConnection {
     try { payload = JSON.stringify(message); }
     catch (error) { return Promise.reject(error); }
     if (signal?.aborted) return Promise.reject(signal.reason);
-    if (performance.now() >= deadline) return Promise.reject(new Error(`CDP timeout: ${method}`));
+    if (performance.now() >= deadline) return Promise.reject(commandTimeout(method));
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => this.expireCommand(id), Math.max(0, Math.ceil(deadline - performance.now())));
       const abort = () => this.takePending(id)?.reject(signal.reason);
@@ -110,7 +120,7 @@ class PersistentConnection {
   expireCommand(id) {
     const pending = this.takePending(id);
     if (!pending) return;
-    const error = new Error(`CDP timeout: ${pending.method}`);
+    const error = commandTimeout(pending.method);
     pending.reject(error);
     // Timer and late-response expiry share the same retirement policy.
     if (!pending.trackTimeouts) return; // Liveness callers handle their own timeout policy.
@@ -146,4 +156,4 @@ class PersistentConnection {
   close() { this.terminate(new Error('CDP persistent connection closed')); }
 }
 
-module.exports = { PersistentConnection };
+module.exports = { PersistentConnection, isCommandTimeout };

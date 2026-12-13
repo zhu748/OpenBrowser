@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const { sanitizeCss, sanitizeHtml, updateCspHeaders, CssFontResponseRewriter } = require('../css-font-response-rewrite');
+const { rewriteHtmlStyles, MAX_SRCDOC_DEPTH } = require('../html-font-parser');
 const allowed = new Set(['arial', 'segoe ui']);
 const sanitize = (css) => sanitizeCss(css, allowed, 'Blocked');
 
@@ -91,6 +92,54 @@ async function main() {
     await writer.handleEvent(event('skip', extra), { command: async (method) => { calls.push(method); return {}; } });
     assert.deepEqual(calls, ['Fetch.continueRequest'], 'redirects, bodyless and unsupported resources stay native');
   }
+  const iframe = '<iframe srcdoc="你好"></iframe>';
+  const sandboxFingerprint = { platform: 'Win32' };
+  const single = sanitizeHtml(iframe, allowed, 'Blocked', null, { sandboxFingerprint });
+  assert.ok(single.length > iframe.length);
+  const limit = Buffer.byteLength(single);
+  for (const [body, maxBodySize, expected] of [
+    [iframe, limit, 'Fetch.fulfillRequest'],
+    [iframe, limit - 1, 'Fetch.continueRequest'],
+    [iframe.repeat(2), limit + 100, 'Fetch.continueRequest'],
+  ]) {
+    const commands = [], log = [];
+    const rewriter = new CssFontResponseRewriter({ sandboxConfig: sandboxFingerprint, maxBodySize,
+      logger: detail => log.push(detail.type) });
+    await rewriter.handleEvent(event('html', { resourceType: 'Document',
+      responseHeaders: [{ name: 'Content-Type', value: 'text/html' }] }), {
+      async command(method) {
+        commands.push(method);
+        return method === 'Fetch.getResponseBody' ? { body } : {};
+      },
+    });
+    assert.deepEqual(commands, ['Fetch.getResponseBody', expected]);
+    assert.equal(log.includes('skip-rewrite-budget'), expected === 'Fetch.continueRequest');
+    assert.equal(rewriter.inFlightRequests.size, 0);
+  }
+  const nest = text => '<iframe srcdoc="' + text.replaceAll('&', '&amp;').replaceAll('"', '&quot;') + '"></iframe>';
+  for (const source of [nest(nest('你好🌐<&"')), nest(nest(nest('边界'))).repeat(2)]) {
+    const rewrite = maxBodySize => sanitizeHtml(source, allowed, 'Blocked', null, { sandboxFingerprint, maxBodySize });
+    const expected = rewrite();
+    const bytes = Buffer.byteLength(expected);
+    assert.ok(bytes > Buffer.byteLength(source));
+    assert.equal(rewrite(bytes), expected, 'nested growth is charged once per serialized attribute');
+    assert.equal(rewrite(bytes - 1), source, 'one byte over budget must discard all edits');
+  }
+  let depthLimit = 'ok';
+  for (let i = 0; i < MAX_SRCDOC_DEPTH; i++) depthLimit = nest(depthLimit);
+  const transform = html => rewriteHtmlStyles(html, value => value, value => value, value => value + '!');
+  assert.ok(transform(depthLimit));
+  assert.equal(transform(nest(depthLimit)), null);
+  let nested = 'hello';
+  for (let i = 0; i < 18; i++) {
+    nested = '<iframe srcdoc="' + nested.replaceAll('&', '&amp;').replaceAll('"', '&quot;') + '"></iframe>';
+  }
+  let additions = 0;
+  assert.equal(sanitizeHtml(nested, allowed, 'Blocked', null, {
+    sandboxFingerprint, onScriptAdded: () => { additions++; },
+  }), nested);
+  assert.equal(additions, 0, 'a cancelled rewrite publishes no CSP updates');
+
   const deferred = new Map(), calls = [];
   const writer = new CssFontResponseRewriter();
   const connection = { command: async (method, params, options) => {
@@ -142,8 +191,13 @@ async function main() {
     return {};
   } });
   assert.deepEqual(fallbackMethods, ['Fetch.continueRequest', 'Fetch.continueRequest', 'Fetch.failRequest']);
-  const hanging = passthrough.handleEvent(redirect, { command: () => new Promise(() => {}) });
+  let transportSignal;
+  const hanging = passthrough.handleEvent(redirect, { command(method, params, options) {
+    transportSignal = options.signal;
+    return new Promise(() => {});
+  } });
   passthrough.cleanupSession('redirect');
+  assert.ok(transportSignal.aborted);
   await hanging;
   assert.equal(passthrough.operations.size, 0, 'detach settles a hung continuation');
   let fulfilled;

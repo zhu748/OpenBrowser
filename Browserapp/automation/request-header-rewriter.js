@@ -10,6 +10,7 @@
  * supplied by the host; user-agent and url-access-policy own the pure parsing.
  */
 
+const { runCancellable } = require('../network/cdp-operation');
 const { buildUaProfile, cdpUserAgentOverride, buildAcceptLanguageHeader } = require('./user-agent');
 const { compileUrlAccessPolicy, blockedPageHtml } = require('./url-access-policy');
 const { NETWORK_INFO_FIELDS } = require('./fingerprint/delivery-probe');
@@ -185,7 +186,7 @@ class RequestHeaderRewriter {
     const reqs = this.inFlightBySession.get(sessionId);
     if (reqs) {
       for (const rid of reqs) {
-        this.operations.get(rid)?.cancel();
+        this.operations.get(rid)?.abort();
         this.operations.delete(rid);
         this.inFlight.delete(rid);
       }
@@ -195,7 +196,7 @@ class RequestHeaderRewriter {
 
   destroy() {
     this.destroyed = true;
-    for (const operation of this.operations.values()) operation.cancel();
+    for (const operation of this.operations.values()) operation.abort();
     this.operations.clear();
     this.inFlight.clear();
     this.inFlightBySession.clear();
@@ -206,31 +207,19 @@ class RequestHeaderRewriter {
     const { requestId, request, responseStatusCode, responseErrorReason } = event.params;
     const sessionId = event.sessionId;
     if (!requestId || responseStatusCode != null || responseErrorReason != null) return;
-    const key = sessionId ? `${sessionId}:${requestId}` : requestId;
+    const key = JSON.stringify([sessionId || '', requestId]);
     // Duplicate notifications must never resume a pending request with raw headers.
     if (this.inFlight.has(key)) return this.operations.get(key)?.promise;
-    const operation = { cancelled: false, reject: null, cancel() {
-      this.cancelled = true;
-      this.reject?.(new Error('Request session was closed'));
-    } };
+    const operation = new AbortController();
     this.operations.set(key, operation);
     this.inFlight.add(key);
     if (sessionId) {
       if (!this.inFlightBySession.has(sessionId)) this.inFlightBySession.set(sessionId, new Set());
       this.inFlightBySession.get(sessionId).add(key);
     }
-    const send = async (method, params) => {
-      if (operation.cancelled) throw new Error('Request session was closed');
-      let timer;
-      try {
-        return await new Promise((resolve, reject) => {
-          operation.reject = reject;
-          timer = setTimeout(() => reject(new Error(`Request rewrite timeout: ${method}`)), this.commandTimeout);
-          timer.unref?.();
-          this._sendCommand(connection, method, params, { sessionId, timeout: this.commandTimeout }).then(resolve, reject);
-        });
-      } finally { clearTimeout(timer); operation.reject = null; }
-    };
+    const send = (method, params) => runCancellable(operation.signal, signal =>
+      this._sendCommand(connection, method, params, { sessionId, timeout: this.commandTimeout, signal }),
+      this.commandTimeout, `Request rewrite timeout: ${method}`);
     operation.promise = (async () => {
       try {
         const policy = this.refreshUrlPolicy();
@@ -252,22 +241,24 @@ class RequestHeaderRewriter {
           });
         }
       } catch (error) {
-        if (operation.cancelled || ENDED_INTERCEPTION.test(error.message)) return;
+        if (operation.signal.aborted || ENDED_INTERCEPTION.test(error.message)) return;
         try { this.logger?.({ type: 'request-rewrite-error', error: error.message }); } catch (_) {}
         try {
           await send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' });
         } catch (blockError) {
           // A detached session or an already completed request has no pause left to release.
-          if (!operation.cancelled && !ENDED_INTERCEPTION.test(blockError.message)) {
+          if (!operation.signal.aborted && !ENDED_INTERCEPTION.test(blockError.message)) {
             try { this.onFatalError?.(blockError); } catch (_) {}
           }
         }
       } finally {
-        this.operations.delete(key);
-        this.inFlight.delete(key);
-        const requests = this.inFlightBySession.get(sessionId);
-        requests?.delete(key);
-        if (requests?.size === 0) this.inFlightBySession.delete(sessionId);
+        if (this.operations.get(key) === operation) {
+          this.operations.delete(key);
+          this.inFlight.delete(key);
+          const requests = this.inFlightBySession.get(sessionId);
+          requests?.delete(key);
+          if (requests?.size === 0) this.inFlightBySession.delete(sessionId);
+        }
       }
     })();
     return operation.promise;

@@ -279,6 +279,7 @@ const SUITE = [
   ['selftest:runtimepolicy', 'automation/selftests/runtime-policy-selftest.js'],
   ['selftest:urlpolicy', 'automation/selftests/url-access-policy-selftest.js'],
   ['selftest:mobilepersonas', 'automation/selftests/mobile-personas-selftest.js'],
+  ['selftest:reinject', 'automation/selftests/fingerprint-reinject-guard-selftest.js'],
   ['selftest:fpdeliveryboundaries', 'automation/selftests/fingerprint-delivery-boundaries-selftest.js'],
   ['selftest:profilebatch', 'automation/selftests/profile-batch-unit-selftest.js'],
   ['selftest:syncbackpressure', 'automation/selftests/sync-backpressure-unit-selftest.js'],

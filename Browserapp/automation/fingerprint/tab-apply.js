@@ -11,6 +11,7 @@ const { buildInjectionScript, injectSourceKeyCached, injectionCacheKeyFor } = re
 const { resolveProfileGeolocation } = require('./geolocation-policy');
 const { resolveProfileTimezone } = require('../locale-from-country');
 const { assertFingerprintConsistency } = require('./persona');
+const { isCommandTimeout } = require('../../network/cdp-connection');
 const { injectionTimezone } = require('./injection-config');
 
 // Registrations belong to a CDP connection/session, not just a target ID.
@@ -128,7 +129,7 @@ async function applyToTarget(cdpCall, webSocketDebuggerUrl, fp, profile, options
   // Page domain must be enabled or addScriptToEvaluateOnNewDocument is a no-op on some hosts.
   // Await before firing downstream overrides so cancellation/stalls stop immediately on Page.enable.
   if (refreshDocument) {
-    await invoke('Page.enable', {}).catch(() => {});
+    await softOverride('Page.enable', {});
   }
 
   const preRegistrationTasks = [];
@@ -300,7 +301,7 @@ async function applyToTarget(cdpCall, webSocketDebuggerUrl, fp, profile, options
       } catch (error) {
         // Chromium may have installed the script already. Its unknown ID
         // cannot be removed or safely replaced on this target.
-        if (error?.message === 'CDP timeout: ' + register) throw unconfirmedRegistration(error);
+        if (isCommandTimeout(error, register)) throw unconfirmedRegistration(error);
         registrationError = error;
         if (attempt === 0) await invoke('Page.enable', {});
         continue;

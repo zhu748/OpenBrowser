@@ -11,9 +11,10 @@
  */
 
 const crypto = require('crypto');
+const { runCancellable } = require('../network/cdp-operation');
 const { deriveFontPlaceholder } = require('./font-placeholder');
 const { sanitizeFontCss } = require('./css-font-parser');
-const { rewriteHtmlStyles } = require('./html-font-parser');
+const { rewriteHtmlStyles, MAX_HTML_BYTES } = require('./html-font-parser');
 const { BoundedLru } = require('./bounded-lru');
 const {
   buildSandboxBootstrapInlineCode,
@@ -22,7 +23,6 @@ const {
 } = require('./fingerprint/runtime/sbox-bootstrap');
 
 const DEFAULT_BLOCKED_FONT = deriveFontPlaceholder('response-rewrite-default');
-const DEFAULT_MAX_BODY_SIZE = 10 * 1024 * 1024; // 10 MB limit to prevent excessive memory usage
 // Static stylesheet transforms can be shared across tabs. Cache only CSS, not
 // HTML documents or request headers, with policy+content isolation and a hard cap.
 const stylesheetTransforms = new BoundedLru({ maxEntries: 128, maxBytes: 8 * 1024 * 1024,
@@ -124,6 +124,8 @@ function sanitizeHtml(html, allowedFamilies, blockedFont = DEFAULT_BLOCKED_FONT,
   const headerCsps = Array.isArray(options?.headerCsps) ? options.headerCsps : [];
   const bridgeToken = options?.bridgeToken || '';
   const rewriteCss = (css) => (fontsEnabled ? sanitizeCss(css, allowedFamilies, blockedFont) : css);
+  // Reuse identical scripts within one response only. CSP nonces can vary.
+  let cachedNonce, cachedTag, cachedBody;
   const rewriteSrcdoc = sandboxFingerprint
     ? (innerHtml, ctx) => {
         if (!innerHtml) return innerHtml;
@@ -133,12 +135,15 @@ function sanitizeHtml(html, allowedFamilies, blockedFont = DEFAULT_BLOCKED_FONT,
         if (cspBlocksInlineWithoutNonceOrHash(allCsps) === 'none') return innerHtml;
         const nonces = extractCspScriptNonces(allCsps);
         const nonce = nonces[0] || '';
-        const scriptTag = buildSandboxBootstrapScript(sandboxFingerprint, { bridgeToken, nonce });
-        if (!scriptTag) return innerHtml;
-        const scriptBody = nonce ? null : buildSandboxBootstrapInlineCode(sandboxFingerprint, bridgeToken);
+        if (nonce !== cachedNonce) {
+          cachedTag = buildSandboxBootstrapScript(sandboxFingerprint, { bridgeToken, nonce });
+          cachedNonce = nonce;
+        }
+        if (!cachedTag) return innerHtml;
+        if (!nonce) cachedBody ??= buildSandboxBootstrapInlineCode(sandboxFingerprint, bridgeToken);
         return {
-          html: insertBootstrapBeforeScripts(innerHtml, scriptTag),
-          scriptBody,
+          html: insertBootstrapBeforeScripts(innerHtml, cachedTag),
+          scriptBody: nonce ? null : cachedBody,
         };
       }
     : null;
@@ -146,8 +151,13 @@ function sanitizeHtml(html, allowedFamilies, blockedFont = DEFAULT_BLOCKED_FONT,
     html,
     rewriteCss,
     (policy, replacements, scriptAdditions) => updateCspHeaders([{ name: 'content-security-policy', value: policy }], replacements, scriptAdditions)[0].value,
-    rewriteSrcdoc
+    rewriteSrcdoc,
+    options.maxBodySize
   );
+  if (!result) {
+    options.onBudgetExceeded?.();
+    return html;
+  }
   for (const pair of result.replacements) if (typeof onStyleReplaced === 'function') onStyleReplaced(pair.oldContent, pair.newContent);
   if (typeof options?.onScriptAdded === 'function' && Array.isArray(result.scriptAdditions)) {
     for (const scriptBody of result.scriptAdditions) {
@@ -232,7 +242,7 @@ function updateCspHeaders(headers, styleReplacements, scriptAdditions = []) {
         }
         const alg = dirAlgs[0] || 'sha256';
         let out = part;
-        for (const code of validScripts) {
+        for (const code of new Set(validScripts)) {
           const h = `'${alg}-${styleDigest(code, alg)}'`;
           if (!tokenSet.has(h)) {
             out += ' ' + h;
@@ -281,7 +291,7 @@ class CssFontResponseRewriter {
    */
   constructor(options = {}) {
     this.allowedFamilies = normalizePersonaFontSet(options.personaFonts);
-    this.maxBodySize = Number(options.maxBodySize) || DEFAULT_MAX_BODY_SIZE;
+    this.maxBodySize = Number(options.maxBodySize) || MAX_HTML_BYTES;
     this.blockedFont = options.blockedFont || deriveFontPlaceholder(options.fingerprint || options.seed || options.personaFonts || DEFAULT_BLOCKED_FONT);
     this.policyCacheKey = JSON.stringify([[...this.allowedFamilies].sort(), this.blockedFont]);
     this.fontsEnabled = options.fontsEnabled !== undefined
@@ -392,7 +402,7 @@ class CssFontResponseRewriter {
     const key = JSON.stringify([sessionId || '', requestId]);
     const pending = this.operations.get(key);
     if (pending) return pending.promise;
-    const state = { cancelled: false, cleanup: null, promise: null };
+    const state = new AbortController();
     this.operations.set(key, state);
 
     this.inFlightRequests.add(key);
@@ -406,8 +416,6 @@ class CssFontResponseRewriter {
     }
 
     state.promise = (async () => {
-      const retired = Promise.withResolvers();
-      state.cleanup = retired.resolve;
       const forget = () => {
         if (this.operations.get(key) !== state) return;
         this.inFlightRequests.delete(key);
@@ -417,20 +425,13 @@ class CssFontResponseRewriter {
           if (!tracked.size) this.inFlightBySession.delete(sessionId);
         }
       };
-      const active = () => !state.cancelled && !this.destroyed;
+      const active = () => !state.signal.aborted && !this.destroyed;
       const guardedSend = async (method, params = {}, options = {}) => {
         if (!active()) return null;
         const budget = Number(options.timeout) || 6000;
-        let timer;
-        const deadline = new Promise((_resolve, reject) => {
-          timer = setTimeout(() => reject(new Error('Font response command timed out: ' + method)), budget + 2000);
-          timer.unref?.();
-        });
-        try {
-          return await Promise.race([this._sendCommand(connection, method, params, options), deadline, retired.promise]);
-        } finally {
-          clearTimeout(timer);
-        }
+        return runCancellable(state.signal, signal =>
+          this._sendCommand(connection, method, params, { ...options, signal }),
+          budget + 2000, 'Font response command timed out: ' + method);
       };
       const doContinue = async () => {
         try {
@@ -546,6 +547,8 @@ class CssFontResponseRewriter {
         let rewritten = bodyText;
         if (isHtml) {
           rewritten = sanitizeHtml(bodyText, this.allowedFamilies, this.blockedFont, onStyleReplaced, {
+            maxBodySize: this.maxBodySize,
+            onBudgetExceeded: () => this._log('skip-rewrite-budget', { resourceType, size: bodyBytes }),
             fontsEnabled: this.fontsEnabled,
             sandboxFingerprint: this.sandboxFingerprint,
             headerCsps,
@@ -567,6 +570,11 @@ class CssFontResponseRewriter {
         //   so the fulfilled payload is uncompressed identity stream.
         // - Strip Transfer-Encoding (chunked) as the body is delivered as a single entity.
         // - Update Content-Security-Policy if style or srcdoc script hashes changed.
+        const outputBytes = Buffer.byteLength(rewritten, 'utf8');
+        if (outputBytes > this.maxBodySize) {
+          this._log('skip-rewrite-budget', { resourceType, size: outputBytes });
+          return await doContinue();
+        }
         const newBodyBuffer = Buffer.from(rewritten, 'utf8');
         let fulfilledHeaders = (responseHeaders || []).filter((h) => {
           const lower = h.name.toLowerCase();
@@ -611,6 +619,7 @@ class CssFontResponseRewriter {
         });
 
       } catch (err) {
+        if (!active()) return;
         this._log('handle-error', { error: err.message, url: request?.url });
         await doContinue();
       } finally {
@@ -633,7 +642,7 @@ class CssFontResponseRewriter {
     // that still belongs to a live tab, which would hide that tab's requests from the counters.
     for (const key of [...tracked]) {
       const state = this.operations.get(key);
-      if (state) { state.cancelled = true; state.cleanup?.(); this.operations.delete(key); }
+      if (state) { state.abort(); this.operations.delete(key); }
       this.inFlightRequests.delete(key);
     }
     this.inFlightBySession.delete(sessionId);
@@ -641,7 +650,7 @@ class CssFontResponseRewriter {
 
   destroy() {
     this.destroyed = true;
-    for (const state of this.operations.values()) { state.cancelled = true; state.cleanup?.(); }
+    for (const state of this.operations.values()) { state.abort(); }
     this.operations.clear();
     this.inFlightRequests.clear();
     this.inFlightBySession.clear();

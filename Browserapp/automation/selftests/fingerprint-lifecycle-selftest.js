@@ -10,7 +10,7 @@ const { pageFingerprintConnection, confirmPageFingerprintConnection,
 const cdp = require('../../cdp');
 const { applyTargetRuntimePolicy, forgetTargetRuntimePolicy } = require('../../engine/runtime-policy');
 const { PersistentConnection } = require('../../network/cdp-connection');
-const { applyFingerprintToSession, fingerprintFor } = require('../../engine/fingerprint-injection');
+const { applyFingerprintToSession, fingerprintFor, ensureFontBlobBridgeBinding } = require('../../engine/fingerprint-injection');
 const { buildFirefoxFingerprint } = require('../firefox-fingerprint');
 const deferred = () => { let resolve;const promise = new Promise((done) => { resolve = done; });return { promise, resolve }; };
 const turn = () => new Promise((resolve) => setImmediate(resolve));
@@ -63,6 +63,15 @@ const count = (owner, method) => owner.calls.filter((call) => call.method === me
     gate.resolve({ identifier: 'shared' });await Promise.all(operations);
     assert.equal(count(owner, 'Page.addScriptToEvaluateOnNewDocument'), 1);
     assert.equal(count(owner, 'Runtime.evaluate'), 1);
+  });
+  await test('a page setup timeout cannot publish a registration or a successful binding', async () => {
+    const fail = method => { throw Object.assign(new Error('deadline exceeded'), { code: 'CDP_COMMAND_TIMEOUT', method }); };
+    const owner = transport({ command: fail });
+    await assert.rejects(apply(owner, 'enable-timeout'), { code: 'CDP_COMMAND_TIMEOUT', method: 'Page.enable' });
+    assert.equal(owner.calls.length, 1);
+    const bridge = { channelName: 'test' };
+    await assert.rejects(ensureFontBlobBridgeBinding(fail, bridge), { code: 'CDP_COMMAND_TIMEOUT', method: 'Runtime.addBinding' });
+    await ensureFontBlobBridgeBinding(async () => { throw Error('Binding already registered'); }, bridge);
   });
   await test('connection and flat-session registrations remain independent', async () => {
     const a = transport(), b = transport();

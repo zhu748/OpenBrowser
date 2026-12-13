@@ -292,6 +292,7 @@ check('storage and performance end-to-end suite is registered in package.json', 
 
 check('release gate and all core fingerprint suites are registered in package.json and exist on disk', () => {
   const coreSuites = [
+    { key: 'selftest:reinject', file: 'automation/selftests/fingerprint-reinject-guard-selftest.js' },
     { key: 'selftest:fontpresence', file: 'automation/selftests/font-presence-local-e2e-selftest.js' },
     { key: 'selftest:workerfontpresence', file: 'automation/selftests/worker-font-presence-e2e-selftest.js' },
     { key: 'selftest:workerfontwiring', file: 'automation/selftests/worker-font-presence-wiring-selftest.js' },

@@ -26,7 +26,12 @@ function perturbOpaqueEdgePixels(data, width, height, mark, options = {}) {
 
   const baseOffset = Math.trunc(Number(options.byteOffset) || 0);
   const length = data.length;
-  if (baseOffset < 0 || baseOffset + (w * h * 4) > length) return;
+  const layout = options.layout;
+  const stride = layout?.stride ?? w * 4;
+  const opaque = Boolean(layout?.opaque);
+  const bgra = Boolean(layout?.bgra);
+  if (!Number.isSafeInteger(stride) || stride < w * 4 || baseOffset < 0
+      || baseOffset + (h - 1) * stride + w * 4 > length) return;
 
   const ref = options.neighborData || data;
   const rw = options.neighborData ? Math.trunc(Number(options.neighborWidth) || 0) : w;
@@ -35,9 +40,10 @@ function perturbOpaqueEdgePixels(data, width, height, mark, options = {}) {
   const roy = options.neighborData ? Math.trunc(Number(options.neighborOriginY) || 0) : oy;
   const refBase = options.neighborData ? 0 : baseOffset;
   const refLen = ref.length;
+  const refStride = options.neighborData ? rw * 4 : stride;
 
   let u32 = null;
-  if (!options.neighborData && typeof Uint32Array === 'function' && data.buffer
+  if (!opaque && stride === w * 4 && !options.neighborData && typeof Uint32Array === 'function' && data.buffer
       && data.byteLength === length && Number.isInteger(data.byteOffset)
       && ((data.byteOffset + baseOffset) & 3) === 0
       && (data.byteOffset + baseOffset + (w * h * 4)) <= data.buffer.byteLength) {
@@ -48,12 +54,12 @@ function perturbOpaqueEdgePixels(data, width, height, mark, options = {}) {
     const nx = cx - rox;
     const ny = cy - roy;
     if (nx < 0 || nx >= rw || ny < 0 || ny >= rh) return true;
-    const offB = refBase + (ny * rw + nx) * 4;
+    const offB = refBase + ny * refStride + nx * 4;
     if (offB + 3 >= refLen) return true;
     return ref[offA] === ref[offB]
       && ref[offA + 1] === ref[offB + 1]
       && ref[offA + 2] === ref[offB + 2]
-      && ref[offA + 3] === ref[offB + 3];
+      && (opaque || ref[offA + 3] === ref[offB + 3]);
   };
 
   const m = Math.trunc(Number(mark) || 1);
@@ -66,7 +72,7 @@ function perturbOpaqueEdgePixels(data, width, height, mark, options = {}) {
   const edits = [];
   for (let ly = startY; ly < endY; ly += 1) {
     const cy = oy + ly;
-    const rowBase = ly * w;
+    const rowBase = baseOffset + ly * stride;
     const refY = cy - roy;
     for (let lx = startX; lx < endX; lx += 1) {
       const cx = ox + lx;
@@ -75,12 +81,12 @@ function perturbOpaqueEdgePixels(data, width, height, mark, options = {}) {
       mix ^= mix >>> 15;
       if ((mix & mask) !== 0) continue;
 
-      const pIdx = rowBase + lx;
-      const offset = baseOffset + pIdx * 4;
-      const alpha = data[offset + 3];
+      const offset = rowBase + lx * 4;
+      const alpha = opaque ? 255 : data[offset + 3];
       if (alpha !== 255) continue;
 
       if (u32) {
+        const pIdx = ly * w + lx;
         const center = u32[pIdx];
         if ((lx === 0 || u32[pIdx - 1] === center)
           && (lx + 1 === w || u32[pIdx + 1] === center)
@@ -90,7 +96,7 @@ function perturbOpaqueEdgePixels(data, width, height, mark, options = {}) {
         }
       } else {
         const refX = cx - rox;
-        const refOffset = refBase + (refY * rw + refX) * 4;
+        const refOffset = refBase + refY * refStride + refX * 4;
         if (refOffset + 3 >= refLen) continue;
         if (samePixel(refOffset, cx - 1, cy)
           && samePixel(refOffset, cx + 1, cy)
@@ -110,6 +116,7 @@ function perturbOpaqueEdgePixels(data, width, height, mark, options = {}) {
         else if (data[offset + 2] !== alpha) ch = 2;
         else continue;
       }
+      if (bgra) ch = 2 - ch;
       const origVal = data[offset + ch];
       let nextVal = origVal + delta;
       if (nextVal < 0 || nextVal > 255) nextVal = origVal - delta;

@@ -85,62 +85,35 @@ ${blockedBlock}
         }
       };
 
-      // WebGL2 PBO readPixels defers the bytes to the pack buffer; the noise is
-      // applied when getBufferSubData hands them back to JS. Track the pending
-      // geometry per context so the readback perturbs the same pixels the direct
-      // readPixels path would (FNV-style coordinates, same mark and amplitude).
-      const pboReads = new WeakMap();
-      const recordPboRead = (ctx, args, nativeGetParameter) => {
-        const width = Math.trunc(Number(args[2]) || 0);
-        const height = Math.trunc(Number(args[3]) || 0);
-        const format = Number(args[4]);
-        const type = Number(args[5]);
-        const byteOffset = Math.trunc(Number(args[6]) || 0);
-        if (width <= 0 || height <= 0 || byteOffset < 0) return;
-        if (format !== 0x1908 /* RGBA */ || type !== 0x1401 /* UNSIGNED_BYTE */) return;
-        let buffer = null;
-        try { buffer = nativeGetParameter.call(ctx, 0x88ED /* PIXEL_PACK_BUFFER_BINDING */); } catch (_) { return; }
-        if (!buffer) return;
-        let queue = pboReads.get(ctx);
-        if (!queue) { queue = []; pboReads.set(ctx, queue); }
-        queue.push({ buffer, width, height });
-        if (queue.length > 8) queue.shift();
+      // A PBO may mix pixels with unrelated application data. Only handle a
+      // single, tightly packed rectangle with an exact matching byte range.
+      const pendingPixels = new WeakMap();
+      const recordPboRead = (ctx, args, getParameter) => {
+        pendingPixels.delete(ctx);
+        const [, , width, height, format, type, offset] = args;
+        if (format !== 0x1908 || type !== 0x1401 || !Number.isSafeInteger(offset) || offset < 0
+          || !Number.isSafeInteger(width) || width <= 0 || !Number.isSafeInteger(height) || height <= 0) return;
+        const length = width * height * 4;
+        if (!Number.isSafeInteger(offset + length)) return;
+        const buffer = getParameter.call(ctx, ctx.PIXEL_PACK_BUFFER_BINDING);
+        if (!buffer || getParameter.call(ctx, ctx.PACK_SKIP_ROWS) || getParameter.call(ctx, ctx.PACK_SKIP_PIXELS)) return;
+        const rowLength = getParameter.call(ctx, ctx.PACK_ROW_LENGTH);
+        const alignment = getParameter.call(ctx, ctx.PACK_ALIGNMENT);
+        if ((rowLength && rowLength !== width) || !alignment || (width * 4) % alignment) return;
+        if (offset + length > ctx.getBufferParameter(ctx.PIXEL_PACK_BUFFER, ctx.BUFFER_SIZE)) return;
+        pendingPixels.set(ctx, { buffer, width, height, offset, length });
       };
-      const applyPboReadbackNoise = (ctx, args, nativeGetParameter, mark, amplitudeNow, stabilityActiveNow, noiseFn, deltaFor, edgeNoiseFn) => {
-        if (Number(args[0]) !== 0x88EB /* PIXEL_PACK_BUFFER */) return;
-        const dst = args[2];
-        if (!dst || !ArrayBuffer.isView(dst)) return;
-        const tag = Object.prototype.toString.call(dst);
-        if (tag !== '[object Uint8Array]' && tag !== '[object Uint8ClampedArray]') return;
-        const queue = pboReads.get(ctx);
-        if (!queue || !queue.length) return;
-        let buffer = null;
-        try { buffer = nativeGetParameter.call(ctx, 0x88ED); } catch (_) { return; }
-        if (!buffer) return;
-        let entryIdx = -1;
-        for (let i = queue.length - 1; i >= 0; i -= 1) {
-          if (queue[i].buffer === buffer) { entryIdx = i; break; }
-        }
-        if (entryIdx === -1) return;
-        const entry = queue[entryIdx];
-        queue.splice(entryIdx, 1);
-        const dstOffset = args.length >= 4 ? Math.trunc(Number(args[3]) || 0) : 0;
-        if (dstOffset < 0) return;
-        const copyLen = args.length >= 5 && Number(args[4]) !== undefined ? Math.trunc(Number(args[4]) || 0) : (dst.length - dstOffset);
-        // Partial readbacks smaller than the recorded rectangle have no stable
-        // geometry; the common full-rectangle form is the fingerprinting path.
-        if (copyLen < entry.width * entry.height * 4) return;
-        stabilityActiveNow();
-        edgeNoiseFn(dst, entry.width, entry.height, mark, {
-          byteOffset: dstOffset,
-          maxWidth: 600,
-          maxHeight: 600,
-          amplitude: amplitudeNow(),
-          mask: 1,
-          noise: noiseFn,
-          deltaFor,
-          skipEqualRedAlpha: true,
-        });
+      const finishPboRead = (ctx, args, getParameter) => {
+        const entry = pendingPixels.get(ctx);
+        if (!entry || args[0] !== ctx.PIXEL_PACK_BUFFER) return;
+        pendingPixels.delete(ctx);
+        const [, sourceOffset, dst, start = 0, count = 0] = args;
+        if (sourceOffset !== entry.offset || !ArrayBuffer.isView(dst) || dst.BYTES_PER_ELEMENT !== 1
+          || !Number.isSafeInteger(start) || start < 0 || start + entry.length > dst.length
+          || (count === 0 ? dst.length - start : count) !== entry.length
+          || getParameter.call(ctx, ctx.PIXEL_PACK_BUFFER_BINDING) !== entry.buffer) return;
+        applyWebglReadPixelsNoise([0, 0, entry.width, entry.height, 0x1908, 0x1401, dst, start],
+          mark, noiseAmplitudeNow, stabilityActiveNow, noise, noiseDelta, perturbOpaqueEdgePixels);
       };
 
       const patchWebglProto = (proto) => {
@@ -275,10 +248,19 @@ ${blockedBlock}
           });
         }
         if (pixelNoise && proto.getBufferSubData) {
+          // Buffers can be modified through other binding points. Retire
+          // the pending range conservatively on any intervening write.
+          for (const key of ['bufferData', 'bufferSubData', 'copyBufferSubData', 'deleteBuffer', 'beginTransformFeedback']) {
+            if (!proto[key]) continue;
+            ${replace}(proto, key, (original) => function(...args) {
+              pendingPixels.delete(this);
+              return original.apply(this, args);
+            });
+          }
           ${replace}(proto, 'getBufferSubData', (original) => function getBufferSubData(...args) {
             const result = original.apply(this, args);
             try {
-              applyPboReadbackNoise(this, args, nativeGetParameter, mark, noiseAmplitudeNow, stabilityActiveNow, noise, noiseDelta, perturbOpaqueEdgePixels);
+              finishPboRead(this, args, nativeGetParameter);
             } catch (_) {}
             return result;
           });

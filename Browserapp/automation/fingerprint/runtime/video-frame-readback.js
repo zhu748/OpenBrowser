@@ -80,33 +80,13 @@ function installVideoFrameCopy(proto, replace, applyNoise) {
         const view = byteView(destination);
         if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(stride) || stride < rowBytes
           || offset + (height - 1) * stride + rowBytes > view.length) return layouts;
-        const length = width * height * 4;
-        // Every successful copy goes through the zero-byte Uint8ClampedArray
-        // facade: the noise policy's contract (asserted by the selftest)
-        // requires instanceof Uint8ClampedArray and a zero-byte .buffer, and a
-        // bare Uint8Array subarray on the fast path broke it inside the policy
-        // callback, where the swallowed throw silently skipped the noise.
-        const red = format.startsWith('BG') ? 2 : 0, opaque = format.endsWith('X');
-        const locate = (index) => offset + Math.floor(index / rowBytes) * stride + Math.floor((index % rowBytes) / 4) * 4;
-        const pixels = new Proxy(new Uint8ClampedArray(0), {
-          get(target, key) {
-            if (key === 'length') return length;
-            const index = typeof key === 'string' ? Number(key) : NaN;
-            if (!Number.isSafeInteger(index) || index < 0 || index >= length) return Reflect.get(target, key, target);
-            const channel = index % 4;
-            if (channel === 3 && opaque) return 255;
-            return view[locate(index) + (channel === 0 ? red : channel === 2 ? 2 - red : channel)];
-          },
-          set(_target, key, value) {
-            const index = typeof key === 'string' ? Number(key) : NaN;
-            if (Number.isSafeInteger(index) && index >= 0 && index < length) {
-              const channel = index % 4;
-              if (channel < 3) view[locate(index) + (channel === 0 ? red : channel === 2 ? 2 - red : channel)] = value;
-            }
-            return true;
-          },
+        // Narrow the view to the native copy. Address rows and channels in
+        // the pixel loop, without proxy traps or a second frame-sized buffer.
+        const length = (height - 1) * stride + rowBytes;
+        const pixels = new Uint8ClampedArray(view.buffer, view.byteOffset + offset, length);
+        applyNoise(pixels, width, height, {
+          stride, bgra: format.startsWith('BG'), opaque: format.endsWith('X'),
         });
-        applyNoise(pixels, width, height);
       } catch (_) { /* Detached destinations and unsupported layouts keep native results. */ }
       return layouts;
     });

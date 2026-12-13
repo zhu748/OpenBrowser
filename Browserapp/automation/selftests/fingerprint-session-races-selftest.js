@@ -1,6 +1,8 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { getEventListeners } = require('node:events');
+const { PersistentConnection } = require('../../network/cdp-connection');
 const cdp = require('../../cdp');
 const injection = require('../../engine/fingerprint-injection');
 const { FingerprintSession } = require('../../engine/fingerprint-session');
@@ -19,13 +21,14 @@ async function harness(type, behavior = {}) {
   const item = { port: 12345, profile, fingerprint: fp };
   const connection = { closed: false, close() { this.closed = true; }, async command(method, params = {}, options = {}) {
     commands.push({ method, params, sessionId: options.sessionId });
+    if (method === 'Target.attachToTarget' && behavior.reattach) return behavior.reattach(options);
     if (method === 'Target.getTargets') return behavior.targets?.(target, options) || { targetInfos: exists ? [target] : [] };
     if (method === 'Target.setAutoAttach' && !options.sessionId && behavior.initial !== false && exists) {
       queueMicrotask(() => { onEvent(attach('old'), connection); });
     }
     if (method === 'Runtime.evaluate') {
       evaluations.set(options.sessionId, (evaluations.get(options.sessionId) || 0) + 1);
-      return behavior.evaluate?.(options.sessionId) || {};
+      return behavior.evaluate?.(options.sessionId, options) || {};
     }
     if (method === 'Runtime.runIfWaitingForDebugger') return behavior.resume?.(options.sessionId) || {};
     if (method === 'Fetch.enable') return behavior.fetch?.(options.sessionId) || {};
@@ -45,9 +48,9 @@ async function harness(type, behavior = {}) {
   cdp.connect = async (_url, options) => { onEvent = options.onEvent;return connection; };
   const startup = injection.startWorkerFingerprintInjection.call(engine, item, fp);startup.catch(() => {});
   await turn();
-  const dispatch = (method, params) => {
+  const dispatch = (method, params, sessionId) => {
     if (method === 'Target.targetDestroyed') exists = false;
-    return onEvent({ method, params }, connection);
+    return onEvent({ method, params, sessionId }, connection);
   };
   return { item, engine, connection, commands, events, evaluations, startup, dispatch,
     attach: (id, targetId) => { exists = true;return onEvent(attach(id, targetId), connection); },
@@ -106,6 +109,44 @@ async function harness(type, behavior = {}) {
       } finally { h.cleanup(); }
     }
   });
+  for (const outcome of ['success', 'destroyed', 'lateTimeout', 'refused']) {
+    await test('watch and reattach share one owner: ' + outcome, async () => {
+      const started = deferred(), finish = deferred();
+      const h = await harness('page', {
+        url: 'https://example.test/active',
+        async reattach({ signal }) {
+          started.resolve(signal);
+          await finish.promise;
+          if (outcome === 'lateTimeout') throw Error('CDP timeout: Target.attachToTarget');
+          if (outcome === 'refused') throw Error('Cannot attach to this target');
+          return { sessionId: 'recovered' };
+        },
+      });
+      try {
+        await h.startup;
+        const recovery = h.dispatch('Target.detachedFromTarget', { sessionId: 'old', targetId: 'target' });
+        const signal = await started.promise;
+        await require('../../engine/runtime-settings').applyRuntimeSettings.call(h.engine, h.item.port, profile, fp, {
+          trackOn: h.item, phase: 'watch-ensure', appliedTargetIds: h.item.fpAppliedTargets,
+          observedTabs: [{ id: 'target', url: 'https://example.test/active' }],
+        });
+        assert.ok(!h.item.fingerprintPageConnections?.has('target'));
+        if (outcome === 'destroyed' || outcome === 'lateTimeout') {
+          h.item.fpTabFailures = new Map([['target', 1]]);
+          h.dispatch('Target.targetDestroyed', { targetId: 'target' });
+          assert.equal(signal.aborted, true);
+          assert.equal(h.item.fpTabFailures.size, 0);
+        }
+        finish.resolve();
+        await recovery;
+        assert.equal(h.item.fingerprintRecoveries.size, 0);
+        assert.equal(h.item.fingerprintSessionStates.has('recovered'), outcome === 'success');
+        assert.equal(h.item.fpAppliedTargets.has('target'), outcome === 'success');
+        assert.equal(h.engine.stopped === true, outcome === 'refused');
+        assert.ok(!h.commands.some(c => c.method === 'Target.closeTarget'));
+      } finally { finish.resolve(); h.cleanup(); }
+    });
+  }
   await test('worker teardown can outlive two still-live CDP snapshots', async () => {
     const behavior = {}, h = await harness('worker', behavior);
     try {
@@ -323,6 +364,58 @@ async function harness(type, behavior = {}) {
       assert.equal(h.commands.some((call) => call.method === 'Target.closeTarget'), false);
       assert.equal(h.engine.stopped, undefined);
     } finally { gate.resolve({}); h.cleanup(); }
+  });
+  await test('a font bridge callback cannot retry after its session has closed', async () => {
+    const behavior = {}, h = await harness('page', behavior);
+    const pending = Promise.withResolvers();
+    let signal;
+    try {
+      await h.startup;
+      h.item.fontBlobBridge = { channelName: 'test-channel', token: 'test-token' };
+      const event = { name: 'test-channel', executionContextId: 7,
+        payload: JSON.stringify({ action: 'getFontBytes', token: 'test-token', wanted: [] }) };
+      behavior.evaluate = (_id, options) => { signal = options.signal; return pending.promise; };
+      const before = h.evaluations.get('old') || 0;
+      h.dispatch('Runtime.bindingCalled', event, 'old');
+      await turn();
+      assert.equal(h.evaluations.get('old'), before + 1);
+      h.dispatch('Target.targetDestroyed', { targetId: 'target' });
+      assert.ok(signal.aborted);
+      pending.reject(Error('Execution context destroyed'));
+      h.dispatch('Runtime.bindingCalled', event, 'old');
+      await turn();
+      assert.equal(h.evaluations.get('old'), before + 1);
+    } finally { pending.resolve({}); h.cleanup(); }
+  });
+  await test('detach retires transport deadlines without invalidating a shared socket', async () => {
+    const connection = new PersistentConnection('ws://test', { socket: { send() {}, close() {} } });
+    const state = new FingerprintSession({ sessionId: 'page', targetId: 'target', item: {}, connection });
+    const other = new FingerprintSession({ sessionId: 'live', targetId: 'other', item: {}, connection });
+    try {
+      for (let i = 0; i < 100; i++) await state.run(() => i);
+      assert.equal(getEventListeners(state.controller.signal, 'abort').length, 0);
+      const caller = new AbortController();
+      const stopped = assert.rejects(state.command('Runtime.enable', {}, { signal: caller.signal }), /caller stopped/);
+      await turn();
+      caller.abort(Error('caller stopped'));
+      await stopped;
+      assert.equal(connection.pending.size, 0);
+      const commands = Array.from({ length: 3 }, () =>
+        assert.rejects(state.command('Runtime.enable'), { code: 'FINGERPRINT_SESSION_CANCELLED' }));
+      const live = assert.rejects(other.command('Page.enable'), { code: 'FINGERPRINT_SESSION_CANCELLED' });
+      await turn();
+      assert.equal(connection.pending.size, 4);
+      const retired = [...connection.pending.keys()].slice(0, 3);
+      state.cancel('detached');
+      await Promise.all(commands);
+      assert.equal(connection.pending.size, 1);
+      for (const id of retired) connection.expireCommand(id);
+      assert.equal(connection.closed, false);
+      assert.equal(connection.consecutiveTimeouts || 0, 0);
+      other.cancel('closed');
+      await live;
+      assert.equal(connection.pending.size, 0);
+    } finally { connection.close(); }
   });
   await test('a cancelled native page setup cannot issue commands after its pending command resolves', async () => {
     const gate = deferred(), commands = [], item = { profile }, connection = { command: async (method) => {
