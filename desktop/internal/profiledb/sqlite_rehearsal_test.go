@@ -214,6 +214,21 @@ func TestSyntheticSQLiteMetadataRehearsalPublicationGuards(t *testing.T) {
 		t.Fatal("external fixture changed")
 	}
 }
+func assertRehearsalLockIdentity(t *testing.T, s *Store, prior rehearsalSourceFile) {
+	t.Helper()
+	if e := s.verifyLock(); e != nil {
+		t.Fatal("lock identity unavailable", e)
+	}
+	held, e := s.lock.Stat()
+	if e != nil || prior.info == nil || !os.SameFile(prior.info, held) || prior.info.Size() != held.Size() || prior.info.Mode() != held.Mode() {
+		t.Fatal("held source lock changed", e)
+	}
+	visible, e := s.root.Lstat(lockName)
+	if e != nil || !os.SameFile(held, visible) {
+		t.Fatal("visible source lock changed", e)
+	}
+}
+
 func TestSyntheticSQLiteMetadataRehearsal(t *testing.T) {
 	s, root := fresh(t)
 	batch := reviewedFixtureBatch()
@@ -288,12 +303,17 @@ func TestSyntheticSQLiteMetadataRehearsal(t *testing.T) {
 	if e = s.Close(); e != nil {
 		t.Fatal(e)
 	}
+	// Windows uses a real byte-range lock; a second handle cannot read
+	// its bytes while held. Take identical whole-tree byte/identity proofs
+	// only across normal close boundaries on every platform. During the
+	// operation prove the held lock is the original visible file and busy.
+	before := rehearsalTree(t, root)
 	s, e = Open(root)
 	if e != nil {
 		t.Fatal(e)
 	}
 	defer s.Close()
-	before := rehearsalTree(t, root)
+	assertRehearsalLockIdentity(t, s, before[lockName])
 	if another, e := Open(root); !errors.Is(e, ErrBusy) {
 		if another != nil {
 			another.Close()
@@ -353,6 +373,10 @@ func TestSyntheticSQLiteMetadataRehearsal(t *testing.T) {
 	}
 	if files, e := os.ReadDir(target); e != nil || len(files) != 1 || files[0].Name() != rehearsalFile {
 		t.Fatal("unexpected target layout", e)
+	}
+	assertRehearsalLockIdentity(t, s, before[lockName])
+	if e = s.Close(); e != nil {
+		t.Fatal(e)
 	}
 	after := rehearsalTree(t, root)
 	if len(before) != len(after) {
