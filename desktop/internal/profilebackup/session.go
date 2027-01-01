@@ -25,9 +25,24 @@ type Stopped struct {
 }
 
 func (s *Store) WithStopped(ctx context.Context, id string, revision uint64, fn func(*Stopped) error) error {
-	if fn == nil {
+	if fn == nil || !identifier.MatchString(id) || revision == 0 {
 		return ErrInvalid
 	}
+	if e := ctx.Err(); e != nil {
+		return e
+	}
+	p, e := s.db.GetProfile(id)
+	if e != nil {
+		return e
+	}
+	if p.Revision != revision {
+		return profiledb.ErrStale
+	}
+	if p.Archived {
+		return profiledb.ErrProfileArchived
+	}
+	// The stopped acquisition below repeats the revision/archive check
+	// after obtaining the backup lock, before opening any live data.
 	root, release, e := s.acquire(ctx)
 	if e != nil {
 		return e

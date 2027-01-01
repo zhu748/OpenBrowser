@@ -10,7 +10,7 @@ var errPreviewRemarkUnavailable = errors.New("local remark update unavailable; r
 
 func remarkBoundaryError(e error) error {
 	return previewBoundaryError(e, errPreviewRemarkUnavailable,
-		profiledb.ErrInvalid, profiledb.ErrNotFound, profiledb.ErrStale, profiledb.ErrClosed, profiledb.ErrBusy,
+		profiledb.ErrProfileArchived, profiledb.ErrInvalid, profiledb.ErrNotFound, profiledb.ErrStale, profiledb.ErrClosed, profiledb.ErrBusy,
 		profiledb.ErrCorrupt, profiledb.ErrCapacity, profiledb.ErrDurabilityUncertain, profiledb.ErrPublicationUnconfirmed)
 }
 

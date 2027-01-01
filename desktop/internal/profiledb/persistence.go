@@ -2,6 +2,7 @@ package profiledb
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -147,7 +148,15 @@ func uniqueJSONKeys(body []byte) bool {
 					return false
 				}
 				keys[name] = true
-				if !walk(depth + 1) {
+				// Unlike an omitted legacy archive flag (false), an explicit
+				// null/malformed value is not permission to treat a profile
+				// as active. JSON's bool decoder otherwise accepts null.
+				if name == "archived" {
+					value, e := d.Token()
+					if _, ok := value.(bool); e != nil || !ok {
+						return false
+					}
+				} else if !walk(depth + 1) {
 					return false
 				}
 			}
@@ -180,6 +189,18 @@ func uniqueJSONKeys(body []byte) bool {
 // stage. A successful rename whose visible result cannot be proven is
 // distinct from confirmed publication with an uncertain directory flush.
 func (s *Store) commit(next snapshot, validate func() error) error {
+	return s.commitContext(context.Background(), next, validate)
+}
+
+// A context can refuse publication before the native rename, but not turn
+// an already confirmed publication into a failed mutation after the fact.
+func (s *Store) commitContext(ctx context.Context, next snapshot, validate func() error) error {
+	if ctx == nil {
+		return ErrInvalid
+	}
+	if e := ctx.Err(); e != nil {
+		return e
+	}
 	if !next.validate() {
 		return ErrInvalid
 	}
@@ -271,6 +292,9 @@ func (s *Store) commit(next snapshot, validate func() error) error {
 		if e = validate(); e != nil {
 			return e
 		}
+	}
+	if e = ctx.Err(); e != nil {
+		return e
 	}
 	if e = s.replace(s, stage); e != nil {
 		return e

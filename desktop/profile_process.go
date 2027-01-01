@@ -79,14 +79,6 @@ func (a *App) StartPreviewProfile(id string, revision uint64) (ProfileProcessVie
 	if err != nil {
 		return ProfileProcessView{}, publicPreviewProcessError(err, errPreviewLaunchUnavailable)
 	}
-	installs, err := a.installStore()
-	if err != nil {
-		return ProfileProcessView{}, publicPreviewProcessError(err, errPreviewLaunchUnavailable)
-	}
-	verifier, ok := installs.(executableStore)
-	if !ok {
-		return ProfileProcessView{}, errors.New("verified executable service unavailable")
-	}
 	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Minute)
 	defer cancel()
 	a.profiles.operations.Lock()
@@ -100,6 +92,17 @@ func (a *App) StartPreviewProfile(id string, revision uint64) (ProfileProcessVie
 	}
 	if p.Revision != revision {
 		return ProfileProcessView{}, profiledb.ErrStale
+	}
+	if p.Archived {
+		return ProfileProcessView{}, profiledb.ErrProfileArchived
+	}
+	installs, err := a.installStore()
+	if err != nil {
+		return ProfileProcessView{}, publicPreviewProcessError(err, errPreviewLaunchUnavailable)
+	}
+	verifier, ok := installs.(executableStore)
+	if !ok {
+		return ProfileProcessView{}, errors.New("verified executable service unavailable")
 	}
 	kernel, err := familyKernel(string(p.Family))
 	if err != nil {

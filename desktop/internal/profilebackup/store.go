@@ -183,6 +183,9 @@ func (s *Store) profile(id string, revision uint64) (profiledb.Profile, string, 
 	if p.Revision != revision {
 		return p, "", profiledb.ErrStale
 	}
+	if p.Archived {
+		return p, "", profiledb.ErrProfileArchived
+	}
 	dir, e := s.db.PrepareDataDir(id, revision)
 	return p, dir, e
 }

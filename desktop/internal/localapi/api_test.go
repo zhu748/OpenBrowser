@@ -410,3 +410,41 @@ func TestConnectionCapacityAndClose(t *testing.T) {
 		t.Fatal("close hung at capacity")
 	}
 }
+
+func TestArchiveOmissionBeforePaginationAcrossMetadataAndProcessHistory(t *testing.T) {
+	ids := []string{strings.Repeat("1", 32), strings.Repeat("2", 32), strings.Repeat("3", 32), strings.Repeat("4", 32)}
+	var profiles []profiledb.Profile
+	var observed []processes.Status
+	for i, id := range ids {
+		profiles = append(profiles, profiledb.Profile{ID: id, ProfileDraft: profiledb.ProfileDraft{Family: profiledb.Chromium, Version: "140.0.0.1"}, Revision: 2, Archived: i%2 == 0})
+		observed = append(observed, processes.Status{ProfileID: id, State: processes.Exited})
+	}
+	s, e := FromStores(catalog{profiles: profiles}, func() []processes.Status { return observed })
+	if e != nil {
+		t.Fatal(e)
+	}
+	h := handler(s, time.Second)
+	for _, route := range []string{"profiles", "processes"} {
+		for i, want := range []string{ids[1], ids[3]} {
+			w := invoke(h, request("GET", prefix+route+"?limit=1&offset="+string(rune('0'+i))))
+			if w.Code != 200 || !strings.Contains(w.Body.String(), want) || strings.Contains(w.Body.String(), ids[0]) || strings.Contains(w.Body.String(), ids[2]) {
+				t.Fatal(route, i, w.Code, w.Body.String())
+			}
+			if i == 0 && !strings.Contains(w.Body.String(), `"nextOffset":1`) || i == 1 && !strings.Contains(w.Body.String(), `"nextOffset":null`) {
+				t.Fatal(route, i, w.Body.String())
+			}
+		}
+		w := invoke(h, request("GET", prefix+route+"?offset=2"))
+		if w.Code != 200 || w.Body.String() != `{"items":[],"nextOffset":null}` {
+			t.Fatal(route, w.Code, w.Body.String())
+		}
+	}
+	s, e = FromStores(catalog{err: errors.New("synthetic metadata failure")}, func() []processes.Status { return observed })
+	if e != nil {
+		t.Fatal(e)
+	}
+	w := invoke(handler(s, time.Second), request("GET", prefix+"processes"))
+	if w.Code != 503 || w.Body.String() != `{"error":"metadata_unavailable"}` {
+		t.Fatal(w.Code, w.Body.String())
+	}
+}

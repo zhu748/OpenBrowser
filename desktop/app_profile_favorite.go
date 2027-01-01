@@ -10,7 +10,7 @@ var errPreviewFavoriteUnavailable = errors.New("local favorite update unavailabl
 
 func favoriteBoundaryError(e error) error {
 	return previewBoundaryError(e, errPreviewFavoriteUnavailable,
-		profiledb.ErrInvalid, profiledb.ErrNotFound, profiledb.ErrStale, profiledb.ErrClosed, profiledb.ErrBusy,
+		profiledb.ErrProfileArchived, profiledb.ErrInvalid, profiledb.ErrNotFound, profiledb.ErrStale, profiledb.ErrClosed, profiledb.ErrBusy,
 		profiledb.ErrCorrupt, profiledb.ErrCapacity, profiledb.ErrDurabilityUncertain, profiledb.ErrPublicationUnconfirmed)
 }
 

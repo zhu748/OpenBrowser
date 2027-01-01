@@ -23,6 +23,7 @@ type ProfileView struct {
 	Revision     uint64 `json:"revision"`
 	Favorite     bool   `json:"favorite"`
 	Remark       string `json:"remark"`
+	Archived     bool   `json:"archived"`
 }
 
 func (a *App) profileStore() (*profiledb.Store, error) {
@@ -43,20 +44,28 @@ func (a *App) profileStore() (*profiledb.Store, error) {
 	return p.store, err
 }
 func profileView(v profiledb.Profile) ProfileView {
-	return ProfileView{ID: v.ID, Name: v.Name, GroupID: v.GroupID, Family: string(v.Family), Version: v.Version, KernelDigest: v.KernelDigest, Revision: v.Revision, Favorite: v.Favorite, Remark: v.Remark}
+	return ProfileView{ID: v.ID, Name: v.Name, GroupID: v.GroupID, Family: string(v.Family), Version: v.Version, KernelDigest: v.KernelDigest, Revision: v.Revision, Favorite: v.Favorite, Remark: v.Remark, Archived: v.Archived}
 }
 func (a *App) ListProfiles() ([]ProfileView, error) {
+	return a.listProfilesByArchive(false)
+}
+func (a *App) ListArchivedPreviewProfiles() ([]ProfileView, error) {
+	return a.listProfilesByArchive(true)
+}
+func (a *App) listProfilesByArchive(archived bool) ([]ProfileView, error) {
 	s, err := a.profileStore()
 	if err != nil {
-		return nil, err
+		return nil, profileMetadataBoundaryError(err)
 	}
 	ps, err := s.ListProfiles()
 	if err != nil {
-		return nil, err
+		return nil, profileMetadataBoundaryError(err)
 	}
 	out := make([]ProfileView, 0, len(ps))
 	for _, p := range ps {
-		out = append(out, profileView(p))
+		if p.Archived == archived {
+			out = append(out, profileView(p))
+		}
 	}
 	return out, nil
 }

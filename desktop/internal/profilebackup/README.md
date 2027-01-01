@@ -20,7 +20,9 @@ launched, and tests exclusively use synthetic profiles.
   be mistaken for the stopped source. The calling App
   must retain its profile-operations mutex around this call and any subsequent
   metadata update. A successful backup by itself is not authorization to change
-  versions.
+  versions. Archived profiles refuse Create/WithStopped/live-source access
+  and restore staging, even with a valid matching revision. Archive is a
+  metadata state, not permission to copy or restore archived browser data.
 - `Inventory(ctx)` discovers published snapshot receipts after interruption;
   it detects corrupt manifests but does not certify payloads.
 - `Verify(ctx, backupID)` verifies a sealed manifest and rehashes every payload
@@ -33,6 +35,8 @@ launched, and tests exclusively use synthetic profiles.
   permitted; same-revision references must match the exact current pin and
   data-directory identity. This reads the backup only (not the live browser
   payload), does not need a stopped-data lease, and is not restore authorization.
+  Existing backup history and exact selected-copy verification remain available
+  for archived profiles without opening their live browser data.
 - `StageRestore(ctx, backupID, profileID, expectedRevision)` requires a stopped
   target with the same original profile ID, data-directory ID and browser
   family. It verifies the backup and creates a **separate private staged copy**

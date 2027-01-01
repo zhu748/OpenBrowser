@@ -131,46 +131,61 @@ func (a *App) ListPreviewBackups(profileID string) (PreviewBackupList, error) {
 func versionRef(kernel, digest string) kernels.InstallRef {
 	return kernels.InstallRef{Kernel: kernels.KernelID(kernel), SHA256: digest}
 }
-func (a *App) UpdatePreviewProfileKernel(id string, revision uint64, kernel, digest string, acceptPrerelease bool) (PreviewVersionReceipt, error) {
-	_, _, service, err := a.versionServices()
-	if err != nil {
-		return PreviewVersionReceipt{}, previewVersionBoundaryError(err)
+
+// Called under profiles.operations. Resolve the exact active revision before
+// creating any backup or kernel services for a version-changing action.
+func (a *App) versionServiceForProfile(ctx context.Context, id string, revision uint64) (*profileversions.Service, error) {
+	if e := ctx.Err(); e != nil {
+		return nil, e
 	}
+	s, e := a.profileStore()
+	if e != nil {
+		return nil, e
+	}
+	p, e := s.GetProfile(id)
+	if e != nil {
+		return nil, e
+	}
+	if p.Revision != revision {
+		return nil, profiledb.ErrStale
+	}
+	if p.Archived {
+		return nil, profiledb.ErrProfileArchived
+	}
+	_, _, service, e := a.versionServices()
+	return service, e
+}
+func (a *App) UpdatePreviewProfileKernel(id string, revision uint64, kernel, digest string, acceptPrerelease bool) (PreviewVersionReceipt, error) {
 	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Minute)
 	defer cancel()
 	a.profiles.operations.Lock()
 	defer a.profiles.operations.Unlock()
-	if err = ctx.Err(); err != nil {
+	service, err := a.versionServiceForProfile(ctx, id, revision)
+	if err != nil {
 		return PreviewVersionReceipt{}, previewVersionBoundaryError(err)
 	}
 	r, err := service.Update(ctx, id, revision, versionRef(kernel, digest), acceptPrerelease)
 	return viewReceipt(r, err)
 }
 func (a *App) StagePreviewProfileRollback(id string, revision uint64, backupID, kernel, digest string, acceptPrerelease bool) (PreviewRollbackStage, error) {
-	_, _, service, err := a.versionServices()
-	if err != nil {
-		return PreviewRollbackStage{}, previewVersionBoundaryError(err)
-	}
 	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Minute)
 	defer cancel()
 	a.profiles.operations.Lock()
 	defer a.profiles.operations.Unlock()
-	if err = ctx.Err(); err != nil {
+	service, err := a.versionServiceForProfile(ctx, id, revision)
+	if err != nil {
 		return PreviewRollbackStage{}, previewVersionBoundaryError(err)
 	}
 	r, err := service.StageRollback(ctx, id, revision, backupID, versionRef(kernel, digest), acceptPrerelease)
 	return viewStageReceipt(r, err)
 }
 func (a *App) ApplyPreviewProfileRollback(id string, revision uint64, backupID, stageID, kernel, digest string, acceptPrerelease bool) (PreviewVersionReceipt, error) {
-	_, _, service, err := a.versionServices()
-	if err != nil {
-		return PreviewVersionReceipt{}, previewVersionBoundaryError(err)
-	}
 	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Minute)
 	defer cancel()
 	a.profiles.operations.Lock()
 	defer a.profiles.operations.Unlock()
-	if err = ctx.Err(); err != nil {
+	service, err := a.versionServiceForProfile(ctx, id, revision)
+	if err != nil {
 		return PreviewVersionReceipt{}, previewVersionBoundaryError(err)
 	}
 	r, err := service.ApplyRollback(ctx, id, revision, backupID, stageID, versionRef(kernel, digest), acceptPrerelease)

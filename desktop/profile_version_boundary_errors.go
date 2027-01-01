@@ -19,7 +19,7 @@ var errPreviewVersionUnavailable = errors.New("preview version operation unavail
 func previewVersionBoundaryError(err error) error {
 	public := previewBoundaryError(err, errPreviewVersionUnavailable,
 		profiledb.ErrPublicationUnconfirmed, profiledb.ErrDurabilityUncertain, profilebackup.ErrPublicationUnconfirmed, profilebackup.ErrDurabilityUncertain, kernels.ErrInstallPublicationUnconfirmed, kernels.ErrDurabilityUncertain,
-		profiledb.ErrStale, profiledb.ErrNotFound, profiledb.ErrInvalid, profiledb.ErrClosed, profiledb.ErrBusy,
+		profiledb.ErrProfileArchived, profiledb.ErrArchiveTransition, profiledb.ErrStale, profiledb.ErrNotFound, profiledb.ErrInvalid, profiledb.ErrClosed, profiledb.ErrBusy,
 		profiledb.ErrGroupInUse, profiledb.ErrFamilyChange, profiledb.ErrGenerationRequired, profiledb.ErrGenerationUnchanged,
 		profiledb.ErrCandidatePending, profiledb.ErrCandidateInvalid, profiledb.ErrCandidateValidation, profiledb.ErrCorrupt, profiledb.ErrCapacity,
 		profileversions.ErrDirection, profileversions.ErrPrerelease, profileversions.ErrInvalid,

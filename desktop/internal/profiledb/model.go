@@ -29,6 +29,8 @@ var (
 	ErrInvalid                = errors.New("invalid preview record")
 	ErrGroupInUse             = errors.New("group still has profiles")
 	ErrFamilyChange           = errors.New("create a new profile for a different browser family")
+	ErrProfileArchived        = errors.New("preview profile is archived")
+	ErrArchiveTransition      = errors.New("preview profile already has the requested archive state")
 	ErrGenerationRequired     = errors.New("kernel pin changes require a verified copy-on-write data generation")
 	ErrGenerationUnchanged    = errors.New("selected kernel generation is already pinned")
 	ErrCandidatePending       = errors.New("a data generation candidate is already pending for this profile")
@@ -75,6 +77,9 @@ type Profile struct {
 	// Remark is optional non-sensitive local display text, not a browser
 	// setting or credential field. Omission in prior snapshots means empty.
 	Remark string `json:"remark,omitempty"`
+	// Archived is reversible local metadata. The same data directory and
+	// exact pin remain reserved; no browser payload or retired ID changes.
+	Archived bool `json:"archived,omitempty"`
 }
 
 type snapshot struct {

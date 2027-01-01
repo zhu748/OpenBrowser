@@ -26,15 +26,19 @@ environment variable or persistent setting enables it.
 | GET route | Returned information |
 | --- | --- |
 | `/preview/v1/status` | Static service name, contract version and read-only flag. Not a store or system health check. |
-| `/preview/v1/profiles` | Preview ID, optional group ID, family, release label, revision. |
+| `/preview/v1/profiles` | Active (non-archived) preview ID, optional group ID, family, release label, revision. |
 | `/preview/v1/groups` | Preview group ID and revision. |
-| `/preview/v1/processes` | Observed profile ID, running/stopping/exited/failed state, cleanup-unconfirmed flag. No observation is **not** proof of a stopped process. |
+| `/preview/v1/processes` | Observed profile ID, running/stopping/exited/failed state, cleanup-unconfirmed flag. Archived profile IDs are omitted. No observation is **not** proof of a stopped process. |
 
 The last three routes accept only `offset` (default 0, maximum 2^30) and
 `limit` (default 50, range 1–100) as canonical unsigned decimal integers.
 Lists return `{"items":[],"nextOffset":null}`; a non-null offset indicates
 another page was observed. The built-in stores list by profile/group ID. Each
 request is a fresh snapshot, so concurrent changes can shift pagination.
+The built-in store adapter filters all archived profiles and their retained
+process observations before applying offset/limit/lookahead; local callers
+do not get an archive catalog, archive flag, or archive/restore action. Group
+records remain intact even if some/all linked profiles are archived.
 
 Names are deliberately excluded: even a display label can contain a private
 URL or account name. No paths, data-directory IDs, archive digests,

@@ -72,6 +72,9 @@ func (s *Service) verify(ctx context.Context, ref kernels.InstallRef, tag string
 	return v, nil
 }
 func (s *Service) target(ctx context.Context, p profiledb.Profile, ref kernels.InstallRef, acceptBeta, older bool) (kernels.Installed, error) {
+	if p.Archived {
+		return kernels.Installed{}, profiledb.ErrProfileArchived
+	}
 	family := familyID(p.Family)
 	if family == "" || ref.Kernel != family || ref.SHA256 == p.KernelDigest {
 		return kernels.Installed{}, ErrInvalid

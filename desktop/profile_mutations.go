@@ -105,22 +105,33 @@ func (a *App) CreatePreviewProfile(name, groupID, family, version, digest string
 	}
 	return profileResult(s.CreateProfile(profiledb.ProfileDraft{Name: name, GroupID: groupID, Family: profiledb.Family(family), Version: version, KernelDigest: digest}))
 }
+
+var errPreviewProfileMetadataUnavailable = errors.New("preview profile metadata unavailable; reconcile before retrying")
+
+func profileMetadataBoundaryError(err error) error {
+	return previewBoundaryError(err, errPreviewProfileMetadataUnavailable,
+		profiledb.ErrPublicationUnconfirmed, profiledb.ErrDurabilityUncertain, profiledb.ErrStale,
+		profiledb.ErrProfileArchived, profiledb.ErrArchiveTransition, profiledb.ErrNotFound, profiledb.ErrInvalid,
+		profiledb.ErrClosed, profiledb.ErrBusy, profiledb.ErrCorrupt, profiledb.ErrCapacity,
+		profiledb.ErrFamilyChange, profiledb.ErrGenerationRequired, profiledb.ErrGroupInUse)
+}
 func (a *App) RenamePreviewProfile(id string, expected uint64, name, groupID string) (ProfileMutation, error) {
 	s, err := a.profileStore()
 	if err != nil {
-		return ProfileMutation{}, err
+		return ProfileMutation{}, profileMetadataBoundaryError(err)
 	}
 	a.profiles.operations.Lock()
 	defer a.profiles.operations.Unlock()
 	if err = a.ctx.Err(); err != nil {
-		return ProfileMutation{}, err
+		return ProfileMutation{}, profileMetadataBoundaryError(err)
 	}
 	p, err := s.GetProfile(id)
 	if err != nil {
-		return ProfileMutation{}, err
+		return ProfileMutation{}, profileMetadataBoundaryError(err)
 	}
 	draft := p.ProfileDraft
 	draft.Name = name
 	draft.GroupID = groupID
-	return profileResult(s.UpdateProfile(id, expected, draft))
+	result, err := profileResult(s.UpdateProfile(id, expected, draft))
+	return result, profileMetadataBoundaryError(err)
 }

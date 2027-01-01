@@ -72,6 +72,9 @@ func (a *App) CreatePreviewProfileBackup(profileID string, expectedRevision uint
 	if p.Revision != expectedRevision {
 		return PreviewBackupReceipt{}, profiledb.ErrStale
 	}
+	if p.Archived {
+		return PreviewBackupReceipt{}, profiledb.ErrProfileArchived
+	}
 	backups, e := profilebackup.New(s)
 	if e != nil {
 		return PreviewBackupReceipt{}, previewBackupBoundaryError(e)

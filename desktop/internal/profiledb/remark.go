@@ -71,6 +71,9 @@ func (s *Store) SetProfileRemark(id string, expected Revision, remark string) (P
 	if p.Revision != expected {
 		return Profile{}, ErrStale
 	}
+	if p.Archived {
+		return Profile{}, ErrProfileArchived
+	}
 	if !validRemark(remark) {
 		return Profile{}, ErrInvalid
 	}

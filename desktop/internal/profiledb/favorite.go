@@ -22,6 +22,9 @@ func (s *Store) SetProfileFavorite(id string, expected Revision, favorite bool) 
 	if p.Revision != expected {
 		return Profile{}, ErrStale
 	}
+	if p.Archived {
+		return Profile{}, ErrProfileArchived
+	}
 	if p.Favorite == favorite {
 		return p, nil
 	}

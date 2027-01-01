@@ -84,6 +84,9 @@ func project[A, B any](ctx context.Context, offset, count int, read func() ([]A,
 	}
 	all, err := read()
 	if err != nil {
+		if e := ctx.Err(); e != nil {
+			return nil, e
+		}
 		return nil, errSource
 	}
 	if err := ctx.Err(); err != nil {
@@ -99,7 +102,22 @@ func project[A, B any](ctx context.Context, offset, count int, read func() ([]A,
 }
 
 func (s storeSource) Profiles(ctx context.Context, offset, count int) ([]Profile, error) {
-	return project(ctx, offset, count, s.catalog.ListProfiles, func(p profiledb.Profile) Profile {
+	return project(ctx, offset, count, func() ([]profiledb.Profile, error) {
+		all, e := s.catalog.ListProfiles()
+		if e != nil {
+			return nil, e
+		}
+		active := make([]profiledb.Profile, 0, len(all))
+		for _, p := range all {
+			if e = ctx.Err(); e != nil {
+				return nil, e
+			}
+			if !p.Archived {
+				active = append(active, p)
+			}
+		}
+		return active, nil
+	}, func(p profiledb.Profile) Profile {
 		return Profile{ID: p.ID, GroupID: p.GroupID, Family: string(p.Family), Version: p.Version, Revision: p.Revision}
 	})
 }
@@ -111,7 +129,33 @@ func (s storeSource) Processes(ctx context.Context, offset, count int) ([]Proces
 		if s.observe == nil {
 			return nil, nil
 		}
-		return s.observe(), nil
+		// Retained historical process rows must not disclose archived IDs.
+		// Filter the full observation snapshot before applying pagination;
+		// if catalog visibility is unknown, fail closed rather than guessing.
+		all, e := s.catalog.ListProfiles()
+		if e != nil {
+			return nil, e
+		}
+		archived := make(map[string]bool)
+		for _, p := range all {
+			if e = ctx.Err(); e != nil {
+				return nil, e
+			}
+			if p.Archived {
+				archived[p.ID] = true
+			}
+		}
+		observed := s.observe()
+		visible := make([]processes.Status, 0, len(observed))
+		for _, p := range observed {
+			if e = ctx.Err(); e != nil {
+				return nil, e
+			}
+			if !archived[p.ProfileID] {
+				visible = append(visible, p)
+			}
+		}
+		return visible, nil
 	}, func(p processes.Status) Process {
 		return Process{ProfileID: p.ProfileID, State: string(p.State), CleanupUnconfirmed: p.CleanupUnconfirmed}
 	})

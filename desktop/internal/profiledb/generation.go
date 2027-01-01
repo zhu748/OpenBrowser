@@ -44,6 +44,9 @@ func (s *Store) PrepareGeneration(id string, expected Revision, target KernelPin
 	if e := checkRevision(p.Revision, expected); e != nil {
 		return nil, e
 	}
+	if p.Archived {
+		return nil, ErrProfileArchived
+	}
 	if !validPin(target) {
 		return nil, ErrInvalid
 	}
@@ -220,6 +223,9 @@ func (s *Store) CommitGeneration(c *GenerationCandidate, validate func(dir strin
 	if e := checkRevision(p.Revision, c.source.Revision); e != nil {
 		return Profile{}, e
 	}
+	if p.Archived {
+		return Profile{}, ErrProfileArchived
+	}
 	if p != c.source {
 		return Profile{}, ErrCandidateInvalid
 	}
@@ -316,6 +322,9 @@ func (s *Store) CheckGenerationDirectory(c *GenerationCandidate, held *os.Root) 
 	}
 	if e := checkRevision(p.Revision, c.source.Revision); e != nil {
 		return e
+	}
+	if p.Archived {
+		return ErrProfileArchived
 	}
 	if p != c.source || !s.candidateDirectoriesMatch(c) {
 		return ErrCandidateInvalid

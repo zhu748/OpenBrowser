@@ -535,6 +535,9 @@ func (s *Store) UpdateProfile(id string, expected Revision, d ProfileDraft) (Pro
 	if e := checkRevision(p.Revision, expected); e != nil {
 		return Profile{}, e
 	}
+	if p.Archived {
+		return Profile{}, ErrProfileArchived
+	}
 	if e := s.validateDraft(d); e != nil {
 		return Profile{}, e
 	}
@@ -573,6 +576,9 @@ func (s *Store) DeleteProfile(id string, expected Revision) error {
 	if e := checkRevision(p.Revision, expected); e != nil {
 		return e
 	}
+	if p.Archived {
+		return ErrProfileArchived
+	}
 	next := s.state.copy()
 	delete(next.Profiles, id)
 	next.RetiredDataDirs[p.DataDirID] = true
@@ -592,7 +598,7 @@ func (s *Store) PrepareDataDir(id string, expected Revision) (string, error) {
 	if e := s.checkState(); e != nil {
 		return "", e
 	}
-	dir, e := s.prepareDataDir(id, expected)
+	dir, e := s.prepareDataDir(id, expected, false)
 	if e != nil {
 		return "", e
 	}
@@ -601,13 +607,16 @@ func (s *Store) PrepareDataDir(id string, expected Revision) (string, error) {
 	}
 	return dir, nil
 }
-func (s *Store) prepareDataDir(id string, expected Revision) (string, error) {
+func (s *Store) prepareDataDir(id string, expected Revision, allowArchive bool) (string, error) {
 	p, ok := s.state.Profiles[id]
 	if !ok {
 		return "", ErrNotFound
 	}
 	if p.Revision != expected {
 		return "", ErrStale
+	}
+	if p.Archived && !allowArchive {
+		return "", ErrProfileArchived
 	}
 	if _, e := s.checkActive(p.DataDirID); e != nil {
 		return "", e
@@ -630,7 +639,7 @@ func (s *Store) PrepareDataDirs(profiles []Profile) (map[string]string, error) {
 	}
 	out := make(map[string]string, len(profiles))
 	for _, p := range profiles {
-		if dir, e := s.prepareDataDir(p.ID, p.Revision); e == nil {
+		if dir, e := s.prepareDataDir(p.ID, p.Revision, true); e == nil {
 			out[p.ID] = dir
 		}
 	}
@@ -649,7 +658,7 @@ func (s *Store) CheckDataDirIdentity(id string, expected Revision, held *os.Root
 	if e := s.checkState(); e != nil {
 		return e
 	}
-	if _, e := s.prepareDataDir(id, expected); e != nil {
+	if _, e := s.prepareDataDir(id, expected, false); e != nil {
 		return e
 	}
 	if held == nil {

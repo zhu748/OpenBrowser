@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/zhu748/OpenBrowser/desktop/internal/processes"
+	"github.com/zhu748/OpenBrowser/desktop/internal/profiledb"
 )
 
 func TestVerifyForProfileExactSelectionAndHistoricalRevision(t *testing.T) {
@@ -113,4 +114,37 @@ func TestVerifyForProfileRefusesInconsistentSameRevisionAndFutureReceipt(t *test
 	if checked, err := f.s.VerifyForProfile(cancelled, f.p.ID, m.ID); !errors.Is(err, context.Canceled) || checked != (Manifest{}) {
 		t.Fatal("cancelled verify returned a receipt", checked, err)
 	}
+}
+
+func TestArchivedProfileAllowsExistingPrivateBackupVerificationOnly(t *testing.T) {
+	f := makeFixture(t)
+	ctx := context.Background()
+	put(t, filepath.Join(f.data, "archive-fixture"), []byte("retained synthetic payload"))
+	m, e := f.s.Create(ctx, f.p.ID, f.p.Revision)
+	if e != nil {
+		t.Fatal(e)
+	}
+	arch, e := f.db.SetProfileArchived(ctx, f.p.ID, f.p.Revision, true)
+	if e != nil {
+		t.Fatal(e)
+	}
+	called := false
+	if e = f.s.WithStopped(ctx, f.p.ID, arch.Revision, func(*Stopped) error { called = true; return nil }); !errors.Is(e, profiledb.ErrProfileArchived) || called {
+		t.Fatal(e, called)
+	}
+	if got, e := f.s.Create(ctx, f.p.ID, arch.Revision); got != (Manifest{}) || !errors.Is(e, profiledb.ErrProfileArchived) {
+		t.Fatal(got, e)
+	}
+	if got, e := f.s.StageRestore(ctx, m.ID, f.p.ID, arch.Revision); got != (StagedRestore{}) || !errors.Is(e, profiledb.ErrProfileArchived) {
+		t.Fatal(got, e)
+	}
+	if got, e := f.s.VerifyForProfile(ctx, f.p.ID, m.ID); e != nil || got != m {
+		t.Fatal(got, e)
+	}
+	rows, e := f.s.Inventory(ctx)
+	if e != nil || len(rows) != 1 || rows[0].ID != m.ID {
+		t.Fatal(rows, e)
+	}
+	dirEmpty(t, f.s, restoreDir)
+	checkText(t, filepath.Join(f.data, "archive-fixture"), "retained synthetic payload")
 }
