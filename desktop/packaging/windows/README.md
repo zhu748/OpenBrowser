@@ -46,7 +46,14 @@ the frontend and preview executable, and retain the existing process window
 startup/close step **before** packaging. The workflow records the executable's
 SHA-256 before the smoke, checks it again afterward, verifies the checkout's
 commit/tree and clean source state, and passes the same tested digest to the
-build and installed executable smoke. This ties the package manifest's optional
+build and installed executable smoke. A uniquely named runner-private
+directory under RUNNER_TEMP (outside checkout) receives the native binary;
+the standalone window opens from that directory with an explicit working
+directory. The same absolute executable/digest feeds NSIS. Clean-source
+gates run after checkout, binding generation, build, standalone native smoke
+and installed native smoke; any dirty tracked or untracked entry fails
+closed with bounded repository-relative status output. No unexpected file
+is ignored or removed to force provenance acceptance. This ties the package manifest's optional
 `sourceCommit` and `sourceTree` fields to the checked out CI source rather
 than labelling an older binary as a newer commit. Compare them against the
 GitHub Actions run's exact head commit and its Git tree. These values are
