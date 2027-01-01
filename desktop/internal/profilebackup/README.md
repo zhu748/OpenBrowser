@@ -1,0 +1,80 @@
+# Stopped preview profile backup primitives
+
+This package is an internal Go service for local preview data, not a Wails file
+browser or a full upgrade/restore transaction. It does not touch the legacy
+application, existing user directories, or upstream services. No browser is
+launched, and tests exclusively use synthetic profiles.
+
+- `New(*profiledb.Store)` derives a dedicated `browser-backups-v1/` sibling of
+  the trusted preview database's `browser-data/`. It accepts no arbitrary
+  source or destination paths.
+- `Create(ctx, profileID, expectedRevision)` resolves the exact saved profile,
+  including its browser family, version tag, SHA-256 of the selected kernel
+  archive, data-directory ID and optimistic revision. It acquires the
+  **same operating-system file lease** as browser process admission via
+  `processes.AcquireStoppedDataLease`, refuses unresolved recovery markers,
+  and retains the lease through all copying and publication. The calling App
+  must retain its profile-operations mutex around this call and any subsequent
+  metadata update. A successful backup by itself is not authorization to change
+  versions.
+- `Inventory(ctx)` discovers published snapshot receipts after interruption;
+  it detects corrupt manifests but does not certify payloads.
+- `Verify(ctx, backupID)` verifies a sealed manifest and rehashes every payload
+  path and file. The manifest associates the complete path/content digest with
+  the original immutable kernel identity. This detects accidental changes,
+  not intentional forgery by code with the same user's write permissions.
+- `StageRestore(ctx, backupID, profileID, expectedRevision)` requires a stopped
+  target with the same original profile ID, data-directory ID and browser
+  family. It verifies the backup and creates a **separate private staged copy**
+  identified by a new restore ID. `VerifyStaged(ctx,restoreID)` rechecks that
+  staged copy. Neither method overwrites, renames, deletes or changes the pin
+  of the original profile. A separate explicit data swap (including backup
+  of current data, held leases, exact generation re-verification, restart
+  reconciliation, and matching old-kernel selection) remains future work.
+  Merely toggling the old executable onto data already migrated by a newer
+  browser is not a safe data rollback.
+
+Copying rejects path traversal, symlinks, hardlinks, special files, unsupported
+Windows reparse points, incompatible path names, detected filesystem-device
+crossings and case collisions. It never follows or copies the supervisor's live
+lease file. The source is hashed before the copy, during copy, and after
+completion; the staged destination is independently verified. Only the
+application's own cooperating supervisors are covered by the same file lease;
+external programs or a same-user/privileged filesystem writer must not access
+profile data concurrently. Snapshots contain potentially sensitive profile
+contents, stay in the private application data area, and are **not encrypted**
+at rest by this package. It normalizes destination permissions to owner-access
+only, preserving owner executable bits where supported. It copies file contents,
+not arbitrary ACLs, extended attributes, mount topology or original timestamps.
+POSIX regular files and directories are flushed before publication and parent
+directories are flushed after rename. Windows regular file flushes are used;
+Windows ACL inheritance and power-loss durability need native verification.
+A post-publication sync error is reported as `ErrDurabilityUncertain` with the
+published receipt. The app should reconcile state, not pretend publication
+failed or silently retry.
+
+Limits: up to 100,000 entries, 8 GiB per file and 16 GiB per payload; total
+backup area (including staged restores and interrupted copies) up to 32 GiB
+under conservative byte/entry accounting. Preflight requires estimated new
+copy allocation plus 256 MiB free reserve. The store serializes write work and
+uses a separate OS lock for quota accounting; the operating system may still
+report disk-full while another program writes. On failure, the current operation
+never publishes a partial directory. Unexpected interruption may leave a
+private `.stage-...` directory charged against quota, but it is never exposed
+as a completed backup. There is intentionally no automatic deletion here.
+
+Run from the desktop module:
+```sh
+go test -race ./internal/profilebackup
+go vet ./internal/profilebackup
+GOOS=windows GOARCH=amd64 go test -c -o /tmp/profilebackup-win.test.exe ./internal/profilebackup
+GOOS=windows GOARCH=386 go test -c -o /tmp/profilebackup-win32.test.exe ./internal/profilebackup
+GOOS=darwin GOARCH=arm64 go test -c -o /tmp/profilebackup-mac.test ./internal/profilebackup
+```
+
+The Linux tests cover actual lease conflict and unresolved recovery, immutable
+profile identity, stale or cross-profile restore refusal, byte verification,
+metadata and auxiliary-file corruption, private permission checks,
+non-clobbering staged copies, quota/preflight, cancellation, symlink/hardlink
+refusal and injected post-publication flush failure. Cross-compilation is not a
+native runtime or crash-recovery certification.
