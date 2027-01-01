@@ -224,21 +224,34 @@ func TestPublishedSnapshotWithoutValidPlanIsRetained(t *testing.T) {
 	// Backup checks required ordinary tables and columns. The stricter
 	// metadata planner must reject a missing group primary key. A receipt
 	// for the published recovery point is retained but no plan is offered.
-	schema := strings.Replace(string(read(t, "../../internal/legacymigration/testdata/current-schema.sql")),
-		"groups (\n        id TEXT PRIMARY KEY,", "groups (\n        id TEXT,", 1)
-	src, files := writeDBFixture(t, schema, false)
-	dst := privateDirectory(t)
-	code, stdout, _ := invoke(t, "prepare", "--source", src, "--destination", dst, "--confirm-offline-copy")
-	r := parse(t, stdout)
-	if code != exitReviewBlocked || r.Status != "published_snapshot_review_blocked" || r.Issue != "unsupported_schema" ||
-		r.Receipt == nil || r.ReadOnlyReviewReady || r.PlanSHA256 != "" {
-		t.Fatalf("published backup disguised as ready or absent: %d %+v", code, r)
-	}
-	sourceUnchanged(t, src, files)
-	b := read(t, filepath.Join(dst, legacymigration.BackupFilename))
-	h := sha256.Sum256(b)
-	if r.Receipt.SnapshotSHA256 != hex.EncodeToString(h[:]) {
-		t.Fatal("retained backup does not match receipt")
+	// Windows Git working trees may contain CRLF in the .sql fixture.
+	// Normalize and assert the intended transformation actually occurred;
+	// never accidentally test a valid schema on one platform.
+	original := strings.ReplaceAll(string(read(t, "../../internal/legacymigration/testdata/current-schema.sql")), "\r\n", "\n")
+	for _, lineEnding := range []struct{ name, value string }{{"LF", "\n"}, {"CRLF", "\r\n"}} {
+		t.Run(lineEnding.name, func(t *testing.T) {
+			supplied := strings.ReplaceAll(original, "\n", lineEnding.value)
+			schema := strings.ReplaceAll(supplied, "\r\n", "\n")
+			const primary = "groups (\n        id TEXT PRIMARY KEY,"
+			if strings.Count(schema, primary) != 1 {
+				t.Fatal("legacy schema fixture no longer contains the expected group primary key")
+			}
+			schema = strings.Replace(schema, primary, "groups (\n        id TEXT,", 1)
+			src, files := writeDBFixture(t, schema, false)
+			dst := privateDirectory(t)
+			code, stdout, _ := invoke(t, "prepare", "--source", src, "--destination", dst, "--confirm-offline-copy")
+			r := parse(t, stdout)
+			if code != exitReviewBlocked || r.Status != "published_snapshot_review_blocked" || r.Issue != "unsupported_schema" ||
+				r.Receipt == nil || r.ReadOnlyReviewReady || r.PlanSHA256 != "" {
+				t.Fatalf("published backup disguised as ready or absent: %d %+v", code, r)
+			}
+			sourceUnchanged(t, src, files)
+			b := read(t, filepath.Join(dst, legacymigration.BackupFilename))
+			h := sha256.Sum256(b)
+			if r.Receipt.SnapshotSHA256 != hex.EncodeToString(h[:]) {
+				t.Fatal("retained backup does not match receipt")
+			}
+		})
 	}
 }
 
