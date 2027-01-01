@@ -116,3 +116,11 @@ The installer header contained an as-invoker execution level. Both PowerShell
 scripts parsed successfully. These checks do **not** establish native Windows
 installation, uninstallation, non-admin runtime, GUI parity, or signing; those
 remain native gates.
+
+The 99-commit preview passed the native installer/lifecycle/preservation
+gate but the separate Windows kernel install regression failed while
+stage descendant handles remained open. The next installer checkpoint
+must be generated only alongside the corrected handle-relative no-replace
+publication implementation and native kernel test results. A successful
+Setup.exe test is not by itself a working Windows kernel installation
+or a formal release.
