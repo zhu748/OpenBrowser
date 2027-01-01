@@ -150,3 +150,5 @@
 .ob-rec-batch-column input{margin:0;width:14px;height:14px;accent-color:var(--ob-blue)}
 .ob-rec-batch-names{padding-inline-start:22px;margin:0 0 12px;max-height:120px;overflow:auto;overflow-wrap:anywhere}
 .ob-rec-batch-move-dialog #ob-batch-project{margin-block-start:4px}
+
+.ob-rec-tags-cell{display:flex;align-items:center;flex-wrap:wrap;gap:4px}.ob-rec-tag{display:inline-block;max-width:100%;overflow-wrap:anywhere;border:1px solid var(--rec-line,currentColor);border-radius:4px;padding:1px 5px;font-size:12px}

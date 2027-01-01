@@ -130,6 +130,10 @@ export function ListPreviewProcesses() {
   return window['go']['main']['App']['ListPreviewProcesses']();
 }
 
+export function ListPreviewProfileCatalog(arg1) {
+  return window['go']['main']['App']['ListPreviewProfileCatalog'](arg1);
+}
+
 export function ListPreviewProxies() {
   return window['go']['main']['App']['ListPreviewProxies']();
 }
@@ -180,6 +184,10 @@ export function SetPreviewProfileOpenBlankPage(arg1, arg2, arg3) {
 
 export function SetPreviewProfileRemark(arg1, arg2, arg3) {
   return window['go']['main']['App']['SetPreviewProfileRemark'](arg1, arg2, arg3);
+}
+
+export function SetPreviewProfileTags(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SetPreviewProfileTags'](arg1, arg2, arg3);
 }
 
 export function StagePreviewProfileRollback(arg1, arg2, arg3, arg4, arg5, arg6) {

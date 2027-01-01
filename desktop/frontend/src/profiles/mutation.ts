@@ -1,18 +1,25 @@
 import {errorMessage,parseGroup,parseProfile,isActiveProfile,archiveAware,validName,type Group,type Profile,type ProfileBinding} from './data';
 import {parseInventory,type InstalledKernel} from '../kernelInstall';
-export type DraftKind={kind:'group';row?:Group}|{kind:'profile';row?:Profile;initialGroup?:string};
+import {exactVerifiedGeneration,seedMatchesKernel,type TemplateWindowDraft} from '../templates/handoff';
+export type DraftKind={kind:'group';row?:Group}|{kind:'profile';row?:Profile;initialGroup?:string;templateSeed?:TemplateWindowDraft};
 export type Generation=InstalledKernel&{kernel:'fingerprint-chromium'|'camoucat';tag:string;sha256:string;state:'verified'};
 export type MutationDraft={name:string;groupId:string;generation?:Generation};
 export type Outcome='saved'|'uncertain'|'stale'|'failed';
 export function supportsMutation(binding:ProfileBinding|undefined,kind:DraftKind):boolean{
   if(!binding)return false;
   if(kind.kind==='group')return typeof (kind.row?binding.RenamePreviewGroup:binding.CreatePreviewGroup)==='function';
-  if(kind.row)return isActiveProfile(binding,kind.row)&&typeof binding.RenamePreviewProfile==='function';
+  if(kind.row)return !kind.templateSeed&&isActiveProfile(binding,kind.row)&&typeof binding.RenamePreviewProfile==='function';
   return typeof binding.CreatePreviewProfile==='function'&&typeof binding.ListInstalledKernels==='function';
 }
 export async function listVerifiedGenerations(binding:ProfileBinding|undefined):Promise<Generation[]>{
   if(!binding?.ListInstalledKernels)throw new Error('Installed kernel service unavailable');
   return parseInventory(await binding.ListInstalledKernels()).filter((r):r is Generation=>r.state==='verified'&&r.kernel!==null&&!!r.tag&&!!r.sha256);
+}
+export async function listVerifiedTemplateGeneration(binding:ProfileBinding|undefined,seed:TemplateWindowDraft):Promise<Generation[]>{
+  if(!binding?.ListInstalledKernels)throw new Error('Installed kernel service unavailable');
+  const raw=await binding.ListInstalledKernels();
+  if(!exactVerifiedGeneration(raw,seed))return [];
+  return parseInventory(raw).filter((r):r is Generation=>seedMatchesKernel(seed,r));
 }
 function result(raw:unknown,kind:DraftKind,draft:MutationDraft,binding:ProfileBinding):Outcome{
   if(typeof raw!=='object'||raw===null)throw new Error('Cannot confirm mutation result');
@@ -42,7 +49,7 @@ export async function saveDraft(binding:ProfileBinding|undefined,kind:DraftKind,
       raw=await binding.RenamePreviewProfile!(kind.row.id,kind.row.revision,name,draft.groupId);
     } else {
       const g=draft.generation;
-      if(!g||g.state!=='verified'||!g.tag||!/^[a-f0-9]{64}$/.test(g.sha256))return 'failed';
+      if(!g||g.state!=='verified'||!g.tag||!/^[a-f0-9]{64}$/.test(g.sha256)||(kind.templateSeed&&!seedMatchesKernel(kind.templateSeed,g)))return 'failed';
       raw=await binding.CreatePreviewProfile!(name,draft.groupId,g.kernel==='fingerprint-chromium'?'chromium':'firefox',g.tag,g.sha256);
     }
     return result(raw,kind,draft,binding);

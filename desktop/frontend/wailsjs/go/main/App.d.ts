@@ -71,6 +71,8 @@ export function ListPreviewExtensions():Promise<Array<main.ExtensionView>>;
 
 export function ListPreviewProcesses():Promise<Array<main.ProfileProcessView>>;
 
+export function ListPreviewProfileCatalog(arg1:Array<string>):Promise<main.ProfileCatalogView>;
+
 export function ListPreviewProxies():Promise<Array<proxies.View>>;
 
 export function ListPreviewRecoveries():Promise<Array<main.ProfileRecoveryView>>;
@@ -96,6 +98,8 @@ export function SetPreviewProfileFavorite(arg1:string,arg2:number,arg3:boolean):
 export function SetPreviewProfileOpenBlankPage(arg1:string,arg2:number,arg3:boolean):Promise<main.ProfileMutation>;
 
 export function SetPreviewProfileRemark(arg1:string,arg2:number,arg3:string):Promise<main.ProfileMutation>;
+
+export function SetPreviewProfileTags(arg1:string,arg2:number,arg3:Array<string>):Promise<main.ProfileCatalogMutation>;
 
 export function StagePreviewProfileRollback(arg1:string,arg2:number,arg3:string,arg4:string,arg5:string,arg6:boolean):Promise<main.PreviewRollbackStage>;
 

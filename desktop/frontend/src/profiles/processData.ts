@@ -1,6 +1,6 @@
 import type {Profile,ProfileBinding,Snapshot} from './data';
 export type ProcessState='running'|'stopping'|'exited'|'failed';
-export type ProcessStatus={profileId:string;state:ProcessState;pid:number;exitCode:number;startedAt:string;endedAt?:string;cleanupUnconfirmed:boolean};
+export type ProcessStatus={profileId:string;state:ProcessState;pid:number;exitCode:number;startedAt:string;endedAt?:string;cleanupUnconfirmed:boolean;historyStatus?:'recorded'|'unconfirmed'};
 export type Action='start'|'stop'|'observe'|'recovery';
 export type Uncertain={action:Action;before?:ProcessStatus};
 export type Observation={rows:Map<string,ProcessStatus>;uncertain:Map<string,Uncertain>};
@@ -53,7 +53,7 @@ export function parseProcess(raw:unknown,expectedID?:string):ProcessStatus{
   const terminal=p.state==='exited'||p.state==='failed';
   if(terminal&&(!end||end.key<start.key))throw new Error('Invalid terminal process time');
   if(!terminal&&p.endedAt!==undefined&&p.endedAt!=='')throw new Error('Invalid active process time');
-  return {profileId:p.profileId,state:p.state,pid:p.pid,exitCode:p.exitCode,startedAt:p.startedAt,cleanupUnconfirmed:p.cleanupUnconfirmed===true,...(terminal?{endedAt:p.endedAt as string}:{})};
+  return {profileId:p.profileId,state:p.state,pid:p.pid,exitCode:p.exitCode,startedAt:p.startedAt,cleanupUnconfirmed:p.cleanupUnconfirmed===true,...(p.historyStatus==='recorded'||p.historyStatus==='unconfirmed'?{historyStatus:p.historyStatus}:{}),...(terminal?{endedAt:p.endedAt as string}:{})};
 }
 export function parseProcessList(raw:unknown):Map<string,ProcessStatus>{
   // The native process/recovery getters return non-null arrays even for an
@@ -77,6 +77,9 @@ export function reconcile(previous:Observation,rows:Map<string,ProcessStatus>):O
     if(entry.action==='observe'||!entry.before||!sameRun(entry.before,observed)||
       (entry.action==='stop'&&observed.state!=='running'))uncertain.delete(id);
   }
+  // Inventory omits per-command history acknowledgments. Keep one only
+  // when PID, profile and exact start instant still describe the same run.
+  for(const [id,v] of rows){const prior=previous.rows.get(id);if(!v.historyStatus&&prior?.historyStatus&&sameRun(prior,v))rows.set(id,{...v,historyStatus:prior.historyStatus})}
   return {rows,uncertain};
 }
 

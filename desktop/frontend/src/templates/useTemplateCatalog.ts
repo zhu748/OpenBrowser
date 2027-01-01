@@ -1,8 +1,10 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {canCreate,canUpdate,decodeMutation,decodeTemplate,decodeTemplates,normalizeDraft,sameDraft,sameRef,type Generation,type TemplateBinding,type TemplateDraft,type TemplateRecord} from './data';
 
+import {canOpenTemplateDraft,resolveTemplateWindowDraft,type TemplateWindowDraft} from './handoff';
+
 type Phase='idle'|'loading'|'ready'|'error'|'unavailable';
-type Notice='savedResult'|'conflict'|'durability'|'unknown'|'editUnavailable'|'reconciled';
+type Notice='savedResult'|'conflict'|'durability'|'unknown'|'editUnavailable'|'draftUnavailable'|'reconciled';
 export type Editor={kind:'create';owner:TemplateBinding}|{kind:'edit';owner:TemplateBinding;prior:TemplateRecord};
 type Operation={kind:'idle'}|{kind:'opening';owner:TemplateBinding}|{kind:'editing';editor:Editor}|{kind:'saving';editor:Editor};
 const IDLE:Operation={kind:'idle'};
@@ -79,6 +81,17 @@ export function useTemplateCatalog(binding?:TemplateBinding,onMutationBusyChange
       transition({kind:'editing',editor:{kind:'edit',owner,prior:current}});
     }catch{if(stillOpening()){mark('editUnavailable');await read();}if(isCurrent())transition(IDLE);}
   }
+  async function openWindowDraft(row:TemplateRecord,ready:(seed:TemplateWindowDraft)=>void){
+    if(opRef.current.kind!=='idle'||blockedRef.current||phase!=='ready'||!binding||!canOpenTemplateDraft(binding))return;
+    const owner=binding;mark(null);const request:Operation={kind:'opening',owner};transition(request);
+    const seed=await resolveTemplateWindowDraft(owner,row);
+    const isCurrent=()=>mounted.current&&opRef.current===request;
+    if(!isCurrent())return;
+    if(ownerRef.current!==owner){transition(IDLE);return;}
+    if(!seed){mark('draftUnavailable');await read();if(isCurrent())transition(IDLE);return;}
+    transition(IDLE);
+    ready(seed);
+  }
   function closeEditor(){if(opRef.current.kind==='editing')transition(IDLE);}
   async function save(draft:TemplateDraft,verifiedSelection?:Generation){
     const op=opRef.current;
@@ -106,7 +119,8 @@ export function useTemplateCatalog(binding?:TemplateBinding,onMutationBusyChange
     // optimistic insert/update and no repeat of Create/Update.
     try{await read();}finally{if(mounted.current)transition(IDLE);}
   }
-  return {rows,phase,operation,notice,blocked,refresh,openCreate,openEdit,closeEditor,save,
+  return {rows,phase,operation,notice,blocked,refresh,openCreate,openEdit,openWindowDraft,closeEditor,save,
     busy:operation.kind!=='idle',canCreate:phase==='ready'&&!blocked&&operation.kind==='idle'&&canCreate(binding),
-    canUpdate:phase==='ready'&&!blocked&&operation.kind==='idle'&&canUpdate(binding)};
+    canUpdate:phase==='ready'&&!blocked&&operation.kind==='idle'&&canUpdate(binding),
+    canOpenWindowDraft:phase==='ready'&&!blocked&&operation.kind==='idle'&&canOpenTemplateDraft(binding)};
 }

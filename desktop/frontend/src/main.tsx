@@ -1,9 +1,9 @@
 import { createRoot } from 'react-dom/client';
-import { StrictMode, useEffect, useState } from 'react';
+import { StrictMode, useEffect, useRef, useState } from 'react';
 import css from '../../../Browserapp/frontend/src/kernels/kernels.css?inline';
 import kernelPreviewCss from './kernel-preview.css?inline';
 import type { CatalogBinding } from './catalog';
-import { ListKernelVersions, ListInstalledKernels, GetPreviewKernelCapabilities, BeginKernelInstall, GetKernelInstallStatus, CancelKernelInstall, ListProfiles, ListGroups, GetPreviewProfileSnapshot, ListArchivedPreviewProfiles, ArchivePreviewProfile, RestoreArchivedPreviewProfile, CreatePreviewGroup, RenamePreviewGroup, DeleteEmptyPreviewGroup, CreatePreviewProfile, RenamePreviewProfile, SetPreviewProfileFavorite, SetPreviewProfileRemark, SetPreviewProfileOpenBlankPage, StartPreviewProfile, StopPreviewProfile, ListPreviewProcesses, ListPreviewRecoveries, GetPreviewSettings, UpdatePreviewSettings, ListPreviewBackups, CreatePreviewProfileBackup, VerifyPreviewProfileBackup, UpdatePreviewProfileKernel, StagePreviewProfileRollback, ApplyPreviewProfileRollback, EnablePreviewLocalAPI, GetPreviewLocalAPIStatus, DisablePreviewLocalAPI, ListPreviewProxies, CreatePreviewProxy, UpdatePreviewProxy, ListPreviewExtensions, SelectPreviewExtension, CommitPreviewExtensionImport, CancelPreviewExtensionImport, SelectPreviewMigrationPlan, SelectPreviewMigrationGroupStage, ApplyPreviewMigrationGroupStage, CancelPreviewMigrationGroupStage, ListPreviewAccounts, CreatePreviewAccount, UpdatePreviewAccount, ListPreviewTemplates, GetPreviewTemplate, CreatePreviewTemplate, UpdatePreviewTemplate } from '../wailsjs/go/main/App';
+import { ListKernelVersions, ListInstalledKernels, GetPreviewKernelCapabilities, BeginKernelInstall, GetKernelInstallStatus, CancelKernelInstall, ListProfiles, ListGroups, GetPreviewProfileSnapshot, ListArchivedPreviewProfiles, ArchivePreviewProfile, RestoreArchivedPreviewProfile, CreatePreviewGroup, RenamePreviewGroup, DeleteEmptyPreviewGroup, CreatePreviewProfile, RenamePreviewProfile, SetPreviewProfileFavorite, SetPreviewProfileTags, SetPreviewProfileRemark, SetPreviewProfileOpenBlankPage, StartPreviewProfile, StopPreviewProfile, ListPreviewProcesses, ListPreviewRecoveries, GetPreviewSettings, UpdatePreviewSettings, ListPreviewBackups, CreatePreviewProfileBackup, VerifyPreviewProfileBackup, UpdatePreviewProfileKernel, StagePreviewProfileRollback, ApplyPreviewProfileRollback, EnablePreviewLocalAPI, GetPreviewLocalAPIStatus, DisablePreviewLocalAPI, ListPreviewProxies, CreatePreviewProxy, UpdatePreviewProxy, ListPreviewExtensions, SelectPreviewExtension, CommitPreviewExtensionImport, CancelPreviewExtensionImport, SelectPreviewMigrationPlan, SelectPreviewMigrationGroupStage, ApplyPreviewMigrationGroupStage, CancelPreviewMigrationGroupStage, ListPreviewAccounts, CreatePreviewAccount, UpdatePreviewAccount, ListPreviewTemplates, GetPreviewTemplate, CreatePreviewTemplate, UpdatePreviewTemplate } from '../wailsjs/go/main/App';
 import { strings } from './strings';
 import { KernelPage } from './KernelPage';
 import { ProfileGroupPage } from './profiles/ProfileGroupPage';
@@ -31,6 +31,7 @@ import type { AccountBinding } from './accounts/data';
 import accountCss from './accounts/accounts.css?inline';
 import { TemplatePage } from './templates/TemplatePage';
 import type { TemplateBinding } from './templates/data';
+import type {TemplateWindowDraft,TemplateWindowRequest} from './templates/handoff';
 import templateCss from './templates/templates.css?inline';
 
 declare global { interface Window { go?:{main?:{App?:Partial<CatalogBinding & ProfileBinding & AppearanceBinding & LocalAPIBinding & ProxyBinding & ExtensionBinding & MigrationBinding & AccountBinding & TemplateBinding & { ListInstalledKernels:typeof ListInstalledKernels; GetPreviewKernelCapabilities:typeof GetPreviewKernelCapabilities; BeginKernelInstall:typeof BeginKernelInstall; GetKernelInstallStatus:typeof GetKernelInstallStatus; CancelKernelInstall:typeof CancelKernelInstall; }>}} } }
@@ -67,6 +68,7 @@ const profileBinding:ProfileBinding|undefined=typeof native?.GetPreviewProfileSn
   ...(typeof native.CreatePreviewProfile==='function'?{CreatePreviewProfile}:{}),
   ...(typeof native.RenamePreviewProfile==='function'?{RenamePreviewProfile}:{}),
   ...(typeof native.SetPreviewProfileFavorite==='function'?{SetPreviewProfileFavorite}:{}),
+  ...(typeof native.SetPreviewProfileTags==='function'&&typeof native.GetPreviewProfileSnapshot==='function'?{SetPreviewProfileTags}:{}),
   ...(typeof native.SetPreviewProfileRemark==='function'?{SetPreviewProfileRemark}:{}),
   ...(typeof native.SetPreviewProfileOpenBlankPage==='function'?{SetPreviewProfileOpenBlankPage}:{}),
   ...(typeof native.ListArchivedPreviewProfiles==='function'?{ListArchivedPreviewProfiles}:{}),
@@ -107,21 +109,23 @@ function Preview(){
   const [lastRecordsSection,setLastRecordsSection]=useState<'profiles'|'groups'>('profiles');
   const [visitedAppearance,setVisitedAppearance]=useState(false);
   const [createProfileRequest,setCreateProfileRequest]=useState(0),[showOpenedRequest,setShowOpenedRequest]=useState(0);
+  const [templateWindowRequest,setTemplateWindowRequest]=useState<TemplateWindowRequest>(),templateWindowSequence=useRef(0);
   const [stats,setStats]=useState<ShellStats>({});
   const recordsActive=section==='profiles'||section==='groups';
-  const navigate=(next:Section)=>{if(next==='profiles'||next==='groups')setLastRecordsSection(next);if(next==='appearance')setVisitedAppearance(true);setSection(next)};
+  const navigate=(next:Section)=>{if(next!=='profiles')setTemplateWindowRequest(undefined);if(next==='profiles'||next==='groups')setLastRecordsSection(next);if(next==='appearance')setVisitedAppearance(true);setSection(next)};
   const createProfile=profileBinding?.CreatePreviewProfile&&profileBinding.ListInstalledKernels?()=>{navigate('profiles');setCreateProfileRequest(n=>n+1)}:undefined;
+  const openTemplateDraft=profileBinding?.CreatePreviewProfile&&profileBinding.ListInstalledKernels&&templateBinding?.GetPreviewTemplate&&templateBinding.ListInstalledKernels?(seed:TemplateWindowDraft)=>{navigate('profiles');setTemplateWindowRequest({sequence:++templateWindowSequence.current,seed});}:undefined;
   const showRunning=profileBinding?.ListPreviewProcesses&&profileBinding.StartPreviewProfile&&profileBinding.StopPreviewProfile?()=>{navigate('profiles');setShowOpenedRequest(n=>n+1)}:undefined;
   return <WorkbenchShell section={section} locale={appearance.locale} theme={appearance.theme} onNavigate={navigate} navigationDisabled={mutationBusy||proxyBusy||extensionBusy||migrationBusy||accountBusy||templateBusy||appearance.phase==='saving'||api.busy} stats={stats} onCreateProfile={createProfile} onShowRunning={showRunning}>
     <div className="source-page-root preview-panel" hidden={section!=='kernels'}><KernelPage binding={binding} t={t}/></div>
-    <div className="preview-panel" hidden={!recordsActive}><ProfileGroupPage active={recordsActive} section={lastRecordsSection} binding={profileBinding} locale={lang} onMutationBusyChange={setMutationBusy} createProfileRequest={createProfileRequest} showOpenedRequest={showOpenedRequest} onStats={setStats}/></div>
+    <div className="preview-panel" hidden={!recordsActive}><ProfileGroupPage active={recordsActive} section={lastRecordsSection} binding={profileBinding} locale={lang} onMutationBusyChange={setMutationBusy} createProfileRequest={createProfileRequest} templateWindowRequest={templateWindowRequest} templateBinding={templateBinding} showOpenedRequest={showOpenedRequest} onStats={setStats}/></div>
     {visitedAppearance&&<div className="preview-panel" hidden={section!=='appearance'}><AppearanceSettings controller={appearance}/></div>}
     {section==='localapi'&&<div className="preview-panel"><LocalAPISettings controller={api} locale={appearance.locale}/></div>}
     {section==='proxies'&&<div className="preview-panel"><ProxyPage binding={proxyBinding} locale={lang} onMutationBusyChange={setProxyBusy}/></div>}
     {section==='extensions'&&<div className="preview-panel"><ExtensionPage binding={extensionBinding} locale={lang} onMutationBusyChange={setExtensionBusy}/></div>}
     {section==='migration'&&<div className="preview-panel"><MigrationPage binding={migrationBinding} locale={lang} onBusyChange={setMigrationBusy}/></div>}
     {section==='accounts'&&<div className="preview-panel"><AccountPage binding={accountBinding} locale={lang} onMutationBusyChange={setAccountBusy}/></div>}
-    {section==='windowtemplates'&&<div className="preview-panel"><TemplatePage binding={templateBinding} locale={lang} onMutationBusyChange={setTemplateBusy}/></div>}
+    {section==='windowtemplates'&&<div className="preview-panel"><TemplatePage binding={templateBinding} locale={lang} onMutationBusyChange={setTemplateBusy} onOpenWindowDraft={openTemplateDraft}/></div>}
   </WorkbenchShell>;
 }
 root.render(<StrictMode><Preview/></StrictMode>);

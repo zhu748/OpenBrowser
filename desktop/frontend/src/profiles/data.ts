@@ -1,3 +1,4 @@
+import {readCatalog,tagQuery,type WorkspaceCatalog} from './workspaceCatalog';
 import {validRemarkText} from './remarkText';
 export type ProfileBinding = {
   GetPreviewProfileSnapshot?():Promise<unknown>;
@@ -13,6 +14,7 @@ export type ProfileBinding = {
   CreatePreviewProfile?(name:string,groupID:string,family:string,version:string,digest:string):Promise<unknown>;
   RenamePreviewProfile?(id:string,revision:number,name:string,groupID:string):Promise<unknown>;
   SetPreviewProfileFavorite?(id:string,expectedRevision:number,favorite:boolean):Promise<unknown>;
+  SetPreviewProfileTags?(id:string,expectedTagRevision:number,tags:string[]):Promise<unknown>;
   SetPreviewProfileRemark?(id:string,expectedRevision:number,remark:string):Promise<unknown>;
   SetPreviewProfileOpenBlankPage?(id:string,expectedRevision:number,openBlankPage:boolean):Promise<unknown>;
   StartPreviewProfile?(id:string,revision:number):Promise<unknown>;
@@ -28,7 +30,7 @@ export type ProfileBinding = {
 };
 export type Group = {id:string; name:string; revision:number};
 export type Profile = {id:string; name:string; groupId:string; family:'chromium'|'firefox'; version:string; kernelDigest?:string; revision:number; favorite?:boolean; remark?:string; archived?:boolean; openBlankPage?:boolean};
-export type Snapshot = {profiles:Profile[]; groups:Group[]; consistency?:'atomic'|'legacy-split'};
+export type Snapshot = {profiles:Profile[]; groups:Group[]; consistency?:'atomic'|'legacy-split';catalog?:WorkspaceCatalog};
 export const maxRows = 10000;
 const idPattern = /^[0-9a-f]{32}$/;
 const versionPattern = /^[a-zA-Z0-9][a-zA-Z0-9._+-]{0,119}$/;
@@ -68,7 +70,9 @@ export function parseAtomicSnapshot(raw:unknown):Snapshot {
   const profiles=rows(raw.profiles,parseProfile),groups=rows(raw.groups,parseGroup);
   const groupIDs=new Set(groups.map(group=>group.id));
   if(profiles.some(row=>row.archived!==false||typeof row.favorite!=='boolean'||typeof row.remark!=='string'||typeof row.kernelDigest!=='string'||row.groupId!==''&&!groupIDs.has(row.groupId)))throw Error('Invalid atomic profile snapshot');
-  return {profiles,groups,consistency:'atomic'};
+  let catalog:WorkspaceCatalog|undefined;
+  if(raw.catalog!==undefined){try{catalog=readCatalog(raw.catalog,profiles.map(p=>p.id))}catch{/* independently unavailable; do not use malformed rows */}}
+  return {profiles,groups,consistency:'atomic',...(catalog?{catalog}:{})};
 }
 export async function readSnapshot(binding:ProfileBinding|undefined):Promise<Snapshot> {
   if(!hasProfileBinding(binding)) throw new Error('Missing desktop list binding');
@@ -92,7 +96,8 @@ export async function readSnapshot(binding:ProfileBinding|undefined):Promise<Sna
   return {profiles,groups:rows(g,parseGroup),consistency:'legacy-split'};
 }
 export function searchProfiles(snapshot:Snapshot, query:string, groupId:string|null,includeRemarks=false):Profile[] {
-  const term=query.trim().toLocaleLowerCase();
+  const tag=tagQuery(query),term=query.trim().toLocaleLowerCase();
+  if(tag!==null)return snapshot.profiles.filter(p=>(groupId===null||p.groupId===groupId)&&!!snapshot.catalog?.rows.get(p.id)?.tags.some(s=>s.toLocaleLowerCase().includes(tag)));
   return snapshot.profiles.filter(row=>(groupId===null||row.groupId===groupId) &&
     (!term||row.name.toLocaleLowerCase().includes(term)||includeRemarks&&row.remark?.toLocaleLowerCase().includes(term)));
 }

@@ -3,9 +3,10 @@ import {templateLabels,templateLocale} from './labels';
 import {useTemplateCatalog} from './useTemplateCatalog';
 import {TemplateEditor,TemplateModal} from './TemplateEditor';
 import type {TemplateBinding} from './data';
-export type TemplatePageProps={binding?:TemplateBinding;locale:string;onMutationBusyChange?:(busy:boolean)=>void};
+import type {TemplateWindowDraft} from './handoff';
+export type TemplatePageProps={binding?:TemplateBinding;locale:string;onMutationBusyChange?:(busy:boolean)=>void;onOpenWindowDraft?:(seed:TemplateWindowDraft)=>void};
 
-export function TemplatePage({binding,locale,onMutationBusyChange}:TemplatePageProps){
+export function TemplatePage({binding,locale,onMutationBusyChange,onOpenWindowDraft}:TemplatePageProps){
   const t=templateLabels(locale),catalog=useTemplateCatalog(binding,onMutationBusyChange);
   const title=useId(),collection=useId();
   const rows=catalog.rows,known=rows!==undefined,loading=catalog.phase==='loading'||catalog.phase==='idle';
@@ -29,7 +30,7 @@ export function TemplatePage({binding,locale,onMutationBusyChange}:TemplatePageP
           <div className="ob-tpl-row-copy"><span className="ob-tpl-row-name">{row.name}</span><span className="ob-tpl-row-ref" title={row.kernelDigest}>{t[row.family]} · {row.version} · {row.kernelDigest.slice(0,12)}…</span><span className="ob-tpl-row-status">{t.stored}</span>
             {row.remark&&<span className="ob-tpl-row-remark">{row.remark}</span>}<small className="ob-tpl-row-date">{t.updated}: {new Intl.DateTimeFormat(templateLocale(locale),{dateStyle:'medium',timeStyle:'short'}).format(new Date(row.updatedAt))}</small></div>
           <div className="ob-tpl-actions"><button type="button" className="ob-tpl-btn ob-tpl-quiet" disabled={!catalog.canUpdate} onClick={()=>void catalog.openEdit(row)}>{t.edit}</button>
-            <button type="button" className="ob-tpl-btn ob-tpl-quiet" disabled title={t.unsupported}>{t.use}</button><button type="button" className="ob-tpl-btn ob-tpl-quiet ob-tpl-danger" disabled title={t.unsupported}>{t.remove}</button></div>
+            <button type="button" className="ob-tpl-btn ob-tpl-quiet" disabled={!catalog.canOpenWindowDraft||!onOpenWindowDraft} title={catalog.canOpenWindowDraft&&onOpenWindowDraft?t.draftNotice:t.unsupported} onClick={()=>{if(onOpenWindowDraft)void catalog.openWindowDraft(row,onOpenWindowDraft)}}>{onOpenWindowDraft?t.openDraft:t.use}</button><button type="button" className="ob-tpl-btn ob-tpl-quiet ob-tpl-danger" disabled title={t.unsupported}>{t.remove}</button></div>
         </li>)}</ul>}
       </section>
     </div>

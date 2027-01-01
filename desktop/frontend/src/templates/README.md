@@ -1,7 +1,7 @@
 # Local browser configuration reference page
 
 Use the isolated React `TemplatePage({binding, locale,
-onMutationBusyChange})` from this folder, `TemplateBinding` in `data.ts`,
+onMutationBusyChange,onOpenWindowDraft})` from this folder, `TemplateBinding` in `data.ts`,
 and `templates.css?inline` inside the desktop shadow root.
 
 The layout retains the native Windows **My Templates** reference evidence
@@ -10,7 +10,7 @@ header actions, rounded saved-template collection, 60px collection heading,
 and 69px empty area. Colors are sampled from the real legacy captures.
 Text, forms, errors and scope are localized to zh/en/ru. This preview is
 a local, inert browser-configuration reference catalog, never an automation
-or task template store. Import, apply, delete and unimplemented actions are
+or task template store. Import, automatic apply, delete and unimplemented actions are
 disabled, not wired to placeholders or dummy successes.
 
 The native API is strictly List / Get / Create / Update. Every record must
@@ -44,3 +44,26 @@ Verification from `desktop/frontend` (synthetic DOM/native mocks):
 `node --test src/templates/tests/template-ui.test.mjs`,
 and `npm run typecheck`. No native GUI, browser application, or visual parity
 acceptance is implied by these tests.
+
+### Explicit template to ordinary new-window draft
+
+A host that exposes both the template detail/inventory methods and ordinary
+profile creation shows the explicit Open New Window Draft button. This is
+not template execution. The selected row must still match the exact native
+ID, revision, metadata and generation reference; read the verified installed
+inventory, then reread the template to reject replacement during verification.
+Only the exact family, version and archive SHA-256 plus an ephemeral source
+ID/revision enter the ordinary single-profile DraftEditor. The editor uses
+a fresh verified inventory read, leaves name and project editable (blank
+name, unassigned project), and never copies the template name, remark, tags,
+browser configuration, user history, or unsupported properties. The source
+generation is fixed in this draft; unavailable, corrupt or ambiguous exact
+generation prevents save, never automatically selects another version.
+A changed template at explicit save is also refused before any profile
+mutation. The existing native CreatePreviewProfile independently verifies
+the exact generation at creation; there is no cross-store atomic template
+transaction claim. An opened draft, cancellation, navigation or stale
+response does not create or launch anything. Earlier incomplete bindings
+keep broad Apply Template disabled. The production entry tests exercise
+explicit save, stale template, corrupt/removed generation, cancellation and
+no automation/navigation side effects.

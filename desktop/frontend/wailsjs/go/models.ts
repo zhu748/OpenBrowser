@@ -1087,6 +1087,56 @@ export namespace main {
 		    return a;
 		}
 	}
+	export class ProfileCatalogRow {
+	    id: string;
+	    tags: string[];
+	    tagRevision: number;
+	    lastOpenedUTC: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ProfileCatalogRow(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.tags = source["tags"];
+	        this.tagRevision = source["tagRevision"];
+	        this.lastOpenedUTC = source["lastOpenedUTC"];
+	    }
+	}
+	export class ProfileCatalogView {
+	    source: string;
+	    rows: ProfileCatalogRow[];
+	
+	    static createFrom(source: any = {}) {
+	        return new ProfileCatalogView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.source = source["source"];
+	        this.rows = this.convertValues(source["rows"], ProfileCatalogRow);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class ProfileView {
 	    id: string;
 	    name: string;
@@ -1123,6 +1173,7 @@ export namespace main {
 	    profiles: ProfileView[];
 	    groups: profiledb.Group[];
 	    consistency: string;
+	    catalog?: ProfileCatalogView;
 	
 	    static createFrom(source: any = {}) {
 	        return new PreviewProfileSnapshot(source);
@@ -1133,6 +1184,7 @@ export namespace main {
 	        this.profiles = this.convertValues(source["profiles"], ProfileView);
 	        this.groups = this.convertValues(source["groups"], profiledb.Group);
 	        this.consistency = source["consistency"];
+	        this.catalog = this.convertValues(source["catalog"], ProfileCatalogView);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -1225,6 +1277,42 @@ export namespace main {
 		    return a;
 		}
 	}
+	export class ProfileCatalogMutation {
+	    row: ProfileCatalogRow;
+	    conflict: boolean;
+	    durabilityUncertain: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new ProfileCatalogMutation(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.row = this.convertValues(source["row"], ProfileCatalogRow);
+	        this.conflict = source["conflict"];
+	        this.durabilityUncertain = source["durabilityUncertain"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
+	
 	export class ProfileMutation {
 	    profile: ProfileView;
 	    durabilityUncertain: boolean;
@@ -1266,6 +1354,7 @@ export namespace main {
 	    endedAt?: string;
 	    detail?: string;
 	    cleanupUnconfirmed?: boolean;
+	    historyStatus?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new ProfileProcessView(source);
@@ -1281,6 +1370,7 @@ export namespace main {
 	        this.endedAt = source["endedAt"];
 	        this.detail = source["detail"];
 	        this.cleanupUnconfirmed = source["cleanupUnconfirmed"];
+	        this.historyStatus = source["historyStatus"];
 	    }
 	}
 	export class ProfileRecoveryView {

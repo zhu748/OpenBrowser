@@ -244,7 +244,7 @@ test('Window template route explicit verified reference selection and revision-s
   await until(()=>f.calls.filter(c=>c[0]==='ListPreviewTemplates').length>=2);await u.locked(page.template);
   awaitRead=false;read.resolve(rows);
   await until(()=>u.q(page.template+' li')&&!u.q('[role=dialog]'));await u.unlocked();
-  assert(u.button(page.template,'Apply Template').disabled);assert(u.button(page.template,'Delete').disabled);assert(u.button(page.template,'Import Window File').disabled);
+  assert(!u.button(page.template,'Open New Window Draft').disabled);assert(u.button(page.template,'Delete').disabled);assert(u.button(page.template,'Import Window File').disabled);
   automationDisabled(u);assert(u.q(page.template));
   write=deferred();read=deferred();u.click(u.button(page.template,'Edit Reference'));
   await until(()=>f.calls.some(([n])=>n==='GetPreviewTemplate'));await u.locked(page.template);

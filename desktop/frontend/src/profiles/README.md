@@ -276,10 +276,12 @@ Project and search filters compose with the opened observation, preserving
 normal pagination. The sidebar running metric navigates to the global
 Opened view without a browser action, resetting the local filter.
 No batch launch, replay, external window enumeration or website
-automation is added. The existing Last opened column displays a
-localized timestamp only when the current manager supplied an actual
-observed start with no uncertainty; it remains unknown when there is no
-such observation. This is not a persistent last-opened history.
+automation is added. The existing Last opened column distinguishes a live manager's observed
+start from a timestamp confirmed by the local SQLite workspace catalog.
+When both exist it uses the latest verified time and labels its source.
+No value is invented from kernel install dates, process polling or original
+application history. A timestamp without a running process never puts an
+environment in the Opened view.
 
 The production-entry integration test uses generated Wails wrappers
 with strictly synthetic native-shaped process states to verify running,
@@ -312,3 +314,23 @@ metadata. Result counts distinguish planned, attempted, confirmed and
 unrequested operations; this is not an atomic multi-row commit. Pending
 operations retain the navigation lock through the readback. Tests use
 only synthetic native-shaped records.
+
+
+### Local tags and saved last-opened times
+
+The old eight-column table now uses its existing Tags and Last opened cells.
+A modern snapshot may carry an independent `catalog` observation. It
+must identify the SQLite source, cover every active profile ID exactly once,
+and return valid, bounded tag rows and UTC timestamps. A missing or malformed
+catalog is unavailable, not an observed empty tag list; unrelated profile and
+group metadata remains usable. Older native hosts keep their original view.
+
+Edit one profile's tags via its tag control (one value per line, up to 16).
+An empty saved list explicitly clears all labels. Exact versioned receipts
+and a separate refreshed readback are required for a verified save. A racing
+writer or uncertain result is shown separately and never retried automatically.
+Use the original `tag::` search prefix to filter the current inventory. SQLite
+holds only local display labels and the latest successful managed start. It
+does not import old tags/history or change identity, browser preferences,
+accounts or profile revisions. This is a bounded active SQLite subdomain,
+not a claim that all persistence moved to SQLite.

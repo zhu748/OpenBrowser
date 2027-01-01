@@ -36,11 +36,17 @@ import {blankPageLabels,canSetBlankPage} from './blankPage';
 import {useBlankPageMutation} from './useBlankPageMutation';
 import {batchEligible,MAX_BATCH_MOVE,supportsBatchMove} from './batchMove';
 import {BatchMoveDialog,BatchMoveNotice,batchMoveLabels} from './BatchMoveDialog';
+import {TagEditor} from './TagEditor';
+import {useTagMutation} from './useTagMutation';
+import {sameTagView,tagQuery,type CatalogRow} from './workspaceCatalog';
+import {tagLabels} from './tagLabels';
 import {useBatchMove} from './useBatchMove';
+import type {TemplateWindowRequest} from '../templates/handoff';
+import type {TemplateBinding} from '../templates/data';
 
 export type Section = 'profiles'|'groups';
 export type ProfileStats={profileCount?:number;runningCount?:number};
-export type ProfileGroupPageProps={binding?:ProfileBinding;section:Section;locale:string;onMutationBusyChange?:(busy:boolean)=>void;createProfileRequest?:number;showOpenedRequest?:number;onStats?:(stats:ProfileStats)=>void;active?:boolean};
+export type ProfileGroupPageProps={binding?:ProfileBinding;section:Section;locale:string;onMutationBusyChange?:(busy:boolean)=>void;createProfileRequest?:number;templateWindowRequest?:TemplateWindowRequest;templateBinding?:TemplateBinding;showOpenedRequest?:number;onStats?:(stats:ProfileStats)=>void;active?:boolean};
 const PAGE_SIZES=[10,20,50] as const;
 function RefreshIcon(){return <svg width="15" height="15" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.8" fill="none" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20.4 12a8.4 8.4 0 1 1-2.5-5.9M20 3v6h-6"/></svg>}
 function SearchIcon(){return <svg width="15" height="15" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.8" fill="none" strokeLinecap="round" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg>}
@@ -54,7 +60,7 @@ export function ProfileGroupPage(props:ProfileGroupPageProps) {
   // unresolved writes alive across navigation; only the heavy list DOM is lazy.
   const active=props.active??true,[visited,setVisited]=useState(active);
   const processes=usePreviewProcesses(props.binding,props.onMutationBusyChange);
-  const metadata=useSnapshot(props.binding),handledCreateRequest=useRef(0),handledOpenedRequest=useRef(0);
+  const metadata=useSnapshot(props.binding),handledCreateRequest=useRef(0),handledOpenedRequest=useRef(0),handledTemplateRequest=useRef(0);
   const route=useRef({active,section:props.section,binding:props.binding});
   const transitioning=active&&route.current.binding===props.binding&&(!route.current.active||route.current.section!==props.section);
   // Expired snapshots on a real route transition must not be editable or
@@ -73,9 +79,9 @@ export function ProfileGroupPage(props:ProfileGroupPageProps) {
   useLayoutEffect(()=>{statsCallback.current?.(stats);},[stats.profileCount,stats.runningCount]);
   // Preserve drafts/search/detail after first visit, but reset per-section
   // view state as before when switching between profiles and groups.
-  return active||visited?<RecordSection key={props.section} {...props} metadata={view} processes={processes} openedObservation={opened} handledCreateRequest={handledCreateRequest} handledOpenedRequest={handledOpenedRequest}/>:null;
+  return active||visited?<RecordSection key={props.section} {...props} metadata={view} processes={processes} openedObservation={opened} handledCreateRequest={handledCreateRequest} handledOpenedRequest={handledOpenedRequest} handledTemplateRequest={handledTemplateRequest}/>:null;
 }
-function RecordSection({binding,section,locale,onMutationBusyChange,processes,createProfileRequest,showOpenedRequest,active,metadata,openedObservation,handledCreateRequest,handledOpenedRequest}:ProfileGroupPageProps&{processes:ProcessController;metadata:SnapshotController;openedObservation?:ReadonlySet<string>;handledCreateRequest:RefObject<number>;handledOpenedRequest:RefObject<number>}){
+function RecordSection({binding,section,locale,onMutationBusyChange,processes,createProfileRequest,templateWindowRequest,templateBinding,showOpenedRequest,active,metadata,openedObservation,handledCreateRequest,handledOpenedRequest,handledTemplateRequest}:ProfileGroupPageProps&{processes:ProcessController;metadata:SnapshotController;openedObservation?:ReadonlySet<string>;handledCreateRequest:RefObject<number>;handledOpenedRequest:RefObject<number>;handledTemplateRequest:RefObject<number>}){
   const t=labels(locale),m=mutationLabels(locale),pt=processLabels(locale),vt=versionLabels(locale),bt=backupLabels(locale),at=archiveLabels(locale),gt=groupRemovalLabels(locale),ft=favoriteLabels(locale),rt=remarkLabels(locale),blankText=blankPageLabels(locale),batchText=batchMoveLabels(locale);
   const {snapshot,phase,refresh}=metadata;
   const archive=useArchiveCatalog(binding),[archiveOpen,setArchiveOpen]=useState(false),[archiveChecking,setArchiveChecking]=useState(false),archiveTicket=useRef(0);
@@ -109,6 +115,10 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
     try{await Promise.all([refresh(),processes.refresh(true,true,true),...(archiveConflicts.size?[archive.refresh()]:[])])}
     finally{if(n===openedTicket.current)setOpenedChecking(false)}
   };
+  const tagText=tagLabels(locale),tagAction=useTagMutation(binding,refresh,onMutationBusyChange);
+  const [tagDraft,setTagDraft]=useState<{binding?:ProfileBinding;row:Profile;entry:CatalogRow}|null>(null);
+  const shownTag=tagDraft?.binding===binding?tagDraft:null;
+  useEffect(()=>{setTagDraft(null)},[binding,section,active]);
   const favoriteAction=useFavoriteMutation(binding,refresh,onMutationBusyChange),remarkAction=useRemarkMutation(binding,refresh,onMutationBusyChange);
   const blankAction=useBlankPageMutation(binding,refresh,onMutationBusyChange),batchAction=useBatchMove(binding,refresh,onMutationBusyChange);
   const [selection,setSelection]=useState<{binding?:ProfileBinding;scope:string;rows:Profile[]}|null>(null);
@@ -133,6 +143,8 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
   const lastStart=(row:Profile)=>{
     const observed=processes.phase==='ready'&&!processes.uncertain.has(row.id)?processes.rows.get(row.id):undefined;
     const parsed=processTime(observed?.startedAt);
+    const saved=snapshot?.catalog?.rows.get(row.id)?.lastOpenedUTC,stored=processTime(saved);
+    if(saved&&stored&&(!parsed||stored.key>=parsed.key))return <time dateTime={saved} title={tagText.history}>{lastStartFormat.format(stored.date)}</time>;
     return observed&&parsed?<time dateTime={observed.startedAt} title={pt.lastObservedStart}>{lastStartFormat.format(parsed.date)}</time>:t.notKnown;
   };
 
@@ -146,7 +158,8 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
   const openedIDs=phase==='ready'&&!openedChecking&&!archiveConflicts.size?openedObservation:undefined;
   const profiles=useMemo(()=>snapshot&&showProfiles?searchProfiles(snapshot,query,currentGroup,remarksKnown).filter(row=>(!favoritesOnly||favoritesKnown&&row.favorite===true)&&(!openedOnly||openedIDs?.has(row.id)===true)):[],[snapshot,showProfiles,query,currentGroup,favoritesOnly,favoritesKnown,remarksKnown,openedOnly,openedIDs]);
   const groups=useMemo(()=>snapshot&&!showProfiles?searchGroups(snapshot,query):[],[snapshot,showProfiles,query]);
-  const listKnown=!!snapshot&&(!showProfiles||(!favoritesOnly||favoritesKnown)&&(!openedOnly||openedIDs!==undefined));
+  const tagSearchUnavailable=!!snapshot&&showProfiles&&tagQuery(query)!==null&&!snapshot.catalog;
+  const listKnown=!!snapshot&&!tagSearchUnavailable&&(!showProfiles||(!favoritesOnly||favoritesKnown)&&(!openedOnly||openedIDs!==undefined));
   const total=showProfiles?profiles.length:groups.length;
   const pages=Math.max(1,Math.ceil(total/size)),page=Math.min(requestedPage,pages);
   useEffect(()=>{if(requestedPage!==page)setPage(page)},[requestedPage,page]);
@@ -164,8 +177,8 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
   const closeGroup=()=>{setArchiveOpen(false);setDetail(null);setFavoritesOnly(false);setOpenedOnly(false);clearQuery();};
   const emptyState=phase==='ready'&&listKnown&&total===0;
   const createKind:DraftKind=showProfiles?{kind:'profile',initialGroup:currentGroup??''}:{kind:'group'};
-  const actionBusy=mutationBusy||!!processes.pending||!!favoriteAction.pending||!!remarkAction.pending||!!blankAction.pending||!!batchAction.pending||!!archiveAction.pending||!!groupRemoval.pending;
-  const viewLocked=actionBusy||!!shownRemarkEditor||!!shownArchiveDraft||!!shownGroupRemovalReview||!!shownBatchReview;
+  const actionBusy=mutationBusy||!!tagAction.pending||!!processes.pending||!!favoriteAction.pending||!!remarkAction.pending||!!blankAction.pending||!!batchAction.pending||!!archiveAction.pending||!!groupRemoval.pending;
+  const viewLocked=actionBusy||!!shownTag||!!shownRemarkEditor||!!shownArchiveDraft||!!shownGroupRemovalReview||!!shownBatchReview;
   const editable=!!snapshot&&phase==='ready'&&!viewLocked&&!versionEditor;
   const profileEditable=(row:Profile)=>editable&&!archiveConflicts.has(row.id);
   const canCreate=editable&&!missingGroup&&supportsMutation(binding,createKind);
@@ -208,6 +221,11 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
   };
   const blankCanEdit=(row:Profile)=>profileEditable(row)&&!editor&&canSetBlankPage(binding,row)&&!!snapshot?.profiles.some(p=>sameObservedProfile(p,row));
   const toggleBlankPage=(row:Profile)=>{if(blankCanEdit(row))void blankAction.run(row,!row.openBlankPage)};
+  const canEditTags=(row:Profile)=>!!snapshot?.catalog?.rows.has(row.id)&&row.archived===false&&typeof binding?.SetPreviewProfileTags==='function'&&profileEditable(row)&&!editor;
+  const openTags=(row:Profile)=>{const entry=snapshot?.catalog?.rows.get(row.id);if(entry&&canEditTags(row))setTagDraft({binding,row,entry})};
+  const tagSafe=!!shownTag&&phase==='ready'&&!archiveConflicts.has(shownTag.row.id)&&!!snapshot?.profiles.some(p=>sameObservedProfile(p,shownTag.row))&&sameTagView(snapshot.catalog?.rows.get(shownTag.row.id),shownTag.entry);
+  const submitTags=async(tags:string[])=>{if(!shownTag||!tagSafe||actionBusy)return;const draft=shownTag;
+    const result=await tagAction.run(draft.row,draft.entry,tags);if(result)setTagDraft(current=>current===draft?null:current)};
   const noteCanEdit=(row:Profile)=>profileEditable(row)&&remarksKnown&&!editor&&canSetRemark(binding,row);
   const noteCanView=(row:Profile)=>!viewLocked&&!editor&&!versionEditor&&phase==='ready'&&typeof row.remark==='string'&&(row.remark.length>0||noteCanEdit(row));
   const openRemark=(row:Profile)=>{if(noteCanView(row))setRemarkEditor({binding,row,editable:noteCanEdit(row)});};
@@ -220,17 +238,31 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
   const openEditor=(kind:DraftKind)=>{if(editable&&!(kind.kind==='profile'&&kind.row&&archiveConflicts.has(kind.row.id))&&supportsMutation(binding,kind)){setOutcome(null);setCreateUnavailable(false);setEditor(kind);}};
   const busyChange=(value:boolean)=>{setMutationBusy(value);onMutationBusyChange?.(value);};
   const done=(result:Outcome)=>{setEditor(null);setOutcome(result);void refresh();};
-  const supportsAny=!!(binding?.DeleteEmptyPreviewGroup||binding?.ArchivePreviewProfile||binding?.RestoreArchivedPreviewProfile||binding?.CreatePreviewProfile||binding?.CreatePreviewGroup||binding?.RenamePreviewProfile||binding?.RenamePreviewGroup||binding?.SetPreviewProfileFavorite||binding?.SetPreviewProfileRemark||binding?.SetPreviewProfileOpenBlankPage);
+  const supportsAny=!!(binding?.DeleteEmptyPreviewGroup||binding?.ArchivePreviewProfile||binding?.RestoreArchivedPreviewProfile||binding?.CreatePreviewProfile||binding?.CreatePreviewGroup||binding?.RenamePreviewProfile||binding?.RenamePreviewGroup||binding?.SetPreviewProfileFavorite||binding?.SetPreviewProfileTags||binding?.SetPreviewProfileRemark||binding?.SetPreviewProfileOpenBlankPage);
   // The header create action is an intent to open the draft, never a write.
   // It is consumed at most once across record sections (and the outer shell).
   useEffect(()=>{
     if(section!=='profiles'||typeof createProfileRequest!=='number'||!Number.isSafeInteger(createProfileRequest)||createProfileRequest<=handledCreateRequest.current)return;
     if(phase==='loading'||phase==='idle')return;
     handledCreateRequest.current=createProfileRequest;
-    if(editor||versionEditor||shownRemarkEditor||shownArchiveDraft||shownGroupRemovalReview||shownBatchReview)return; // Preserve the user's already-open draft or staged operation.
+    if(editor||versionEditor||shownTag||shownRemarkEditor||shownArchiveDraft||shownGroupRemovalReview||shownBatchReview)return; // Preserve the user's already-open draft or staged operation.
     if(canCreate){setArchiveOpen(false);setOutcome(null);setCreateUnavailable(false);setFavoritesOnly(false);setOpenedOnly(false);setPage(1);setEditor({kind:'profile',initialGroup:currentGroup??''});}
     else setCreateUnavailable(true);
   },[section,createProfileRequest,handledCreateRequest,phase,canCreate,editor,versionEditor,shownRemarkEditor,shownArchiveDraft,shownGroupRemovalReview,shownBatchReview,currentGroup]);
+
+  // A verified template handoff opens the same ordinary single-profile draft.
+  // The ephemeral request is consumed once; it cannot overwrite an existing
+  // draft or trigger a native creation, even after a route remount.
+  useEffect(()=>{
+    if(active===false||section!=='profiles'||!templateWindowRequest||!Number.isSafeInteger(templateWindowRequest.sequence)||templateWindowRequest.sequence<=handledTemplateRequest.current)return;
+    if(phase==='loading'||phase==='idle')return;
+    handledTemplateRequest.current=templateWindowRequest.sequence;
+    if(!editable||editor||versionEditor||shownTag||shownRemarkEditor||shownArchiveDraft||shownGroupRemovalReview||shownBatchReview||
+      typeof templateBinding?.GetPreviewTemplate!=='function'||!supportsMutation(binding,{kind:'profile'})){setCreateUnavailable(true);return;}
+    setArchiveOpen(false);setOutcome(null);setCreateUnavailable(false);setFavoritesOnly(false);setOpenedOnly(false);
+    setDetail(null);setGroupSelection(null);clearQuery();setPage(1);
+    setEditor({kind:'profile',initialGroup:'',templateSeed:templateWindowRequest.seed});
+  },[active,section,templateWindowRequest,handledTemplateRequest,phase,editable,editor,versionEditor,shownTag,shownRemarkEditor,shownArchiveDraft,shownGroupRemovalReview,shownBatchReview,templateBinding,binding]);
 
   // The existing sidebar running metric is a navigation intent only. Enter
   // the legacy Opened tab and obtain current observations, never start/stop.
@@ -315,6 +347,9 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
     {showProfiles&&processes.stale&&<p role="alert" className="ob-rec-error">{pt.stale}</p>}
     {createUnavailable&&<p className="ob-rec-error" role="alert">{m.creationUnavailable}</p>}
     {outcome&&<p className={outcome==='saved'?'ob-rec-notice':'ob-rec-error'} role={outcome==='saved'?'status':'alert'}>{m[outcome]}</p>}
+    {showProfiles&&(tagSearchUnavailable||typeof binding?.SetPreviewProfileTags==='function'&&phase==='ready'&&!!snapshot&&!snapshot.catalog)&&<p role="alert" className="ob-rec-error">{tagText.unavailable}</p>}
+    {tagAction.pending&&<p className="ob-rec-notice" role="status">{tagText.saving}</p>}
+    {tagAction.outcome&&<p className={tagAction.outcome==='saved'?'ob-rec-notice':'ob-rec-error'} role={tagAction.outcome==='saved'?'status':'alert'}>{tagText[tagAction.outcome]}</p>}
     {favoriteAction.pending&&<p className="ob-rec-notice" role="status">{ft.saving}</p>}
     {favoriteAction.outcome&&<p className={favoriteAction.outcome==='saved'?'ob-rec-notice':'ob-rec-error'} role={favoriteAction.outcome==='saved'?'status':'alert'}>{ft[favoriteAction.outcome]}</p>}
     {batchAction.result&&<BatchMoveNotice result={batchAction.result} t={batchText}/>}
@@ -331,8 +366,8 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
             [t.groupInfo,t.operation,t.groupCount,t.other].map((x,i)=><th key={i} scope="col">{x}</th>)}</tr></thead>
         <tbody>{showProfiles?(visible as Profile[]).map(row=><tr key={row.id}>
           <td>{batchAvailable?<span className="ob-rec-batch-column"><input type="checkbox" aria-label={batchText.select+' · '+row.name} title={batchText.limit} checked={selectedRows.some(selected=>selected.id===row.id)} disabled={!batchCanSelect||!eligibleVisible.some(current=>current.id===row.id)||selectedRows.length>=MAX_BATCH_MOVE&&!selectedRows.some(selected=>selected.id===row.id)} onChange={event=>selectRow(row,event.target.checked)}/>{t.notKnown}</span>:t.notKnown}</td><th scope="row"><span className="ob-rec-name">{row.name}</span><small title={t.version} className="ob-rec-version">{row.family==='chromium'?'Chromium':'Firefox'} {row.version}</small></th>
-          <td><ProcessActionCell row={row} controller={processes} t={pt} locked={archiveConflicts.has(row.id)||mutationBusy||!!favoriteAction.pending||!!remarkAction.pending||!!blankAction.pending||!!batchAction.pending||!!shownBatchReview||!!archiveAction.pending||!!groupRemoval.pending||!!shownGroupRemovalReview||!!shownArchiveDraft||!!shownRemarkEditor||!!editor||!!versionEditor} profileReady={phase==='ready'} refreshProfiles={()=>void refresh()}/></td>
-          <td>{typeof row.remark==='string'&&(row.remark.length>0||canSetRemark(binding,row))?<div className="ob-rec-note-cell"><button type="button" className={'ob-rec-btn ob-rec-icon-btn ob-rec-note-icon'+(row.remark?' ob-rec-note-filled':'')} aria-label={noteCanEdit(row)?(row.remark?rt.edit:rt.add):rt.view} title={noteCanView(row)?(noteCanEdit(row)?(row.remark?rt.edit:rt.add):rt.view):rt.unavailable} disabled={!noteCanView(row)} onClick={()=>openRemark(row)}><NoteIcon filled={row.remark.length>0}/></button>{showRemarks&&row.remark!==''&&<span className="ob-rec-note-preview"><bdi>{row.remark}</bdi></span>}</div>:t.notKnown}</td><td>{t.notKnown}</td>
+          <td><ProcessActionCell row={row} controller={processes} t={pt} locked={archiveConflicts.has(row.id)||mutationBusy||!!favoriteAction.pending||!!remarkAction.pending||!!blankAction.pending||!!batchAction.pending||!!shownBatchReview||!!archiveAction.pending||!!groupRemoval.pending||!!shownGroupRemovalReview||!!shownArchiveDraft||!!shownTag||!!tagAction.pending||!!shownRemarkEditor||!!editor||!!versionEditor} profileReady={phase==='ready'} refreshProfiles={()=>void refresh()}/></td>
+          <td>{typeof row.remark==='string'&&(row.remark.length>0||canSetRemark(binding,row))?<div className="ob-rec-note-cell"><button type="button" className={'ob-rec-btn ob-rec-icon-btn ob-rec-note-icon'+(row.remark?' ob-rec-note-filled':'')} aria-label={noteCanEdit(row)?(row.remark?rt.edit:rt.add):rt.view} title={noteCanView(row)?(noteCanEdit(row)?(row.remark?rt.edit:rt.add):rt.view):rt.unavailable} disabled={!noteCanView(row)} onClick={()=>openRemark(row)}><NoteIcon filled={row.remark.length>0}/></button>{showRemarks&&row.remark!==''&&<span className="ob-rec-note-preview"><bdi>{row.remark}</bdi></span>}</div>:t.notKnown}</td><td>{snapshot?.catalog?.rows.has(row.id)?<span className="ob-rec-tags-cell">{snapshot.catalog.rows.get(row.id)!.tags.map(v=><bdi className="ob-rec-tag" key={v}>{v}</bdi>)}{typeof binding?.SetPreviewProfileTags==='function'?<button type="button" className="ob-rec-btn ob-rec-icon-btn" aria-label={tagText.edit+' · '+row.name} title={tagText.edit} disabled={!canEditTags(row)} onClick={()=>openTags(row)}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d="M3 3h8l10 10-8 8L3 11z"/><circle cx="7.5" cy="7.5" r="1"/></svg></button>:snapshot.catalog.rows.get(row.id)!.tags.length===0?t.notKnown:null}</span>:t.notKnown}</td>
           <td><span className="ob-rec-group-chip"><GroupIcon/>{row.groupId===''?t.unassigned:(byGroup.get(row.groupId)??t.unknownGroup)}</span></td>
           <td>{lastStart(row)}</td><td>{typeof row.favorite==='boolean'&&<button type="button" className="ob-rec-btn ob-rec-icon-btn ob-rec-bookmark" aria-label={row.favorite?ft.remove:ft.add} aria-pressed={row.favorite} title={profileEditable(row)&&favoritesKnown&&!editor&&canSetFavorite(binding,row)?(row.favorite?ft.remove:ft.add):ft.unavailable} disabled={!profileEditable(row)||!favoritesKnown||!!editor||!canSetFavorite(binding,row)} onClick={()=>toggleFavorite(row)}><BookmarkIcon selected={row.favorite}/></button>}<button className="ob-rec-btn" disabled={!profileEditable(row)||!supportsMutation(binding,{kind:'profile',row})} onClick={()=>openEditor({kind:'profile',row})}>{m.rename}</button>{typeof row.openBlankPage==='boolean'&&typeof binding?.SetPreviewProfileOpenBlankPage==='function'&&<button type="button" className="ob-rec-btn" aria-label={blankText.label+' · '+row.name} aria-pressed={row.openBlankPage} title={blankText.scope} disabled={!blankCanEdit(row)} onClick={()=>toggleBlankPage(row)}>{row.openBlankPage?blankText.blank:blankText.native}</button>}{(supportsVersionManagement(binding,row)||supportsManualBackup(binding,row))&&<button className="ob-rec-btn" disabled={!editable||!versionSafe(row)||!!editor} title={!versionSafe(row)?(supportsVersionManagement(binding,row)?vt.unsafe:bt.unsafe):(supportsVersionManagement(binding,row)?vt.title:bt.title)} onClick={()=>setVersionEditor(row)}>{supportsVersionManagement(binding,row)?vt.title:bt.title}</button>}{supportsArchiveList(binding)&&typeof binding.ArchivePreviewProfile==='function'&&<button type="button" className="ob-rec-btn ob-rec-archive-btn" disabled={!editable||!!editor||!versionSafe(row)||!supportsArchiveAction(binding,row,true)} title={!versionSafe(row)?at.unsafe:at.archive} onClick={()=>openArchiveDraft(row,true)}>{at.archive}</button>}</td>
         </tr>):(visible as Group[]).map(row=><tr key={row.id}>
@@ -365,6 +400,7 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
       <button className="ob-rec-btn" disabled={!listKnown||viewLocked||page>=pages} onClick={()=>setPage(page+1)}>{t.next}</button>
     </footer></>}
     {shownBatchReview&&<BatchMoveDialog rows={shownBatchReview.rows} groups={shownBatchReview.groups} observedGroups={snapshot?.groups??[]} safe={batchSafe} busy={!!batchAction.pending} t={batchText} onClose={()=>{if(!batchAction.pending)setBatchReview(null)}} onConfirm={destination=>void submitBatchMove(destination)}/>}
+    {shownTag&&<TagEditor key={shownTag.row.id+':'+shownTag.entry.tagRevision} entry={shownTag.entry} name={shownTag.row.name} t={tagText} safe={tagSafe} saving={!!tagAction.pending} onSave={submitTags} onClose={()=>{if(!tagAction.pending)setTagDraft(null)}}/>}
     {shownRemarkEditor&&<RemarkEditor key={shownRemarkEditor.row.id+':'+shownRemarkEditor.row.revision} row={shownRemarkEditor.row} t={rt} editable={shownRemarkEditor.editable} safe={remarkSafe&&(!shownRemarkEditor.editable||remarksKnown&&canSetRemark(binding,shownRemarkEditor.row))} saving={!!remarkAction.pending} onSave={submitRemark} onClose={()=>{if(!remarkAction.pending)setRemarkEditor(null)}}/>}
     {versionEditor&&binding&&<VersionManager binding={binding} profile={versionEditor} locale={locale} safe={versionSafe(versionEditor)} onClose={()=>setVersionEditor(null)} onBusy={busyChange} onReconcile={()=>{void refresh();void processes.refresh();}} onBackupReconcile={async()=>{
       if(versionEditor.archived===true){const result=await reconcileArchive();return coherentArchive(result.active,result.archived)?{profiles:result.archived!,groups:result.active!.groups}:undefined;}
@@ -372,6 +408,6 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
     }}/>}
     {shownArchiveDraft&&<ArchiveConfirmation row={shownArchiveDraft.row} target={shownArchiveDraft.target} t={at} preparing={archiveChecking} safe={archiveRowSafe(shownArchiveDraft.row)&&supportsArchiveAction(binding,shownArchiveDraft.row,shownArchiveDraft.target)} busy={!!archiveAction.pending} onClose={()=>{if(!archiveAction.pending)setArchiveDraft(null)}} onConfirm={()=>void submitArchive()}/>}
     {shownGroupRemovalReview&&<GroupRemovalReview key={shownGroupRemovalReview.group.id+':'+shownGroupRemovalReview.group.revision} group={shownGroupRemovalReview.group} t={gt} eligibility={removalEligibility} checking={shownGroupRemovalReview.checking||archiveChecking} busy={!!groupRemoval.pending} onClose={()=>{if(!groupRemoval.pending)setGroupRemovalReview(null)}} onConfirm={name=>void submitGroupRemoval(name)}/>}
-    {editor&&<DraftEditor draft={editor} binding={binding} groups={snapshot?.groups??[]} t={t} m={m} onClose={()=>setEditor(null)} onOutcome={done} onBusy={busyChange}/>}
+    {editor&&<DraftEditor draft={editor} binding={binding} templateBinding={templateBinding} groups={snapshot?.groups??[]} t={t} m={m} onClose={()=>setEditor(null)} onOutcome={done} onBusy={busyChange}/>}
   </section>;
 }

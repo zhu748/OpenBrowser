@@ -21,5 +21,6 @@ export function ProcessActionCell({row,controller,t,locked,profileReady,refreshP
     {(controller.enabled||controller.recoveryPhase!=='unavailable')&&<small className={'ob-rec-process-status'+(uncertainty||pathBlocked||state==='failed'?' ob-rec-process-warning':'')} aria-live="polite">
       {uncertainty??blockedMessage??stateLabel}{!uncertainty&&!pathBlocked&&observed&&(terminal?' · '+t.exit+': '+observed.exitCode:' · '+t.pid+': '+observed.pid)}
     </small>}
+    {observed?.historyStatus==='unconfirmed'&&<small className="ob-rec-process-warning" role="status">{t.historyWarning}</small>}
   </div>;
 }
