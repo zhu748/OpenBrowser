@@ -40,3 +40,5 @@ func syncRoot(r *os.Root) error {
 	defer d.Close()
 	return d.Sync()
 }
+
+func retrySharing(op func() error) error { return op() }

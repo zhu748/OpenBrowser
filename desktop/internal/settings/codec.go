@@ -13,7 +13,15 @@ const maxBytes = 1024
 
 // The versioned filename plus the four exact fields identify this store.
 // Token-level field checks also reject case variants and duplicate keys.
-func (s *Store) read() (Preferences, error) {
+func (s *Store) read() (p Preferences, e error) {
+	e = retrySharing(func() error {
+		p, e = s.readOnce()
+		return e
+	})
+	return p, e
+}
+
+func (s *Store) readOnce() (Preferences, error) {
 	if _, e := inspectDir(s.root); e != nil {
 		return Preferences{}, e
 	}
@@ -122,7 +130,7 @@ func (s *Store) write(p Preferences) (published bool, err error) {
 	}
 	// Both names are single components of this pinned root. No copy/delete
 	// fallback: platforms that cannot replace an existing file must fail.
-	if e = s.root.Rename(stageName, stateName); e != nil {
+	if e = retrySharing(func() error { return s.root.Rename(stageName, stateName) }); e != nil {
 		return false, e
 	}
 	if e = syncRoot(s.root); e != nil {

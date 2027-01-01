@@ -54,3 +54,9 @@ initialization with a lock but no snapshot is intentionally not reset.
 Unit tests exercise stale and concurrent writes, cross-process lock contention,
 malformed state, and raw readers observing whole snapshots. Target OS builds
 can be cross-compiled elsewhere, but that is not an operating-system test.
+
+Windows concurrent observers must open files with compatible delete-sharing
+(e.g. `os.Root.Open`); ordinary `os.ReadFile` on Windows can conflict with a
+native rename. The read and atomic rename operations retry only the precise
+sharing violation (error 32), for at most one second. Missing files,
+permission errors and malformed data are never skipped.

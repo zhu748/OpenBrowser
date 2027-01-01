@@ -4,14 +4,12 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"sync"
-	"syscall"
 	"testing"
-	"time"
 )
 
 func openNew(t *testing.T) (*Store, string) {
@@ -206,60 +204,100 @@ func TestLostSnapshotAndUncommittedStage(t *testing.T) {
 }
 func TestAtomicVisibility(t *testing.T) {
 	s, dir := openNew(t)
-	path := filepath.Join(dir, stateName)
-	var wg sync.WaitGroup
+	// Open from a separate pinned root: unlike os.Open on Windows,
+	// os.Root.Open shares READ|WRITE|DELETE, allowing native replacement of
+	// the directory entry while an observer holds the old snapshot open.
+	r, e := os.OpenRoot(dir)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer r.Close()
+	readRaw := func() (p Preferences, e error) {
+		e = retrySharing(func() error {
+			f, e := r.Open(stateName)
+			if e != nil {
+				return e
+			}
+			b, e := io.ReadAll(f)
+			if e = errors.Join(e, f.Close()); e != nil {
+				return e
+			}
+			p, e = decode(b)
+			return e
+		})
+		return p, e
+	}
+	check := func(p Preferences) error {
+		if p.Revision == 1 {
+			if p.Theme != "system" || p.Locale != "system" {
+				return fmt.Errorf("torn initial snapshot %+v", p)
+			}
+			return nil
+		}
+		if p.Locale != "ru" || ((p.Revision%2 == 0 && p.Theme != "dark") || (p.Revision%2 != 0 && p.Theme != "light")) {
+			return fmt.Errorf("torn snapshot %+v", p)
+		}
+		return nil
+	}
+	started := make(chan error, 1)
 	stop := make(chan struct{})
 	errs := make(chan error, 1)
+	var wg sync.WaitGroup
 	wg.Go(func() {
+		first, e := readRaw()
+		if e == nil {
+			e = check(first)
+		}
+		started <- e
+		if e != nil {
+			return
+		}
+		last := first.Revision
 		for {
 			select {
 			case <-stop:
 				return
 			default:
 			}
-			b, e := os.ReadFile(path)
+			p, e := readRaw()
+			if e == nil {
+				e = check(p)
+			}
 			if e != nil {
 				errs <- e
 				return
 			}
-			p, e := decode(b)
-			if e != nil {
-				errs <- e
+			if p.Revision < last {
+				errs <- fmt.Errorf("regressed visible revision: %d to %d", last, p.Revision)
 				return
 			}
-			if p.Revision != 1 && ((p.Revision%2 == 0 && p.Theme != "dark") || (p.Revision%2 != 0 && p.Theme != "light")) {
-				errs <- fmt.Errorf("torn snapshot %+v", p)
-				return
-			}
+			last = p.Revision
 		}
 	})
 	defer func() {
 		close(stop)
 		wg.Wait()
 		select {
-		case err := <-errs:
-			t.Error(err)
+		case e := <-errs:
+			t.Error(e)
 		default:
 		}
 	}()
+	if e := <-started; e != nil {
+		t.Fatal(e)
+	}
 	for rev := uint64(1); rev <= 40; rev++ {
 		theme := "dark"
 		if rev%2 == 0 {
 			theme = "light"
 		}
-		until := time.Now().Add(3 * time.Second)
-		for {
-			_, e := s.Update(rev, theme, "ru")
-			if e == nil {
-				break
-			}
-			// Some Windows filesystems refuse replacement while another
-			// process reads without FILE_SHARE_DELETE. Never delete as fallback.
-			if runtime.GOOS != "windows" || !(errors.Is(e, syscall.Errno(32)) || errors.Is(e, os.ErrPermission)) || time.Now().After(until) {
-				t.Fatal(e)
-			}
-			time.Sleep(time.Millisecond)
+		if p, e := s.Update(rev, theme, "ru"); e != nil || p.Revision != rev+1 {
+			t.Fatal(p, e)
 		}
+	}
+	p, e := readRaw()
+	if e != nil || p.Revision != 41 || p.Theme != "light" || p.Locale != "ru" {
+		t.Fatal(p, e)
 	}
 }
 func TestLockAcrossProcesses(t *testing.T) {

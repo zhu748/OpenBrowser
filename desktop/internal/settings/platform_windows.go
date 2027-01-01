@@ -3,8 +3,10 @@
 package settings
 
 import (
+	"errors"
 	"os"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -36,3 +38,18 @@ func lockFile(f *os.File, initializing bool) error {
 // The stage was flushed before the native root-relative replacement. Windows
 // has no portable directory fsync; do not claim power-loss durability there.
 func syncRoot(*os.Root) error { return nil }
+
+// Windows can briefly deny a file open or atomic rename while another
+// process holds an incompatible sharing mode. Retry only the precise sharing
+// violation, bounded to keep callers responsive. Never retry other errors
+// (e.g. access denied), and never delete the destination to work around one.
+func retrySharing(op func() error) error {
+	deadline := time.Now().Add(time.Second)
+	for {
+		e := op()
+		if !errors.Is(e, syscall.Errno(32)) || !time.Now().Before(deadline) {
+			return e
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
