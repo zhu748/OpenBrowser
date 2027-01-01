@@ -131,6 +131,19 @@ class Gate(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"requested section"):
             self.compare()
 
+    def test_catalog_capture_matches_only_local_original_routes(self):
+        self.new["sections"] = list(capture_pages(False,False,True))
+        self.assertEqual(OPTIONAL_PAGES["accounts"][0],"/account/list")
+        self.assertEqual(OPTIONAL_PAGES["windowtemplates"][0],"/templates")
+        self.save()
+        report=self.compare()
+        self.assertEqual(len(report["pages"]),12)
+        self.assertEqual(sum(r["status"]=="unverified" for r in report["pages"]),4)
+        self.new["sections"].remove("windowtemplates")
+        self.save()
+        with self.assertRaisesRegex(ValueError,"requested section"):
+            self.compare()
+
     def test_cleanup_errors_do_not_relabel_capture(self):
         self.new["cleanupErrors"] = ["owned browser still closing"]
         self.save()

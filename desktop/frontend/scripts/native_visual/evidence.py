@@ -20,15 +20,19 @@ OPTIONAL_PAGES = {
     "proxies": ("/agent", ("代理 IP",), "暂无代理 IP"),
     "extensions": ("/extensions", ("扩展中心",), "尚未导入本地扩展。"),
     "migration": (None, ("迁移预演",), "旧版数据迁移预检"),
+    "accounts": ("/account/list", ("平台账号",), "暂无平台账号"),
+    "windowtemplates": ("/templates", ("窗口模板",), "暂无模板"),
 }
 
 
-def capture_pages(include_proxies=False, include_extension_migration=False):
+def capture_pages(include_proxies=False, include_extension_migration=False, include_catalogs=False):
     pages = dict(PAGES)
     if include_proxies:
         pages["proxies"] = OPTIONAL_PAGES["proxies"]
     if include_extension_migration:
         pages.update((name, OPTIONAL_PAGES[name]) for name in ("extensions", "migration"))
+    if include_catalogs:
+        pages.update((name, OPTIONAL_PAGES[name]) for name in ("accounts", "windowtemplates"))
     return pages
 
 
@@ -116,9 +120,9 @@ def compare(base_dir, new_dir, *, trusted_baselines=BASE_MANIFEST_SHA256, legacy
         raise ValueError("legacy baseline recorded failures")
     legacy, preview = unique(old["pages"], "route"), unique(new["pages"], "section")
     sections = new.get("sections", list(PAGES))
-    if sections not in [list(capture_pages(p,e)) for p in (False,True) for e in (False,True)]:
+    if sections not in [list(capture_pages(p,e,c)) for p in (False,True) for e in (False,True) for c in (False,True)]:
         raise ValueError("unknown or ambiguous requested section set")
-    pages = capture_pages("proxies" in sections, "extensions" in sections)
+    pages = capture_pages("proxies" in sections, "extensions" in sections, "accounts" in sections)
     if any(s not in pages or t not in THEMES for s,t in preview):
         raise ValueError("unexpected native page entry outside requested section set")
     results = []

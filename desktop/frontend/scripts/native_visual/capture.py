@@ -90,8 +90,8 @@ def snap(ui, geom, theme, size):
 
 def capture_one(ui, name, theme, out, size=SIZE):
     _, buttons, marker = ({**PAGES, **OPTIONAL_PAGES})[name]
-    if name in ("appearance", "migration"):
-        entry = "设置" if name == "appearance" else "迁移预演"
+    if name in ("appearance", "migration", "windowtemplates"):
+        entry = {"appearance":"设置","migration":"迁移预演","windowtemplates":"窗口模板"}[name]
         if hasattr(ui, "open_workspace_entry"):
             ui.open_workspace_entry(expect, marker, entry)
         else:
@@ -166,7 +166,7 @@ def cleanup_workspace(tmp, proc, ui, errors, theme):
 
 def capture(args):
     size = args.viewport
-    pages = capture_pages(args.include_proxies, args.include_extension_migration)
+    pages = capture_pages(args.include_proxies, args.include_extension_migration, args.include_catalogs)
     out, app, fixture = [p.resolve() for p in (args.out, args.app, args.fixture)]
     out.mkdir(mode=0o700)  # Never overwrite or reuse an output directory.
     report = {"schema": SCHEMA, "platform":sys.platform,
@@ -207,7 +207,7 @@ def capture(args):
                             row.update(capture_one(ui, name, theme, out, size))
                         except Exception as e:
                             row["error"] = f"{type(e).__name__}: {e!r}"
-                            if name in ("appearance","migration") and hasattr(ui,"menu_diagnostics"):
+                            if name in ("appearance","migration","windowtemplates") and hasattr(ui,"menu_diagnostics"):
                                 try:
                                     row["accessibility"] = ui.menu_diagnostics()
                                 except Exception as diag:
@@ -243,6 +243,8 @@ if __name__ == "__main__":
                    help="after proxy migration integration, capture only its isolated empty catalog")
     p.add_argument("--include-extension-migration", action="store_true",
                    help="capture restored empty extension inventory and read-only migration preflight without choosing files")
+    p.add_argument("--include-catalogs", action="store_true",
+                   help="capture empty local account catalog and inert window configuration reference templates only")
     p.add_argument("--viewport", type=parse_viewport, default=SIZE)
     p.add_argument("--allow-temporary-display-change", action="store_true",
                    help="Windows GitHub-hosted disposable runner only; restore prior display mode")

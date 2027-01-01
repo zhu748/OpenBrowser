@@ -10,7 +10,7 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("GdkX11", "3.0")
 from gi.repository import Atspi, Gdk, GdkX11
 from PIL import Image
-from menu_navigation import Control, TRIGGER, SETTINGS, MIGRATION, MENU, TRIGGER_ROLES, ENTRY_ROLES, navigate
+from menu_navigation import Control, TRIGGER, SETTINGS, MIGRATION, WINDOW_TEMPLATES, MENU, TRIGGER_ROLES, ENTRY_ROLES, choose_action, navigate
 
 
 TITLE = "OpenBrowser (migration preview)"
@@ -91,7 +91,10 @@ class Native:
             if not parent:
                 return False
             if parent.get_role() == Atspi.Role.MENU:
-                return parent.get_name() == MENU
+                states = parent.get_state_set()
+                return (parent.get_name() == MENU
+                        and states.contains(Atspi.StateType.SHOWING)
+                        and states.contains(Atspi.StateType.ENABLED))
             parent = parent.get_parent()
         return False
 
@@ -114,10 +117,20 @@ class Native:
         # desktop traversal, script injection, or remote debugging.
         self.frame.clear_cache()
         return [(n,self._describe_menu(n)) for n in self._nodes()
-                if n.get_name() in (TRIGGER,SETTINGS,MIGRATION)]
+                if n.get_name() in (TRIGGER,SETTINGS,MIGRATION,WINDOW_TEMPLATES)]
 
-    @staticmethod
-    def _invoke_menu(n, index):
+    def _invoke_menu(self, n, observed, index):
+        # Revalidate the same owned-frame control immediately before using
+        # its action index; do not invoke a stale/moved/disabled menu entry.
+        self.frame.clear_cache()
+        current = self._describe_menu(n)
+        opening = observed.name == TRIGGER
+        if (current.name != observed.name or current.role != observed.role
+                or current.actions != observed.actions
+                or choose_action(current, opening) != index):
+            raise RuntimeError("workspace menu action changed before invocation")
+        if opening and current.expanded:
+            return  # Already open; await the actual named entry, no toggle.
         action = n.get_action_iface()
         if not action or not Atspi.Action.do_action(action, index):
             raise RuntimeError("AT-SPI rejected workspace menu action")
@@ -129,7 +142,7 @@ class Native:
         # Bounded metadata (not text contents, descriptions, values, commands,
         # URLs, or coordinates). Only reveal reviewed product labels. Unknown
         # names are redacted even in this isolated empty-workspace harness.
-        allowed_names = {TRIGGER,SETTINGS,MIGRATION,MENU,"OpenBrowser","OP OpenBrowser","语言","主题模式","API & AI MCP"}
+        allowed_names = {TRIGGER,SETTINGS,MIGRATION,WINDOW_TEMPLATES,MENU,"OpenBrowser","OP OpenBrowser","语言","主题模式","API & AI MCP"}
         relevant = TRIGGER_ROLES | ENTRY_ROLES | {"menu", "menu-bar", "panel"}
         rows = []
         for n in islice(self._nodes(), 220):
@@ -142,7 +155,7 @@ class Native:
                 c = self._describe_menu(n)
                 row = {"name":name if name in allowed_names else "<other>" if name else "",
                        "role":role,"showing":c.showing,"enabled":c.enabled,
-                       "expanded":c.expanded,"expandable":c.expandable,"hasPopup":c.has_popup,
+                       "expanded":c.expanded,"expandable":c.expandable,"hasPopup":c.has_popup,"editable":c.editable,
                        "withinWorkspaceMenu":c.within_workspace_menu,
                        "actions":[x[:32] if x.isascii() and all(ch.isalpha() or ch in "-_ " for ch in x) else "<other>"
                                   for x in c.actions]}
