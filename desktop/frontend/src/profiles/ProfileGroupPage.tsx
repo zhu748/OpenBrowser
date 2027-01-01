@@ -20,6 +20,10 @@ import {useArchiveCatalog} from './useArchiveCatalog';
 import {useArchiveMutation} from './useArchiveMutation';
 import {ArchiveConfirmation} from './ArchiveConfirmation';
 import {ArchivedProfiles} from './ArchivedProfiles';
+import {groupRemovalLabels} from './groupRemovalLabels';
+import {supportsEmptyGroupRemoval,reviewEmptyGroup,type RemovalEligibility} from './groupRemoval';
+import {useGroupRemoval} from './useGroupRemoval';
+import {GroupRemovalReview} from './GroupRemovalReview';
 import {EmptyProfileIllustration} from './EmptyProfileIllustration';
 import {canSetFavorite,knowsFavorites,sameObservedProfile} from './favorite';
 import {favoriteLabels} from './favoriteLabels';
@@ -70,23 +74,30 @@ export function ProfileGroupPage(props:ProfileGroupPageProps) {
   return active||visited?<RecordSection key={props.section} {...props} metadata={view} processes={processes} handledCreateRequest={handledCreateRequest}/>:null;
 }
 function RecordSection({binding,section,locale,onMutationBusyChange,processes,createProfileRequest,metadata,handledCreateRequest}:ProfileGroupPageProps&{processes:ProcessController;metadata:SnapshotController;handledCreateRequest:RefObject<number>}){
-  const t=labels(locale),m=mutationLabels(locale),pt=processLabels(locale),vt=versionLabels(locale),bt=backupLabels(locale),at=archiveLabels(locale),ft=favoriteLabels(locale),rt=remarkLabels(locale);
+  const t=labels(locale),m=mutationLabels(locale),pt=processLabels(locale),vt=versionLabels(locale),bt=backupLabels(locale),at=archiveLabels(locale),gt=groupRemovalLabels(locale),ft=favoriteLabels(locale),rt=remarkLabels(locale);
   const {snapshot,phase,refresh}=metadata;
   const archive=useArchiveCatalog(binding),[archiveOpen,setArchiveOpen]=useState(false),[archiveChecking,setArchiveChecking]=useState(false),archiveTicket=useRef(0);
   const [archiveDraft,setArchiveDraft]=useState<{binding?:ProfileBinding;row:Profile;target:boolean}|null>(null);
   const shownArchiveDraft=archiveDraft?.binding===binding?archiveDraft:null;
   useEffect(()=>{++archiveTicket.current;setArchiveOpen(false);setArchiveDraft(null);setArchiveChecking(false)},[binding]);
-  const reconcileArchive=async():Promise<ArchiveObservation>=>{
+  const [groupRemovalReview,setGroupRemovalReview]=useState<{binding?:ProfileBinding;group:Group;checking:boolean;observation?:ArchiveObservation}|null>(null);
+  const shownGroupRemovalReview=groupRemovalReview?.binding===binding?groupRemovalReview:null;
+  useEffect(()=>{setGroupRemovalReview(null)},[binding]);
+  const reconcilePartitions=async(includeProcesses:boolean):Promise<ArchiveObservation>=>{
     const n=++archiveTicket.current;setArchiveChecking(true);
-    try{const [active,archived]=await Promise.all([refresh(),archive.refresh(),processes.refresh(true)]);return {active,archived}}
+    try{const [active,archived]=await Promise.all([refresh(),archive.refresh(),includeProcesses?processes.refresh(true):Promise.resolve()]);return {active,archived}}
     finally{if(n===archiveTicket.current)setArchiveChecking(false)}
   };
+  const reconcileArchive=()=>reconcilePartitions(true);
+  // Empty project removal is metadata only, not a browser or process action.
+  const reconcileGroupMetadata=()=>reconcilePartitions(false);
   const archiveAction=useArchiveMutation(binding,reconcileArchive,onMutationBusyChange);
+  const groupRemoval=useGroupRemoval(binding,reconcileGroupMetadata,onMutationBusyChange);
   const archiveCoherent=useMemo(()=>phase==='ready'&&archive.phase==='ready'&&coherentArchive(snapshot,archive.rows),[phase,archive.phase,snapshot,archive.rows]);
   const archivedByID=useMemo(()=>new Map(archive.rows?.map(row=>[row.id,row])??[]),[archive.rows]);
   const activeByID=useMemo(()=>new Map(snapshot?.profiles.map(row=>[row.id,row])??[]),[snapshot]);
   const archiveConflicts=useMemo(()=>new Set(phase==='ready'&&archive.phase==='ready'?[...activeByID.keys()].filter(id=>archivedByID.has(id)):[]),[phase,archive.phase,activeByID,archivedByID]);
-  const refreshRecordLists=()=>archiveConflicts.size||archiveAction.outcome&&archiveAction.outcome!=='archived'&&archiveAction.outcome!=='restored'?reconcileArchive():refresh();
+  const refreshRecordLists=()=>groupRemoval.outcome&&groupRemoval.outcome!=='deleted'?reconcileGroupMetadata():archiveConflicts.size||archiveAction.outcome&&archiveAction.outcome!=='archived'&&archiveAction.outcome!=='restored'?reconcileArchive():refresh();
   const [draft,setDraft]=useState(''), [query,setQuery]=useState('');
   const [groupSelection,setGroupSelection]=useState<string|null>(null),[favoritesOnly,setFavoritesOnly]=useState(false);
   const favoriteAction=useFavoriteMutation(binding,refresh,onMutationBusyChange),remarkAction=useRemarkMutation(binding,refresh,onMutationBusyChange);
@@ -129,8 +140,8 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
   const closeGroup=()=>{setArchiveOpen(false);setDetail(null);setFavoritesOnly(false);clearQuery();};
   const emptyState=phase==='ready'&&listKnown&&total===0;
   const createKind:DraftKind=showProfiles?{kind:'profile',initialGroup:currentGroup??''}:{kind:'group'};
-  const actionBusy=mutationBusy||!!processes.pending||!!favoriteAction.pending||!!remarkAction.pending||!!archiveAction.pending;
-  const viewLocked=actionBusy||!!shownRemarkEditor||!!shownArchiveDraft;
+  const actionBusy=mutationBusy||!!processes.pending||!!favoriteAction.pending||!!remarkAction.pending||!!archiveAction.pending||!!groupRemoval.pending;
+  const viewLocked=actionBusy||!!shownRemarkEditor||!!shownArchiveDraft||!!shownGroupRemovalReview;
   const editable=!!snapshot&&phase==='ready'&&!viewLocked&&!versionEditor;
   const profileEditable=(row:Profile)=>editable&&!archiveConflicts.has(row.id);
   const canCreate=editable&&!missingGroup&&supportsMutation(binding,createKind);
@@ -154,17 +165,17 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
   const openEditor=(kind:DraftKind)=>{if(editable&&!(kind.kind==='profile'&&kind.row&&archiveConflicts.has(kind.row.id))&&supportsMutation(binding,kind)){setOutcome(null);setCreateUnavailable(false);setEditor(kind);}};
   const busyChange=(value:boolean)=>{setMutationBusy(value);onMutationBusyChange?.(value);};
   const done=(result:Outcome)=>{setEditor(null);setOutcome(result);void refresh();};
-  const supportsAny=!!(binding?.ArchivePreviewProfile||binding?.RestoreArchivedPreviewProfile||binding?.CreatePreviewProfile||binding?.CreatePreviewGroup||binding?.RenamePreviewProfile||binding?.RenamePreviewGroup||binding?.SetPreviewProfileFavorite||binding?.SetPreviewProfileRemark);
+  const supportsAny=!!(binding?.DeleteEmptyPreviewGroup||binding?.ArchivePreviewProfile||binding?.RestoreArchivedPreviewProfile||binding?.CreatePreviewProfile||binding?.CreatePreviewGroup||binding?.RenamePreviewProfile||binding?.RenamePreviewGroup||binding?.SetPreviewProfileFavorite||binding?.SetPreviewProfileRemark);
   // The header create action is an intent to open the draft, never a write.
   // It is consumed at most once across record sections (and the outer shell).
   useEffect(()=>{
     if(section!=='profiles'||typeof createProfileRequest!=='number'||!Number.isSafeInteger(createProfileRequest)||createProfileRequest<=handledCreateRequest.current)return;
     if(phase==='loading'||phase==='idle')return;
     handledCreateRequest.current=createProfileRequest;
-    if(editor||versionEditor||shownRemarkEditor||shownArchiveDraft)return; // Preserve the user's already-open draft or staged operation.
+    if(editor||versionEditor||shownRemarkEditor||shownArchiveDraft||shownGroupRemovalReview)return; // Preserve the user's already-open draft or staged operation.
     if(canCreate){setArchiveOpen(false);setOutcome(null);setCreateUnavailable(false);setFavoritesOnly(false);setPage(1);setEditor({kind:'profile',initialGroup:currentGroup??''});}
     else setCreateUnavailable(true);
-  },[section,createProfileRequest,handledCreateRequest,phase,canCreate,editor,versionEditor,shownRemarkEditor,shownArchiveDraft,currentGroup]);
+  },[section,createProfileRequest,handledCreateRequest,phase,canCreate,editor,versionEditor,shownRemarkEditor,shownArchiveDraft,shownGroupRemovalReview,currentGroup]);
 
   // Version changes require a fresh metadata revision, an observed stopped
   // supervisor state, and a successful persisted recovery scan. Backend
@@ -188,6 +199,24 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
     const draft=shownArchiveDraft,result=await archiveAction.run(draft.row,draft.target);
     if(result)setArchiveDraft(current=>current===draft?null:current);
   };
+  const canReviewGroup=(group:Group)=>!showProfiles&&editable&&!editor&&!archiveChecking&&snapshot?.consistency==='atomic'&&supportsEmptyGroupRemoval(binding)&&!groupCounts.has(group.id)&&snapshot.groups.some(g=>g.id===group.id&&g.revision===group.revision&&g.name===group.name);
+  const reviewGroupRemoval=async(group:Group)=>{
+    if(!canReviewGroup(group))return;
+    const next={binding,group,checking:true};setGroupRemovalReview(next);
+    let observation:ArchiveObservation|undefined;
+    try{observation=await reconcileGroupMetadata()}catch{/* no eligibility */}
+    setGroupRemovalReview(current=>current===next?{...next,checking:false,observation}:current);
+  };
+  const removalObservation=shownGroupRemovalReview?.observation;
+  // A review can only use the exact two successful observations it requested,
+  // not stale cached rows or a newer unrelated refresh that superseded it.
+  const removalEligibility:RemovalEligibility=shownGroupRemovalReview&&removalObservation&&phase==='ready'&&archive.phase==='ready'&&removalObservation.active===snapshot&&removalObservation.archived===archive.rows?
+    reviewEmptyGroup(shownGroupRemovalReview.group,removalObservation):{state:'unconfirmed'};
+  const submitGroupRemoval=async(name:string)=>{
+    if(!shownGroupRemovalReview||shownGroupRemovalReview.checking||archiveChecking||actionBusy||removalEligibility.state!=='eligible'||!supportsEmptyGroupRemoval(binding)||name!==shownGroupRemovalReview.group.name)return;
+    const review=shownGroupRemovalReview,result=await groupRemoval.run(review.group,name);
+    if(result)setGroupRemovalReview(current=>current===review?null:current);
+  };
 
 
 
@@ -201,6 +230,7 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
       {[t.opened,t.transfer].map(label=><button className="ob-rec-tab" key={label} {...disabled}>{label}</button>)}
       <button type="button" className={"ob-rec-tab"+(archiveOpen?" ob-rec-active-tab":"")} aria-pressed={archiveOpen} disabled={!archiveTabEnabled} title={!archiveTabEnabled?at.unavailable:undefined} onClick={selectArchive}>{supportsArchiveList(binding)?at.tab:t.trash}</button>
     </header>:<header className="ob-rec-group-header"><h1>{t.groups}</h1><form className="ob-rec-group-search" onSubmit={search}>{searchField}</form><button className="ob-rec-btn ob-rec-primary" disabled={!canCreate} onClick={()=>openEditor(createKind)}>＋ {t.newGroup}</button><button className="ob-rec-btn ob-rec-icon-btn" aria-label={t.refresh} title={t.refresh} disabled={busy||unavailable||viewLocked} onClick={()=>void refreshRecordLists()}><RefreshIcon/></button></header>}
+    {groupRemoval.outcome&&<p className={groupRemoval.outcome==='deleted'?'ob-rec-notice':'ob-rec-error'} role={groupRemoval.outcome==='deleted'?'status':'alert'}>{gt[groupRemoval.outcome]}</p>}
     {archiveAction.outcome&&<p className={archiveAction.outcome==='archived'||archiveAction.outcome==='restored'?'ob-rec-notice':'ob-rec-error'} role={archiveAction.outcome==='archived'||archiveAction.outcome==='restored'?'status':'alert'}>{at[archiveAction.outcome]}</p>}
     {showProfiles&&archiveOpen?<ArchivedProfiles binding={binding} catalog={archive} t={t} at={at} pt={pt} groups={snapshot?.groups??[]} fixedGroup={detail?.id} coherent={archiveCoherent} checking={archiveChecking} locked={viewLocked||!!editor||!!versionEditor} showRemarks={showRemarks} safe={archiveRowSafe} onRestore={row=>openArchiveDraft(row,false)} onHistory={row=>{if(archiveRowSafe(row)&&!viewLocked&&!editor&&!versionEditor)setVersionEditor(row)}} onRefresh={()=>void reconcileArchive()} onProcessRefresh={()=>void reconcileArchive()}/>:<>
     {showProfiles&&<form className="ob-rec-toolbar" onSubmit={search}>
@@ -232,13 +262,13 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
             [t.groupInfo,t.operation,t.groupCount,t.other].map((x,i)=><th key={i} scope="col">{x}</th>)}</tr></thead>
         <tbody>{showProfiles?(visible as Profile[]).map(row=><tr key={row.id}>
           <td>{t.notKnown}</td><th scope="row"><span className="ob-rec-name">{row.name}</span><small title={t.version} className="ob-rec-version">{row.family==='chromium'?'Chromium':'Firefox'} {row.version}</small></th>
-          <td><ProcessActionCell row={row} controller={processes} t={pt} locked={archiveConflicts.has(row.id)||mutationBusy||!!favoriteAction.pending||!!remarkAction.pending||!!archiveAction.pending||!!shownArchiveDraft||!!shownRemarkEditor||!!editor||!!versionEditor} profileReady={phase==='ready'} refreshProfiles={()=>void refresh()}/></td>
+          <td><ProcessActionCell row={row} controller={processes} t={pt} locked={archiveConflicts.has(row.id)||mutationBusy||!!favoriteAction.pending||!!remarkAction.pending||!!archiveAction.pending||!!groupRemoval.pending||!!shownGroupRemovalReview||!!shownArchiveDraft||!!shownRemarkEditor||!!editor||!!versionEditor} profileReady={phase==='ready'} refreshProfiles={()=>void refresh()}/></td>
           <td>{typeof row.remark==='string'&&(row.remark.length>0||canSetRemark(binding,row))?<div className="ob-rec-note-cell"><button type="button" className={'ob-rec-btn ob-rec-icon-btn ob-rec-note-icon'+(row.remark?' ob-rec-note-filled':'')} aria-label={noteCanEdit(row)?(row.remark?rt.edit:rt.add):rt.view} title={noteCanView(row)?(noteCanEdit(row)?(row.remark?rt.edit:rt.add):rt.view):rt.unavailable} disabled={!noteCanView(row)} onClick={()=>openRemark(row)}><NoteIcon filled={row.remark.length>0}/></button>{showRemarks&&row.remark!==''&&<span className="ob-rec-note-preview"><bdi>{row.remark}</bdi></span>}</div>:t.notKnown}</td><td>{t.notKnown}</td>
           <td><span className="ob-rec-group-chip"><GroupIcon/>{row.groupId===''?t.unassigned:(byGroup.get(row.groupId)??t.unknownGroup)}</span></td>
           <td>{t.notKnown}</td><td>{typeof row.favorite==='boolean'&&<button type="button" className="ob-rec-btn ob-rec-icon-btn ob-rec-bookmark" aria-label={row.favorite?ft.remove:ft.add} aria-pressed={row.favorite} title={profileEditable(row)&&favoritesKnown&&!editor&&canSetFavorite(binding,row)?(row.favorite?ft.remove:ft.add):ft.unavailable} disabled={!profileEditable(row)||!favoritesKnown||!!editor||!canSetFavorite(binding,row)} onClick={()=>toggleFavorite(row)}><BookmarkIcon selected={row.favorite}/></button>}<button className="ob-rec-btn" disabled={!profileEditable(row)||!supportsMutation(binding,{kind:'profile',row})} onClick={()=>openEditor({kind:'profile',row})}>{m.rename}</button>{(supportsVersionManagement(binding,row)||supportsManualBackup(binding,row))&&<button className="ob-rec-btn" disabled={!editable||!versionSafe(row)||!!editor} title={!versionSafe(row)?(supportsVersionManagement(binding,row)?vt.unsafe:bt.unsafe):(supportsVersionManagement(binding,row)?vt.title:bt.title)} onClick={()=>setVersionEditor(row)}>{supportsVersionManagement(binding,row)?vt.title:bt.title}</button>}{supportsArchiveList(binding)&&typeof binding.ArchivePreviewProfile==='function'&&<button type="button" className="ob-rec-btn ob-rec-archive-btn" disabled={!editable||!!editor||!versionSafe(row)||!supportsArchiveAction(binding,row,true)} title={!versionSafe(row)?at.unsafe:at.archive} onClick={()=>openArchiveDraft(row,true)}>{at.archive}</button>}</td>
         </tr>):(visible as Group[]).map(row=><tr key={row.id}>
           <th scope="row"><span className="ob-rec-group-name"><GroupIcon/>{row.name}</span></th><td><button className="ob-rec-btn" disabled={viewLocked} onClick={()=>openGroup(row)}>{t.details}</button></td>
-          <td>{groupCounts.get(row.id)??0}</td><td><button className="ob-rec-btn" disabled={!editable||!supportsMutation(binding,{kind:'group',row})} onClick={()=>openEditor({kind:'group',row})}>{m.renameGroup}</button></td>
+          <td>{groupCounts.get(row.id)??0}</td><td><button className="ob-rec-btn" disabled={!editable||!supportsMutation(binding,{kind:'group',row})} onClick={()=>openEditor({kind:'group',row})}>{m.renameGroup}</button><button type="button" className="ob-rec-btn ob-rec-group-remove-btn" aria-label={gt.review+' · '+row.name} disabled={!canReviewGroup(row)} title={!supportsEmptyGroupRemoval(binding)?gt.unavailable:groupCounts.has(row.id)?gt.activeReference:gt.review} onClick={()=>void reviewGroupRemoval(row)}>{gt.review}</button></td>
         </tr>)}</tbody>
       </table>
       {unavailable&&<p className="ob-rec-empty" role="status">{t.host}</p>}
@@ -270,6 +300,7 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
       const [result]=await Promise.all([refresh(),processes.refresh(true)]);return result;
     }}/>}
     {shownArchiveDraft&&<ArchiveConfirmation row={shownArchiveDraft.row} target={shownArchiveDraft.target} t={at} preparing={archiveChecking} safe={archiveRowSafe(shownArchiveDraft.row)&&supportsArchiveAction(binding,shownArchiveDraft.row,shownArchiveDraft.target)} busy={!!archiveAction.pending} onClose={()=>{if(!archiveAction.pending)setArchiveDraft(null)}} onConfirm={()=>void submitArchive()}/>}
+    {shownGroupRemovalReview&&<GroupRemovalReview key={shownGroupRemovalReview.group.id+':'+shownGroupRemovalReview.group.revision} group={shownGroupRemovalReview.group} t={gt} eligibility={removalEligibility} checking={shownGroupRemovalReview.checking||archiveChecking} busy={!!groupRemoval.pending} onClose={()=>{if(!groupRemoval.pending)setGroupRemovalReview(null)}} onConfirm={name=>void submitGroupRemoval(name)}/>}
     {editor&&<DraftEditor draft={editor} binding={binding} groups={snapshot?.groups??[]} t={t} m={m} onClose={()=>setEditor(null)} onOutcome={done} onBusy={busyChange}/>}
   </section>;
 }

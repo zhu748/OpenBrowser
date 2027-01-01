@@ -227,3 +227,33 @@ calls per observation, six-to-five complete startup native reads, zero
 legacy calls when the getter exists, and one pending read shared by
 immediate route switches. These are operation counts, not wall-clock
 performance or native visual parity claims.
+
+## Explicit removal of empty project metadata
+
+Optional DeleteEmptyPreviewGroup(id, expectedRevision) removes only an
+empty project metadata record. It is intentionally not a profile delete,
+browser-data delete, backup delete, cascade, reassignment or expiry.
+The original group table keeps its active profile count and normal reads;
+a disabled or available Review Removal entry is not a claim of emptiness.
+Review requires the modern atomic active getter, independently readable
+archived list, and native removal method. A known active reference blocks
+review; an apparently empty active group is reviewed lazily with both
+fresh partitions. The exact current group name/revision, disjoint active
+and archived identities, complete typed archive records and all group
+references must agree. Any active or archived reference prevents removal.
+Missing/invalid observations and legacy partial hosts fail closed.
+
+Only after that review is the user asked to type the exact named project
+and explicitly confirm. The navigation lock begins at confirmation and
+covers another fresh metadata-only preflight, the exact native
+{id, expectedRevision} action (backend independently checks all
+references atomically), and forced post-action reads of both partitions.
+Neither review nor operation requests browser/process actions. A true
+receipt with exact project ID and explicit durability flag plus coherent
+readback with that group absent is required for confirmed deletion; absence
+alone is never inferred as success. Stale, in-use, preflight unavailable
+(no deletion requested), known published but unconfirmed durability and
+unknown/invalid receipts remain distinct with no automatic replay. Older
+hosts keep the disabled entry and no archive scan occurs during ordinary
+startup or group navigation. All frontend tests use synthetic projects
+and native-shaped receipts rather than deleting real user records.

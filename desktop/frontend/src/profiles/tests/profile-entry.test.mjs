@@ -182,3 +182,31 @@ test('Built modern snapshot readback holds favorite CAS navigation lock and malf
  q('[aria-label=Refresh]').click();await until(()=>q('.ob-rec-bookmark')?.getAttribute('aria-pressed')==='true'&&!q('.ob-rec-bookmark').disabled);
  assert.equal(atomicReads,3);assert.equal(splitReads,0);assert.equal(calls.length,1);assert.equal(row.archived,false);assert.equal(row.remark,original.remark);assert.equal(row.kernelDigest,original.kernelDigest);
 });
+
+test('Built Wails empty-project removal is separately reviewed, named, checked before native CAS and locked through both authoritative readbacks',async t=>{
+ const dom=new JSDOM(html,{runScripts:'outside-only',pretendToBeVisual:true,url:'https://fixture.invalid'}),w=dom.window;
+ w.matchMedia=()=>({matches:false,addEventListener(){},removeEventListener(){}});Object.defineProperty(w.navigator,'language',{value:'en-US'});
+ const id='d'.repeat(32),project={id,name:'Only empty metadata',revision:5},other={id:'e'.repeat(32),name:'Retained project',revision:2};
+ const p={id:'f'.repeat(32),name:'Retained profile',groupId:other.id,family:'chromium',version:'150.0.1.0',kernelDigest:'a'.repeat(64),revision:3,favorite:true,remark:'Local note',archived:false};
+ let groups=[project,other],calls=[],activeReads=0,archiveReads=0,phase='normal',finishPre,finishDelete,finishActive,finishArchive,splitReads=0;
+ const active=()=>({profiles:[p],groups,consistency:'atomic'});
+ w.go={main:{App:{ListKernelVersions:async()=>[],
+   GetPreviewProfileSnapshot:async()=>{activeReads++;if(phase==='pre')return new Promise(r=>{finishPre=()=>r(active())});if(phase==='post')return new Promise(r=>{finishActive=()=>r(active())});return active()},
+   ListArchivedPreviewProfiles:async()=>{archiveReads++;return phase==='post'?new Promise(r=>{finishArchive=()=>r([])}):[]},
+   ListProfiles:async()=>{splitReads++;return [p]},ListGroups:async()=>{splitReads++;return groups},
+   DeleteEmptyPreviewGroup(id,revision){calls.push([id,revision]);return new Promise(r=>{finishDelete=()=>{groups=[other];phase='post';r({id,deleted:true,durabilityUncertain:false,path:'/private/ignored'})}})},
+ }}};
+ w.eval(js);t.after(()=>dom.window.close());const root=w.document.getElementById('app').shadowRoot,q=s=>root.querySelector(s),button=label=>[...root.querySelectorAll('button')].find(b=>b.textContent.trim()===label);
+ await until(()=>q('[data-shell-route=groups]'));assert(!q('.ob-records'));assert.equal(archiveReads,0);q('[data-shell-route=groups]').click();
+ const review=q1=>q('button[aria-label="Review Removal · '+q1+'"]');await until(()=>review(project.name)&&!review(project.name).disabled);assert(review(other.name).disabled);assert.equal(activeReads,1);assert.equal(archiveReads,0);
+ review(project.name).click();await until(()=>q('[role=dialog]')?.textContent.includes('No profile references were found'));assert.equal(calls.length,0);assert(button('Confirm Removal').disabled);
+ const input=q('#ob-group-removal-name');Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype,'value').set.call(input,project.name);input.dispatchEvent(new w.Event('input',{bubbles:true}));
+ await until(()=>!button('Confirm Removal').disabled);phase='pre';button('Confirm Removal').click();button('Confirm Removal').click();
+ await until(()=>finishPre&&q('[data-shell-route=kernels]').disabled);assert.equal(calls.length,0);assert(q('.ob-shell-menu-trigger').disabled);assert(button('Cancel').disabled);
+ phase='normal';finishPre();await until(()=>finishDelete);assert.deepEqual(calls,[[id,5]]);assert.match(q('.ob-rec-table tbody').textContent,/Only empty metadata/);finishDelete();
+ await until(()=>finishActive&&finishArchive);assert(q('[data-shell-route=kernels]').disabled);q('[data-shell-route=kernels]').click();assert.equal(q('[data-shell-route=groups]').getAttribute('aria-current'),'page');
+ finishArchive();await delay(30);assert(q('[data-shell-route=kernels]').disabled);phase='normal';finishActive();
+ await until(()=>!q('[role=dialog]')&&root.textContent.includes('Empty project metadata removed and confirmed')&&!q('[data-shell-route=kernels]').disabled);
+ assert.equal(calls.length,1);assert.equal(activeReads,4);assert.equal(archiveReads,3);assert.equal(splitReads,0);assert.doesNotMatch(q('.ob-rec-table tbody').textContent,/Only empty metadata/);assert.match(q('.ob-rec-table tbody').textContent,/Retained project/);assert.doesNotMatch(root.innerHTML,/private\/ignored/);
+ assert.equal(p.groupId,other.id);assert.equal(p.revision,3);
+});

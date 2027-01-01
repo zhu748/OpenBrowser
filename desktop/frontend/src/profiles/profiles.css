@@ -141,3 +141,7 @@
 .ob-archive-favorite{margin-inline-end:8px;color:#b9730a}
 :host([data-theme="dark"]) .ob-archive-favorite{color:#ffbe64}
 .ob-rec-archive-btn{margin-inline-start:4px}
+
+.ob-rec-group-remove-btn{margin-inline-start:4px}
+.ob-group-removal-name{display:block;margin:12px 0 4px}
+.ob-rec-group-remove-confirm{border-color:var(--ob-error);color:var(--ob-error)!important}

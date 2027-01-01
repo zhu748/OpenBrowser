@@ -9,6 +9,7 @@ export type ProfileBinding = {
   ListInstalledKernels?():Promise<unknown>;
   CreatePreviewGroup?(name:string):Promise<unknown>;
   RenamePreviewGroup?(id:string,revision:number,name:string):Promise<unknown>;
+  DeleteEmptyPreviewGroup?(id:string,expectedRevision:number):Promise<unknown>;
   CreatePreviewProfile?(name:string,groupID:string,family:string,version:string,digest:string):Promise<unknown>;
   RenamePreviewProfile?(id:string,revision:number,name:string,groupID:string):Promise<unknown>;
   SetPreviewProfileFavorite?(id:string,expectedRevision:number,favorite:boolean):Promise<unknown>;

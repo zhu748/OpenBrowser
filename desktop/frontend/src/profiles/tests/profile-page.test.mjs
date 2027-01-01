@@ -827,3 +827,96 @@ test('Atomic-host profile creation receipt must include exact active marker, emp
  }
  assert.equal(calls,9);
 });
+
+const emptyProject={id:id(900),name:'Empty example project',revision:3};
+const archivedProject={id:id(901),name:'Archived reference project',revision:2};
+const reviewRemove=(u,name=emptyProject.name)=>u.query('button[aria-label="Review Removal · '+name+'"]');
+const removeConfirm=u=>u.buttons().find(b=>b.textContent==='Confirm Removal');
+function groupRemovalBinding(extra={}){
+ return {GetPreviewProfileSnapshot:async()=>atomicView([], [emptyProject]),ListArchivedPreviewProfiles:async()=>[],DeleteEmptyPreviewGroup:async()=>{throw Error('unexpected empty group removal')},...extra};
+}
+test('Empty project removal model requires exact atomic+archive partition, current revision, no references, and exact true receipt',async t=>{
+ const u=setup(t,{section:'groups',locale:'en'});await until(()=>u.w.groupRemovalModelFixture);
+ const f=u.w.groupRemovalModelFixture,b=groupRemovalBinding(),p=archiveProfile({groupId:group.id}),old=archiveProfile({id:id(801),archived:true,groupId:archivedProject.id});
+ const active=f.parseAtomicSnapshot(atomicView([p],[emptyProject,group,archivedProject])),archived=f.parseArchivedProfiles([old]);
+ assert(f.supportsEmptyGroupRemoval(b));for(const field of ['GetPreviewProfileSnapshot','ListArchivedPreviewProfiles','DeleteEmptyPreviewGroup'])assert(!f.supportsEmptyGroupRemoval({...b,[field]:undefined}));
+ const eligible=f.reviewEmptyGroup(emptyProject,{active,archived});assert.equal(eligible.state,'eligible');assert.equal(eligible.activeCount,0);assert.equal(eligible.archivedCount,0);
+ const referenced=f.reviewEmptyGroup(archivedProject,{active,archived});assert.equal(referenced.state,'inUse');assert.equal(referenced.activeCount,0);assert.equal(referenced.archivedCount,1);
+ const both=f.reviewEmptyGroup(group,{active,archived:[{...old,groupId:group.id}]});assert.equal(both.state,'inUse');assert.equal(both.activeCount,1);assert.equal(both.archivedCount,1);
+ for(const observation of [{active},{archived},{active:{...active,consistency:'legacy-split'},archived},{active,archived:[{...old,groupId:id(999)}]},{active,archived:[{...old,id:p.id}]},{active,archived:[{...old,archived:false}]},{active,archived:[{...old,favorite:undefined}]},{active,archived:[old,old]}])assert.equal(f.reviewEmptyGroup(emptyProject,observation).state,'unconfirmed');
+ assert.equal(f.reviewEmptyGroup({...emptyProject,revision:4},{active,archived}).state,'stale');assert.equal(f.reviewEmptyGroup({...emptyProject,name:'Changed'},{active,archived}).state,'stale');assert.equal(f.reviewEmptyGroup({id:id(555),name:'Missing',revision:1},{active,archived}).state,'stale');
+ const receipt=f.parseGroupRemovalReceipt({id:emptyProject.id,deleted:true,durabilityUncertain:false,path:'/private/ignore'},emptyProject);assert.equal(receipt.deleted,true);assert(!('path' in receipt));
+ for(const raw of [null,{},[],{...receipt,id:group.id},{...receipt,deleted:false},{...receipt,durabilityUncertain:undefined},{...receipt,durabilityUncertain:0}])assert.throws(()=>f.parseGroupRemovalReceipt(raw,emptyProject));
+ assert.equal(f.parseGroupRemovalReceipt({...receipt,durabilityUncertain:true},emptyProject).durabilityUncertain,true);
+ assert(f.confirmedGroupRemoval(receipt,{active:{...active,groups:[group,archivedProject]},archived}));assert(!f.confirmedGroupRemoval(receipt,{active,archived}));assert(!f.confirmedGroupRemoval(receipt,{active:{...active,groups:[group,archivedProject]},archived:[{...old,groupId:emptyProject.id}]}));assert(!f.confirmedGroupRemoval(receipt,{active:{...active,groups:[group,archivedProject]}}));
+ assert.equal(f.groupRemovalError('group still has profiles'),'inUse');assert.equal(f.groupRemovalError('preview record revision is stale'),'stale');assert.equal(f.groupRemovalError('preview record not found'),'stale');assert.equal(f.groupRemovalError(Error('/private/unknown')),'uncertain');
+});
+test('Review is lazy and distinguishes active and archived refs; exact name and recheck precede removal, lock lasts through both readbacks',async t=>{
+ const p=archiveProfile({groupId:group.id}),old=archiveProfile({id:id(803),archived:true,groupId:archivedProject.id});
+ let groups=[emptyProject,group,archivedProject],archived=[old],calls=[],activeReads=0,archiveReads=0,processReads=0,recoveryReads=0,busy=[],phase='normal',finishPreActive,finishPreArchive,finishDelete,finishPostActive,finishPostArchive;
+ const b=groupRemovalBinding({
+   GetPreviewProfileSnapshot:async()=>{activeReads++;if(phase==='pre')return new Promise(r=>{finishPreActive=()=>r(atomicView([p],groups))});if(phase==='post')return new Promise(r=>{finishPostActive=()=>r(atomicView([p],groups))});return atomicView([p],groups)},
+   ListArchivedPreviewProfiles:async()=>{archiveReads++;if(phase==='pre')return new Promise(r=>{finishPreArchive=()=>r(archived)});if(phase==='post')return new Promise(r=>{finishPostArchive=()=>r(archived)});return archived},
+   ListPreviewProcesses:async()=>{processReads++;return []},ListPreviewRecoveries:async()=>{recoveryReads++;return []},StartPreviewProfile:async()=>{throw Error('unexpected launch')},StopPreviewProfile:async()=>{throw Error('unexpected stop')},
+   DeleteEmptyPreviewGroup:async(...args)=>{calls.push(args);return new Promise(r=>{finishDelete=()=>{groups=groups.filter(g=>g.id!==emptyProject.id);phase='post';r({id:emptyProject.id,deleted:true,durabilityUncertain:false,path:'/private/hidden'})}})},
+ });
+ const u=setup(t,{section:'groups',locale:'en',binding:b,onMutationBusyChange:v=>busy.push(v)});
+ await until(()=>reviewRemove(u)&&!reviewRemove(u).disabled&&processReads===1&&recoveryReads===1);assert.equal(activeReads,1);assert.equal(archiveReads,0);assert(reviewRemove(u,group.name).disabled);assert(!reviewRemove(u,archivedProject.name).disabled);
+ reviewRemove(u,archivedProject.name).click();await until(()=>u.query('[role=dialog]')?.textContent.includes('still referenced by an active or archived profile'));
+ assert(removeConfirm(u).disabled);assert.equal(u.query('.ob-rec-group-removal-dialog dl dd:nth-of-type(1)').textContent,'0');assert.equal(u.query('.ob-rec-group-removal-dialog dl dd:nth-of-type(2)').textContent,'1');
+ assert.equal(calls.length,0);u.buttons().find(b=>b.textContent==='Cancel').click();await until(()=>!u.query('[role=dialog]')&&!reviewRemove(u).disabled);
+ reviewRemove(u).click();await until(()=>u.query('[role=dialog]')?.textContent.includes('No profile references were found'));assert.equal(calls.length,0);assert.match(u.query('[role=dialog]').textContent,new RegExp(emptyProject.name));assert.match(u.query('[role=dialog]').textContent,/does not delete any profile, browser data or backup/);
+ const input=u.query('#ob-group-removal-name');assert(removeConfirm(u).disabled);setInput(input,emptyProject.name.toUpperCase());await delay(10);assert(removeConfirm(u).disabled);setInput(input,emptyProject.name);await until(()=>!removeConfirm(u).disabled);
+ phase='pre';removeConfirm(u).click();removeConfirm(u).click();await until(()=>finishPreActive&&finishPreArchive&&busy.at(-1)===true);
+ assert.equal(calls.length,0);assert(removeConfirm(u).disabled);assert(u.buttons().find(b=>b.textContent==='Cancel').disabled);assert(reviewRemove(u).disabled);finishPreActive();await delay(20);assert.equal(calls.length,0);assert.equal(busy.at(-1),true);
+ phase='normal';finishPreArchive();await until(()=>finishDelete);assert.deepEqual(calls,[[emptyProject.id,emptyProject.revision]]);assert.match(u.query('tbody').textContent,new RegExp(emptyProject.name));
+ finishDelete();await until(()=>finishPostActive&&finishPostArchive);assert.equal(busy.at(-1),true);assert.match(u.query('tbody').textContent,new RegExp(emptyProject.name));
+ finishPostArchive();await delay(20);assert.equal(busy.at(-1),true);phase='normal';finishPostActive();
+ await until(()=>!u.query('[role=dialog]')&&u.root.textContent.includes('Empty project metadata removed and confirmed')&&busy.at(-1)===false);
+ assert.equal(calls.length,1);assert(!u.query('tbody').textContent.includes(emptyProject.name));assert.match(u.query('tbody').textContent,new RegExp(archivedProject.name));assert.match(u.query('tbody').textContent,new RegExp(group.name));
+ assert.equal(activeReads,5);assert.equal(archiveReads,4);assert.equal(processReads,1);assert.equal(recoveryReads,1);assert.doesNotMatch(u.root.innerHTML,/private\/hidden/);assert.equal(p.groupId,group.id);assert.equal(old.groupId,archivedProject.id);
+});
+test('A new reference, changed revision or failed preflight after named confirmation prevents any native removal request',async t=>{
+ for(const mode of ['active','archived','changed','archiveReadError','atomicReadError'])await t.test(mode,async st=>{
+   let groups=[emptyProject],active=[],archive=[],failArchive=false,failActive=false,calls=0;
+   const b=groupRemovalBinding({GetPreviewProfileSnapshot:async()=>{if(failActive)throw Error('/private/active');return atomicView(active,groups)},ListArchivedPreviewProfiles:async()=>{if(failArchive)throw Error('/private/archive');return archive},DeleteEmptyPreviewGroup:async()=>{calls++;throw Error('unexpected removal')}});
+   const u=setup(st,{section:'groups',locale:'en',binding:b});await until(()=>reviewRemove(u)&&!reviewRemove(u).disabled);reviewRemove(u).click();await until(()=>u.query('[role=dialog]')?.textContent.includes('No profile references were found'));
+   setInput(u.query('#ob-group-removal-name'),emptyProject.name);await until(()=>!removeConfirm(u).disabled);
+   if(mode==='active')active=[archiveProfile({groupId:emptyProject.id})];if(mode==='archived')archive=[archiveProfile({groupId:emptyProject.id,archived:true})];
+   if(mode==='changed')groups=[{...emptyProject,name:'Changed project',revision:emptyProject.revision+1}];if(mode==='archiveReadError')failArchive=true;if(mode==='atomicReadError')failActive=true;
+   removeConfirm(u).click();const expected=mode==='active'||mode==='archived'?'still referenced by an active or archived profile':mode==='changed'?'project has changed or is no longer present':'no removal request was sent';
+   await until(()=>!u.query('[role=dialog]')&&u.root.textContent.includes(expected));
+   assert.equal(calls,0);assert.doesNotMatch(u.root.innerHTML,/private\/active|private\/archive|Empty project metadata removed and confirmed/);
+ });
+});
+test('Initial review cannot confirm unknown archive data, overlapping partitions or stale project, and legacy partial capability remains disabled',async t=>{
+ for(const mode of ['missingGetter','missingArchive','missingDelete','invalidArchive','overlap','orphan','stale'])await t.test(mode,async st=>{
+   const p=archiveProfile({groupId:group.id});let groups=[emptyProject,group],archives=[],calls=0,reads=0;
+   const b=groupRemovalBinding({GetPreviewProfileSnapshot:async()=>{reads++;if(mode==='stale'&&reads>1)groups=[{...emptyProject,revision:4},group];return atomicView([p],groups)},
+     ListArchivedPreviewProfiles:async()=>{if(mode==='invalidArchive')return null;if(mode==='overlap')return [{...p,archived:true}];if(mode==='orphan')return [archiveProfile({id:id(815),archived:true,groupId:id(987)})];return archives},
+     DeleteEmptyPreviewGroup:async()=>{calls++;throw Error('unexpected')}});
+   if(mode==='missingGetter'){delete b.GetPreviewProfileSnapshot;b.ListProfiles=async()=>[p];b.ListGroups=async()=>groups}
+   if(mode==='missingArchive')delete b.ListArchivedPreviewProfiles;if(mode==='missingDelete')delete b.DeleteEmptyPreviewGroup;
+   const u=setup(st,{section:'groups',locale:'en',binding:b});await until(()=>reviewRemove(u));
+   if(mode.startsWith('missing')){assert(reviewRemove(u).disabled);reviewRemove(u).click();assert.equal(u.query('[role=dialog]'),null);assert.equal(calls,0);return}
+   await until(()=>!reviewRemove(u).disabled);reviewRemove(u).click();await until(()=>u.query('[role=dialog] [role=alert]'));
+   assert(removeConfirm(u).disabled);assert(u.query('#ob-group-removal-name').disabled);assert.equal(calls,0);
+ });
+});
+test('Published uncertain, rejected exact native removal, malformed or missing receipt and mismatched readback stay distinct, no replay',async t=>{
+ for(const mode of ['durability','stale','inUse','missing','transport','badReceipt','readbackPresent','readbackArchiveUnknown'])await t.test(mode,async st=>{
+   let groups=[emptyProject],archives=[],calls=0,activeReads=0,archiveReads=0,failArchive=false;
+   const b=groupRemovalBinding({
+     GetPreviewProfileSnapshot:async()=>{activeReads++;return atomicView([],groups)},ListArchivedPreviewProfiles:async()=>{archiveReads++;if(failArchive)throw Error('/private/archive-read');return archives},
+     DeleteEmptyPreviewGroup:async(id,revision)=>{
+       calls++;assert.equal(id,emptyProject.id);assert.equal(revision,emptyProject.revision);
+       if(mode==='stale')throw 'preview record revision is stale';if(mode==='inUse'){archives=[archiveProfile({archived:true,groupId:emptyProject.id})];throw 'group still has profiles'}if(mode==='missing'){groups=[];throw 'preview record not found'}
+       if(mode!=='readbackPresent')groups=[];if(mode==='transport')throw Error('/private/remove');
+       if(mode==='readbackArchiveUnknown')failArchive=true;
+       return {id:mode==='badReceipt'?group.id:id,deleted:true,durabilityUncertain:mode==='durability'}
+     }});
+   const u=setup(st,{section:'groups',locale:'en',binding:b});await until(()=>reviewRemove(u)&&!reviewRemove(u).disabled);reviewRemove(u).click();await until(()=>u.query('[role=dialog]')?.textContent.includes('No profile references were found'));setInput(u.query('#ob-group-removal-name'),emptyProject.name);await until(()=>!removeConfirm(u).disabled);removeConfirm(u).click();
+   const expected=mode==='durability'?'disk durability is unconfirmed':mode==='inUse'?'still referenced by an active or archived profile':mode==='stale'||mode==='missing'?'project has changed or is no longer present':'Empty project removal result unconfirmed';
+   await until(()=>!u.query('[role=dialog]')&&u.root.textContent.includes(expected));assert.equal(calls,1);assert.equal(activeReads,4);assert.equal(archiveReads,3);assert.doesNotMatch(u.root.innerHTML,/private\/remove|private\/archive-read|Empty project metadata removed and confirmed/);await delay(20);assert.equal(calls,1);
+ });
+});
