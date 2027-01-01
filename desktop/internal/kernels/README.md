@@ -33,6 +33,72 @@ OPENBROWSER_LIVE_KERNEL_CATALOG=1 go test -v -count=1 -run TestLiveCatalogAndCac
 
 For the optional live test, set `OPENBROWSER_LIVE_KERNEL_CACHE` and `OPENBROWSER_LIVE_KERNEL_STORE` to absolute, private **disposable** directories to additionally verify/install Chromium. Set `OPENBROWSER_LIVE_KERNEL_CAMOUCAT=1` to include the large Camoucat archive explicitly. Use at least 8 GiB free space for the observed Linux pair; additional old generations require more. Do not point these at existing user profiles. These smoke checks validate download, install and architecture, not runtime compatibility, signatures, Windows permissions, visual fidelity or performance.
 
+## Independent native official package installation gate (no launch)
+
+The separate `.github/workflows/wails-native-package-install.yml` runs
+four independent native jobs: Windows amd64 / Linux amd64 × Fingerprint
+Chromium / Camoucat. It runs only when that exact harness/workflow changes
+on the migration branch or on an explicit workflow dispatch, never as part
+of application startup or a release. A failure or skipped test cannot
+produce a green gate: the job requires one complete, matching sanitized
+`ob-native-package-install-v1` JSON test report.
+
+The test selects the most recently published eligible **stable** release
+within the real Catalog's returned latest ten, preserving the exact
+in-process Version and official SHA-256 metadata. If there is no stable in
+that returned list, an explicitly allowed publisher-labeled beta may be
+selected (newest eligible beta, never guess stable from an alpha/RC or
+numeric prerelease). Use workflow dispatch input `allow_prerelease=true` or
+the explicit commit-message marker `[allow-package-prerelease]` for the
+harness-triggering push; without that permission no stable candidate is an
+honest failed gate. This is not a claim about all historical releases or a
+change to production/default selection.
+
+Each case creates a fresh private testing temp directory with its own
+Cache/Store, downloads through the actual install path, independently
+hashes and measures the cached archive, verifies the complete installed
+tree and inventory, and reopens the store/cache. It installs the **same exact
+generation** again using a test-local cache transport that refuses and
+counts any HTTP RoundTrip attempt. Successful reuse requires zero such
+attempts, matching archive digest/size/file identity, matching installed
+tree/receipt/generation/manifest identity, another full verification and
+inventory, and unchanged empty pin storage. These observations prove reuse
+through the current Cache path, not a system-wide network capture. If the
+initial download is independently verified but subsequent installation
+fails, the report distinguishes that fact without claiming a passing
+install. Unexpected publication/durability uncertainty is a failed gate.
+
+Only bounded sanitized reports/test logs are emitted; no package, extracted
+generation, executable, URL, signed redirect, private path, user data, or
+browser payload is uploaded. The test invokes only ordinary distribution
+and installation verification (including safe extraction and static binary
+architecture validation, with the fixed system tar decompressor if needed).
+**It never executes the installed browser, opens a browser profile, uses
+browser runtime capability tests, or clicks the native UI.** A successful
+gate therefore verifies the backend installation path on that native OS,
+not actual UI clicking, activation/runtime compatibility, independent publisher
+signature verification, security auditing, or power-loss durability.
+
+Manual test-only invocation from the desktop Go module, on native Linux
+amd64 (switch the expected OS/channel values on the corresponding native
+runner):
+
+~~~sh
+OPENBROWSER_NATIVE_PACKAGE_INSTALL=1 \
+OPENBROWSER_NATIVE_PACKAGE_OS=linux \
+OPENBROWSER_NATIVE_PACKAGE_CHANNEL=fingerprint-chromium \
+OPENBROWSER_NATIVE_PACKAGE_ALLOW_PRERELEASE=0 \
+go test -count=1 -timeout 45m -v -run '^TestNativeOfficialPackageInstall$' ./internal/kernels
+~~~
+
+It uses the test runner's freshly allocated private TempDir, not any
+environment-supplied install/cache path or existing profile. Plan sufficient
+free local space for the compressed archive, transient compressed snapshot
+and expanded payload; a disk-full, network, missing eligible package,
+timeout or cleanup failure is a failed gate, not a successful or skipped
+case. The default offline suite skips this live test and exercises its
+acceptance logic against inert synthetic fixtures only.
+
 ## Windows Chromium private-assembly path gate
 
 Microsoft's ordinary Win32 MAX_PATH budget is 260 UTF-16 code units **including

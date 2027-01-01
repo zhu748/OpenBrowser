@@ -1,0 +1,103 @@
+name: OpenBrowser native official package install (no launch)
+
+# Explicit test-only workflow. Changing this harness on the migration branch
+# opts in to a fresh native installation integrity check, never a browser
+# launch or release. A prerelease is permitted only by an explicit dispatch
+# choice or the special opt-in marker in the harness-triggering commit.
+on:
+  push:
+    branches: ['refactor/wails-go-react']
+    paths:
+      - '.github/workflows/wails-native-package-install.yml'
+      - 'desktop/internal/kernels/native_package_acceptance_test.go'
+  workflow_dispatch:
+    inputs:
+      allow_prerelease:
+        description: 'Allow test-only official beta if no stable release exists in the returned eligible catalog'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  install-only:
+    if: github.ref_name == 'refactor/wails-go-react'
+    name: install-only / ${{ matrix.platform }} amd64 / ${{ matrix.channel }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            platform: linux
+            channel: fingerprint-chromium
+          - runner: ubuntu-latest
+            platform: linux
+            channel: camoucat
+          - runner: windows-latest
+            platform: windows
+            channel: fingerprint-chromium
+          - runner: windows-latest
+            platform: windows
+            channel: camoucat
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 55
+    env:
+      OPENBROWSER_NATIVE_PACKAGE_INSTALL: '1'
+      OPENBROWSER_NATIVE_PACKAGE_OS: ${{ matrix.platform }}
+      OPENBROWSER_NATIVE_PACKAGE_CHANNEL: ${{ matrix.channel }}
+      OPENBROWSER_NATIVE_PACKAGE_ALLOW_PRERELEASE: ${{ ((github.event_name == 'workflow_dispatch' && inputs.allow_prerelease) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[allow-package-prerelease]'))) && '1' || '0' }}
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: desktop/go.mod
+          cache-dependency-path: desktop/go.sum
+      - name: Install, independently verify and reuse official release package (never execute it)
+        shell: pwsh
+        run: |
+          $reports = [System.Collections.Generic.List[Object]]::new()
+          & go test -count=1 -timeout 45m -v -run '^TestNativeOfficialPackageInstall$' ./internal/kernels | ForEach-Object {
+            Write-Host $_
+            if ($_ -match 'native-package-install-report (\{.*\})') {
+              $reports.Add(($Matches[1] | ConvertFrom-Json -ErrorAction Stop))
+            }
+          }
+          $code = $LASTEXITCODE
+          if ($code -ne 0) { exit $code }
+          if ($reports.Count -ne 1) { throw 'Expected exactly one native package acceptance report, not a skipped or missing test.' }
+          $r = $reports[0]
+          if ($r.schema -ne 'ob-native-package-install-v1' -or $r.mode -ne 'live-official-package-install' -or
+              $r.status -ne 'passed' -or $r.phase -ne 'complete' -or
+              $r.platform.os -ne $env:OPENBROWSER_NATIVE_PACKAGE_OS -or $r.platform.arch -ne 'amd64' -or
+              $r.kernel -ne $env:OPENBROWSER_NATIVE_PACKAGE_CHANNEL -or
+              $r.catalogEligible -lt 1 -or $r.catalogEligible -gt 10 -or
+              $r.catalogStable -lt 0 -or $r.catalogStable -gt $r.catalogEligible -or
+              [string]::IsNullOrEmpty($r.tag) -or [string]::IsNullOrEmpty($r.assetName) -or
+              $r.firstCacheHTTPAttempts -lt 1 -or -not $r.firstDownloadObserved -or
+              $r.officialArchiveBytes -le 0 -or $r.observedArchiveBytes -ne $r.officialArchiveBytes -or
+              $r.officialArchiveSHA256 -notmatch '^[a-f0-9]{64}$' -or
+              $r.observedArchiveSHA256 -cne $r.officialArchiveSHA256 -or
+              $r.repeatArchiveSHA256 -cne $r.officialArchiveSHA256 -or
+              $r.installedTreeSHA256 -notmatch '^[a-f0-9]{64}$' -or
+              -not $r.firstFullVerify -or -not $r.firstInventoryVerified -or -not $r.reopenedInventoryVerified -or
+              -not $r.repeatFullVerify -or -not $r.repeatInventoryVerified -or
+              -not $r.sameGenerationRetained -or -not $r.sameCacheArchiveRetained -or -not $r.pinsUnchanged -or
+              -not $r.repeatNoCacheHTTP -or $r.repeatCacheHTTPAttempts -ne 0 -or $r.browserExecuted -ne $false) {
+            throw 'Native package acceptance report is incomplete or inconsistent.'
+          }
+          if ($r.prerelease -and ($r.catalogStable -ne 0 -or $env:OPENBROWSER_NATIVE_PACKAGE_ALLOW_PRERELEASE -ne '1' -or
+                                  $r.tag -notmatch '-beta\.[0-9]+$')) {
+            throw 'Prerelease selected without permitted test-only beta fallback.'
+          }
+          if (-not $r.prerelease -and $r.catalogStable -lt 1) {
+            throw 'Stable selection was not backed by an eligible stable release.'
+          }
+      # Only bounded, sanitized structured test logs are retained. No
+      # archive, installed generation, executable or user data artifact.
