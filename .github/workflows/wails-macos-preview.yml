@@ -1,0 +1,191 @@
+name: macOS arm64 native preview (no release)
+
+# A public standard hosted runner is free. Never use a paid/large or
+# user-owned runner. The lightweight selector allows explicit markers
+# without scheduling macOS on ordinary unrelated branch pushes.
+on:
+  push:
+    branches: ['refactor/wails-go-react']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wails-macos-preview-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  select:
+    if: github.repository == 'zhu748/OpenBrowser' && github.ref == 'refs/heads/refactor/wails-go-react' && github.event.repository.private == false && github.event.repository.visibility == 'public'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      requested: ${{ steps.confirm_public.outputs.requested }}
+    steps:
+      - if: github.event_name == 'push' && !contains(github.event.head_commit.message, '[verify-macos-preview]')
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: select
+        shell: bash
+        env:
+          MARKED: ${{ contains(github.event.head_commit.message, '[verify-macos-preview]') }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          requested=false
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch || "$MARKED" == true ]]; then
+            requested=true
+          elif [[ "$BEFORE_SHA" =~ ^[a-f0-9]{40}$ && "$BEFORE_SHA" != 0000000000000000000000000000000000000000 ]] &&
+               git fetch --quiet --no-tags --depth=1 origin "$BEFORE_SHA"; then
+            # Compare the whole push, not just the last commit. A missing
+            # compare fails closed; a future explicit marker can retry.
+            diff_status=0
+            git diff --quiet "$BEFORE_SHA" "$GITHUB_SHA" -- .github/workflows/wails-macos-preview.yml desktop/packaging/macos-preview || diff_status=$?
+            if [[ "$diff_status" == 1 ]]; then requested=true; fi
+            if [[ "$diff_status" -gt 1 ]]; then echo "::warning::macOS preview comparison unavailable; use an explicit marker"; fi
+          else
+            echo "::warning::macOS preview comparison unavailable; use an explicit marker"
+          fi
+          echo "requested=$requested" >> "$GITHUB_OUTPUT"
+      - id: confirm_public
+        if: steps.select.outputs.requested == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Reconfirm public visibility immediately before scheduling.
+          # This anonymous metadata request uses no credentials and is
+          # never made on unrelated pushes; an unavailable result is not
+          # authorization to allocate a possibly charged runner.
+          requested=false
+          if curl --fail --silent --show-error --connect-timeout 5 --max-time 15 https://api.github.com/repos/zhu748/OpenBrowser |
+             jq -e '.full_name == "zhu748/OpenBrowser" and .visibility == "public" and .private == false' >/dev/null; then
+            requested=true
+          else
+            echo "::warning::Current public repository visibility could not be verified; skipping macOS runner"
+          fi
+          echo "requested=$requested" >> "$GITHUB_OUTPUT"
+  preview:
+    needs: select
+    if: github.repository == 'zhu748/OpenBrowser' && github.ref == 'refs/heads/refactor/wails-go-react' && github.event.repository.private == false && github.event.repository.visibility == 'public' && needs.select.outputs.requested == 'true'
+    runs-on: macos-15
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: desktop
+        shell: bash
+    env:
+      CGO_ENABLED: '1'
+      GOOS: darwin
+      GOARCH: arm64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Confirm standard hosted arm64 and exact source
+        env:
+          HOSTED_ENV: ${{ runner.environment }}
+          HOSTED_ARCH: ${{ runner.arch }}
+        run: |
+          set -euo pipefail
+          [[ "$HOSTED_ENV" == github-hosted && "$HOSTED_ARCH" == ARM64 && "$(uname -m)" == arm64 ]]
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ -z "$(git status --porcelain --untracked-files=all)" ]]
+          sw_vers -productVersion
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: desktop/go.mod
+          cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Verify native Go dependencies and source tests
+        run: |
+          set -euo pipefail
+          [[ "$(go env GOHOSTOS)" == darwin && "$(go env GOHOSTARCH)" == arm64 && "$(go env CGO_ENABLED)" == 1 ]]
+          go mod download
+          go mod verify
+          # Keep even native tests' implicit config locations separate;
+          # reuse the runner's verified dependency/compiler caches only.
+          test_home="$(mktemp -d "$RUNNER_TEMP/openbrowser-macos-tests.XXXXXXXX")"
+          chmod 700 "$test_home"
+          export GOPATH="$(go env GOPATH)" GOMODCACHE="$(go env GOMODCACHE)" GOCACHE="$(go env GOCACHE)"
+          export HOME="$test_home" CFFIXED_USER_HOME="$test_home"
+          go test -count=1 -p 2 ./...
+          go vet -p 2 ./...
+          go test -count=1 -tags legacyinterop ./internal/profiles
+      - name: Generate Wails bindings without source change
+        run: |
+          set -euo pipefail
+          go run -ldflags "-s -w" -tags bindings .
+          git diff --exit-code -- frontend/wailsjs/go
+          [[ -z "$(git status --porcelain --untracked-files=all -- frontend/wailsjs/go)" ]]
+      - name: Build frontend
+        working-directory: desktop/frontend
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run build
+      - name: Build native Wails executable and private app bundle
+        run: |
+          set -euo pipefail
+          # Keep this uninstalled, unnotarized preview outside the checkout.
+          # No app signing command; use the native Go toolchain project
+          # entrypoint, not Wails CLI's automatic ad-hoc codesign step.
+          root="$(mktemp -d "$RUNNER_TEMP/openbrowser-macos-preview.XXXXXXXX")"
+          chmod 700 "$root"
+          bundle="$root/OpenBrowser-preview.app"
+          binary="$bundle/Contents/MacOS/OpenBrowser-preview"
+          mkdir -p "$bundle/Contents/MacOS" "$root/home/Library/Application Support" "$root/work" "$root/evidence"
+          chmod 700 "$root/home" "$root/home/Library" "$root/home/Library/Application Support" "$root/work" "$root/evidence"
+          go build -tags desktop,production -ldflags "-s -w" -o "$binary" .
+          [[ "$(lipo -archs "$binary")" == arm64 ]]
+          linked="$(otool -L "$binary")"
+          grep -Fq 'WebKit.framework/' <<< "$linked"
+          cp packaging/macos-preview/Info.plist "$bundle/Contents/Info.plist"
+          plutil -lint "$bundle/Contents/Info.plist"
+          sha="$(shasum -a 256 "$binary" | awk '{print $1}')"
+          [[ "$sha" =~ ^[a-f0-9]{64}$ ]]
+          git diff --exit-code
+          [[ -z "$(git status --porcelain --untracked-files=all)" ]]
+          printf '{"schema":1,"commit":"%s","binarySha256":"%s","architecture":"arm64","nativeGoTests":"passed","nativeGoVet":"passed","bindings":"unchanged","nativeBuild":"passed","linkedWebKit":true,"explicitSigning":false,"notarization":false,"published":false}\n' "$GITHUB_SHA" "$sha" > "$root/evidence/build.json"
+          echo "PREVIEW_ROOT=$root" >> "$GITHUB_ENV"
+          echo "PREVIEW_BINARY_SHA256=$sha" >> "$GITHUB_ENV"
+      - name: Observe exact native Wails window and normal close
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          root="$PREVIEW_ROOT"
+          binary="$root/OpenBrowser-preview.app/Contents/MacOS/OpenBrowser-preview"
+          clang -fobjc-arc -framework AppKit -framework ApplicationServices -framework CoreGraphics packaging/macos-preview/observe.m -o "$root/observe"
+          rc=0
+          "$root/observe" "$root/OpenBrowser-preview.app" "$root/home" "$root/work" "$root/evidence/window.json" || rc=$?
+          [[ "$(shasum -a 256 "$binary" | awk '{print $1}')" == "$PREVIEW_BINARY_SHA256" ]]
+          if [[ "$rc" == 2 ]]; then echo "::warning::macOS native GUI lifecycle unverified; inspect window.json"; fi
+          exit "$rc"
+      - name: Summarize evidence without claiming an unobserved GUI pass
+        if: always() && env.PREVIEW_ROOT != ''
+        run: |
+          set -euo pipefail
+          {
+            echo '### macOS Apple Silicon preview'
+            echo 'Native module tests, Go vet, bindings and build completed.'
+            echo 'No release, installer, developer signing or notarization.'
+            if [[ -f "$PREVIEW_ROOT/evidence/window.json" ]]; then
+              echo 'Native window evidence (exact process/window, WebArea observation separate):'
+              echo '```json'
+              cat "$PREVIEW_ROOT/evidence/window.json"
+              echo '```'
+            else
+              echo 'GUI lifecycle unverified: native observation receipt was not produced.'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always() && env.PREVIEW_ROOT != ''
+        with:
+          name: macos-arm64-native-preview-evidence
+          path: ${{ env.PREVIEW_ROOT }}/evidence/*.json
+          if-no-files-found: error
+          retention-days: 7
