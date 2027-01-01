@@ -16,6 +16,13 @@ PAGES = {
     "groups": ("/projects/list", ("项目管理", "分组管理"), "暂无项目"),
     "appearance": (None, ("外观设置",), "重新读取"),
 }
+OPTIONAL_PAGES = {"proxies": ("/agent", ("代理 IP",), "暂无代理 IP")}
+
+
+def capture_pages(include_proxies=False):
+    return {**PAGES, **OPTIONAL_PAGES} if include_proxies else dict(PAGES)
+
+
 SCHEMA = "ob-native-content-v1"
 BASE_COMMIT = "229d6b4c08a5bb81076f5db9eed0b0a7a3cd207d"
 
@@ -99,13 +106,19 @@ def compare(base_dir, new_dir, *, trusted_baselines=BASE_MANIFEST_SHA256, legacy
     if old.get("error") or any("error" in r for r in old["pages"]):
         raise ValueError("legacy baseline recorded failures")
     legacy, preview = unique(old["pages"], "route"), unique(new["pages"], "section")
+    sections = new.get("sections", list(PAGES))
+    if sections not in (list(PAGES), list(capture_pages(True))):
+        raise ValueError("unknown or ambiguous requested section set")
+    pages = capture_pages("proxies" in sections)
+    if any(s not in pages or t not in THEMES for s,t in preview):
+        raise ValueError("unexpected native page entry outside requested section set")
     results = []
-    for name, (route, _, _) in PAGES.items():
+    for name, (route, _, _) in pages.items():
         for theme in THEMES:
             row = preview.get((name, theme), {})
             result = {"section": name, "theme": theme}
             try:
-                if row.get("error") or row.get("marker") != PAGES[name][2]:
+                if row.get("error") or row.get("marker") != pages[name][2]:
                     raise ValueError("native run failed or visible page marker was not confirmed")
                 geom = row.get("geometry", {})
                 rect, client = geom.get("contentInClient", []), geom.get("client", [])

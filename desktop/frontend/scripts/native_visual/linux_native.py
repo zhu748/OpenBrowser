@@ -1,5 +1,6 @@
 """X11 owned window drawable + GTK/AT-SPI document bounds. Run under private Xvfb/DBus."""
 import io
+from itertools import islice
 import subprocess
 import time
 
@@ -9,6 +10,8 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("GdkX11", "3.0")
 from gi.repository import Atspi, Gdk, GdkX11
 from PIL import Image
+from menu_navigation import Control, TRIGGER, SETTINGS, MENU, TRIGGER_ROLES, ENTRY_ROLES, navigate
+
 
 TITLE = "OpenBrowser (migration preview)"
 
@@ -76,6 +79,78 @@ class Native:
         if hits:
             raise RuntimeError("ambiguous native button")
         return False
+
+    @staticmethod
+    def _role(n):
+        return n.get_role().value_nick
+
+    @staticmethod
+    def _within_workspace_menu(n):
+        parent = n.get_parent()
+        for _ in range(12):
+            if not parent:
+                return False
+            if parent.get_role() == Atspi.Role.MENU:
+                return parent.get_name() == MENU
+            parent = parent.get_parent()
+        return False
+
+    def _describe_menu(self, n):
+        states = n.get_state_set()
+        has = lambda name: hasattr(Atspi.StateType,name) and states.contains(getattr(Atspi.StateType,name))
+        action = n.get_action_iface()
+        count = Atspi.Action.get_n_actions(action) if action else 0
+        if not 0 <= count <= 12:
+            raise RuntimeError("unexpected workspace action count")
+        names = tuple(Atspi.Action.get_action_name(action, i) or "" for i in range(count))
+        attrs = n.get_attributes()
+        popup = has("HAS_POPUP") or attrs.get("haspopup") in ("true","menu")
+        return Control(n.get_name(), self._role(n), has("SHOWING"), has("ENABLED"),
+                       has("EXPANDED"), has("EXPANDABLE"), popup, has("EDITABLE"),
+                       self._within_workspace_menu(n), names)
+
+    def _read_menu(self):
+        # Read only the actual owned frame; no screen coordinates, global
+        # desktop traversal, script injection, or remote debugging.
+        self.frame.clear_cache()
+        return [(n,self._describe_menu(n)) for n in self._nodes()
+                if n.get_name() in (TRIGGER,SETTINGS)]
+
+    @staticmethod
+    def _invoke_menu(n, index):
+        action = n.get_action_iface()
+        if not action or not Atspi.Action.do_action(action, index):
+            raise RuntimeError("AT-SPI rejected workspace menu action")
+
+    def open_appearance(self, wait, marker):
+        navigate(self._read_menu, self._invoke_menu, wait, lambda: self.marker(marker))
+
+    def menu_diagnostics(self):
+        # Bounded metadata (not text contents, descriptions, values, commands,
+        # URLs, or coordinates). Only reveal reviewed product labels. Unknown
+        # names are redacted even in this isolated empty-workspace harness.
+        allowed_names = {TRIGGER,SETTINGS,MENU,"OpenBrowser","OP OpenBrowser","语言","主题模式","API & AI MCP"}
+        relevant = TRIGGER_ROLES | ENTRY_ROLES | {"menu", "menu-bar", "panel"}
+        rows = []
+        for n in islice(self._nodes(), 220):
+            if len(rows)>=40:
+                break
+            name, role = n.get_name(), self._role(n)
+            if name not in allowed_names and role not in relevant:
+                continue
+            try:
+                c = self._describe_menu(n)
+                row = {"name":name if name in allowed_names else "<other>" if name else "",
+                       "role":role,"showing":c.showing,"enabled":c.enabled,
+                       "expanded":c.expanded,"expandable":c.expandable,"hasPopup":c.has_popup,
+                       "withinWorkspaceMenu":c.within_workspace_menu,
+                       "actions":[x[:32] if x.isascii() and all(ch.isalpha() or ch in "-_ " for ch in x) else "<other>"
+                                  for x in c.actions]}
+                rows.append(row)
+            except Exception as e:
+                rows.append({"name":name if name in allowed_names else "<other>", "role":role,
+                             "error":type(e).__name__})
+        return rows
 
     def marker(self, text):
         for n in self._nodes():

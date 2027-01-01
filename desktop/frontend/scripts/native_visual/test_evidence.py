@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from PIL import Image, ImageDraw
-from evidence import parse_viewport, BASE_COMMIT, PAGES, SCHEMA, SIZE, THEMES, check_image, compare, digest, write_report
+from evidence import capture_pages, OPTIONAL_PAGES, parse_viewport, BASE_COMMIT, PAGES, SCHEMA, SIZE, THEMES, check_image, compare, digest, write_report
 
 
 class Gate(unittest.TestCase):
@@ -94,6 +94,31 @@ class Gate(unittest.TestCase):
         self.save()
         with self.assertRaisesRegex(ValueError, "mismatch"):
             compare(self.a,self.b,legacy_manifest_sha256=pin)
+
+    def test_opt_in_proxies_uses_exact_old_agent_route(self):
+        self.new["sections"] = list(capture_pages(True))
+        _,_,marker = OPTIONAL_PAGES["proxies"]
+        for theme in THEMES:
+            filename = f"proxies-{theme}.png"
+            src = self.b/f"kernels-{theme}.png"
+            (self.b/filename).write_bytes(src.read_bytes())
+            (self.a/filename).write_bytes(src.read_bytes())
+            img = {"theme":theme,"file":filename,"sha256":digest(src)}
+            self.new["pages"].append({**img,"section":"proxies","marker":marker,
+                "geometry":{"client":list(SIZE),"contentInClient":[0,0,*SIZE],"dpi":96}})
+            self.old["pages"].append({**img,"route":"/agent"})
+        self.save()
+        report=self.compare()
+        self.assertEqual(len(report["pages"]),10)
+        self.assertEqual(sum(r["status"]=="measured" for r in report["pages"]),8)
+        self.assertTrue(all(r["legacyRoute"]=="/agent" for r in report["pages"] if r["section"]=="proxies"))
+        self.new["pages"].pop()
+        self.save()
+        self.assertEqual(sum(r["status"]=="unverified" for r in self.compare()["pages"]),1)
+        self.new.pop("sections")
+        self.save()
+        with self.assertRaisesRegex(ValueError,"unexpected native page"):
+            self.compare()
 
     def test_cleanup_errors_do_not_relabel_capture(self):
         self.new["cleanupErrors"] = ["owned browser still closing"]

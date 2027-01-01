@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 from PIL import ImageChops
-from evidence import PAGES, SCHEMA, SIZE, THEMES, check_image, digest, write_report, parse_viewport
+from evidence import PAGES, SCHEMA, SIZE, THEMES, check_image, digest, write_report, parse_viewport, capture_pages, OPTIONAL_PAGES
 
 REPO = Path(__file__).resolve().parents[4]
 
@@ -89,8 +89,12 @@ def snap(ui, geom, theme, size):
 
 
 def capture_one(ui, name, theme, out, size=SIZE):
-    _, buttons, marker = PAGES[name]
-    if name == "appearance":
+    _, buttons, marker = ({**PAGES, **OPTIONAL_PAGES})[name]
+    if name == "appearance" and hasattr(ui, "open_appearance"):
+        # AT-SPI maps aria-haspopup buttons differently than Windows UIA;
+        # delegate only Linux menu navigation to its role/action state machine.
+        ui.open_appearance(expect, marker)
+    elif name == "appearance":
         # New shell's menu trigger can expose an ExpandCollapse pattern rather
         # than Invoke. Once the menu opens, avoid toggling it shut on retries.
         def navigate_appearance():
@@ -165,12 +169,13 @@ def cleanup_workspace(tmp, proc, ui, errors, theme):
 
 def capture(args):
     size = args.viewport
+    pages = capture_pages(args.include_proxies)
     out, app, fixture = [p.resolve() for p in (args.out, args.app, args.fixture)]
     out.mkdir(mode=0o700)  # Never overwrite or reuse an output directory.
     report = {"schema": SCHEMA, "platform":sys.platform,
               "hostMachine":platform.machine(),
               "osVersion":platform.platform(), "locale":"zh-CN","contentPixels":list(size), "scale":1,
-              "data":"distinct disposable empty preview for each theme; explicit preferences",
+              "sections":list(pages), "data":"distinct disposable empty preview for each theme; explicit preferences",
               "method":"native accessibility navigation and document bounds, owned client pixels only",
               "visualParity":"not assessed", "errors":[], "cleanupErrors":[], "pages":[]}
     manifest = out/"manifest.json"
@@ -199,12 +204,17 @@ def capture(args):
                     ui = Native(proc)
                     # Size before navigation: menu visibility can depend on actual viewport.
                     fit(ui, size)
-                    for name in PAGES:
+                    for name in pages:
                         row = {"section":name, "theme":theme}
                         try:
                             row.update(capture_one(ui, name, theme, out, size))
                         except Exception as e:
                             row["error"] = f"{type(e).__name__}: {e!r}"
+                            if name=="appearance" and hasattr(ui,"menu_diagnostics"):
+                                try:
+                                    row["accessibility"] = ui.menu_diagnostics()
+                                except Exception as diag:
+                                    row["accessibilityError"] = type(diag).__name__
                         report["pages"].append(row)
                         write_report(manifest, report)
                 except Exception as e:
@@ -219,7 +229,7 @@ def capture(args):
     finally:
         seen = {(r["section"], r["theme"]) for r in report["pages"]}
         for theme in THEMES:
-            for name in PAGES:
+            for name in pages:
                 if (name,theme) not in seen:
                     report["pages"].append({"section":name,"theme":theme,"error":"native fixture or UI unavailable; see errors"})
         write_report(manifest, report)
@@ -232,6 +242,8 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     for name in ("app", "fixture", "out"):
         p.add_argument(name, type=Path)
+    p.add_argument("--include-proxies", action="store_true",
+                   help="after proxy migration integration, capture only its isolated empty catalog")
     p.add_argument("--viewport", type=parse_viewport, default=SIZE)
     p.add_argument("--allow-temporary-display-change", action="store_true",
                    help="Windows GitHub-hosted disposable runner only; restore prior display mode")
