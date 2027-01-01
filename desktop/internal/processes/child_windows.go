@@ -3,6 +3,7 @@
 package processes
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -44,7 +45,11 @@ func lockFile(f *os.File) error {
 	return e
 }
 
-func spawn(exe string, args []string) (*child, error) {
+func spawn(ctx context.Context, req launchRequest, args []string, _ *os.File) (*child, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	exe := req.Spec.Executable
 	app, err := syscall.UTF16PtrFromString(exe)
 	if err != nil {
 		return nil, err

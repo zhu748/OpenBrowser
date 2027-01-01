@@ -12,22 +12,22 @@ import (
 	"syscall"
 )
 
-type child struct {
+type directChild struct {
 	cmd               *exec.Cmd
 	mu                sync.Mutex
 	groupSafe, reaped bool
 }
 
-func spawn(exe string, args []string) (*child, error) {
+func spawnDirect(exe string, args []string) (*directChild, error) {
 	cmd := exec.Command(exe, args...)
 	cmd.Dir = filepath.Dir(exe)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	return &child{cmd: cmd, groupSafe: true}, nil
+	return &directChild{cmd: cmd, groupSafe: true}, nil
 }
-func (p *child) pid() int { return p.cmd.Process.Pid }
+func (p *directChild) pid() int { return p.cmd.Process.Pid }
 func lockFile(f *os.File) error {
 	err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 	if errors.Is(err, syscall.EWOULDBLOCK) {
@@ -36,7 +36,7 @@ func lockFile(f *os.File) error {
 	return err
 }
 
-func (p *child) signal(sig syscall.Signal, group bool) error {
+func (p *directChild) signal(sig syscall.Signal, group bool) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.reaped {
@@ -53,10 +53,10 @@ func (p *child) signal(sig syscall.Signal, group bool) error {
 	}
 	return err
 }
-func (p *child) requestStop() error { return p.signal(syscall.SIGTERM, false) }
-func (p *child) force() error       { return p.signal(syscall.SIGKILL, true) }
+func (p *directChild) requestStop() error { return p.signal(syscall.SIGTERM, false) }
+func (p *directChild) force() error       { return p.signal(syscall.SIGKILL, true) }
 
-func (p *child) wait() (int, error) {
+func (p *directChild) wait() (int, error) {
 	// Observe exit without freeing the pid. Never signal a numeric process
 	// group after its leader has been reaped: its ID may have been reused.
 	observeErr := observeExit(p.pid())

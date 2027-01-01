@@ -24,9 +24,10 @@ const (
 )
 
 var (
-	ErrClosed  = errors.New("process supervisor is shutting down")
-	ErrBusy    = errors.New("profile or data directory already in use")
-	ErrUnknown = errors.New("profile has no known process")
+	ErrClosed           = errors.New("process supervisor is shutting down")
+	ErrBusy             = errors.New("profile or data directory already in use")
+	ErrUnknown          = errors.New("profile has no known process")
+	ErrRecoveryRequired = errors.New("previous browser cleanup was not confirmed; profile recovery required")
 )
 
 type LaunchSpec struct {
@@ -34,6 +35,12 @@ type LaunchSpec struct {
 	Family     Family
 	Executable string
 	DataDir    string
+}
+
+type launchRequest struct {
+	KernelRoot string
+	DataRoot   string
+	Spec       LaunchSpec
 }
 
 type State string
@@ -75,6 +82,8 @@ type run struct {
 const recentLimit = 128
 
 type Supervisor struct {
+	admission            context.Context
+	stopAdmission        context.CancelFunc
 	mu                   sync.Mutex
 	kernelRoot, dataRoot string
 	grace                time.Duration
@@ -97,7 +106,8 @@ func New(kernelRoot, dataRoot string) (*Supervisor, error) {
 	if within(k, d) || within(d, k) || samePath(k, d) {
 		return nil, errors.New("kernel and user data roots must be disjoint")
 	}
-	return &Supervisor{kernelRoot: k, dataRoot: d, grace: 3 * time.Second, active: map[string]*run{}, subs: map[chan Event]struct{}{}}, nil
+	admission, stopAdmission := context.WithCancel(context.Background())
+	return &Supervisor{admission: admission, stopAdmission: stopAdmission, kernelRoot: k, dataRoot: d, grace: 3 * time.Second, active: map[string]*run{}, subs: map[chan Event]struct{}{}}, nil
 }
 
 func canon(path string, dir bool) (string, error) {
@@ -163,6 +173,9 @@ func (s *Supervisor) resolve(spec LaunchSpec) (string, string, []string, error) 
 // Start admits an already installed browser from trusted private storage. The
 // admission context does not own the lifetime of a successfully started browser.
 func (s *Supervisor) Start(ctx context.Context, spec LaunchSpec) (Status, error) {
+	if s.admission.Err() != nil {
+		return Status{}, ErrClosed
+	}
 	if err := ctx.Err(); err != nil {
 		return Status{}, err
 	}
@@ -172,7 +185,7 @@ func (s *Supervisor) Start(ctx context.Context, spec LaunchSpec) (Status, error)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed {
+	if s.closed || s.admission.Err() != nil {
 		return Status{}, ErrClosed
 	}
 	if _, ok := s.active[spec.ProfileID]; ok {
@@ -187,11 +200,20 @@ func (s *Supervisor) Start(ctx context.Context, spec LaunchSpec) (Status, error)
 	if err != nil {
 		return Status{}, err
 	}
+	if err := checkRecovery(dir); err != nil {
+		return Status{}, errors.Join(err, lock.Close())
+	}
 	if err := ctx.Err(); err != nil {
 		_ = lock.Close()
 		return Status{}, err
 	}
-	proc, err := spawn(exe, args)
+	// Shutdown cancels an in-progress watchdog handshake before waiting
+	// for the admission mutex; a GUI quit need not wait for the handshake
+	// timeout. A successful browser start survives the admission context.
+	spawnCtx, cancelSpawn := context.WithCancel(ctx)
+	stopCancel := context.AfterFunc(s.admission, cancelSpawn)
+	defer func() { stopCancel(); cancelSpawn() }()
+	proc, err := spawn(spawnCtx, launchRequest{KernelRoot: s.kernelRoot, DataRoot: s.dataRoot, Spec: LaunchSpec{ProfileID: spec.ProfileID, Family: spec.Family, Executable: exe, DataDir: dir}}, args, lock)
 	if err != nil {
 		return Status{}, errors.Join(fmt.Errorf("launch browser: %w", err), lock.Close())
 	}
@@ -309,6 +331,8 @@ func (s *Supervisor) Stop(ctx context.Context, id string) error {
 // Shutdown closes admission before requesting shutdown of all active browsers
 // concurrently. A second call can wait for cleanup after an earlier timeout.
 func (s *Supervisor) Shutdown(ctx context.Context) error {
+	// Interrupt starting watchdogs even while their admission holds mu.
+	s.stopAdmission()
 	s.mu.Lock()
 	s.closed = true
 	runs := make([]*run, 0, len(s.active))

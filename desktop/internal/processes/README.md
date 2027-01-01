@@ -20,16 +20,38 @@ process by reading a PID from disk.
   Windows WM_CLOSE), then forces termination after a three-second grace or
   earlier caller deadline. A deadline error is not confirmation of exit;
   wait for a terminal state or call Shutdown again to wait for active runs.
-- Linux/macOS launch a distinct process group. The waiter observes the exited
-  leader **without reaping it** (Linux waitid; macOS kqueue NOTE_EXIT),
-  signals remaining group members, then reaps:
-  it never kills a reused PID/PGID. Windows creates the process suspended,
-  assigns it to a kill-on-close job, and resumes it only after containment.
-- A terminal event confirms the leader was waited for and group/job cleanup
-  was issued. This is not an audit of all host processes. A Unix descendant
-  that deliberately changes process groups is outside this contract; Unix
-  supervisor crashes also require separate recovery, rather than killing
-  stale PIDs. These are not security boundaries for hostile executables.
+- Linux/macOS start a separate watchdog instance of the host executable. It
+  receives the validated launch request and the held profile lease through
+  inherited private descriptors, starts the actual browser in its own process
+  group, and waits for the control pipe to close after a host crash.
+  The desktop entry point **must** call `RunWatchdogIfRequested` before GUI
+  initialization. It is not a renderer binding or a CLI command runner.
+- The watchdog holds the OS lease and synchronously creates and fsyncs
+  `.openbrowser-supervisor.pending` before spawning. After observed host EOF it
+  asks the browser to stop, forces the owned group after a grace period, and
+  clears the marker only on confirmed cleanup. If the watchdog dies, the
+  marker persists; the next launch returns `ErrRecoveryRequired` without
+  reading a stored PID or guessing which host process to kill. If recovery is
+  required, keep the preview profile directory isolated and have the user
+  verify no browser or manager is using it before manually removing the marker;
+  never remove the marker automatically or delete any browser data. Preview
+  code must not bypass this launch gate.
+- Unix waiters observe the exited leader **without reaping it** (Linux waitid;
+  macOS kqueue NOTE_EXIT), signal remaining group members with the group still
+  owned, then reap. Linux sets the isolated watchdog to be a child subreaper
+  and waits for its own adopted descendants, rather than scanning PIDs.
+  macOS performs a read-only group-existence check after reaping; if group ID
+  reuse or a persistent process makes cleanup uncertain, it leaves the marker.
+  macOS cannot police deliberately detached descendants; native validation is
+  still needed. Windows creates the browser suspended, assigns it to a
+  kill-on-close job, and resumes it only after containment; if the host crashes,
+  closure of its job handle causes OS termination of the contained job.
+  Native Windows cleanup is not yet verified.
+- These are not security boundaries for hostile executables. If the watchdog
+  is itself killed, a detached Unix descendant survives a host crash, or the
+  filesystem cannot durably record recovery state, do not claim automatic
+  recovery. The startup gate or OS/browser own profile leases must not be
+  bypassed.
 - The event stream is bounded. If a subscriber falls behind, it receives the
   latest event instead of blocking starts/exits; a sequence gap means refresh
   List. Status history is bounded to 128 terminal profiles plus active ones.

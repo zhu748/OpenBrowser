@@ -9,9 +9,13 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 	"github.com/zhu748/OpenBrowser/desktop/internal/kernels"
+	"github.com/zhu748/OpenBrowser/desktop/internal/processes"
 )
 
 func main() {
+	if processes.RunWatchdogIfRequested() {
+		return
+	}
 	app := NewApp(kernels.NewCatalog())
 	err := wails.Run(&options.App{
 		Title: "OpenBrowser (migration preview)",

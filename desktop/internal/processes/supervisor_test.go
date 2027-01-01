@@ -22,6 +22,12 @@ import (
 // Only the copy inside each test's isolated kernel root takes the helper
 // path. Helpers have a hard lifetime cap even if the test runner is killed.
 func TestMain(m *testing.M) {
+	if RunWatchdogIfRequested() {
+		os.Exit(0)
+	}
+	if len(os.Args) == 6 && os.Args[1] == "--openbrowser-test-crash-host" {
+		os.Exit(crashHostFixture(os.Args[2:]))
+	}
 	if strings.HasPrefix(filepath.Base(os.Args[0]), "test-browser") {
 		os.Exit(fixture(os.Args[1:]))
 	}
@@ -60,6 +66,25 @@ func fixture(args []string) int {
 		return 12
 	}
 	mode, _ := os.ReadFile(filepath.Join(dir, "mode"))
+	if string(mode) == "recovery-gate" {
+		f, err := os.OpenFile(filepath.Join(dir, "helper.lease"), os.O_CREATE|os.O_RDWR, 0600)
+		if err != nil {
+			return 27
+		}
+		defer f.Close()
+		if err := lockFile(f); err != nil {
+			return 28
+		}
+		if err := os.WriteFile(filepath.Join(dir, "helper.ready"), nil, 0600); err != nil {
+			return 29
+		}
+		for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if _, err := os.Stat(filepath.Join(dir, "allow-exit")); err == nil {
+				return 0
+			}
+		}
+		return 0
+	}
 	if string(mode) == "heartbeat" {
 		f, e := os.OpenFile(filepath.Join(dir, "heartbeat"), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0600)
 		if e != nil {
@@ -411,4 +436,23 @@ func TestCancelledStopStillCleansUnresponsiveBrowser(t *testing.T) {
 	if st, _ := e.s.Status(peer.ProfileID); st.State != Running {
 		t.Fatalf("unrelated profile affected: %+v", st)
 	}
+}
+
+// Fixture launched by the crash-recovery test to represent the GUI process.
+func crashHostFixture(args []string) int {
+	s, err := New(args[0], args[1])
+	if err != nil {
+		return 31
+	}
+	if _, err := s.Start(context.Background(), LaunchSpec{ProfileID: "crash-host", Executable: args[2], DataDir: args[3], Family: Chromium}); err != nil {
+		return 32
+	}
+	if err := os.WriteFile(filepath.Join(args[3], "host.ready"), nil, 0600); err != nil {
+		return 33
+	}
+	time.Sleep(30 * time.Second)
+	if err := s.Shutdown(context.Background()); err != nil {
+		return 34
+	}
+	return 0
 }
