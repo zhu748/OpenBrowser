@@ -1,0 +1,145 @@
+{
+  "schema": "ob-native-run-sanitized-observation-v1",
+  "workflowRunId": 53185412725,
+  "branch": "refactor/wails-go-react",
+  "headCommit": "d1c536185f875417118e74958ee8f669fd962d6b",
+  "source": "https://github.com/zhu748/OpenBrowser/actions/runs/53185412725",
+  "runConclusion": "failure",
+  "cells": [
+    {
+      "os": "ubuntu-latest",
+      "kernel": "fingerprint-chromium",
+      "jobId": 164698409751,
+      "jobConclusion": "failure",
+      "tag": "158.0.8127.107",
+      "archiveSha256": "c2a1f0aae7e04b66a9e3603275399a15c56fc701658fd9a563e0e075c8050963",
+      "verifiedInstall": true,
+      "lifecycle": {
+        "planned": 1,
+        "attempted": 1,
+        "passed": 0,
+        "duration": "255ms"
+      },
+      "defaultLoopbackUA": {
+        "planned": 2,
+        "attempted": 1,
+        "passed": 0,
+        "completeReceipt": false,
+        "failureCode": "owned_browser_exited_before_receipt"
+      },
+      "failureCodes": [
+        "sandbox_unavailable",
+        "namespace_restricted",
+        "fatal_check"
+      ],
+      "classification": "native runtime sandbox prerequisites not satisfied; no evidence of a code regression",
+      "jobUrl": "https://github.com/zhu748/OpenBrowser/actions/runs/53185412725/job/164698409751",
+      "treeSha256": null
+    },
+    {
+      "os": "ubuntu-latest",
+      "kernel": "camoucat",
+      "jobId": 164698409571,
+      "jobConclusion": "failure",
+      "tag": "v159.0-beta.54",
+      "archiveSha256": "120c0be0073fb6918fd4af8b0c643cc43454146e39546c59b9b2ae41881e4336",
+      "testOnlyPrerelease": true,
+      "verifiedInstall": true,
+      "lifecycle": {
+        "planned": 1,
+        "attempted": 1,
+        "passed": 1,
+        "duration": "9.512s"
+      },
+      "defaultLoopbackUA": {
+        "planned": 2,
+        "attempted": 1,
+        "passed": 0,
+        "completeReceipt": false,
+        "failureCode": "local_receipt_wait_timeout"
+      },
+      "failureCodes": [
+        "local_receipt_wait_timeout"
+      ],
+      "classification": "native lifecycle passed; local dual-receipt timeout root cause not yet observed",
+      "jobUrl": "https://github.com/zhu748/OpenBrowser/actions/runs/53185412725/job/164698409571",
+      "treeSha256": null
+    },
+    {
+      "os": "windows-latest",
+      "kernel": "camoucat",
+      "jobId": 164698409866,
+      "jobConclusion": "failure",
+      "tag": null,
+      "archiveSha256": null,
+      "verifiedInstall": false,
+      "lifecycle": {
+        "planned": 1,
+        "attempted": 0,
+        "passed": 0
+      },
+      "defaultLoopbackUA": {
+        "planned": 2,
+        "attempted": 0,
+        "passed": 0,
+        "completeReceipt": false,
+        "failureCode": "native_host_prerequisites"
+      },
+      "failureCodes": [
+        "native_host_prerequisites"
+      ],
+      "classification": "non-elevated Windows host prerequisite blocked execution before catalog selection",
+      "jobUrl": "https://github.com/zhu748/OpenBrowser/actions/runs/53185412725/job/164698409866",
+      "treeSha256": null
+    },
+    {
+      "os": "windows-latest",
+      "kernel": "fingerprint-chromium",
+      "jobId": 164698409762,
+      "jobConclusion": "failure",
+      "tag": "158.0.8127.107",
+      "archiveSha256": "c075b5a28cb07cf1729bd3d85768c8839b839b4202d70e50a030ac41b367056f",
+      "verifiedInstall": true,
+      "lifecycle": {
+        "planned": 50,
+        "attempted": 50,
+        "passed": 50,
+        "duration": "5m57.23s",
+        "individualStartMarkers": 50,
+        "individualPassMarkers": 50,
+        "individualFailMarkers": 0
+      },
+      "defaultLoopbackUA": {
+        "planned": 2,
+        "attempted": 1,
+        "passed": 0,
+        "completeReceipt": false,
+        "failureCode": "local_receipt_wait_timeout"
+      },
+      "failureCodes": [
+        "local_receipt_wait_timeout"
+      ],
+      "classification": "50 real native lifecycle cycles passed; local dual-receipt timeout root cause not yet observed",
+      "jobUrl": "https://github.com/zhu748/OpenBrowser/actions/runs/53185412725/job/164698409762",
+      "treeSha256": null
+    }
+  ],
+  "totals": {
+    "lifecycle": {
+      "planned": 53,
+      "attempted": 52,
+      "passed": 51
+    },
+    "defaultLoopbackUA": {
+      "planned": 8,
+      "attempted": 3,
+      "passed": 0
+    }
+  },
+  "limitations": [
+    "Version and archive digests only when explicitly logged. Tree digest not emitted by this workflow.",
+    "Loopback tests observed native default UA only; no complete dual-receipt report in this run. No randomized identity or arbitrary configuration testing.",
+    "Lifecycle counts concern distinct physical managed browser starts/stops, not UI, content, UA, prolonged runtime or parallel workload.",
+    "No raw logs, browser identity values, paths, page values or credentials retained."
+  ]
+}

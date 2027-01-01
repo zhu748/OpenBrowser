@@ -12,11 +12,11 @@
 | Slice | State |
 | --- | --- |
 | Audit old backend, routes, data, automation, packaging | Core audit established; ongoing concrete safe integrity fixes |
-| Reproduce old workbench and screenshot baseline | 80 exact old screenshots; 36/36 latest native comparison passed |
+| Reproduce old workbench and screenshot baseline | 80 legacy baseline screenshots; d1c53618 produced 40 empty-state captures and 28 measured pairs. Windows checkout provenance was dirty; not a parity certification. |
 | Wails scaffold / host-bound catalog binding | Implemented and tested, further safe features in progress |
 | Official, platform-filtered release catalog with verified digests | Implemented; actual official archive extraction/verification, bounded parser review continues |
-| React vertical migration (9 native screenshot-tested routes, 10th disabled local API capture planned) | Implemented partial preview, 136 React tests at 99 checkpoint |
-| Explicit encrypted legacy-export migration and offline SQLite dry-run | Tested synthetic first slice; no full user data import/application |
+| React vertical migration (10 empty-state routes captured) | Implemented partial preview; populated workflow, native-dialog and full locale parity remain separate checks. |
+| Legacy-export handling, offline SQLite inspection, optional group-name import | Frozen snapshot, reviewed manifest and explicit isolated preview group-name transaction; no profile, credential, cookie or full user data migration. |
 | Local browser process supervision with tests | Real smoke on eligible platform/kernel pairs; further isolated lifecycle tests pending |
 | Full supported safe UI/features, migration, performance/long-run comparison | Partial; earlier native Windows installer passed, paired perf blocked on legacy sandbox, no overall parity claim |
 
