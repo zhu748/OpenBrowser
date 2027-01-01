@@ -22,6 +22,10 @@ export function CommitPreviewExtensionImport(arg1) {
   return window['go']['main']['App']['CommitPreviewExtensionImport'](arg1);
 }
 
+export function CreatePreviewAccount(arg1, arg2, arg3) {
+  return window['go']['main']['App']['CreatePreviewAccount'](arg1, arg2, arg3);
+}
+
 export function CreatePreviewGroup(arg1) {
   return window['go']['main']['App']['CreatePreviewGroup'](arg1);
 }
@@ -32,6 +36,10 @@ export function CreatePreviewProfile(arg1, arg2, arg3, arg4, arg5) {
 
 export function CreatePreviewProxy(arg1, arg2, arg3, arg4, arg5) {
   return window['go']['main']['App']['CreatePreviewProxy'](arg1, arg2, arg3, arg4, arg5);
+}
+
+export function CreatePreviewTemplate(arg1, arg2, arg3, arg4, arg5) {
+  return window['go']['main']['App']['CreatePreviewTemplate'](arg1, arg2, arg3, arg4, arg5);
 }
 
 export function DisablePreviewLocalAPI() {
@@ -46,12 +54,20 @@ export function GetKernelInstallStatus(arg1) {
   return window['go']['main']['App']['GetKernelInstallStatus'](arg1);
 }
 
+export function GetPreviewAccount(arg1) {
+  return window['go']['main']['App']['GetPreviewAccount'](arg1);
+}
+
 export function GetPreviewLocalAPIStatus() {
   return window['go']['main']['App']['GetPreviewLocalAPIStatus']();
 }
 
 export function GetPreviewSettings() {
   return window['go']['main']['App']['GetPreviewSettings']();
+}
+
+export function GetPreviewTemplate(arg1) {
+  return window['go']['main']['App']['GetPreviewTemplate'](arg1);
 }
 
 export function ListGroups() {
@@ -64,6 +80,10 @@ export function ListInstalledKernels() {
 
 export function ListKernelVersions(arg1) {
   return window['go']['main']['App']['ListKernelVersions'](arg1);
+}
+
+export function ListPreviewAccounts() {
+  return window['go']['main']['App']['ListPreviewAccounts']();
 }
 
 export function ListPreviewBackups(arg1) {
@@ -84,6 +104,10 @@ export function ListPreviewProxies() {
 
 export function ListPreviewRecoveries() {
   return window['go']['main']['App']['ListPreviewRecoveries']();
+}
+
+export function ListPreviewTemplates() {
+  return window['go']['main']['App']['ListPreviewTemplates']();
 }
 
 export function ListProfiles() {
@@ -118,6 +142,10 @@ export function StopPreviewProfile(arg1) {
   return window['go']['main']['App']['StopPreviewProfile'](arg1);
 }
 
+export function UpdatePreviewAccount(arg1, arg2, arg3, arg4, arg5) {
+  return window['go']['main']['App']['UpdatePreviewAccount'](arg1, arg2, arg3, arg4, arg5);
+}
+
 export function UpdatePreviewProfileKernel(arg1, arg2, arg3, arg4, arg5) {
   return window['go']['main']['App']['UpdatePreviewProfileKernel'](arg1, arg2, arg3, arg4, arg5);
 }
@@ -128,4 +156,8 @@ export function UpdatePreviewProxy(arg1, arg2, arg3, arg4, arg5, arg6, arg7) {
 
 export function UpdatePreviewSettings(arg1, arg2, arg3) {
   return window['go']['main']['App']['UpdatePreviewSettings'](arg1, arg2, arg3);
+}
+
+export function UpdatePreviewTemplate(arg1, arg2, arg3, arg4, arg5, arg6, arg7) {
+  return window['go']['main']['App']['UpdatePreviewTemplate'](arg1, arg2, arg3, arg4, arg5, arg6, arg7);
 }
