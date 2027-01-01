@@ -3,7 +3,7 @@ import { StrictMode, useEffect, useState } from 'react';
 import css from '../../../Browserapp/frontend/src/kernels/kernels.css?inline';
 import kernelPreviewCss from './kernel-preview.css?inline';
 import type { CatalogBinding } from './catalog';
-import { ListKernelVersions, ListInstalledKernels, GetPreviewKernelCapabilities, BeginKernelInstall, GetKernelInstallStatus, CancelKernelInstall, ListProfiles, ListGroups, GetPreviewProfileSnapshot, ListArchivedPreviewProfiles, ArchivePreviewProfile, RestoreArchivedPreviewProfile, CreatePreviewGroup, RenamePreviewGroup, DeleteEmptyPreviewGroup, CreatePreviewProfile, RenamePreviewProfile, SetPreviewProfileFavorite, SetPreviewProfileRemark, StartPreviewProfile, StopPreviewProfile, ListPreviewProcesses, ListPreviewRecoveries, GetPreviewSettings, UpdatePreviewSettings, ListPreviewBackups, CreatePreviewProfileBackup, VerifyPreviewProfileBackup, UpdatePreviewProfileKernel, StagePreviewProfileRollback, ApplyPreviewProfileRollback, EnablePreviewLocalAPI, GetPreviewLocalAPIStatus, DisablePreviewLocalAPI, ListPreviewProxies, CreatePreviewProxy, UpdatePreviewProxy, ListPreviewExtensions, SelectPreviewExtension, CommitPreviewExtensionImport, CancelPreviewExtensionImport, SelectPreviewMigrationPlan, ListPreviewAccounts, CreatePreviewAccount, UpdatePreviewAccount, ListPreviewTemplates, GetPreviewTemplate, CreatePreviewTemplate, UpdatePreviewTemplate } from '../wailsjs/go/main/App';
+import { ListKernelVersions, ListInstalledKernels, GetPreviewKernelCapabilities, BeginKernelInstall, GetKernelInstallStatus, CancelKernelInstall, ListProfiles, ListGroups, GetPreviewProfileSnapshot, ListArchivedPreviewProfiles, ArchivePreviewProfile, RestoreArchivedPreviewProfile, CreatePreviewGroup, RenamePreviewGroup, DeleteEmptyPreviewGroup, CreatePreviewProfile, RenamePreviewProfile, SetPreviewProfileFavorite, SetPreviewProfileRemark, SetPreviewProfileOpenBlankPage, StartPreviewProfile, StopPreviewProfile, ListPreviewProcesses, ListPreviewRecoveries, GetPreviewSettings, UpdatePreviewSettings, ListPreviewBackups, CreatePreviewProfileBackup, VerifyPreviewProfileBackup, UpdatePreviewProfileKernel, StagePreviewProfileRollback, ApplyPreviewProfileRollback, EnablePreviewLocalAPI, GetPreviewLocalAPIStatus, DisablePreviewLocalAPI, ListPreviewProxies, CreatePreviewProxy, UpdatePreviewProxy, ListPreviewExtensions, SelectPreviewExtension, CommitPreviewExtensionImport, CancelPreviewExtensionImport, SelectPreviewMigrationPlan, ListPreviewAccounts, CreatePreviewAccount, UpdatePreviewAccount, ListPreviewTemplates, GetPreviewTemplate, CreatePreviewTemplate, UpdatePreviewTemplate } from '../wailsjs/go/main/App';
 import { strings } from './strings';
 import { KernelPage } from './KernelPage';
 import { ProfileGroupPage } from './profiles/ProfileGroupPage';
@@ -68,6 +68,7 @@ const profileBinding:ProfileBinding|undefined=typeof native?.GetPreviewProfileSn
   ...(typeof native.RenamePreviewProfile==='function'?{RenamePreviewProfile}:{}),
   ...(typeof native.SetPreviewProfileFavorite==='function'?{SetPreviewProfileFavorite}:{}),
   ...(typeof native.SetPreviewProfileRemark==='function'?{SetPreviewProfileRemark}:{}),
+  ...(typeof native.SetPreviewProfileOpenBlankPage==='function'?{SetPreviewProfileOpenBlankPage}:{}),
   ...(typeof native.ListArchivedPreviewProfiles==='function'?{ListArchivedPreviewProfiles}:{}),
   ...(typeof native.ArchivePreviewProfile==='function'?{ArchivePreviewProfile}:{}),
   ...(typeof native.RestoreArchivedPreviewProfile==='function'?{RestoreArchivedPreviewProfile}:{}),
@@ -101,14 +102,15 @@ function Preview(){
   const [proxyBusy,setProxyBusy]=useState(false),[extensionBusy,setExtensionBusy]=useState(false),[migrationBusy,setMigrationBusy]=useState(false),[accountBusy,setAccountBusy]=useState(false),[templateBusy,setTemplateBusy]=useState(false);
   const [lastRecordsSection,setLastRecordsSection]=useState<'profiles'|'groups'>('profiles');
   const [visitedAppearance,setVisitedAppearance]=useState(false);
-  const [createProfileRequest,setCreateProfileRequest]=useState(0);
+  const [createProfileRequest,setCreateProfileRequest]=useState(0),[showOpenedRequest,setShowOpenedRequest]=useState(0);
   const [stats,setStats]=useState<ShellStats>({});
   const recordsActive=section==='profiles'||section==='groups';
   const navigate=(next:Section)=>{if(next==='profiles'||next==='groups')setLastRecordsSection(next);if(next==='appearance')setVisitedAppearance(true);setSection(next)};
   const createProfile=profileBinding?.CreatePreviewProfile&&profileBinding.ListInstalledKernels?()=>{navigate('profiles');setCreateProfileRequest(n=>n+1)}:undefined;
-  return <WorkbenchShell section={section} locale={appearance.locale} theme={appearance.theme} onNavigate={navigate} navigationDisabled={mutationBusy||proxyBusy||extensionBusy||migrationBusy||accountBusy||templateBusy||appearance.phase==='saving'||api.busy} stats={stats} onCreateProfile={createProfile}>
+  const showRunning=profileBinding?.ListPreviewProcesses&&profileBinding.StartPreviewProfile&&profileBinding.StopPreviewProfile?()=>{navigate('profiles');setShowOpenedRequest(n=>n+1)}:undefined;
+  return <WorkbenchShell section={section} locale={appearance.locale} theme={appearance.theme} onNavigate={navigate} navigationDisabled={mutationBusy||proxyBusy||extensionBusy||migrationBusy||accountBusy||templateBusy||appearance.phase==='saving'||api.busy} stats={stats} onCreateProfile={createProfile} onShowRunning={showRunning}>
     <div className="source-page-root preview-panel" hidden={section!=='kernels'}><KernelPage binding={binding} t={t}/></div>
-    <div className="preview-panel" hidden={!recordsActive}><ProfileGroupPage active={recordsActive} section={lastRecordsSection} binding={profileBinding} locale={lang} onMutationBusyChange={setMutationBusy} createProfileRequest={createProfileRequest} onStats={setStats}/></div>
+    <div className="preview-panel" hidden={!recordsActive}><ProfileGroupPage active={recordsActive} section={lastRecordsSection} binding={profileBinding} locale={lang} onMutationBusyChange={setMutationBusy} createProfileRequest={createProfileRequest} showOpenedRequest={showOpenedRequest} onStats={setStats}/></div>
     {visitedAppearance&&<div className="preview-panel" hidden={section!=='appearance'}><AppearanceSettings controller={appearance}/></div>}
     {section==='localapi'&&<div className="preview-panel"><LocalAPISettings controller={api} locale={appearance.locale}/></div>}
     {section==='proxies'&&<div className="preview-panel"><ProxyPage binding={proxyBinding} locale={lang} onMutationBusyChange={setProxyBusy}/></div>}

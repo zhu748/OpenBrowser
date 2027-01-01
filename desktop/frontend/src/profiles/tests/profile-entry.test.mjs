@@ -210,3 +210,60 @@ test('Built Wails empty-project removal is separately reviewed, named, checked b
  assert.equal(calls.length,1);assert.equal(activeReads,4);assert.equal(archiveReads,3);assert.equal(splitReads,0);assert.doesNotMatch(q('.ob-rec-table tbody').textContent,/Only empty metadata/);assert.match(q('.ob-rec-table tbody').textContent,/Retained project/);assert.doesNotMatch(root.innerHTML,/private\/ignored/);
  assert.equal(p.groupId,other.id);assert.equal(p.revision,3);
 });
+
+test('Built entry restores the Opened tab and running metric using verified current process observations only',async t=>{
+  const dom=new JSDOM(html,{runScripts:'outside-only',pretendToBeVisual:true,url:'https://fixture.invalid'}),w=dom.window;
+  w.matchMedia=()=>({matches:false,addEventListener(){},removeEventListener(){}});Object.defineProperty(w.navigator,'language',{value:'en-US'});
+  const id=c=>c.repeat(32),group={id:id('a'),name:'Example project',revision:1};
+  const rows=[
+    {id:id('b'),name:'Open Alpha',groupId:group.id,family:'chromium',version:'158.0.1',revision:7},
+    {id:id('c'),name:'Open Beta',groupId:'',family:'firefox',version:'159.0.1',revision:8},
+    {id:id('d'),name:'Closed Gamma',groupId:group.id,family:'chromium',version:'158.0.1',revision:9},
+  ];
+  const run=(row,state)=>({profileId:row.id,state,pid:4242+rows.indexOf(row),exitCode:0,startedAt:'2026-12-01T12:00:00Z',...(state==='exited'?{endedAt:'2026-12-01T12:00:05Z'}:{})});
+  let observed=[run(rows[0],'running'),run(rows[1],'stopping'),run(rows[2],'exited')],markers=[],calls=[],hold=false,failProcess;
+  w.go={main:{App:{ListKernelVersions:async()=>[],ListGroups:async()=>[group],ListProfiles:async()=>rows,
+    ListPreviewProcesses:async()=>hold?new Promise((_,reject)=>{failProcess=reject}):observed,
+    ListPreviewRecoveries:async()=>markers,
+    StartPreviewProfile:async(...args)=>{calls.push(['start',...args]);throw Error('Unexpected start')},
+    StopPreviewProfile:async id=>{calls.push(['stop',id]);observed=observed.map(row=>row.profileId===id?run(rows[0],'exited'):row)},
+  }}};
+  w.eval(js);t.after(()=>dom.window.close());
+  const root=w.document.getElementById('app').shadowRoot,q=s=>root.querySelector(s),button=name=>[...root.querySelectorAll('button')].find(b=>b.textContent.trim()===name);
+  const body=()=>q('.ob-rec-table tbody'),running=()=>q('[data-stat=running]'),opened=()=>button('Opened');
+  const names=()=>[...body().querySelectorAll('.ob-rec-name')].map(x=>x.textContent);
+  const press=()=>{assert(!q('[aria-label=Refresh]').disabled);q('[aria-label=Refresh]').click()};
+  const clickTab=()=>{assert(!opened().disabled);opened().click()};
+  await until(()=>running()?.querySelector('strong').textContent==='2');
+  running().click();await until(()=>opened()?.getAttribute('aria-pressed')==='true'&&body().children.length===2);
+  assert.deepEqual(names(),['Open Alpha','Open Beta']);assert(!q('[data-shell-route=profiles]').disabled);
+  assert.equal(body().querySelector('time').getAttribute('datetime'),'2026-12-01T12:00:00Z');
+  assert(button('Quick Create').disabled);assert.deepEqual(calls,[]);
+  const filter=q('[aria-label="Filter by project"]');
+  filter.value=group.id;filter.dispatchEvent(new w.Event('change',{bubbles:true}));await until(()=>body().children.length===1);
+  assert.deepEqual(names(),['Open Alpha']);
+  const search=q('input[placeholder="Search by name"]');
+  const input=value=>{Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype,'value').set.call(search,value);search.dispatchEvent(new w.Event('input',{bubbles:true}));};
+  input('Closed Gamma');await until(()=>q('.ob-rec-empty')?.textContent==='No opened profiles match the current filter');
+  button('All Profiles').click();await until(()=>names().includes('Closed Gamma'));assert.equal(opened().getAttribute('aria-pressed'),'false');
+  input('');filter.value='*';filter.dispatchEvent(new w.Event('change',{bubbles:true}));await until(()=>body().children.length===3);
+  clickTab();await until(()=>body().children.length===2);
+
+  hold=true;press();await until(()=>failProcess&&q('.ob-rec-empty')?.textContent==='Confirming opened profiles…');
+  assert.deepEqual(names(),[]);assert.match(q('.ob-rec-footer').textContent,/Total —/);
+  await until(()=>running().querySelector('strong').textContent==='—');
+  hold=false;failProcess(Error('/private/process diagnostic'));await until(()=>q('.ob-rec-empty')?.textContent.includes('list is unconfirmed'));
+  assert.deepEqual(names(),[]);assert.match(q('.ob-rec-footer').textContent,/Total —/);
+  assert.equal(running().querySelector('strong').textContent,'—');assert.doesNotMatch(root.innerHTML,/private\/process diagnostic/);
+  press();await until(()=>body().children.length===2);
+  // An unrelated persisted uncertainty makes completeness unknown, not zero.
+  markers=[{profileId:rows[2].id,state:'required'}];press();await until(()=>q('.ob-rec-empty')?.textContent.includes('list is unconfirmed'));
+  assert.match(q('.ob-rec-footer').textContent,/Total —/);assert.equal(running().querySelector('strong').textContent,'—');
+  markers=[];press();await until(()=>body().children.length===2);
+  button('Stop Profile').click();await until(()=>body().children.length===1&&names()[0]==='Open Beta');
+  assert.deepEqual(calls,[['stop',rows[0].id]]);assert.equal(running().querySelector('strong').textContent,'1');
+  observed=observed.map(row=>row.profileId===rows[1].id?run(rows[1],'exited'):row);
+  press();await until(()=>q('.ob-rec-empty')?.textContent==='No confirmed opened profiles');
+  assert.match(q('.ob-rec-footer').textContent,/Total 0/);assert.equal(running().querySelector('strong').textContent,'0');
+  assert.deepEqual(calls,[['stop',rows[0].id]]);
+});

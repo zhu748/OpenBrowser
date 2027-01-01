@@ -920,3 +920,59 @@ test('Published uncertain, rejected exact native removal, malformed or missing r
    await until(()=>!u.query('[role=dialog]')&&u.root.textContent.includes(expected));assert.equal(calls,1);assert.equal(activeReads,4);assert.equal(archiveReads,3);assert.doesNotMatch(u.root.innerHTML,/private\/remove|private\/archive-read|Empty project metadata removed and confirmed/);await delay(20);assert.equal(calls,1);
  });
 });
+
+test('A retiring native binding cannot publish a late process observation or unlock the new owner command',async t=>{
+  const prior=makeProfile(201),current=makeProfile(202),busy=[],calls=[];
+  let first,second,oldReads=0,nextReads=0,observed=[];
+  const old={ListProfiles:async()=>[prior],ListGroups:async()=>[group],ListPreviewProcesses:async()=>{oldReads++;return []},ListPreviewRecoveries:async()=>[],
+     StartPreviewProfile(id,revision){calls.push(['old',id,revision]);return new Promise(resolve=>first=resolve)},StopPreviewProfile:async()=>{}};
+  const next={ListProfiles:async()=>[current],ListGroups:async()=>[group],ListPreviewProcesses:async()=>{nextReads++;return observed},ListPreviewRecoveries:async()=>[],
+     StartPreviewProfile(id,revision){calls.push(['new',id,revision]);return new Promise(resolve=>second=resolve)},StopPreviewProfile:async()=>{}};
+  const u=setup(t,{section:'profiles',locale:'en',binding:old,onMutationBusyChange:b=>busy.push(['old',b])});
+  const action=()=>u.buttons().find(b=>b.textContent==='Open Profile');
+  await until(()=>action()&&!action().disabled);
+  action().click();await until(()=>first);
+  u.open({section:'profiles',locale:'en',binding:next,onMutationBusyChange:b=>busy.push(['new',b])});
+  await until(()=>u.query('tbody').textContent.includes(current.name)&&action()&&!action().disabled);
+  action().click();await until(()=>second);
+  const oldReadsBefore=oldReads,nextReadsBefore=nextReads;
+  first(runStatus(prior.id,'running'));await delay(50);
+  assert.deepEqual(busy,[['old',true],['old',false],['new',true]]);
+  assert(u.buttons().find(b=>b.textContent==='Requesting start…').disabled);
+  assert.equal(oldReads,oldReadsBefore);assert.equal(nextReads,nextReadsBefore);
+  observed=[runStatus(current.id,'running')];second(observed[0]);
+  await until(()=>u.root.textContent.includes('Observed running')&&u.buttons().find(b=>b.textContent==='Stop Profile'&&!b.disabled));
+  assert.deepEqual(busy,[['old',true],['old',false],['new',true],['new',false]]);
+  assert.deepEqual(calls,[['old',prior.id,prior.revision],['new',current.id,current.revision]]);
+});
+test('Null native process or recovery inventory is malformed, not a known empty Opened list',async t=>{
+  const row=makeProfile(203),stats=[];let observed=null,markers=[],calls=0;
+  const b={ListProfiles:async()=>[row],ListGroups:async()=>[group],ListPreviewProcesses:async()=>observed,ListPreviewRecoveries:async()=>markers,
+      StartPreviewProfile:async()=>{calls++;throw Error('unexpected')},StopPreviewProfile:async()=>{calls++;throw Error('unexpected')}};
+  const u=setup(t,{section:'profiles',locale:'en',binding:b,onStats:value=>stats.push(value)});
+  const button=name=>u.buttons().find(b=>b.textContent===name);
+  await until(()=>u.root.textContent.includes('Process status read failed'));
+  assert(button('Open Profile').disabled);
+  button('Opened').click();await until(()=>u.query('.ob-rec-empty')?.textContent.includes('list is unconfirmed'));
+  assert.match(u.query('.ob-rec-footer').textContent,/Total —/);assert.equal(stats.at(-1).runningCount,undefined);
+  observed=[];markers=null;
+  u.query('[aria-label=Refresh]').click();await until(()=>u.root.textContent.includes('Recovery marker read failed'));
+  assert.match(u.query('.ob-rec-footer').textContent,/Total —/);
+  markers=[];u.query('[aria-label=Refresh]').click();await until(()=>u.query('.ob-rec-empty')?.textContent==='No confirmed opened profiles');
+  assert.equal(stats.at(-1).runningCount,0);assert.equal(calls,0);
+});
+
+test('The last observed start uses native UTC nanoseconds and rejects malformed or backwards timestamp receipts',async t=>{
+  const row=makeProfile(204);
+  let observed=[runStatus(row.id,'running',{startedAt:'2026-02-30T12:00:00Z'})];
+  const b={ListProfiles:async()=>[row],ListGroups:async()=>[group],ListPreviewProcesses:async()=>observed,ListPreviewRecoveries:async()=>[],
+    StartPreviewProfile:async()=>{throw Error('unexpected')},StopPreviewProfile:async()=>{throw Error('unexpected')}};
+  const u=setup(t,{section:'profiles',locale:'en',binding:b}),button=name=>u.buttons().find(b=>b.textContent===name);
+  await until(()=>u.root.textContent.includes('Process status read failed'));assert.equal(u.query('tbody time'),null);
+  observed=[runStatus(row.id,'exited',{startedAt:'2026-12-01T12:00:00.123456789Z',endedAt:'2026-12-01T12:00:00.123456788Z'})];
+  button('Refresh process status').click();await delay(30);assert(u.root.textContent.includes('Process status read failed'));assert.equal(u.query('tbody time'),null);
+  observed=[{...observed[0],endedAt:'2026-12-01T12:00:00.123456790Z'}];button('Refresh process status').click();
+  await until(()=>u.query('tbody time'));
+  assert.equal(u.query('tbody time').getAttribute('datetime'),'2026-12-01T12:00:00.123456789Z');
+  assert.match(u.query('tbody time').getAttribute('title'),/not historical records/);
+});

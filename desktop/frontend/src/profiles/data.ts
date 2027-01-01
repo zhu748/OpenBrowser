@@ -14,6 +14,7 @@ export type ProfileBinding = {
   RenamePreviewProfile?(id:string,revision:number,name:string,groupID:string):Promise<unknown>;
   SetPreviewProfileFavorite?(id:string,expectedRevision:number,favorite:boolean):Promise<unknown>;
   SetPreviewProfileRemark?(id:string,expectedRevision:number,remark:string):Promise<unknown>;
+  SetPreviewProfileOpenBlankPage?(id:string,expectedRevision:number,openBlankPage:boolean):Promise<unknown>;
   StartPreviewProfile?(id:string,revision:number):Promise<unknown>;
   StopPreviewProfile?(id:string):Promise<unknown>;
   ListPreviewProcesses?():Promise<unknown>;
@@ -26,7 +27,7 @@ export type ProfileBinding = {
   ApplyPreviewProfileRollback?(id:string,revision:number,backupID:string,stageID:string,kernel:string,digest:string,acceptPrerelease:boolean):Promise<unknown>;
 };
 export type Group = {id:string; name:string; revision:number};
-export type Profile = {id:string; name:string; groupId:string; family:'chromium'|'firefox'; version:string; kernelDigest?:string; revision:number; favorite?:boolean; remark?:string; archived?:boolean};
+export type Profile = {id:string; name:string; groupId:string; family:'chromium'|'firefox'; version:string; kernelDigest?:string; revision:number; favorite?:boolean; remark?:string; archived?:boolean; openBlankPage?:boolean};
 export type Snapshot = {profiles:Profile[]; groups:Group[]; consistency?:'atomic'|'legacy-split'};
 export const maxRows = 10000;
 const idPattern = /^[0-9a-f]{32}$/;
@@ -42,9 +43,9 @@ export function parseGroup(x:unknown):Group {
 export function parseProfile(x:unknown):Profile {
   if (!rec(x)||!validID(x.id)||!validName(x.name)||!validRevision(x.revision)
       ||!(x.groupId===''||validID(x.groupId))||(x.family!=='chromium'&&x.family!=='firefox')
-      ||typeof x.version!=='string'||!versionPattern.test(x.version)||!/[0-9]/.test(x.version)||x.version.includes('..')||(x.archived!==undefined&&typeof x.archived!=='boolean')||(x.favorite!==undefined&&typeof x.favorite!=='boolean')||(x.remark!==undefined&&!validRemarkText(x.remark))||(x.kernelDigest!==undefined&&(typeof x.kernelDigest!=='string'||!(/^[0-9a-f]{64}$/).test(x.kernelDigest)))) throw new Error('Invalid profile list');
+      ||typeof x.version!=='string'||!versionPattern.test(x.version)||!/[0-9]/.test(x.version)||x.version.includes('..')||(x.openBlankPage!==undefined&&typeof x.openBlankPage!=='boolean')||(x.archived!==undefined&&typeof x.archived!=='boolean')||(x.favorite!==undefined&&typeof x.favorite!=='boolean')||(x.remark!==undefined&&!validRemarkText(x.remark))||(x.kernelDigest!==undefined&&(typeof x.kernelDigest!=='string'||!(/^[0-9a-f]{64}$/).test(x.kernelDigest)))) throw new Error('Invalid profile list');
   // Deliberately project the DTO: never retain dataDirId, path or any other backend-only metadata.
-  return {id:x.id,name:x.name,revision:x.revision,groupId:x.groupId,family:x.family,version:x.version,...(typeof x.kernelDigest==='string'?{kernelDigest:x.kernelDigest}:{}),...(typeof x.favorite==='boolean'?{favorite:x.favorite}:{}),...(typeof x.remark==='string'?{remark:x.remark}:{}),...(typeof x.archived==='boolean'?{archived:x.archived}:{})};
+  return {id:x.id,name:x.name,revision:x.revision,groupId:x.groupId,family:x.family,version:x.version,...(typeof x.kernelDigest==='string'?{kernelDigest:x.kernelDigest}:{}),...(typeof x.favorite==='boolean'?{favorite:x.favorite}:{}),...(typeof x.remark==='string'?{remark:x.remark}:{}),...(typeof x.archived==='boolean'?{archived:x.archived}:{}),...(typeof x.openBlankPage==='boolean'?{openBlankPage:x.openBlankPage}:{})};
 }
 export function rows<T extends {id:string}>(raw:unknown,parse:(x:unknown)=>T):T[] {
   if (raw===null) return [];
@@ -75,17 +76,19 @@ export async function readSnapshot(binding:ProfileBinding|undefined):Promise<Sna
   // rejected call never downgrades to two separately observed lists.
   if(binding.GetPreviewProfileSnapshot!==undefined){
     if(typeof binding.GetPreviewProfileSnapshot!=='function')throw Error('Invalid atomic profile binding');
-    return parseAtomicSnapshot(await binding.GetPreviewProfileSnapshot());
+    const snapshot=parseAtomicSnapshot(await binding.GetPreviewProfileSnapshot());
+    if(typeof binding.SetPreviewProfileOpenBlankPage==='function'&&snapshot.profiles.some(p=>typeof p.openBlankPage!=='boolean'))throw Error('Invalid startup preference snapshot');
+    return snapshot;
   }
   if(typeof binding.ListProfiles!=='function'||typeof binding.ListGroups!=='function')throw Error('Missing desktop list binding');
   const [p,g] = await Promise.all([binding.ListProfiles(),binding.ListGroups()]);
   // The modern favorite-capable service guarantees non-nil arrays. Keep
   // old-host compatibility without treating a malformed modern null list
   // as proof of an empty favorite inventory.
-  if((typeof binding.SetPreviewProfileFavorite==='function'||typeof binding.SetPreviewProfileRemark==='function'||archiveAware(binding))&&(p===null||g===null))throw Error('Invalid desktop list');
+  if((typeof binding.SetPreviewProfileFavorite==='function'||typeof binding.SetPreviewProfileRemark==='function'||typeof binding.SetPreviewProfileOpenBlankPage==='function'||archiveAware(binding))&&(p===null||g===null))throw Error('Invalid desktop list');
   // A failed or malformed response must not publish a misleading partial inventory.
   const profiles=rows(p,parseProfile);
-  if(profiles.some(row=>!isActiveProfile(binding,row)))throw Error('Invalid active profile partition');
+  if(profiles.some(row=>!isActiveProfile(binding,row)||typeof binding.SetPreviewProfileOpenBlankPage==='function'&&typeof row.openBlankPage!=='boolean'))throw Error('Invalid active profile partition');
   return {profiles,groups:rows(g,parseGroup),consistency:'legacy-split'};
 }
 export function searchProfiles(snapshot:Snapshot, query:string, groupId:string|null,includeRemarks=false):Profile[] {

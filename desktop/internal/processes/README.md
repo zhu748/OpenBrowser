@@ -10,8 +10,12 @@ a live executable/version. A new manager never adopts or terminates an unknown
 process by reading a PID from disk.
 
 - Paths must be absolute, existing and inside their canonical roots. The
-  selected browser receives only its profile-directory argument(s); no shell,
-  debugging port, fingerprint overrides, or browser sandbox weakening.
+  selected browser receives its profile-directory argument(s) and, for the
+  explicit persisted `OpenBlankPage` request only, the literal positional
+  `about:blank`. No shell, arbitrary URL, debugging port, fingerprint
+  overrides, or browser sandbox weakening. The Unix watchdog independently
+  reconstructs the same fixed argument list; the option is never a generic
+  command line. This verifies a launch request, not actual tab contents.
 - Concurrent launches of the same profile or directory are rejected. An
   OS-released exclusive lock on a stable file also coordinates managers using
   the same physical data directory. The lock does not replace the browser's

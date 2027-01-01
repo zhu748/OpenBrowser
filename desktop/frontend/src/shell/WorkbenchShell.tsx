@@ -14,12 +14,13 @@ export type WorkbenchShellProps={
   navigationDisabled?:boolean;
   stats?:ShellStats;
   onCreateProfile?:()=>void;
+  onShowRunning?:()=>void;
   onRefresh?:()=>void;
   children:ReactNode;
 };
 type Item={title:string;icon:IconName;route?:ShellSection;agent?:boolean};
 const count=(value:number|undefined)=>typeof value==='number'&&Number.isSafeInteger(value)&&value>=0?value>999?'999+':String(value):'—';
-export function WorkbenchShell({section,locale,theme,onNavigate,navigationDisabled=false,stats,onCreateProfile,onRefresh,children}:WorkbenchShellProps){
+export function WorkbenchShell({section,locale,theme,onNavigate,navigationDisabled=false,stats,onCreateProfile,onShowRunning,onRefresh,children}:WorkbenchShellProps){
   const t=shellLabels(locale);
   const [collapsed,setCollapsed]=useState(false),[automationExpanded,setAutomationExpanded]=useState(true),[menuOpen,setMenuOpen]=useState(false);
   const menu=useRef<HTMLDivElement>(null),trigger=useRef<HTMLButtonElement>(null);
@@ -64,7 +65,7 @@ export function WorkbenchShell({section,locale,theme,onNavigate,navigationDisabl
         <div className="ob-shell-usage-header"><span className="ob-shell-workspace"><span className="ob-shell-workspace-dot"/>{t.workspace}</span><span className="ob-shell-preview-badge">{t.preview}</span></div>
         <div className="ob-shell-metrics">
           <button className="ob-shell-metric" type="button" aria-label={t.profileCount+' '+profileCount} data-stat="profiles" title={t.profileCount+' '+profileCount} disabled={navigationDisabled} onClick={()=>navigate('profiles')}><strong>{profileCount}</strong><span>{t.profileCount}</span></button>
-          <button className="ob-shell-metric" type="button" aria-label={t.running+' '+running} data-stat="running" title={t.running+' '+running} disabled><strong><span className={'ob-shell-live-dot'+(running!=='—'&&running!=='0'?' is-live':'')}/>{running}</strong><span>{t.running}</span></button>
+          <button className="ob-shell-metric" type="button" aria-label={t.running+' '+running} data-stat="running" title={t.running+' '+running} disabled={navigationDisabled||!onShowRunning} onClick={onShowRunning}><strong><span className={'ob-shell-live-dot'+(running!=='—'&&running!=='0'?' is-live':'')}/>{running}</strong><span>{t.running}</span></button>
         </div>
       </div>
     </aside>

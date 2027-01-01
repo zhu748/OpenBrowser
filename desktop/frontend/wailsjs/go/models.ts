@@ -694,6 +694,7 @@ export namespace main {
 		}
 	}
 	export class InstalledKernel {
+	    payloadBytes?: number;
 	    kernel: string;
 	    tag: string;
 	    sha256: string;
@@ -708,6 +709,7 @@ export namespace main {
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.payloadBytes = source["payloadBytes"];
 	        this.kernel = source["kernel"];
 	        this.tag = source["tag"];
 	        this.sha256 = source["sha256"];
@@ -961,6 +963,7 @@ export namespace main {
 	    favorite: boolean;
 	    remark: string;
 	    archived: boolean;
+	    openBlankPage: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new ProfileView(source);
@@ -978,6 +981,7 @@ export namespace main {
 	        this.favorite = source["favorite"];
 	        this.remark = source["remark"];
 	        this.archived = source["archived"];
+	        this.openBlankPage = source["openBlankPage"];
 	    }
 	}
 	export class PreviewProfileSnapshot {

@@ -66,9 +66,12 @@ func assertDisabledCapabilityReport(t *testing.T, r browserconfig.Capabilities, 
 		t.Fatal("report was not the exact static registry projection")
 	}
 	for _, f := range []browserconfig.Capability{r.ManagedProfileDirectory, r.UILanguage, r.UITheme} {
-		if f.Supported || f.Reason == "" || (f.Evidence != browserconfig.None && f.Evidence != browserconfig.Upstream && f.Evidence != browserconfig.Advertised) {
+		if f.Supported || f.Reason == "" || (f.Evidence != browserconfig.None && f.Evidence != browserconfig.Upstream && f.Evidence != browserconfig.Advertised && f.Evidence != browserconfig.NativeProfileLifecycle) {
 			t.Fatal("report overstated verified support")
 		}
+	}
+	if r.UILanguage.Evidence == browserconfig.NativeProfileLifecycle || r.UITheme.Evidence == browserconfig.NativeProfileLifecycle {
+		t.Fatal("runtime directory observation became browser preference evidence")
 	}
 	if !r.ArtifactReviewed && r.VersionObserved != "" {
 		t.Fatal("unreviewed target inherited a reviewed version observation")

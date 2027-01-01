@@ -85,7 +85,8 @@ func (a *App) capabilitiesVerifier(ref kernels.InstallRef) (verifiedInstallStore
 }
 
 // GetPreviewKernelCapabilities verifies an explicitly selected installed
-// local artifact, then reports only static, exact-artifact review evidence.
+// local artifact, then reports only exact-artifact review evidence (static and
+// bounded historical native observations).
 // It neither downloads nor opens a browser, applies any preference, changes
 // platform/identity settings, or exposes the installed filesystem path.
 // The report is a point-in-time observation, never a launch certification.

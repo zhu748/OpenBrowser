@@ -8,7 +8,7 @@ import {supportsMutation,type DraftKind,type Outcome} from './mutation';
 import {usePreviewProcesses,type ProcessController} from './usePreviewProcesses';
 import {ProcessActionCell} from './ProcessActionCell';
 import {processLabels} from './processLabels';
-import {activeStatus} from './processData';
+import {activeStatus,observedOpened,processTime} from './processData';
 import {VersionManager} from './VersionManager';
 import {supportsVersionManagement} from './versionData';
 import {versionLabels} from './versionLabels';
@@ -32,10 +32,12 @@ import {canSetRemark,knowsRemarks} from './remark';
 import {remarkLabels} from './remarkLabels';
 import {RemarkEditor} from './RemarkEditor';
 import {useRemarkMutation} from './useRemarkMutation';
+import {blankPageLabels,canSetBlankPage} from './blankPage';
+import {useBlankPageMutation} from './useBlankPageMutation';
 
 export type Section = 'profiles'|'groups';
 export type ProfileStats={profileCount?:number;runningCount?:number};
-export type ProfileGroupPageProps={binding?:ProfileBinding;section:Section;locale:string;onMutationBusyChange?:(busy:boolean)=>void;createProfileRequest?:number;onStats?:(stats:ProfileStats)=>void;active?:boolean};
+export type ProfileGroupPageProps={binding?:ProfileBinding;section:Section;locale:string;onMutationBusyChange?:(busy:boolean)=>void;createProfileRequest?:number;showOpenedRequest?:number;onStats?:(stats:ProfileStats)=>void;active?:boolean};
 const PAGE_SIZES=[10,20,50] as const;
 function RefreshIcon(){return <svg width="15" height="15" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.8" fill="none" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20.4 12a8.4 8.4 0 1 1-2.5-5.9M20 3v6h-6"/></svg>}
 function SearchIcon(){return <svg width="15" height="15" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.8" fill="none" strokeLinecap="round" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg>}
@@ -49,7 +51,7 @@ export function ProfileGroupPage(props:ProfileGroupPageProps) {
   // unresolved writes alive across navigation; only the heavy list DOM is lazy.
   const active=props.active??true,[visited,setVisited]=useState(active);
   const processes=usePreviewProcesses(props.binding,props.onMutationBusyChange);
-  const metadata=useSnapshot(props.binding),handledCreateRequest=useRef(0);
+  const metadata=useSnapshot(props.binding),handledCreateRequest=useRef(0),handledOpenedRequest=useRef(0);
   const route=useRef({active,section:props.section,binding:props.binding});
   const transitioning=active&&route.current.binding===props.binding&&(!route.current.active||route.current.section!==props.section);
   // Expired snapshots on a real route transition must not be editable or
@@ -61,20 +63,17 @@ export function ProfileGroupPage(props:ProfileGroupPageProps) {
   },[active,props.section,props.binding,metadata.ensureFresh]);
   const {snapshot,phase}=view;
   const statsCallback=useRef(props.onStats);statsCallback.current=props.onStats;
-  const stats=useMemo<ProfileStats>(()=>{
-    if(phase!=='ready'||!snapshot)return {};
-    const knownIDs=new Set(snapshot.profiles.map(row=>row.id));
-    const active=[...processes.rows.values()].filter(activeStatus);
-    const knownRunning=processes.phase==='ready'&&(processes.recoveryPhase==='ready'||processes.recoveryPhase==='unavailable')&&processes.recoveries.size===0&&!processes.pending&&processes.uncertain.size===0&&![...processes.rows.values()].some(row=>row.cleanupUnconfirmed)&&active.every(row=>knownIDs.has(row.profileId));
-    return {profileCount:snapshot.profiles.length,...(knownRunning?{runningCount:active.length}:{})};
-  },[phase,snapshot,processes.phase,processes.recoveryPhase,processes.recoveries,processes.pending,processes.rows,processes.uncertain]);
-  useEffect(()=>{statsCallback.current?.(stats);},[stats.profileCount,stats.runningCount]);
+  const opened=useMemo(()=>phase==='ready'?observedOpened(snapshot,processes):undefined,[phase,snapshot,processes.phase,processes.recoveryPhase,processes.recoveries,processes.pending,processes.rows,processes.uncertain]);
+  const stats=useMemo<ProfileStats>(()=>phase==='ready'&&snapshot?{profileCount:snapshot.profiles.length,...(opened?{runningCount:opened.size}:{})}:{},[phase,snapshot,opened]);
+  // Keep the shell's visible counters in the same committed paint as the
+  // corresponding metadata/process view rather than one passive effect late.
+  useLayoutEffect(()=>{statsCallback.current?.(stats);},[stats.profileCount,stats.runningCount]);
   // Preserve drafts/search/detail after first visit, but reset per-section
   // view state as before when switching between profiles and groups.
-  return active||visited?<RecordSection key={props.section} {...props} metadata={view} processes={processes} handledCreateRequest={handledCreateRequest}/>:null;
+  return active||visited?<RecordSection key={props.section} {...props} metadata={view} processes={processes} openedObservation={opened} handledCreateRequest={handledCreateRequest} handledOpenedRequest={handledOpenedRequest}/>:null;
 }
-function RecordSection({binding,section,locale,onMutationBusyChange,processes,createProfileRequest,metadata,handledCreateRequest}:ProfileGroupPageProps&{processes:ProcessController;metadata:SnapshotController;handledCreateRequest:RefObject<number>}){
-  const t=labels(locale),m=mutationLabels(locale),pt=processLabels(locale),vt=versionLabels(locale),bt=backupLabels(locale),at=archiveLabels(locale),gt=groupRemovalLabels(locale),ft=favoriteLabels(locale),rt=remarkLabels(locale);
+function RecordSection({binding,section,locale,onMutationBusyChange,processes,createProfileRequest,showOpenedRequest,active,metadata,openedObservation,handledCreateRequest,handledOpenedRequest}:ProfileGroupPageProps&{processes:ProcessController;metadata:SnapshotController;openedObservation?:ReadonlySet<string>;handledCreateRequest:RefObject<number>;handledOpenedRequest:RefObject<number>}){
+  const t=labels(locale),m=mutationLabels(locale),pt=processLabels(locale),vt=versionLabels(locale),bt=backupLabels(locale),at=archiveLabels(locale),gt=groupRemovalLabels(locale),ft=favoriteLabels(locale),rt=remarkLabels(locale),blankText=blankPageLabels(locale);
   const {snapshot,phase,refresh}=metadata;
   const archive=useArchiveCatalog(binding),[archiveOpen,setArchiveOpen]=useState(false),[archiveChecking,setArchiveChecking]=useState(false),archiveTicket=useRef(0);
   const [archiveDraft,setArchiveDraft]=useState<{binding?:ProfileBinding;row:Profile;target:boolean}|null>(null);
@@ -97,10 +96,18 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
   const archivedByID=useMemo(()=>new Map(archive.rows?.map(row=>[row.id,row])??[]),[archive.rows]);
   const activeByID=useMemo(()=>new Map(snapshot?.profiles.map(row=>[row.id,row])??[]),[snapshot]);
   const archiveConflicts=useMemo(()=>new Set(phase==='ready'&&archive.phase==='ready'?[...activeByID.keys()].filter(id=>archivedByID.has(id)):[]),[phase,archive.phase,activeByID,archivedByID]);
-  const refreshRecordLists=()=>groupRemoval.outcome&&groupRemoval.outcome!=='deleted'?reconcileGroupMetadata():archiveConflicts.size||archiveAction.outcome&&archiveAction.outcome!=='archived'&&archiveAction.outcome!=='restored'?reconcileArchive():refresh();
+  const refreshRecordLists=()=>openedOnly?refreshOpened():groupRemoval.outcome&&groupRemoval.outcome!=='deleted'?reconcileGroupMetadata():archiveConflicts.size||archiveAction.outcome&&archiveAction.outcome!=='archived'&&archiveAction.outcome!=='restored'?reconcileArchive():refresh();
   const [draft,setDraft]=useState(''), [query,setQuery]=useState('');
-  const [groupSelection,setGroupSelection]=useState<string|null>(null),[favoritesOnly,setFavoritesOnly]=useState(false);
+  const [groupSelection,setGroupSelection]=useState<string|null>(null),[favoritesOnly,setFavoritesOnly]=useState(false),[openedOnly,setOpenedOnly]=useState(false);
+  const [openedChecking,setOpenedChecking]=useState(false),openedTicket=useRef(0);
+  useEffect(()=>{setOpenedOnly(false);setOpenedChecking(false);return()=>{++openedTicket.current}},[binding]);
+  const refreshOpened=async()=>{
+    const n=++openedTicket.current;setOpenedChecking(true);
+    try{await Promise.all([refresh(),processes.refresh(true,true,true),...(archiveConflicts.size?[archive.refresh()]:[])])}
+    finally{if(n===openedTicket.current)setOpenedChecking(false)}
+  };
   const favoriteAction=useFavoriteMutation(binding,refresh,onMutationBusyChange),remarkAction=useRemarkMutation(binding,refresh,onMutationBusyChange);
+  const blankAction=useBlankPageMutation(binding,refresh,onMutationBusyChange);
   const [showRemarks,setShowRemarks]=useState(true),[remarkEditor,setRemarkEditor]=useState<{binding?:ProfileBinding;row:Profile;editable:boolean}|null>(null);
   const shownRemarkEditor=remarkEditor?.binding===binding?remarkEditor:null;
   useEffect(()=>{setRemarkEditor(null)},[binding]);
@@ -113,6 +120,15 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
   useEffect(()=>{setVersionDraft(null)},[binding]);
   const [requestedPage,setPage]=useState(1), [size,setSize]=useState<number>(10);
   const showProfiles=section==='profiles'||detail!==null;
+  // Preserve the existing Last opened column; never invent historical data
+  // for a profile that the current local manager has not actually observed.
+  const lastStartFormat=useMemo(()=>{const language=locale.toLowerCase().split('-')[0];return new Intl.DateTimeFormat(language==='en'?'en':language==='ru'?'ru':'zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'})},[locale]);
+  const lastStart=(row:Profile)=>{
+    const observed=processes.phase==='ready'&&!processes.uncertain.has(row.id)?processes.rows.get(row.id):undefined;
+    const parsed=processTime(observed?.startedAt);
+    return observed&&parsed?<time dateTime={observed.startedAt} title={pt.lastObservedStart}>{lastStartFormat.format(parsed.date)}</time>:t.notKnown;
+  };
+
   const byGroup=useMemo(()=>new Map(snapshot?.groups.map(g=>[g.id,g.name])??[]),[snapshot]);
   const groupCounts=useMemo(()=>countByGroup(snapshot?.profiles??[]),[snapshot]);
   // A group removed during a refresh is explicitly unavailable, not converted to "all".
@@ -120,9 +136,10 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
   const favoritesKnown=useMemo(()=>knowsFavorites(snapshot,binding),[snapshot,binding]);
   const remarksKnown=useMemo(()=>knowsRemarks(snapshot,binding),[snapshot,binding]);
   const anyKnownRemark=remarksKnown||!!snapshot?.profiles.some(p=>typeof p.remark==='string');
-  const profiles=useMemo(()=>snapshot&&showProfiles?searchProfiles(snapshot,query,currentGroup,remarksKnown).filter(row=>!favoritesOnly||favoritesKnown&&row.favorite===true):[],[snapshot,showProfiles,query,currentGroup,favoritesOnly,favoritesKnown,remarksKnown]);
+  const openedIDs=phase==='ready'&&!openedChecking&&!archiveConflicts.size?openedObservation:undefined;
+  const profiles=useMemo(()=>snapshot&&showProfiles?searchProfiles(snapshot,query,currentGroup,remarksKnown).filter(row=>(!favoritesOnly||favoritesKnown&&row.favorite===true)&&(!openedOnly||openedIDs?.has(row.id)===true)):[],[snapshot,showProfiles,query,currentGroup,favoritesOnly,favoritesKnown,remarksKnown,openedOnly,openedIDs]);
   const groups=useMemo(()=>snapshot&&!showProfiles?searchGroups(snapshot,query):[],[snapshot,showProfiles,query]);
-  const listKnown=!!snapshot&&(!showProfiles||!favoritesOnly||favoritesKnown);
+  const listKnown=!!snapshot&&(!showProfiles||(!favoritesOnly||favoritesKnown)&&(!openedOnly||openedIDs!==undefined));
   const total=showProfiles?profiles.length:groups.length;
   const pages=Math.max(1,Math.ceil(total/size)),page=Math.min(requestedPage,pages);
   useEffect(()=>{if(requestedPage!==page)setPage(page)},[requestedPage,page]);
@@ -136,23 +153,27 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
   const search=(e:FormEvent)=>{e.preventDefault();setQuery(draft);setPage(1);};
   const detailTitle=detail?(byGroup.get(detail.id)??t.unknownGroup):undefined;
   const clearQuery=()=>{setDraft('');setQuery('');setPage(1);};
-  const openGroup=(g:Group)=>{setArchiveOpen(false);setDetail(g);selectGroup(null);setFavoritesOnly(false);clearQuery();};
-  const closeGroup=()=>{setArchiveOpen(false);setDetail(null);setFavoritesOnly(false);clearQuery();};
+  const openGroup=(g:Group)=>{setArchiveOpen(false);setDetail(g);selectGroup(null);setFavoritesOnly(false);setOpenedOnly(false);clearQuery();};
+  const closeGroup=()=>{setArchiveOpen(false);setDetail(null);setFavoritesOnly(false);setOpenedOnly(false);clearQuery();};
   const emptyState=phase==='ready'&&listKnown&&total===0;
   const createKind:DraftKind=showProfiles?{kind:'profile',initialGroup:currentGroup??''}:{kind:'group'};
-  const actionBusy=mutationBusy||!!processes.pending||!!favoriteAction.pending||!!remarkAction.pending||!!archiveAction.pending||!!groupRemoval.pending;
+  const actionBusy=mutationBusy||!!processes.pending||!!favoriteAction.pending||!!remarkAction.pending||!!blankAction.pending||!!archiveAction.pending||!!groupRemoval.pending;
   const viewLocked=actionBusy||!!shownRemarkEditor||!!shownArchiveDraft||!!shownGroupRemovalReview;
   const editable=!!snapshot&&phase==='ready'&&!viewLocked&&!versionEditor;
   const profileEditable=(row:Profile)=>editable&&!archiveConflicts.has(row.id);
   const canCreate=editable&&!missingGroup&&supportsMutation(binding,createKind);
   const favoriteFilterReady=favoritesKnown&&phase==='ready'&&!viewLocked&&!editor&&!versionEditor;
-  const selectFavorites=(only:boolean)=>{if(viewLocked||editor||versionEditor||only&&!favoriteFilterReady)return;setArchiveOpen(false);setFavoritesOnly(only);setPage(1);};
+  const selectFavorites=(only:boolean)=>{if(viewLocked||editor||versionEditor||only&&!favoriteFilterReady)return;setArchiveOpen(false);setOpenedOnly(false);setFavoritesOnly(only);setPage(1);};
+  const openedTabEnabled=processes.enabled&&!viewLocked&&!editor&&!versionEditor&&!unavailable;
+  const selectOpened=()=>{if(!openedTabEnabled||openedChecking)return;setArchiveOpen(false);setFavoritesOnly(false);setOpenedOnly(true);setPage(1);void refreshOpened();};
   const archiveTabEnabled=supportsArchiveList(binding)&&!viewLocked&&!editor&&!versionEditor;
-  const selectArchive=()=>{if(!archiveTabEnabled||archiveOpen)return;setArchiveOpen(true);void reconcileArchive();};
+  const selectArchive=()=>{if(!archiveTabEnabled||archiveOpen)return;setOpenedOnly(false);setArchiveOpen(true);void reconcileArchive();};
   const toggleFavorite=(row:Profile)=>{
     if(!profileEditable(row)||!favoritesKnown||editor||!canSetFavorite(binding,row)||!snapshot?.profiles.some(p=>sameObservedProfile(p,row)))return;
     void favoriteAction.run(row,!row.favorite);
   };
+  const blankCanEdit=(row:Profile)=>profileEditable(row)&&!editor&&canSetBlankPage(binding,row)&&!!snapshot?.profiles.some(p=>sameObservedProfile(p,row));
+  const toggleBlankPage=(row:Profile)=>{if(blankCanEdit(row))void blankAction.run(row,!row.openBlankPage)};
   const noteCanEdit=(row:Profile)=>profileEditable(row)&&remarksKnown&&!editor&&canSetRemark(binding,row);
   const noteCanView=(row:Profile)=>!viewLocked&&!editor&&!versionEditor&&phase==='ready'&&typeof row.remark==='string'&&(row.remark.length>0||noteCanEdit(row));
   const openRemark=(row:Profile)=>{if(noteCanView(row))setRemarkEditor({binding,row,editable:noteCanEdit(row)});};
@@ -165,7 +186,7 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
   const openEditor=(kind:DraftKind)=>{if(editable&&!(kind.kind==='profile'&&kind.row&&archiveConflicts.has(kind.row.id))&&supportsMutation(binding,kind)){setOutcome(null);setCreateUnavailable(false);setEditor(kind);}};
   const busyChange=(value:boolean)=>{setMutationBusy(value);onMutationBusyChange?.(value);};
   const done=(result:Outcome)=>{setEditor(null);setOutcome(result);void refresh();};
-  const supportsAny=!!(binding?.DeleteEmptyPreviewGroup||binding?.ArchivePreviewProfile||binding?.RestoreArchivedPreviewProfile||binding?.CreatePreviewProfile||binding?.CreatePreviewGroup||binding?.RenamePreviewProfile||binding?.RenamePreviewGroup||binding?.SetPreviewProfileFavorite||binding?.SetPreviewProfileRemark);
+  const supportsAny=!!(binding?.DeleteEmptyPreviewGroup||binding?.ArchivePreviewProfile||binding?.RestoreArchivedPreviewProfile||binding?.CreatePreviewProfile||binding?.CreatePreviewGroup||binding?.RenamePreviewProfile||binding?.RenamePreviewGroup||binding?.SetPreviewProfileFavorite||binding?.SetPreviewProfileRemark||binding?.SetPreviewProfileOpenBlankPage);
   // The header create action is an intent to open the draft, never a write.
   // It is consumed at most once across record sections (and the outer shell).
   useEffect(()=>{
@@ -173,9 +194,18 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
     if(phase==='loading'||phase==='idle')return;
     handledCreateRequest.current=createProfileRequest;
     if(editor||versionEditor||shownRemarkEditor||shownArchiveDraft||shownGroupRemovalReview)return; // Preserve the user's already-open draft or staged operation.
-    if(canCreate){setArchiveOpen(false);setOutcome(null);setCreateUnavailable(false);setFavoritesOnly(false);setPage(1);setEditor({kind:'profile',initialGroup:currentGroup??''});}
+    if(canCreate){setArchiveOpen(false);setOutcome(null);setCreateUnavailable(false);setFavoritesOnly(false);setOpenedOnly(false);setPage(1);setEditor({kind:'profile',initialGroup:currentGroup??''});}
     else setCreateUnavailable(true);
   },[section,createProfileRequest,handledCreateRequest,phase,canCreate,editor,versionEditor,shownRemarkEditor,shownArchiveDraft,shownGroupRemovalReview,currentGroup]);
+
+  // The existing sidebar running metric is a navigation intent only. Enter
+  // the legacy Opened tab and obtain current observations, never start/stop.
+  useEffect(()=>{
+    if(active===false||section!=='profiles'||typeof showOpenedRequest!=='number'||!Number.isSafeInteger(showOpenedRequest)||showOpenedRequest<=handledOpenedRequest.current)return;
+    if(phase==='loading'||phase==='idle'||processes.phase==='loading')return;
+    handledOpenedRequest.current=showOpenedRequest;
+    if(openedTabEnabled&&!openedChecking){selectGroup(null);clearQuery();selectOpened();}
+  },[active,section,showOpenedRequest,handledOpenedRequest,phase,processes.phase,openedTabEnabled,openedChecking]);
 
   // Version changes require a fresh metadata revision, an observed stopped
   // supervisor state, and a successful persisted recovery scan. Backend
@@ -225,23 +255,24 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
   return <section className="ob-records" aria-label={showProfiles?t.profiles:t.groups}>
     {showProfiles?<header className="ob-rec-tabs">
       {detail&&<button className="ob-rec-btn" disabled={viewLocked} onClick={closeGroup}>{t.back}</button>}
-      <h1 className={!favoritesOnly&&!archiveOpen?"ob-rec-active-tab":undefined}><button type="button" className="ob-rec-all-tab" aria-pressed={!favoritesOnly&&!archiveOpen} disabled={viewLocked||!!editor||!!versionEditor} onClick={()=>selectFavorites(false)}>{detailTitle??t.allProfiles}</button></h1>
+      <h1 className={!favoritesOnly&&!archiveOpen&&!openedOnly?"ob-rec-active-tab":undefined}><button type="button" className="ob-rec-all-tab" aria-pressed={!favoritesOnly&&!archiveOpen&&!openedOnly} disabled={viewLocked||!!editor||!!versionEditor} onClick={()=>selectFavorites(false)}>{detailTitle??t.allProfiles}</button></h1>
       <button type="button" className={"ob-rec-tab"+(favoritesOnly&&!archiveOpen?" ob-rec-active-tab":"")} aria-pressed={favoritesOnly&&!archiveOpen} disabled={!favoriteFilterReady} title={favoriteFilterReady?undefined:ft.unavailable} onClick={()=>selectFavorites(true)}>{t.favorite}</button>
-      {[t.opened,t.transfer].map(label=><button className="ob-rec-tab" key={label} {...disabled}>{label}</button>)}
+      <button type="button" className={"ob-rec-tab"+(openedOnly&&!archiveOpen?" ob-rec-active-tab":"")} aria-pressed={openedOnly&&!archiveOpen} disabled={!openedTabEnabled||openedChecking} title={!openedTabEnabled?pt.unavailable:undefined} onClick={selectOpened}>{t.opened}</button>
+      <button type="button" className="ob-rec-tab" {...disabled}>{t.transfer}</button>
       <button type="button" className={"ob-rec-tab"+(archiveOpen?" ob-rec-active-tab":"")} aria-pressed={archiveOpen} disabled={!archiveTabEnabled} title={!archiveTabEnabled?at.unavailable:undefined} onClick={selectArchive}>{supportsArchiveList(binding)?at.tab:t.trash}</button>
     </header>:<header className="ob-rec-group-header"><h1>{t.groups}</h1><form className="ob-rec-group-search" onSubmit={search}>{searchField}</form><button className="ob-rec-btn ob-rec-primary" disabled={!canCreate} onClick={()=>openEditor(createKind)}>＋ {t.newGroup}</button><button className="ob-rec-btn ob-rec-icon-btn" aria-label={t.refresh} title={t.refresh} disabled={busy||unavailable||viewLocked} onClick={()=>void refreshRecordLists()}><RefreshIcon/></button></header>}
     {groupRemoval.outcome&&<p className={groupRemoval.outcome==='deleted'?'ob-rec-notice':'ob-rec-error'} role={groupRemoval.outcome==='deleted'?'status':'alert'}>{gt[groupRemoval.outcome]}</p>}
     {archiveAction.outcome&&<p className={archiveAction.outcome==='archived'||archiveAction.outcome==='restored'?'ob-rec-notice':'ob-rec-error'} role={archiveAction.outcome==='archived'||archiveAction.outcome==='restored'?'status':'alert'}>{at[archiveAction.outcome]}</p>}
     {showProfiles&&archiveOpen?<ArchivedProfiles binding={binding} catalog={archive} t={t} at={at} pt={pt} groups={snapshot?.groups??[]} fixedGroup={detail?.id} coherent={archiveCoherent} checking={archiveChecking} locked={viewLocked||!!editor||!!versionEditor} showRemarks={showRemarks} safe={archiveRowSafe} onRestore={row=>openArchiveDraft(row,false)} onHistory={row=>{if(archiveRowSafe(row)&&!viewLocked&&!editor&&!versionEditor)setVersionEditor(row)}} onRefresh={()=>void reconcileArchive()} onProcessRefresh={()=>void reconcileArchive()}/>:<>
     {showProfiles&&<form className="ob-rec-toolbar" onSubmit={search}>
-      <button className="ob-rec-btn ob-rec-quick" type="button" disabled={!canCreate||favoritesOnly} title={canCreate&&!favoritesOnly?m.newProfile:t.unavailable} onClick={()=>openEditor(createKind)}>{t.quick}</button>
+      <button className="ob-rec-btn ob-rec-quick" type="button" disabled={!canCreate||favoritesOnly||openedOnly} title={canCreate&&!favoritesOnly&&!openedOnly?m.newProfile:t.unavailable} onClick={()=>openEditor(createKind)}>{t.quick}</button>
       {searchField}
       {!detail&&<label className="ob-rec-filter">{t.filter}<select aria-label={t.filterByGroup} disabled={unavailable||!snapshot||viewLocked} value={currentGroup??'*'} onChange={e=>selectGroup(e.target.value==='*'?null:e.target.value)}>
         <option value="*">{t.allGroups}</option><option value="">{t.unassigned}</option>
         {missingGroup&&currentGroup&&<option value={currentGroup}>{t.unknownGroup}</option>}
         {snapshot?.groups.map(g=><option key={g.id} value={g.id}>{g.name}</option>)}
       </select></label>}
-      <button className="ob-rec-btn ob-rec-icon-btn ob-rec-right" aria-label={t.refresh} title={t.refresh} type="button" disabled={busy||unavailable||viewLocked} onClick={()=>void refreshRecordLists()}><RefreshIcon/></button>
+      <button className="ob-rec-btn ob-rec-icon-btn ob-rec-right" aria-label={t.refresh} title={t.refresh} type="button" disabled={busy||unavailable||viewLocked||openedChecking} onClick={()=>void refreshRecordLists()}><RefreshIcon/></button>
     </form>}
     {showProfiles&&archiveConflicts.size>0&&<p role="alert" className="ob-rec-error">{at.inconsistent}</p>}
     {showProfiles&&processes.recoveryPhase==='error'&&<p role="alert" className="ob-rec-error">{pt.markerReadFailed}</p>}
@@ -251,6 +282,8 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
     {outcome&&<p className={outcome==='saved'?'ob-rec-notice':'ob-rec-error'} role={outcome==='saved'?'status':'alert'}>{m[outcome]}</p>}
     {favoriteAction.pending&&<p className="ob-rec-notice" role="status">{ft.saving}</p>}
     {favoriteAction.outcome&&<p className={favoriteAction.outcome==='saved'?'ob-rec-notice':'ob-rec-error'} role={favoriteAction.outcome==='saved'?'status':'alert'}>{ft[favoriteAction.outcome]}</p>}
+    {blankAction.pending&&<p className="ob-rec-notice" role="status">{blankText.saving}</p>}
+    {blankAction.outcome&&<p className={blankAction.outcome==='saved'?'ob-rec-notice':'ob-rec-error'} role={blankAction.outcome==='saved'?'status':'alert'}>{blankText[blankAction.outcome]}</p>}
     {remarkAction.pending&&<p className="ob-rec-notice" role="status">{rt.saving}</p>}
     {remarkAction.outcome&&<p className={remarkAction.outcome==='saved'?'ob-rec-notice':'ob-rec-error'} role={remarkAction.outcome==='saved'?'status':'alert'}>{rt[remarkAction.outcome]}</p>}
     {busy&&snapshot&&<p className="ob-rec-notice" role="status">{t.loading}</p>}
@@ -262,10 +295,10 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
             [t.groupInfo,t.operation,t.groupCount,t.other].map((x,i)=><th key={i} scope="col">{x}</th>)}</tr></thead>
         <tbody>{showProfiles?(visible as Profile[]).map(row=><tr key={row.id}>
           <td>{t.notKnown}</td><th scope="row"><span className="ob-rec-name">{row.name}</span><small title={t.version} className="ob-rec-version">{row.family==='chromium'?'Chromium':'Firefox'} {row.version}</small></th>
-          <td><ProcessActionCell row={row} controller={processes} t={pt} locked={archiveConflicts.has(row.id)||mutationBusy||!!favoriteAction.pending||!!remarkAction.pending||!!archiveAction.pending||!!groupRemoval.pending||!!shownGroupRemovalReview||!!shownArchiveDraft||!!shownRemarkEditor||!!editor||!!versionEditor} profileReady={phase==='ready'} refreshProfiles={()=>void refresh()}/></td>
+          <td><ProcessActionCell row={row} controller={processes} t={pt} locked={archiveConflicts.has(row.id)||mutationBusy||!!favoriteAction.pending||!!remarkAction.pending||!!blankAction.pending||!!archiveAction.pending||!!groupRemoval.pending||!!shownGroupRemovalReview||!!shownArchiveDraft||!!shownRemarkEditor||!!editor||!!versionEditor} profileReady={phase==='ready'} refreshProfiles={()=>void refresh()}/></td>
           <td>{typeof row.remark==='string'&&(row.remark.length>0||canSetRemark(binding,row))?<div className="ob-rec-note-cell"><button type="button" className={'ob-rec-btn ob-rec-icon-btn ob-rec-note-icon'+(row.remark?' ob-rec-note-filled':'')} aria-label={noteCanEdit(row)?(row.remark?rt.edit:rt.add):rt.view} title={noteCanView(row)?(noteCanEdit(row)?(row.remark?rt.edit:rt.add):rt.view):rt.unavailable} disabled={!noteCanView(row)} onClick={()=>openRemark(row)}><NoteIcon filled={row.remark.length>0}/></button>{showRemarks&&row.remark!==''&&<span className="ob-rec-note-preview"><bdi>{row.remark}</bdi></span>}</div>:t.notKnown}</td><td>{t.notKnown}</td>
           <td><span className="ob-rec-group-chip"><GroupIcon/>{row.groupId===''?t.unassigned:(byGroup.get(row.groupId)??t.unknownGroup)}</span></td>
-          <td>{t.notKnown}</td><td>{typeof row.favorite==='boolean'&&<button type="button" className="ob-rec-btn ob-rec-icon-btn ob-rec-bookmark" aria-label={row.favorite?ft.remove:ft.add} aria-pressed={row.favorite} title={profileEditable(row)&&favoritesKnown&&!editor&&canSetFavorite(binding,row)?(row.favorite?ft.remove:ft.add):ft.unavailable} disabled={!profileEditable(row)||!favoritesKnown||!!editor||!canSetFavorite(binding,row)} onClick={()=>toggleFavorite(row)}><BookmarkIcon selected={row.favorite}/></button>}<button className="ob-rec-btn" disabled={!profileEditable(row)||!supportsMutation(binding,{kind:'profile',row})} onClick={()=>openEditor({kind:'profile',row})}>{m.rename}</button>{(supportsVersionManagement(binding,row)||supportsManualBackup(binding,row))&&<button className="ob-rec-btn" disabled={!editable||!versionSafe(row)||!!editor} title={!versionSafe(row)?(supportsVersionManagement(binding,row)?vt.unsafe:bt.unsafe):(supportsVersionManagement(binding,row)?vt.title:bt.title)} onClick={()=>setVersionEditor(row)}>{supportsVersionManagement(binding,row)?vt.title:bt.title}</button>}{supportsArchiveList(binding)&&typeof binding.ArchivePreviewProfile==='function'&&<button type="button" className="ob-rec-btn ob-rec-archive-btn" disabled={!editable||!!editor||!versionSafe(row)||!supportsArchiveAction(binding,row,true)} title={!versionSafe(row)?at.unsafe:at.archive} onClick={()=>openArchiveDraft(row,true)}>{at.archive}</button>}</td>
+          <td>{lastStart(row)}</td><td>{typeof row.favorite==='boolean'&&<button type="button" className="ob-rec-btn ob-rec-icon-btn ob-rec-bookmark" aria-label={row.favorite?ft.remove:ft.add} aria-pressed={row.favorite} title={profileEditable(row)&&favoritesKnown&&!editor&&canSetFavorite(binding,row)?(row.favorite?ft.remove:ft.add):ft.unavailable} disabled={!profileEditable(row)||!favoritesKnown||!!editor||!canSetFavorite(binding,row)} onClick={()=>toggleFavorite(row)}><BookmarkIcon selected={row.favorite}/></button>}<button className="ob-rec-btn" disabled={!profileEditable(row)||!supportsMutation(binding,{kind:'profile',row})} onClick={()=>openEditor({kind:'profile',row})}>{m.rename}</button>{typeof row.openBlankPage==='boolean'&&typeof binding?.SetPreviewProfileOpenBlankPage==='function'&&<button type="button" className="ob-rec-btn" aria-label={blankText.label+' · '+row.name} aria-pressed={row.openBlankPage} title={blankText.scope} disabled={!blankCanEdit(row)} onClick={()=>toggleBlankPage(row)}>{row.openBlankPage?blankText.blank:blankText.native}</button>}{(supportsVersionManagement(binding,row)||supportsManualBackup(binding,row))&&<button className="ob-rec-btn" disabled={!editable||!versionSafe(row)||!!editor} title={!versionSafe(row)?(supportsVersionManagement(binding,row)?vt.unsafe:bt.unsafe):(supportsVersionManagement(binding,row)?vt.title:bt.title)} onClick={()=>setVersionEditor(row)}>{supportsVersionManagement(binding,row)?vt.title:bt.title}</button>}{supportsArchiveList(binding)&&typeof binding.ArchivePreviewProfile==='function'&&<button type="button" className="ob-rec-btn ob-rec-archive-btn" disabled={!editable||!!editor||!versionSafe(row)||!supportsArchiveAction(binding,row,true)} title={!versionSafe(row)?at.unsafe:at.archive} onClick={()=>openArchiveDraft(row,true)}>{at.archive}</button>}</td>
         </tr>):(visible as Group[]).map(row=><tr key={row.id}>
           <th scope="row"><span className="ob-rec-group-name"><GroupIcon/>{row.name}</span></th><td><button className="ob-rec-btn" disabled={viewLocked} onClick={()=>openGroup(row)}>{t.details}</button></td>
           <td>{groupCounts.get(row.id)??0}</td><td><button className="ob-rec-btn" disabled={!editable||!supportsMutation(binding,{kind:'group',row})} onClick={()=>openEditor({kind:'group',row})}>{m.renameGroup}</button><button type="button" className="ob-rec-btn ob-rec-group-remove-btn" aria-label={gt.review+' · '+row.name} disabled={!canReviewGroup(row)} title={!supportsEmptyGroupRemoval(binding)?gt.unavailable:groupCounts.has(row.id)?gt.activeReference:gt.review} onClick={()=>void reviewGroupRemoval(row)}>{gt.review}</button></td>
@@ -275,8 +308,9 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
       {busy&&!snapshot&&<p className="ob-rec-empty" role="status">{t.loading}</p>}
       {phase==='error'&&!snapshot&&<p className="ob-rec-empty ob-rec-error" role="alert">{t.readFailed}</p>}
       {phase==='ready'&&missingGroup&&<p className="ob-rec-error" role="status">{t.unknownGroup}</p>}
+      {openedOnly&&openedIDs===undefined&&<p className="ob-rec-empty ob-rec-error" role={openedChecking||busy||processes.pending?'status':'alert'}>{openedChecking||busy||processes.pending?pt.openedReading:pt.openedUnknown}</p>}
       {favoritesOnly&&snapshot&&!favoritesKnown&&<p className="ob-rec-empty ob-rec-error" role="status">{ft.unavailable}</p>}
-      {emptyState&&!missingGroup&&(showProfiles&&favoritesOnly?<p className="ob-rec-empty">{query.trim()||currentGroup!==null?ft.noMatch:ft.empty}</p>:showProfiles&&!query.trim()&&currentGroup===null?
+      {emptyState&&!missingGroup&&(showProfiles&&openedOnly?<p className="ob-rec-empty">{query.trim()||currentGroup!==null?pt.openedNoMatch:pt.openedEmpty}</p>:showProfiles&&favoritesOnly?<p className="ob-rec-empty">{query.trim()||currentGroup!==null?ft.noMatch:ft.empty}</p>:showProfiles&&!query.trim()&&currentGroup===null?
         <EmptyProfileIllustration title={t.emptyProfiles} description={m.localOnly} createLabel={m.newProfile} canCreate={canCreate} onCreate={()=>openEditor(createKind)}/>:
         <p className="ob-rec-empty">{query.trim()||currentGroup!==null?t.noMatch:t.emptyGroups}</p>)}
     </div>
@@ -285,7 +319,7 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
     <div className="ob-rec-advisories">
       <div className="ob-rec-notice" role="note">{supportsAny?m.localOnly:t.pending}</div>
       {showProfiles&&(processes.enabled||processes.recoveryPhase!=='unavailable')&&<div className="ob-rec-notice ob-rec-process-notice">
-        <span>{pt.scope}</span><button className="ob-rec-btn" disabled={viewLocked} onClick={()=>void processes.refresh()}>{pt.refresh}</button>
+        <span>{pt.scope}</span><button className="ob-rec-btn" disabled={viewLocked||openedChecking} onClick={()=>void (openedOnly?refreshOpened():processes.refresh())}>{pt.refresh}</button>
       </div>}
     </div>
     <footer className="ob-rec-footer"><span aria-live="polite">{t.total} {listKnown?total:t.notKnown}</span>

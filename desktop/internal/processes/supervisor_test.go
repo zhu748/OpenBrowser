@@ -51,6 +51,12 @@ func fixture(args []string) int {
 		time.Sleep(30 * time.Second)
 		return 0
 	}
+	// The optional, fixed launch target is not part of profile-path parsing.
+	// Keep the original arguments below so the test can assert exact delivery.
+	originalArgs := args
+	if len(args) > 1 && args[len(args)-1] == "about:blank" {
+		args = args[:len(args)-1]
+	}
 	var dir string
 	if len(args) == 1 && strings.HasPrefix(args[0], "--user-data-dir=") {
 		dir = strings.TrimPrefix(args[0], "--user-data-dir=")
@@ -65,7 +71,7 @@ func fixture(args []string) int {
 	if dir == "" {
 		return 11
 	}
-	content, _ := json.Marshal(args)
+	content, _ := json.Marshal(originalArgs)
 	if err := os.WriteFile(filepath.Join(dir, "args.json"), content, 0600); err != nil {
 		return 12
 	}

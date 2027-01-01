@@ -57,6 +57,9 @@ const (
 	None       Evidence = "unreviewed"
 	Upstream   Evidence = "upstream-documentation"
 	Advertised Evidence = "artifact-help"
+	// NativeProfileLifecycle records a bounded, historical two-profile
+	// native lifecycle observation, not a guarantee of future launches.
+	NativeProfileLifecycle Evidence = "native-profile-lifecycle"
 )
 
 type Capability struct {
@@ -92,8 +95,9 @@ var camoucatLinux = Target{
 func disabled(ev Evidence, reason string) Capability { return Capability{false, ev, reason} }
 
 // Lookup never executes a browser or changes its files. It reports adapter
-// capabilities, not whether a user can manually customize their browser in
-// the browser's own settings. No flags or preference keys leave this package.
+// evidence (static review or a bounded past native observation), not whether
+// a user can manually customize their browser in its own settings. No flags
+// or preference keys leave this package.
 func Lookup(t Target) Capabilities {
 	no := disabled(None, "exact engine, release, platform or payload not reviewed")
 	r := Capabilities{Target: t, ManagedProfileDirectory: no, UILanguage: no, UITheme: no}
@@ -107,7 +111,7 @@ func Lookup(t Target) Capabilities {
 	case camoucatLinux:
 		r.ArtifactReviewed = true
 		r.VersionObserved = "Camoucat Camoucat 159.0-beta.54"
-		r.ManagedProfileDirectory = disabled(Advertised, "profile directory option advertised by exact artifact; managed-profile launch and reuse not verified")
+		r.ManagedProfileDirectory = disabled(NativeProfileLifecycle, "exact Linux artifact: two disposable profiles observed through start, independent stop and same-pin/directory restart; not a general launch or preference certification")
 		r.UILanguage = disabled(Upstream, "upstream browser language packs documented; adapter UI-locale application not verified")
 		r.UITheme = disabled(Upstream, "upstream browser themes documented; adapter theme application and persistence not verified")
 	}

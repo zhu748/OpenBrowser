@@ -1,4 +1,5 @@
 const zh={
+  openedUnknown:'无法确认已打开的窗口列表。请刷新窗口及进程状态；也可返回全部窗口查看逐项状态。',openedEmpty:'没有已确认打开的窗口',openedNoMatch:'没有符合当前筛选条件的已打开窗口',openedReading:'正在确认已打开的窗口…',lastObservedStart:'仅显示当前预览进程管理器实际观测到的最近启动时间；并非历史记录。',
   scope:'以下为迁移预览的进程管理器观测状态，不代表网页已加载或其他浏览器已停止。',
   unavailable:'进程服务尚不可用',loading:'正在读取进程状态…',notObserved:'未观测到进程',readFailed:'进程状态读取失败；保留上次观测。',
   running:'已观测到运行',stopping:'已观测到停止中',exited:'已观测到退出',failed:'已观测到异常结束',
@@ -8,6 +9,7 @@ const zh={
 };
 export type ProcessLabels=typeof zh;
 const en:ProcessLabels={
+  openedUnknown:'The opened-profile list is unconfirmed. Refresh profiles and processes, or return to All Profiles for individual status.',openedEmpty:'No confirmed opened profiles',openedNoMatch:'No opened profiles match the current filter',openedReading:'Confirming opened profiles…',lastObservedStart:'Last start observed by this preview process manager only; not historical records.',
   scope:'Migration-preview supervisor observations only. They do not prove a page loaded or another browser stopped.',
   unavailable:'Process service unavailable',loading:'Reading process status…',notObserved:'No process observed',readFailed:'Process status read failed; retaining the last observation.',
   running:'Observed running',stopping:'Observed stopping',exited:'Observed exited',failed:'Observed failed exit',
@@ -16,6 +18,7 @@ const en:ProcessLabels={
   markerUnknown:'Recovery marker state unknown. Normal start and stop are disabled.',markerReadFailed:'Recovery marker read failed. Refresh before operating.',recovery:'Recovery required: previous browser cleanup is unconfirmed. Normal start and stop are disabled.',refresh:'Refresh process status',stale:'Profile revision changed. Review the refreshed profile before explicitly starting again.',exit:'Exit code',pid:'PID',
 };
 const ru:ProcessLabels={
+  openedUnknown:'Список открытых окон не подтверждён. Обновите окна и процессы или вернитесь ко всем окнам.',openedEmpty:'Нет подтверждённых открытых окон',openedNoMatch:'Нет открытых окон, соответствующих фильтру',openedReading:'Проверка открытых окон…',lastObservedStart:'Последний запуск, наблюдавшийся текущим менеджером процессов; не архивная история.',
   scope:'Только наблюдения диспетчера предпросмотра миграции. Они не подтверждают загрузку страницы или остановку других браузеров.',
   unavailable:'Служба процессов недоступна',loading:'Чтение статуса процесса…',notObserved:'Процесс не наблюдается',readFailed:'Ошибка чтения статуса; сохранено последнее наблюдение.',
   running:'Наблюдается работа',stopping:'Наблюдается остановка',exited:'Наблюдается выход',failed:'Наблюдается аварийный выход',

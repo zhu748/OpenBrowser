@@ -36,6 +36,9 @@ type LaunchSpec struct {
 	Family     Family
 	Executable string
 	DataDir    string
+	// OpenBlankPage allows only the fixed local about:blank launch request.
+	// The default leaves browser-native startup settings untouched.
+	OpenBlankPage bool
 }
 
 type launchRequest struct {
@@ -202,6 +205,9 @@ func (s *Supervisor) resolve(spec LaunchSpec) (string, string, []string, error) 
 	default:
 		return "", "", nil, errors.New("unsupported browser family")
 	}
+	if spec.OpenBlankPage {
+		args = append(args, "about:blank")
+	}
 	return exe, dir, args, nil
 }
 
@@ -258,7 +264,7 @@ func (s *Supervisor) Start(ctx context.Context, spec LaunchSpec) (Status, error)
 	spawnCtx, cancelSpawn := context.WithCancel(ctx)
 	stopCancel := context.AfterFunc(s.admission, cancelSpawn)
 	defer func() { stopCancel(); cancelSpawn() }()
-	proc, err := spawn(spawnCtx, launchRequest{KernelRoot: s.kernelRoot, DataRoot: s.dataRoot, CaptureStartupDiagnostics: s.captureStartupDiagnostics, Spec: LaunchSpec{ProfileID: spec.ProfileID, Family: spec.Family, Executable: exe, DataDir: dir}}, args, lock)
+	proc, err := spawn(spawnCtx, launchRequest{KernelRoot: s.kernelRoot, DataRoot: s.dataRoot, CaptureStartupDiagnostics: s.captureStartupDiagnostics, Spec: LaunchSpec{ProfileID: spec.ProfileID, Family: spec.Family, Executable: exe, DataDir: dir, OpenBlankPage: spec.OpenBlankPage}}, args, lock)
 	if err != nil {
 		return Status{}, errors.Join(fmt.Errorf("launch browser: %w", err), lock.Close())
 	}

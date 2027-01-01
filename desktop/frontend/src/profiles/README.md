@@ -257,3 +257,31 @@ unknown/invalid receipts remain distinct with no automatic replay. Older
 hosts keep the disabled entry and no archive scan occurs during ordinary
 startup or group navigation. All frontend tests use synthetic projects
 and native-shaped receipts rather than deleting real user records.
+
+## Current opened windows and last observed startup
+
+The original Opened tab and workbench Running metric now use the same
+manager observation rule. A successful current active profile inventory,
+successful process read, and no unresolved command, process identity
+or recovery record are required before reporting a complete count.
+Reports include observed running and stopping profiles, never terminal
+rows; active process identities must exist in the active inventory.
+An unknown/recovery state or failed observation withdraws the total
+rather than presenting an empty list or suggesting another browser exited.
+The all-profiles view still exposes per-record diagnostic statuses.
+
+Entering Opened or explicitly refreshing it requests both profile and
+process/recovery data; the UI withdraws previous counts during the read.
+Project and search filters compose with the opened observation, preserving
+normal pagination. The sidebar running metric navigates to the global
+Opened view without a browser action, resetting the local filter.
+No batch launch, replay, external window enumeration or website
+automation is added. The existing Last opened column displays a
+localized timestamp only when the current manager supplied an actual
+observed start with no uncertainty; it remains unknown when there is no
+such observation. This is not a persistent last-opened history.
+
+The production-entry integration test uses generated Wails wrappers
+with strictly synthetic native-shaped process states to verify running,
+stopping, terminal, pending, read failure, recovery, filter, and explicit
+stop/readback handling. It does not claim native browser runtime evidence.

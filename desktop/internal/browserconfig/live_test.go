@@ -75,7 +75,7 @@ func TestLiveIdentityAndHelp(t *testing.T) {
 						noRemote = true
 					}
 				}
-				if !profile || Lookup(target).ManagedProfileDirectory.Evidence != Advertised {
+				if !profile || Lookup(target).ManagedProfileDirectory.Evidence != NativeProfileLifecycle {
 					t.Fatal("reviewed profile-directory help evidence changed")
 				}
 				t.Logf("profile-directory option advertised: %v; no-remote option advertised: %v", profile, noRemote)

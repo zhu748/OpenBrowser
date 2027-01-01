@@ -35,3 +35,20 @@ test('localized support language is always explicitly unconfirmed',()=>{
   assert.equal(capabilityStrings(strings('en')[1]).disabled,'Not confirmed as supported');
   assert.equal(capabilityStrings(strings('ru')[1]).disabled,'Поддержка не подтверждена');
 });
+
+test('historic native lifecycle is limited to the exact observed isolated Camoucat generation',()=>{
+  const realRow:InstalledKernel={key:'native',kernel:'camoucat',tag:'v159.0-beta.54',sha256:'120c0be0073fb6918fd4af8b0c643cc43454146e39546c59b9b2ae41881e4336',state:'verified'};
+  const target={kernel:realRow.kernel,tag:realRow.tag,archiveSha256:realRow.sha256,treeSha256:'714a52225b64f06c3728dca4e7ca0ce5fcfe737cb531b58f3f4852d1f2b2ef22',platform:{os:'linux',arch:'amd64'}};
+  const exact={...fixture(),target,artifactReviewed:true,managedProfileDirectory:{...none(),evidence:'native-profile-lifecycle'}};
+  assert.equal(parseKernelCapabilities(exact,realRow).managedProfileDirectory,'native-profile-lifecycle');
+  for(const forged of [
+    {...exact,artifactReviewed:false},
+    {...exact,target:{...target,treeSha256:'a'.repeat(64)}},
+    {...exact,target:{...target,platform:{os:'windows',arch:'amd64'}}},
+    {...exact,uiTheme:{...none(),evidence:'native-profile-lifecycle'}},
+    {...exact,uiLanguage:{...none(),evidence:'native-profile-lifecycle'}},
+    {...exact,managedProfileDirectory:{supported:true,evidence:'native-profile-lifecycle'}},
+  ])assert.throws(()=>parseKernelCapabilities(forged,realRow));
+  assert.throws(()=>parseKernelCapabilities({...fixture(),artifactReviewed:true,managedProfileDirectory:{...none(),evidence:'native-profile-lifecycle'}},row));
+  assert.match(capabilityStrings(strings('en')[1]).observed,/Historical native lifecycle/);
+});

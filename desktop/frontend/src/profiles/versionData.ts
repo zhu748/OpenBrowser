@@ -74,7 +74,7 @@ export function rollbackGeneration(p:Profile,backup:Backup,generations:VersionGe
   if(!currentVerified(p,generations)||backup.profileId!==p.id||backup.family!==p.family||backup.revision>=p.revision||backup.kernelDigest===p.kernelDigest||compareVersions(p.family,backup.version,p.version)!==-1)return undefined;
   return generations.find(g=>g.kernel===familyKernel(p.family)&&g.tag===backup.version&&g.sha256===backup.kernelDigest);
 }
-const profileEqual=(a:Profile,b:Profile)=>a.id===b.id&&a.name===b.name&&a.groupId===b.groupId&&a.family===b.family&&a.version===b.version&&a.kernelDigest===b.kernelDigest&&a.revision===b.revision&&a.favorite===b.favorite&&a.remark===b.remark&&a.archived===b.archived;
+const profileEqual=(a:Profile,b:Profile)=>a.id===b.id&&a.name===b.name&&a.groupId===b.groupId&&a.family===b.family&&a.version===b.version&&a.kernelDigest===b.kernelDigest&&a.revision===b.revision&&a.favorite===b.favorite&&a.remark===b.remark&&a.archived===b.archived&&a.openBlankPage===b.openBlankPage;
 const backupEqual=(a:Backup,b:Backup)=>a.id===b.id&&a.profileId===b.profileId&&a.family===b.family&&a.version===b.version&&a.kernelDigest===b.kernelDigest&&a.revision===b.revision&&a.bytes===b.bytes&&a.createdAt===b.createdAt;
 export function parseStage(raw:unknown,p:Profile,backup:Backup):Stage{
   if(!record(raw)||!identifier(raw.id)||raw.targetRevision!==p.revision||typeof raw.durabilityUncertain!=='boolean')throw new Error('Unconfirmed rollback stage');

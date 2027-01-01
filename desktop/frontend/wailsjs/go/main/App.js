@@ -162,6 +162,10 @@ export function SetPreviewProfileFavorite(arg1, arg2, arg3) {
   return window['go']['main']['App']['SetPreviewProfileFavorite'](arg1, arg2, arg3);
 }
 
+export function SetPreviewProfileOpenBlankPage(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SetPreviewProfileOpenBlankPage'](arg1, arg2, arg3);
+}
+
 export function SetPreviewProfileRemark(arg1, arg2, arg3) {
   return window['go']['main']['App']['SetPreviewProfileRemark'](arg1, arg2, arg3);
 }

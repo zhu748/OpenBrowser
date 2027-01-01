@@ -40,7 +40,7 @@ unsupported engine configuration.
 | Exact reviewed target | Version check | Managed profile directory | Browser UI language | Browser UI theme |
 |---|---|---|---|---|
 | Fingerprint Chromium 158.0.8127.107, Linux amd64 TAR.XZ | verified exact extracted binary | **disabled**, upstream documents directory override; real launch/reuse not verified | **disabled**, upstream language/OS behavior differs | **disabled**, upstream browser appearance only |
-| Camoucat v159.0-beta.54, Linux amd64 ZIP | verified exact extracted binary | **disabled**, exact binary help advertises profile argument; real launch/reuse not verified | **disabled**, upstream language pack support only | **disabled**, upstream theme support only |
+| Camoucat v159.0-beta.54, Linux amd64 ZIP | verified exact extracted binary | **historical native observation**, exact two-profile independent lifecycle, same pin/directory restart in isolated CI; does not certify all launches | **disabled**, upstream language pack support only | **disabled**, upstream theme support only |
 | All other releases/platforms/archives/payloads | unreviewed | **disabled** | **disabled** | **disabled** |
 
 Real Linux version/help probe used the installed manifests' checked executable
@@ -48,11 +48,7 @@ entry point, after full expanded-tree revalidation. It observed
 `Chromium 158.0.8127.107` and `Camoucat Camoucat 159.0-beta.54` (actual
 duplicate product name). Camoucat help advertises a profile argument but did not
 advertise a no-remote option. Help does not prove actual directory ownership,
-process isolation, correct preference application, or persistence. Existing
-[preview status](../../../docs/refactor-wails/STATUS.md) records unsuccessful
-native managed-profile smoke attempts. Consequently this package does not enable
-any of the three mutable/launch capabilities today, and does not alter current
-preview launch behavior.
+process isolation, correct preference application, or persistence. The later [exact Linux native receipt](../../../docs/refactor-wails/evidence/shared-generation-linux-130.json) (requested commit `8106b06239500c699366bc988cbd4f10a3ad428c`, run 53178093317) records 25 successful runtime phases with two disposable Camoucat profiles, independent stop/restart, distinct owned directories and unchanged pin/tree. That narrowly scoped evidence supersedes the stale help-only classification for this exact payload, not any other generation/platform. It does not validate browser content or preference settings. This package continues to expose `supported: false` on all three categories, since evidence reporting is not authorization to launch or mutate a browser. The renderer labels observed lifecycle separately from unconfirmed support.
 
 Primary upstream references (describe **parent** browser behavior, not this
 adapter's behavior):

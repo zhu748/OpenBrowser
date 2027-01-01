@@ -16,7 +16,7 @@ import (
 
 // A preview profile can launch only the exact locally verified release it
 // previously selected. The renderer may not pass executable paths, flags,
-// URLs, credentials, identity overrides, or raw browser configuration.
+// arbitrary URLs, credentials, identity overrides, or raw browser configuration.
 type executableStore interface {
 	Inspect(kernels.InstallRef) (kernels.Installed, error)
 	CheckedExecutable(context.Context, kernels.InstallRef) (string, error)
@@ -128,7 +128,7 @@ func (a *App) StartPreviewProfile(id string, revision uint64) (ProfileProcessVie
 	if err != nil {
 		return ProfileProcessView{}, publicPreviewProcessError(err, errPreviewLaunchUnavailable)
 	}
-	state, err := manager.Start(ctx, processes.LaunchSpec{ProfileID: id, Family: processes.Family(p.Family), Executable: exe, DataDir: dir})
+	state, err := manager.Start(ctx, processes.LaunchSpec{ProfileID: id, Family: processes.Family(p.Family), Executable: exe, DataDir: dir, OpenBlankPage: bool(p.OpenBlankPage)})
 	if err != nil {
 		return ProfileProcessView{}, publicPreviewProcessError(err, errPreviewLaunchUnavailable)
 	}

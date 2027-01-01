@@ -80,6 +80,10 @@ type Profile struct {
 	// Archived is reversible local metadata. The same data directory and
 	// exact pin remain reserved; no browser payload or retired ID changes.
 	Archived bool `json:"archived,omitempty"`
+	// OpenBlankPage is a local launch preference; absence preserves browser-native
+	// startup behavior for existing profiles. It is not an engine preference,
+	// URL input, identity override, or a request to change browser profile files.
+	OpenBlankPage BlankPagePreference `json:"openBlankPage,omitempty"`
 }
 
 type snapshot struct {

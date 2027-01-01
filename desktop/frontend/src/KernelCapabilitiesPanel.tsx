@@ -35,6 +35,6 @@ export function KernelCapabilitiesPanel({binding,rows,available,t}:{binding?:Ker
     </div><button className="km-btn km-btn-secondary km-btn-sm" disabled={!available||!current||checking} onClick={()=>void review()}>{l.review}</button></div>
     {checking&&<p role="status">{l.checking}</p>}{shown?.failed&&<p className="km-inline-alert" role="alert">{l.failed}</p>}
     {shown?.report&&<div role="status"><strong>{shown.report.reviewed?l.reviewed:l.notReviewed}</strong><p>{shown.report.platform} · SHA-256: {shown.report.treeSHA256.slice(0,12)}…</p>
-      <ul>{([['managedProfileDirectory',l.profile],['uiLanguage',l.language],['uiTheme',l.theme]] as const).map(([key,name])=><li key={key}>{name}: {l.disabled} ({l[shown.report![key]]})</li>)}</ul><p>{l.note}</p></div>}
+      <ul>{([['managedProfileDirectory',l.profile],['uiLanguage',l.language],['uiTheme',l.theme]] as const).map(([key,name])=><li key={key}>{name}: {shown.report![key]==='native-profile-lifecycle'?l.observed:l.disabled} ({l[shown.report![key]]})</li>)}</ul><p>{l.note}</p></div>}
   </div>
 }

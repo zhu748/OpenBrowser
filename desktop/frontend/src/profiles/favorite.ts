@@ -12,13 +12,13 @@ export function canSetFavorite(binding:ProfileBinding|undefined,row:Profile):boo
 function sameIdentity(a:Profile,b:Profile):boolean{
   return a.id===b.id&&a.name===b.name&&a.groupId===b.groupId&&a.family===b.family&&a.version===b.version&&a.kernelDigest===b.kernelDigest;
 }
-export function sameObservedProfile(a:Profile,b:Profile):boolean{return sameIdentity(a,b)&&a.revision===b.revision&&a.favorite===b.favorite&&a.remark===b.remark&&a.archived===b.archived}
+export function sameObservedProfile(a:Profile,b:Profile):boolean{return sameIdentity(a,b)&&a.revision===b.revision&&a.favorite===b.favorite&&a.remark===b.remark&&a.archived===b.archived&&a.openBlankPage===b.openBlankPage}
 export function parseFavoriteResult(raw:unknown,prior:Profile,wanted:boolean):FavoriteReceipt{
   if(typeof prior.favorite!=='boolean'||typeof wanted!=='boolean'||wanted===prior.favorite||typeof prior.kernelDigest!=='string'||!raw||typeof raw!=='object')throw Error('Unconfirmed favorite result');
   const wire=raw as Record<string,unknown>;
   if(typeof wire.durabilityUncertain!=='boolean')throw Error('Unconfirmed favorite durability');
   const profile=parseProfile(wire.profile);
-  if(!sameIdentity(profile,prior)||profile.revision!==prior.revision+1||profile.favorite!==wanted||profile.remark!==prior.remark||profile.archived!==prior.archived||prior.archived===true)throw Error('Unconfirmed favorite change');
+  if(!sameIdentity(profile,prior)||profile.revision!==prior.revision+1||profile.favorite!==wanted||profile.remark!==prior.remark||profile.archived!==prior.archived||profile.openBlankPage!==prior.openBlankPage||prior.archived===true)throw Error('Unconfirmed favorite change');
   return {profile,outcome:wire.durabilityUncertain?'durability':'saved'};
 }
 export function confirmedFavoriteObservation(receipt:FavoriteReceipt,snapshot:Snapshot|undefined):boolean{
