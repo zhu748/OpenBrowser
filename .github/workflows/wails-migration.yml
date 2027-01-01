@@ -43,7 +43,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: go test -race ./...
       - name: Generate native Wails bindings
-        run: go run -tags bindings .
+        run: go run -ldflags "-s -w" -tags bindings .
       - run: git diff --exit-code -- frontend/wailsjs/go
       - run: npm ci
         working-directory: desktop/frontend
@@ -51,11 +51,11 @@ jobs:
         working-directory: desktop/frontend
       - run: npm run test:ui
         working-directory: desktop/frontend
-      - run: node --test tests/kernel-install-ui.test.mjs src/profiles/tests/profile-page.test.mjs
+      - run: node --test tests/*.test.mjs src/profiles/tests/*.test.mjs
         working-directory: desktop/frontend
       - run: go test -tags legacyinterop ./internal/profiles
       - if: runner.os == 'Windows'
-        run: go build -tags desktop,production -ldflags "-H windowsgui" -o OpenBrowser-preview.exe .
+        run: go build -tags desktop,production -ldflags "-s -w -H windowsgui" -o OpenBrowser-preview.exe .
       - if: runner.os == 'Windows'
         name: Launch native preview window and close gracefully
         shell: pwsh

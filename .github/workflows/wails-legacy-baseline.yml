@@ -1,0 +1,56 @@
+name: OpenBrowser visual baseline (legacy)
+
+# One isolated capture when the harness changes. Never publish a release or
+# touch any actual user profile, account, credential, download, or browser job.
+on:
+  push:
+    branches: ['refactor/wails-go-react']
+    paths:
+      - '.github/workflows/wails-legacy-baseline.yml'
+      - 'desktop/frontend/scripts/baseline-legacy.mjs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  capture:
+    if: github.ref_name == 'refactor/wails-go-react'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 229d6b4c08a5bb81076f5db9eed0b0a7a3cd207d
+          path: legacy-baseline
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: legacy-baseline/Browserapp/package-lock.json
+      - run: npm ci --include=dev --ignore-scripts
+        working-directory: legacy-baseline/Browserapp
+      - run: node node_modules/electron/install.js
+        working-directory: legacy-baseline/Browserapp
+      - run: npm run rebuild:ui -- --dev
+        working-directory: legacy-baseline/Browserapp
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth
+          xvfb-run -a --server-args='-screen 0 1920x1080x24' node desktop/frontend/scripts/baseline-legacy.mjs "$GITHUB_WORKSPACE/legacy-baseline/Browserapp" "$RUNNER_TEMP/openbrowser-legacy-captures"
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: node desktop/frontend/scripts/baseline-legacy.mjs "$env:GITHUB_WORKSPACE/legacy-baseline/Browserapp" "$env:RUNNER_TEMP/openbrowser-legacy-captures"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: openbrowser-legacy-${{ matrix.os }}
+          path: ${{ runner.temp }}/openbrowser-legacy-captures/
+          retention-days: 14
+          if-no-files-found: warn
