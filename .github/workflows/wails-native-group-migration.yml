@@ -110,19 +110,46 @@ jobs:
                              'phases':[],'failurePhase':'workflow_preflight','failureCode':'no_native_receipt'},stream)
                   stream.write('\n')
           assert path.is_file() and not path.is_symlink() and path.stat().st_size<=64*1024
-          report=json.loads(path.read_text(encoding='utf8'))
+          phases=[
+              'native_prerequisites','synthetic_snapshot_and_stage','initial_empty_preview',
+              'native_snapshot_chooser_and_review','native_stage_chooser_and_review',
+              'explicit_group_consent_and_readback','actual_group_and_profile_pages',
+              'first_orderly_shutdown_and_store_proof','native_reopen_same_private_config',
+              'reopened_group_and_profile_pages','second_orderly_shutdown_and_source_proof']
+          try:
+              report=json.loads(path.read_text(encoding='utf8'))
+              assert type(report) is dict
+          except (OSError,UnicodeError,ValueError,AssertionError):
+              report={'schema':'ob-native-group-migration-v1','commit':commit,'status':'incomplete','phases':[]}
           if os.environ.get('NATIVE_OUTCOME')=='success':
-              assert report.get('schema')=='ob-native-group-migration-v1' and report.get('commit')==commit
-              assert report.get('status')=='succeeded' and report.get('verifiedGroups')==2 and report.get('verifiedProfiles')==0
-              assert report.get('nativeReadbackConfirmed') is True and report.get('sourceFilesUnchanged') is True
-              assert report.get('firstStoreSHA256')==report.get('reopenedStoreSHA256') and re.fullmatch('[0-9a-f]{64}',report.get('firstStoreSHA256',''))
-              assert [p.get('name') for p in report.get('phases',[])]==[
-                  'native_prerequisites','synthetic_snapshot_and_stage','initial_empty_preview',
-                  'native_snapshot_chooser_and_review','native_stage_chooser_and_review',
-                  'explicit_group_consent_and_readback','actual_group_and_profile_pages',
-                  'first_orderly_shutdown_and_store_proof','native_reopen_same_private_config',
-                  'reopened_group_and_profile_pages','second_orderly_shutdown_and_source_proof']
-              assert all(p.get('passed') is True and type(p.get('durationMs')) is int and p['durationMs']>=0 for p in report['phases'])
+              try:
+                  assert report.get('schema')=='ob-native-group-migration-v1' and report.get('commit')==commit
+                  assert report.get('status')=='succeeded' and report.get('verifiedGroups')==2 and report.get('verifiedProfiles')==0
+                  assert report.get('nativeReadbackConfirmed') is True and report.get('sourceFilesUnchanged') is True
+                  assert report.get('reviewedGroupCount')==2 and report.get('syntheticSourceFileCount')==3
+                  assert report.get('firstStoreSHA256')==report.get('reopenedStoreSHA256')
+                  assert all(isinstance(report.get(k),str) and re.fullmatch('[0-9a-f]{64}',report[k]) for k in (
+                      'appSha256','fixtureSha256','cliSha256','sourceSHA256','planSHA256','manifestSHA256',
+                      'firstStoreSHA256','reopenedStoreSHA256'))
+                  assert type(report.get('phases')) is list and [p.get('name') for p in report['phases']]==phases
+                  assert all(set(p)=={'name','passed','durationMs'} and p.get('passed') is True and
+                             type(p.get('durationMs')) is int and p['durationMs']>=0 for p in report['phases'])
+              except (AssertionError,TypeError,KeyError,AttributeError):
+                  # A failed independent verification may never leave the
+                  # earlier local succeeded word in an uploaded report.
+                  observed=[]
+                  rows=report.get('phases',[])
+                  if isinstance(rows,list):
+                      for expected,row in zip(phases,rows):
+                          if (not isinstance(row,dict) or set(row)!={'name','passed','durationMs'}
+                              or row['name']!=expected or type(row['passed']) is not bool
+                              or type(row['durationMs']) is not int or not 0<=row['durationMs']<=480000):
+                              break
+                          observed.append(row)
+                  path.write_text(json.dumps({'schema':'ob-native-group-migration-v1','commit':commit,'status':'incomplete',
+                                 'phases':observed,'failurePhase':'receipt_validation','failureCode':'native_receipt_unverified'},
+                                 indent=2)+'\n',encoding='utf8')
+                  raise SystemExit('Native group import receipt failed independent verification')
           else:
               # Never publish a green receipt if the process/runner failed
               # after a locally written report; preserve exact phase evidence.
