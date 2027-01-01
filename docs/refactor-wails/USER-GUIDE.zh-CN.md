@@ -5,9 +5,9 @@
 ## 一、Windows x64 预览安装包
 
 已验证的阶段性安装包来自 Windows 原生 CI：
-[Windows preview installer · run 53193126615](https://github.com/zhu748/OpenBrowser/actions/runs/53193126615)（[安装包下载](https://github.com/zhu748/OpenBrowser/actions/runs/53193126615/artifacts/18423406850)、[独立校验与原生测试证据](evidence/windows-installer-artifact-eacd88f6.json)）。
+[Windows preview installer · run 53193898409](https://github.com/zhu748/OpenBrowser/actions/runs/53193898409)（[安装包下载](https://github.com/zhu748/OpenBrowser/actions/runs/53193898409/artifacts/18424045178)、[独立校验与原生测试证据](evidence/windows-installer-artifact-88765b88.json)）。
 
-它包含可选分组名称和单条旧记录→全新空窗口迁移、SQLite 标签/真实启动历史、窗口排序和新窗口编号、模板打开新建草稿、单条静态模板删除，以及已校验安装内容大小和手动查看下载缓存的只读统计。它还包含代理表头高度修正，其源样式已在 c208c736 的两个平台和两个主题实测为原版的 32px，但位置仍提前 1px；不是整页视觉一致。确切对应 `eacd88f6a501c8366cf25bc2a653c3d7ea61133f`，源码树为 `cf908c7cebef024fffd985236f391dafbad0c01d`；未来提交的修复不会自动进入此包。此包已修正旧预览在下载缓存首次点击时偶发丢失等待状态的问题。旧构建的写实 DOM 回归 3/3 重现，本版本的完整编译前端测试通过；安装器验收本身不是实际操作缓存按钮的证明。该 GitHub 工件保留至 2027-01-15 20:13:53 UTC；更新的预览包应以更新的通过原生测试的工作流及随包 JSON 清单为准。原始 ZIP 共 6,349,896 字节，SHA-256 为 `c2110aeb58b4f530cb901072e6246745cc26325ac63d991536fecd1c12f47393`。
+它包含可选分组名称和单条旧记录→全新空窗口迁移、SQLite 标签/真实启动历史、窗口排序和新窗口编号、模板打开新建草稿、单条静态模板删除，以及已校验安装内容大小和手动查看下载缓存的只读统计。它还包含代理表头高度修正，其源样式已在 c208c736 的两个平台和两个主题实测为原版的 32px，但位置仍提前 1px；不是整页视觉一致。确切对应 `88765b887558f90c3dcea4146b7f1e8d41863e99`，源码树为 `4726dce4fb422de2323e7a2cef5cf2a5439646a9`；未来提交的修复不会自动进入此包。此包已能手动查看确切安装代的本地窗口引用数，也保留此前缓存查询首次点击的修复。安装器验收本身不是实际点击引用数或缓存按钮的证明。该 GitHub 工件保留至 2027-01-15 20:19:57 UTC；更新的预览包应以更新的通过原生测试的工作流及随包 JSON 清单为准。原始 ZIP 共 6,355,525 字节，SHA-256 为 `f37832c0d4807bf3b9055eb12449a3461e322fc43d79d75f404ed825b2787d8b`。
 
 下载 ZIP 后解压，使用 PowerShell 验证安装程序的 SHA-256：
 
@@ -16,7 +16,7 @@ Get-FileHash -Algorithm SHA256 -LiteralPath .\OpenBrowser-Migration-Preview-x64-
 ```
 
 本次包的 Setup.exe SHA-256：
-`c11dc6fb71d9541daa92a83443f5c980df901db492072e1ccbd9f60519b19cf3`。
+`75e3cd709d250ca7e21d07ec8d5d8884c363e2448a2348c48b8a9ac620bce0ec`。
 
 - 安装包未签名，校验值不是 Authenticode 签名。只在可信、隔离的测试环境中运行，不要关闭系统安全验证或使用管理员身份强行运行内核。
 - 依赖现有兼容 WebView2 Runtime；预览不私自下载运行时或请求管理员权限。
