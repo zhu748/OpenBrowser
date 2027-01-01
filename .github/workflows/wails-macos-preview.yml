@@ -144,13 +144,14 @@ jobs:
           [[ "$(lipo -archs "$binary")" == arm64 ]]
           linked="$(otool -L "$binary")"
           grep -Fq 'WebKit.framework/' <<< "$linked"
+          grep -Fq 'UniformTypeIdentifiers.framework/' <<< "$linked"
           cp packaging/macos-preview/Info.plist "$bundle/Contents/Info.plist"
           plutil -lint "$bundle/Contents/Info.plist"
           sha="$(shasum -a 256 "$binary" | awk '{print $1}')"
           [[ "$sha" =~ ^[a-f0-9]{64}$ ]]
           git diff --exit-code
           [[ -z "$(git status --porcelain --untracked-files=all)" ]]
-          printf '{"schema":1,"commit":"%s","binarySha256":"%s","architecture":"arm64","nativeGoTests":"passed","nativeGoVet":"passed","bindings":"unchanged","nativeBuild":"passed","linkedWebKit":true,"explicitSigning":false,"notarization":false,"published":false}\n' "$GITHUB_SHA" "$sha" > "$root/evidence/build.json"
+          printf '{"schema":1,"commit":"%s","binarySha256":"%s","architecture":"arm64","nativeGoTests":"passed","nativeGoVet":"passed","bindings":"unchanged","nativeBuild":"passed","linkedWebKit":true,"linkedUniformTypeIdentifiers":true,"explicitSigning":false,"notarization":false,"published":false}\n' "$GITHUB_SHA" "$sha" > "$root/evidence/build.json"
           echo "PREVIEW_ROOT=$root" >> "$GITHUB_ENV"
           echo "PREVIEW_BINARY_SHA256=$sha" >> "$GITHUB_ENV"
       - name: Observe exact native Wails window and normal close
