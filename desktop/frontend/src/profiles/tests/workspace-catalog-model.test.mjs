@@ -119,3 +119,10 @@ test('Preview numbers are optional server-assigned positive safe integers, uniqu
  assert(!sameObservedProfile(numbered,{...numbered,previewNumber:17}));
  assert.throws(()=>parseFavoriteResult({profile:{...numbered,previewNumber:33,favorite:true,revision:8},durabilityUncertain:false},numbered,true));
 });
+
+test('The original id:: search uses only native ids and recorded preview numbers; # chooses an exact number',()=>{
+  const numbered={...a,previewNumber:128},older={...b,number:12},s={profiles:[numbered,older],groups:[group]};
+  for(const [q,want] of [['id::bbb',[numbered]],[' ID:: 12 ',[numbered]],['id::#128',[numbered]],['id::#12',[]],['id::#0128',[]],['id::#0',[]],['id::#',[]],['id::ccc',[older]],['id::',s.profiles],['128',[]]])
+    assert.deepEqual(searchProfiles(s,q,null),want,q);
+  assert.deepEqual(searchProfiles(s,'id::#128',''),[]);
+});

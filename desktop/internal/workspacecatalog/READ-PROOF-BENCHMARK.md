@@ -17,7 +17,7 @@ measures **read operations only**, not mutation performance.
 ## Exact comparison and reproduction
 
 - Baseline production code: branch checkout at
-  `af0b9dd4305b94206ddc9ab7cb381f8300492c73`, before the stream edit.
+  tree `53e9f3221beaa72066471abc90a0b5ad04c2deee` (published in [25c3d0af](https://github.com/zhu748/OpenBrowser/commit/25c3d0affb489f17a5f78945e94c73db142b9294)), before the stream edit.
   Its `disk.go` SHA-256 was
   `ae3f6b0eff43290e11a65fa85d0d047de1357533ad821c51c6de72116c6fc590`;
   `catalog.go` SHA-256 was

@@ -102,6 +102,15 @@ export async function readSnapshot(binding:ProfileBinding|undefined):Promise<Sna
 }
 export function searchProfiles(snapshot:Snapshot, query:string, groupId:string|null,includeRemarks=false):Profile[] {
   const tag=tagQuery(query),term=query.trim().toLocaleLowerCase();
+  // Restore the original id:: field (known native ID or displayed number).
+  // A leading # selects only one exact, actually assigned preview number.
+  // Never derive a number from row position, UUID or legacy metadata.
+  if(term.startsWith('id::')){
+    const needle=term.slice(4).trim();
+    return snapshot.profiles.filter(p=>(groupId===null||p.groupId===groupId)&&(needle.startsWith('#')
+      ?p.previewNumber!==undefined&&'#'+p.previewNumber===needle
+      :p.id.includes(needle)||(p.previewNumber!==undefined&&String(p.previewNumber).includes(needle))));
+  }
   if(tag!==null)return snapshot.profiles.filter(p=>(groupId===null||p.groupId===groupId)&&!!snapshot.catalog?.rows.get(p.id)?.tags.some(s=>s.toLocaleLowerCase().includes(tag)));
   return snapshot.profiles.filter(row=>(groupId===null||row.groupId===groupId) &&
     (!term||row.name.toLocaleLowerCase().includes(term)||includeRemarks&&row.remark?.toLocaleLowerCase().includes(term)));

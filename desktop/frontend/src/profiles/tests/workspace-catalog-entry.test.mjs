@@ -203,5 +203,9 @@ test('The existing number column shows only exact preview numbers, sorts numeric
  assert.equal(u.w.localStorage.getItem('openbrowser.preview.profile-table.order.v1'),'previewNumber:descending');
  sort.click();await until(()=>u.names().join()==='Gamma,Beta,Alpha');
  assert.equal(sort.closest('th').hasAttribute('aria-sort'),false);
+ u.search('id::#12');await until(()=>u.names().join()==='Gamma');
+ u.search('id::#622');await until(()=>u.names().length===0);
+ u.search('id::'+beta.id);await until(()=>u.names().join()==='Beta');
+ u.search('');await until(()=>u.names().length===3);
  assert.deepEqual(f.only('StartPreviewProfile'),[]);assert.deepEqual(f.only('SetPreviewProfileTags'),[]);
 });
