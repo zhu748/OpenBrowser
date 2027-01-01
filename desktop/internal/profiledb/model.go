@@ -29,6 +29,11 @@ var (
 	ErrInvalid             = errors.New("invalid preview record")
 	ErrGroupInUse          = errors.New("group still has profiles")
 	ErrFamilyChange        = errors.New("create a new profile for a different browser family")
+	ErrGenerationRequired  = errors.New("kernel pin changes require a verified copy-on-write data generation")
+	ErrGenerationUnchanged = errors.New("selected kernel generation is already pinned")
+	ErrCandidatePending    = errors.New("a data generation candidate is already pending for this profile")
+	ErrCandidateInvalid    = errors.New("invalid, stale or consumed data generation candidate")
+	ErrCandidateValidation = errors.New("data generation candidate validation failed")
 	ErrCorrupt             = errors.New("preview store unavailable; original files were preserved")
 	ErrDurabilityUncertain = errors.New("change published; disk durability could not be confirmed")
 	ErrCapacity            = errors.New("preview store capacity reached")
@@ -91,12 +96,27 @@ func (s snapshot) copy() snapshot {
 func validName(name string) bool {
 	return utf8.ValidString(name) && strings.TrimSpace(name) != "" && utf8.RuneCountInString(name) <= 100 && strings.IndexFunc(name, unicode.IsControl) < 0
 }
+
+// KernelPin identifies a specific verified installed release generation;
+// its correspondence to an installed immutable artifact is verified by
+// trusted caller services, not by path resolution or arbitrary renderer input.
+type KernelPin struct {
+	Family       Family
+	Version      string
+	KernelDigest string
+}
+
+func (d ProfileDraft) Pin() KernelPin {
+	return KernelPin{Family: d.Family, Version: d.Version, KernelDigest: d.KernelDigest}
+}
+
+func validPin(p KernelPin) bool {
+	return (p.Family == Chromium || p.Family == Firefox) &&
+		versionPattern.MatchString(p.Version) && strings.ContainsAny(p.Version, "0123456789") &&
+		!strings.Contains(p.Version, "..") && kernelDigestPattern.MatchString(p.KernelDigest)
+}
 func validDraft(d ProfileDraft) bool {
-	return validName(d.Name) &&
-		(d.GroupID == "" || idPattern.MatchString(d.GroupID)) &&
-		(d.Family == Chromium || d.Family == Firefox) &&
-		versionPattern.MatchString(d.Version) && strings.ContainsAny(d.Version, "0123456789") &&
-		!strings.Contains(d.Version, "..") && kernelDigestPattern.MatchString(d.KernelDigest)
+	return validName(d.Name) && (d.GroupID == "" || idPattern.MatchString(d.GroupID)) && validPin(d.Pin())
 }
 func validRevision(rev Revision) bool { return rev > 0 && rev <= maxRevisions }
 func checkRevision(current, expected Revision) error {

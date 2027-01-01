@@ -30,6 +30,7 @@ type Store struct {
 	closed        bool
 	replace       func(*Store, string) error
 	syncDirectory func(*os.Root, string) error
+	generations   map[string]*GenerationCandidate
 }
 
 // Open requires an absolute application-owned, deliberately separate preview
@@ -154,6 +155,10 @@ func (s *Store) Close() error {
 		return nil
 	}
 	s.closed = true
+	for _, c := range s.generations {
+		c.release()
+	}
+	s.generations = nil
 	var errs []error
 	if s.lock != nil {
 		errs = append(errs, s.lock.Close())
@@ -179,6 +184,12 @@ func (s *Store) newID() (string, error) {
 			continue
 		}
 		exists := false
+		for _, c := range s.generations {
+			if c.dataDirID == id {
+				exists = true
+				break
+			}
+		}
 		for _, p := range s.state.Profiles {
 			if p.DataDirID == id {
 				exists = true
@@ -403,6 +414,9 @@ func (s *Store) UpdateProfile(id string, expected Revision, d ProfileDraft) (Pro
 	}
 	if p.Family != d.Family {
 		return Profile{}, ErrFamilyChange
+	}
+	if p.ProfileDraft.Pin() != d.Pin() {
+		return Profile{}, ErrGenerationRequired
 	}
 	if p.ProfileDraft == d {
 		return p, nil

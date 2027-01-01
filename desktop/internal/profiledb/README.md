@@ -5,9 +5,15 @@
 
 - `Open(dir)`：只允许可信本地应用指定的绝对独立目录；持有 OS 独占锁，退出调用 `Close()`。未知非空目录拒绝初始化；旧版数据库不读取。目录定位不得由前端任意传入。主文件不完整不能静默创建新库。
 - 分组：`CreateGroup(name)`、`GetGroup(id)`、`ListGroups()`、`UpdateGroup(id, expectedRevision, name)`、`DeleteGroup(id, expectedRevision)`。不删除仍被引用的分组。
-- 窗口：`CreateProfile(ProfileDraft{Name, GroupID, Family, Version, KernelDigest})`、`GetProfile(id)`、`ListProfiles()`、`UpdateProfile(id, expectedRevision, draft)`、`DeleteProfile(id, expectedRevision)`。GroupID 为空即未分组；必须指定 Chromium/Firefox、明确版本标签和安装代的归档 SHA-256（恰好 64 个小写十六进制字符）。三者作为同一窗口记录的一次原子提交，不能单独覆盖或自动重选；同标签的不同摘要也必须由显式更新与 revision 校验产生。字段仅持久化用户明确选择，不代表已下载、已验证或兼容。调用方必须从可信已安装发行代中核验对应关系，不能接受前端任意提交的摘要。
+- 窗口：`CreateProfile(ProfileDraft{Name, GroupID, Family, Version, KernelDigest})`、`GetProfile(id)`、`ListProfiles()`、`UpdateProfile(id, expectedRevision, draft)`、`DeleteProfile(id, expectedRevision)`。GroupID 为空即未分组；必须指定 Chromium/Firefox、明确版本标签和安装代的归档 SHA-256（恰好 64 个小写十六进制字符）。三者作为同一窗口记录的一次原子提交，不能单独覆盖或自动重选；同标签的不同摘要也必须通过明确的 COW 代切换与 revision 校验产生，UpdateProfile 只允许修改名称和分组。字段仅持久化用户明确选择，不代表已下载、已验证或兼容。调用方必须从可信已安装发行代中核验对应关系，不能接受前端任意提交的摘要。
 - 每条记录初始 revision=1；真实更新递增，内容相同保持 revision 和磁盘内容不变，写入必须携带前次读取的修订号。冲突返回 `ErrStale`。直接删除 profile 仅删除元数据，保留实际数据目录和已退役 ID。不同浏览器系列不允许在同一个数据目录上改类型。
 - `DataRoot()` 提供 Supervisor 所需的受控根目录；`PrepareDataDir(id, revision)` 确认目录仍在且合法（创建 profile 时已通过独占 mkdir 分配）。不允许用任意前端路径。集成启动服务还需要在同一业务锁下核验版本、进程和 revision，避免修改/删除与启动交错；运行中版本切换须明确阻止或协调。
+
+## 后端 COW 代切换（不对前端暴露）
+
+- `PrepareGeneration(profileID, expectedRevision, KernelPin{Family,Version,KernelDigest})`：需由已核验的安装代和已停止的 profile 编排调用。仅分配新 32-hex 目录，在受控 browser-data 下独立私有空目录，返回进程内、不可伪造的单次 `*GenerationCandidate` 能力。目标 family 必须与原 profile 一致，完全相同 pin 不属于代切换，直接拒绝。一个 profile 至多一个未消费候选、每个 store 最多 32 个候选，持有源/新目录/父目录的文件句柄防止身份重用。不能由 UI 提供路径或 ID。已有 profile 指针和旧目录不变。
+- `CommitGeneration(candidate, validator)`：必须由可信 backup orchestration 已持有停止租约，并将备份验证后的完整文件树复制和同步至候选目录；回调在 DB 锁内只复核候选内容/配对备份，不调用 DB 或修改目录。Store 在验证/同步前后复核路径和目录 inode，校验原始 revision 和 family、容量及能力所有权。单一元数据提交同时切换 pin、DataDirID、revision 和旧 DataDirID 的 retired 状态。旧目录永不删除、移动或覆盖。回滚选择旧 pin 也须由经过验证的备份恢复至另一个新候选目录，不能直接重用退役目录。
+- 候选在 Commit 尝试即消费（失败后不得重试同一对象）；`DiscardGeneration(candidate)` 幂等，仅释放内存能力和句柄，从不删除任何路径。进程中断（metadata commit 之前）只留下未引用私有目录，重启保持原有效 pin 与 DataDirID，不自动采用孤儿目录；最终磁盘空间由可信备份编排预先检查，孤儿只能经明确授权处置。发布后同步失败返回 `ErrDurabilityUncertain`，读取确认实际已发布的完整指针。此模块不能独立证明备份内容完整、来历、实际安装代或进程已停止；这些由可信编排及生命周期租约负责。
 
 ## 一致性与验证边界
 

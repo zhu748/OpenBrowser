@@ -71,8 +71,6 @@ func TestRoundTripAndStableData(t *testing.T) {
 	if e != nil || same != p || !bytes.Equal(before, content(t, filepath.Join(root, stateName))) {
 		t.Fatal("no-op changed committed state", e)
 	}
-	d.Version = "146.0.1.0"
-	d.KernelDigest = strings.Repeat("b", 64)
 	d.Name = "改名"
 	p2, e := s.UpdateProfile(p.ID, p.Revision, d)
 	if e != nil || p2.Revision != p.Revision+1 || p2.DataDirID != p.DataDirID {
@@ -301,8 +299,6 @@ func TestReplacementFailurePreservesState(t *testing.T) {
 	}
 	d := p.ProfileDraft
 	d.Name = "not committed"
-	d.Version = "150.1"
-	d.KernelDigest = strings.Repeat("c", 64)
 	if next, e := s.UpdateProfile(p.ID, p.Revision, d); !errors.Is(e, replacementError) || next.ID != "" {
 		t.Fatal(next, e)
 	}
@@ -332,8 +328,6 @@ func TestPostPublicationFailureTruthful(t *testing.T) {
 	s.syncDirectory = func(*os.Root, string) error { return errors.New("injected directory sync failure") }
 	d := p.ProfileDraft
 	d.Name = "published"
-	d.Version = "150.2"
-	d.KernelDigest = strings.Repeat("d", 64)
 	p2, e := s.UpdateProfile(p.ID, p.Revision, d)
 	if !errors.Is(e, ErrDurabilityUncertain) || p2.Revision != p.Revision+1 {
 		t.Fatal(p2, e)
@@ -517,6 +511,9 @@ func TestKernelPinInvalidDigestLeavesStateAndDirectoriesUntouched(t *testing.T) 
 		if _, err := s.UpdateProfile(p.ID, p.Revision, d); !errors.Is(err, ErrInvalid) {
 			t.Fatalf("invalid update digest accepted: %q: %v", bad, err)
 		}
+		if _, err := s.PrepareGeneration(p.ID, p.Revision, d.Pin()); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("invalid candidate digest accepted: %q: %v", bad, err)
+		}
 	}
 	current, err := s.GetProfile(p.ID)
 	if err != nil || current != p || !bytes.Equal(before, content(t, filepath.Join(root, stateName))) {
@@ -538,8 +535,15 @@ func TestExplicitSameTagGenerationReplacementAndRename(t *testing.T) {
 	// generation, not an automatic upgrade. Make that edit explicitly.
 	d := p.ProfileDraft
 	d.KernelDigest = strings.Repeat("f", 64)
-	p2, err := s.UpdateProfile(p.ID, p.Revision, d)
-	if err != nil || p2.Revision != p.Revision+1 || p2.Version != p.Version || p2.KernelDigest != d.KernelDigest || p2.DataDirID != p.DataDirID {
+	if _, err = s.UpdateProfile(p.ID, p.Revision, d); !errors.Is(err, ErrGenerationRequired) {
+		t.Fatal(err)
+	}
+	c, err := s.PrepareGeneration(p.ID, p.Revision, d.Pin())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p2, err := s.CommitGeneration(c, verifyEmptyFixture)
+	if err != nil || p2.Revision != p.Revision+1 || p2.Version != p.Version || p2.KernelDigest != d.KernelDigest || p2.DataDirID == p.DataDirID {
 		t.Fatal(p2, err)
 	}
 	d = p2.ProfileDraft
