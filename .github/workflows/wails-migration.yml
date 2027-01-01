@@ -53,6 +53,8 @@ jobs:
         working-directory: desktop/frontend
       - run: node --test tests/*.test.mjs src/profiles/tests/*.test.mjs
         working-directory: desktop/frontend
+      - run: node --experimental-strip-types --test src/appearance/tests/*.test.mjs
+        working-directory: desktop/frontend
       - run: go test -tags legacyinterop ./internal/profiles
       - if: runner.os == 'Windows'
         run: go build -tags desktop,production -ldflags "-s -w -H windowsgui" -o OpenBrowser-preview.exe .
