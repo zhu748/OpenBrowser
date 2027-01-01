@@ -74,3 +74,14 @@
 .ob-rec-process-status{font-size:11px;color:var(--ob-muted);max-width:240px;overflow-wrap:anywhere}
 .ob-rec-process-warning{color:var(--ob-error)}
 .ob-rec-process-notice{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.ob-version-dialog{width:min(620px,100%)}
+.ob-version-summary{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 0;border-bottom:1px solid var(--ob-line);margin-bottom:10px}
+.ob-version-summary .ob-rec-btn{margin-inline-start:auto}
+.ob-version-tabs{display:flex;gap:6px;margin:12px 0}
+.ob-version-tabs [aria-selected=true]{border-color:var(--ob-blue);color:var(--ob-blue)}
+.ob-version-fields{display:grid;gap:10px;align-items:start}
+.ob-version-fields select{max-width:100%;min-height:34px;padding:5px 8px;border:1px solid var(--ob-border);border-radius:4px;background:var(--ob-panel)}
+.ob-version-fields>label{font-weight:500}
+.ob-version-check{display:flex;gap:8px;align-items:flex-start;font-weight:400!important}
+.ob-version-check input{width:auto;min-height:auto;margin-top:4px;flex-shrink:0}
+.ob-version-fields p{margin:0;overflow-wrap:anywhere;color:var(--ob-muted)}

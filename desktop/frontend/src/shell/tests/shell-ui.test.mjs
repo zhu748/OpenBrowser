@@ -22,6 +22,7 @@ test('Legacy workbench structure, order and safe unavailable entries; absent obs
  assert.deepEqual([...u.root.querySelectorAll('.ob-shell-automation .ob-shell-navlabel')].map(x=>x.textContent),['窗口同步','AI Agent','模板商城','任务管理','我的模板','API & AI MCP','Skill 管理']);
  assert.equal(u.route('kernels').getAttribute('aria-current'),'page');
  assert(u.button('代理 IP').disabled);u.button('代理 IP').click();assert.deepEqual(calls,[]);
+ assert(!u.route('localapi').disabled);u.route('localapi').click();assert.deepEqual(calls,['localapi']);
  assert(u.root.querySelector('.ob-shell-create').disabled);
  assert(u.root.querySelector('[data-stat=profiles] strong').textContent==='—');
  assert(u.root.querySelector('[data-stat=running] strong').textContent==='—');
@@ -55,7 +56,8 @@ test('Workspace settings menu uses original access path, supports keyboard and h
  trigger.click();await until(()=>u.route('appearance'));
  assert.equal(u.root.querySelector('[role=menu]').getAttribute('aria-label'),'Local Workspace');
  assert.equal(u.root.activeElement,u.route('appearance'));
- u.route('appearance').dispatchEvent(new u.w.KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));assert.equal(u.root.activeElement,u.route('appearance-language'));
+ u.route('appearance').dispatchEvent(new u.w.KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));assert.equal(u.root.activeElement,u.route('localapi-menu'));
+ u.route('localapi-menu').dispatchEvent(new u.w.KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}));assert.equal(u.root.activeElement,u.route('appearance-language'));
  u.route('appearance-language').click();await until(()=>!u.root.querySelector('[role=menu]'));
  assert.deepEqual(calls,['appearance']);
  u.root.querySelector('.ob-shell-create').click();u.root.querySelector('[aria-label="Refresh Interface"]').click();assert.equal(creates,1);assert.equal(refreshes,1);

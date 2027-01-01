@@ -4,7 +4,7 @@ import wordmarkLight from '../../../../Browserapp/frontend/workbench/images/open
 import wordmarkDark from '../../../../Browserapp/frontend/workbench/images/openbrowser-wordmark-dark.svg';
 import {shellLabels,type ShellLocale} from './labels';
 import {ShellIcon,type IconName} from './icons';
-export type ShellSection='kernels'|'profiles'|'groups'|'appearance';
+export type ShellSection='kernels'|'profiles'|'groups'|'appearance'|'localapi';
 export type ShellStats={profileCount?:number;runningCount?:number};
 export type WorkbenchShellProps={
   section:ShellSection;
@@ -39,7 +39,7 @@ export function WorkbenchShell({section,locale,theme,onNavigate,navigationDisabl
   ];
   const automation:Item[]=[
     {title:t.sync,icon:'sync'},{title:'AI Agent',icon:'profile',agent:true},{title:t.templates,icon:'templates'},
-    {title:t.tasks,icon:'tasks'},{title:t.myTemplates,icon:'myTemplates'},{title:'API & AI MCP',icon:'api'},{title:t.skills,icon:'skills'}
+    {title:t.tasks,icon:'tasks'},{title:t.myTemplates,icon:'myTemplates'},{title:'API & AI MCP',icon:'api',route:'localapi'},{title:t.skills,icon:'skills'}
   ];
   const row=(item:Item)=><button key={item.title} className={'ob-shell-navitem'+(item.route===section?' is-current':'')+(item.agent?' ob-shell-agent':'')} type="button"
       data-shell-route={item.route} aria-current={item.route===section?'page':undefined} aria-label={item.route?item.title:item.title+' · '+t.notReady}
@@ -89,7 +89,7 @@ export function WorkbenchShell({section,locale,theme,onNavigate,navigationDisabl
           }}>
             <div className="ob-shell-menu-heading">{t.workspace}</div><hr/>
             {settingsEntry('appearance',t.settings,'settings')}
-            <button type="button" role="menuitem" disabled title={t.notReady}><ShellIcon name="api" size={16}/><span>API & AI MCP</span></button>
+            <button type="button" role="menuitem" data-shell-route="localapi-menu" disabled={navigationDisabled} onClick={()=>navigate('localapi')}><ShellIcon name="api" size={16}/><span>API & AI MCP</span></button>
             <hr/>{settingsEntry('appearance-language',t.language,'language')}{settingsEntry('appearance-theme',t.theme,'theme')}
           </div>}
         </div>

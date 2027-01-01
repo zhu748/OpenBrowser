@@ -2,7 +2,7 @@ import { createRoot } from 'react-dom/client';
 import { StrictMode, useEffect, useState } from 'react';
 import css from '../../../Browserapp/frontend/src/kernels/kernels.css?inline';
 import type { CatalogBinding } from './catalog';
-import { ListKernelVersions, ListInstalledKernels, BeginKernelInstall, GetKernelInstallStatus, CancelKernelInstall, ListProfiles, ListGroups, CreatePreviewGroup, RenamePreviewGroup, CreatePreviewProfile, RenamePreviewProfile, StartPreviewProfile, StopPreviewProfile, ListPreviewProcesses, GetPreviewSettings, UpdatePreviewSettings } from '../wailsjs/go/main/App';
+import { ListKernelVersions, ListInstalledKernels, BeginKernelInstall, GetKernelInstallStatus, CancelKernelInstall, ListProfiles, ListGroups, CreatePreviewGroup, RenamePreviewGroup, CreatePreviewProfile, RenamePreviewProfile, StartPreviewProfile, StopPreviewProfile, ListPreviewProcesses, ListPreviewRecoveries, GetPreviewSettings, UpdatePreviewSettings, ListPreviewBackups, UpdatePreviewProfileKernel, StagePreviewProfileRollback, ApplyPreviewProfileRollback, EnablePreviewLocalAPI, GetPreviewLocalAPIStatus, DisablePreviewLocalAPI } from '../wailsjs/go/main/App';
 import { strings } from './strings';
 import { KernelPage } from './KernelPage';
 import { ProfileGroupPage } from './profiles/ProfileGroupPage';
@@ -13,13 +13,16 @@ import { useAppearance, type AppearanceBinding } from './appearance/useAppearanc
 import { AppearanceSettings } from './appearance/AppearanceSettings';
 import shellCss from './shell/shell.css?inline';
 import { WorkbenchShell, type ShellSection, type ShellStats } from './shell/WorkbenchShell';
+import localAPICss from './localapi/localapi.css?inline';
+import { useLocalAPI, type LocalAPIBinding } from './localapi/useLocalAPI';
+import { LocalAPISettings } from './localapi/LocalAPISettings';
 
-declare global { interface Window { go?:{main?:{App?:Partial<CatalogBinding & ProfileBinding & AppearanceBinding & { ListInstalledKernels:typeof ListInstalledKernels; BeginKernelInstall:typeof BeginKernelInstall; GetKernelInstallStatus:typeof GetKernelInstallStatus; CancelKernelInstall:typeof CancelKernelInstall; }>}} } }
+declare global { interface Window { go?:{main?:{App?:Partial<CatalogBinding & ProfileBinding & AppearanceBinding & LocalAPIBinding & { ListInstalledKernels:typeof ListInstalledKernels; BeginKernelInstall:typeof BeginKernelInstall; GetKernelInstallStatus:typeof GetKernelInstallStatus; CancelKernelInstall:typeof CancelKernelInstall; }>}} } }
 const host = document.getElementById('app')!;
 const shadow = host.shadowRoot ?? host.attachShadow({mode:'open'});
 const style = document.createElement('style');
 // WebKitGTK does not implement :host-context consistently; the desktop host itself carries data-theme.
-style.textContent = css.replaceAll(':host-context([data-theme="dark"])',':host([data-theme="dark"])') + profileCss + appearanceCss + shellCss + `
+style.textContent = css.replaceAll(':host-context([data-theme="dark"])',':host([data-theme="dark"])') + profileCss + appearanceCss + shellCss + localAPICss + `
 .preview-root{width:100%;height:100%;min-width:0;min-height:0;overflow:hidden}.preview-panel{min-height:0;flex:1;overflow:auto}.preview-panel[hidden]{display:none!important}
 `;
 
@@ -46,14 +49,21 @@ const profileBinding:ProfileBinding|undefined=typeof native?.ListProfiles==='fun
   ...(typeof native.StartPreviewProfile==='function'?{StartPreviewProfile}:{}),
   ...(typeof native.StopPreviewProfile==='function'?{StopPreviewProfile}:{}),
   ...(typeof native.ListPreviewProcesses==='function'?{ListPreviewProcesses}:{}),
+  ...(typeof native.ListPreviewRecoveries==='function'?{ListPreviewRecoveries}:{}),
+  ...(typeof native.ListPreviewBackups==='function'?{ListPreviewBackups}:{}),
+  ...(typeof native.UpdatePreviewProfileKernel==='function'?{UpdatePreviewProfileKernel}:{}),
+  ...(typeof native.StagePreviewProfileRollback==='function'?{StagePreviewProfileRollback}:{}),
+  ...(typeof native.ApplyPreviewProfileRollback==='function'?{ApplyPreviewProfileRollback}:{}),
 }:undefined;
 const appearanceBinding:AppearanceBinding|undefined=typeof native?.GetPreviewSettings==='function'&&typeof native?.UpdatePreviewSettings==='function'?{GetPreviewSettings,UpdatePreviewSettings}:undefined;
+const localAPIBinding:LocalAPIBinding|undefined=typeof native?.EnablePreviewLocalAPI==='function'&&typeof native?.GetPreviewLocalAPIStatus==='function'&&typeof native?.DisablePreviewLocalAPI==='function'?{EnablePreviewLocalAPI,GetPreviewLocalAPIStatus,DisablePreviewLocalAPI}:undefined;
 type Section=ShellSection;
 function Preview(){
   const appearance=useAppearance(appearanceBinding);
   const [lang,t]=strings(appearance.locale);
   useEffect(()=>{host.dataset.theme=appearance.theme;document.documentElement.dataset.theme=appearance.theme;document.documentElement.classList.toggle('app-dark',appearance.theme==='dark');document.documentElement.lang=lang;},[appearance.theme,lang]);
   const [section,setSection]=useState<Section>('kernels');
+  const api=useLocalAPI(localAPIBinding,section==='localapi');
   const [mutationBusy,setMutationBusy]=useState(false);
   const [lastRecordsSection,setLastRecordsSection]=useState<'profiles'|'groups'>('profiles');
   const [visitedRecords,setVisitedRecords]=useState(true);
@@ -61,10 +71,11 @@ function Preview(){
   const [stats,setStats]=useState<ShellStats>({});
   const navigate=(next:Section)=>{if(next==='profiles'||next==='groups'){setVisitedRecords(true);setLastRecordsSection(next)};setSection(next)};
   const createProfile=profileBinding?.CreatePreviewProfile&&profileBinding.ListInstalledKernels?()=>{navigate('profiles');setCreateProfileRequest(n=>n+1)}:undefined;
-  return <WorkbenchShell section={section} locale={appearance.locale} theme={appearance.theme} onNavigate={navigate} navigationDisabled={mutationBusy||appearance.phase==='saving'} stats={stats} onCreateProfile={createProfile}>
+  return <WorkbenchShell section={section} locale={appearance.locale} theme={appearance.theme} onNavigate={navigate} navigationDisabled={mutationBusy||appearance.phase==='saving'||api.busy} stats={stats} onCreateProfile={createProfile}>
     <div className="source-page-root preview-panel" hidden={section!=='kernels'}><KernelPage binding={binding} t={t}/></div>
     {visitedRecords&&<div className="preview-panel" hidden={section!=='profiles'&&section!=='groups'}><ProfileGroupPage section={lastRecordsSection} binding={profileBinding} locale={lang} onMutationBusyChange={setMutationBusy} createProfileRequest={createProfileRequest} onStats={setStats}/></div>}
     <div className="preview-panel" hidden={section!=='appearance'}><AppearanceSettings controller={appearance}/></div>
+    <div className="preview-panel" hidden={section!=='localapi'}><LocalAPISettings controller={api} locale={appearance.locale}/></div>
   </WorkbenchShell>;
 }
 root.render(<StrictMode><Preview/></StrictMode>);

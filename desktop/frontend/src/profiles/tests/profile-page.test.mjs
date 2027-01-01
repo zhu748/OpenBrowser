@@ -246,3 +246,122 @@ test('Usage stats report only complete metadata and supervisor observations; unc
   readFails=true;u.buttons().find(b=>b.textContent==='Refresh process status').click();await until(()=>u.root.textContent.includes('Process status read failed'));
   assert.equal(stats.at(-1).runningCount,undefined);
 });
+test('Persisted recovery marker immediately locks affected rows without fabricating process observation',async t=>{
+  const p1=makeProfile(91),p2=makeProfile(92),p3=makeProfile(93);let markers=[{profileId:p1.id,state:'required'},{profileId:p2.id,state:'unknown'}],starts=0,stops=0;const stats=[];
+  const b={ListProfiles:async()=>[p1,p2,p3],ListGroups:async()=>[group],ListPreviewProcesses:async()=>[runStatus(p3.id,'running')],ListPreviewRecoveries:async()=>markers,
+    StartPreviewProfile:async()=>{starts++;throw Error('unexpected')},StopPreviewProfile:async()=>{stops++;throw Error('unexpected')}};
+  const u=setup(t,{section:'profiles',locale:'en',binding:b,onStats:s=>stats.push(s)});
+  await until(()=>u.root.textContent.includes('Recovery required')&&u.root.textContent.includes('Recovery marker state unknown'));
+  const tableRows=[...u.root.querySelectorAll('tbody tr')];
+  assert(tableRows[0].querySelector('.ob-rec-process button').disabled);assert(tableRows[1].querySelector('.ob-rec-process button').disabled);
+  assert(!tableRows[2].querySelector('.ob-rec-process button').disabled);assert.match(tableRows[2].textContent,/Observed running/);
+  assert.doesNotMatch(tableRows[0].textContent,/PID|Observed (exited|running)/);assert.doesNotMatch(tableRows[1].textContent,/PID|Observed (exited|running)/);
+  await until(()=>stats.at(-1)?.profileCount===3);assert.equal(stats.at(-1).runningCount,undefined);
+  tableRows[0].querySelector('.ob-rec-process button').click();assert.equal(starts+stops,0);
+  markers=[];u.buttons().find(b=>b.textContent==='Refresh process status').click();
+  await until(()=>!tableRows[0].querySelector('.ob-rec-process button').disabled&&!tableRows[1].querySelector('.ob-rec-process button').disabled&&stats.at(-1)?.runningCount===1);
+  assert.equal(starts+stops,0);
+});
+test('Recovery marker read error or invalid DTO disables normal operations until a successful scan',async t=>{
+  const row=makeProfile(94);let phase='fail',starts=0;const stats=[];
+  const b={ListProfiles:async()=>[row],ListGroups:async()=>[group],ListPreviewProcesses:async()=>[],ListPreviewRecoveries:async()=>{if(phase==='fail')throw Error('/private/marker/path');if(phase==='invalid')return [{profileId:row.id,state:'unexpected'}];return []},
+    StartPreviewProfile:async()=>{starts++;throw Error('unexpected')},StopPreviewProfile:async()=>{}};
+  const u=setup(t,{section:'profiles',locale:'en',binding:b,onStats:value=>stats.push(value)});
+  await until(()=>u.root.textContent.includes('Recovery marker read failed'));
+  assert(u.buttons().find(b=>b.textContent==='Open Profile').disabled);assert.match(u.query('.ob-rec-process-status').textContent,/state unknown/);
+  assert.doesNotMatch(u.root.innerHTML,/private\/marker\/path/);await until(()=>stats.at(-1)?.profileCount===1);assert.equal(stats.at(-1).runningCount,undefined);
+  phase='invalid';u.buttons().find(b=>b.textContent==='Refresh process status').click();await delay(30);assert(u.buttons().find(b=>b.textContent==='Open Profile').disabled);
+  phase='ok';u.buttons().find(b=>b.textContent==='Refresh process status').click();await until(()=>!u.buttons().find(b=>b.textContent==='Open Profile').disabled&&stats.at(-1)?.runningCount===0);
+  assert.equal(starts,0);
+});
+test('Failed marker refresh preserves a previously required marker even when supervisor list has no record',async t=>{
+  const row=makeProfile(95);let fail=false;
+  const b={ListProfiles:async()=>[row],ListGroups:async()=>[group],ListPreviewProcesses:async()=>[],ListPreviewRecoveries:async()=>{if(fail)throw Error('fixture');return [{profileId:row.id,state:'required'}]},StartPreviewProfile:async()=>{},StopPreviewProfile:async()=>{}};
+  const u=setup(t,{section:'profiles',locale:'en',binding:b});await until(()=>u.root.textContent.includes('Recovery required'));
+  fail=true;u.buttons().find(b=>b.textContent==='Refresh process status').click();await until(()=>u.root.textContent.includes('Recovery marker read failed'));
+  assert.match(u.query('.ob-rec-process-status').textContent,/Recovery required/);assert(u.buttons().find(b=>b.textContent==='Open Profile').disabled);
+  assert.doesNotMatch(u.query('.ob-rec-process-status').textContent,/PID|Observed exited/);
+});
+
+const vDigest=n=>String(n).repeat(64);
+const vProfile=(extra={})=>makeProfile(97,{version:'150.0.1.0',kernelDigest:vDigest(1),revision:5,...extra});
+const vGeneration=(tag,digest,extra={})=>({kernel:'fingerprint-chromium',tag,sha256:digest,state:'verified',prereleaseKnown:true,prerelease:false,...extra});
+const vBackup=(p,extra={})=>({id:id(600),profileId:p.id,family:p.family,version:p.version,kernelDigest:p.kernelDigest,revision:p.revision,bytes:2048,createdAt:'2026-12-01T00:00:00Z',...extra});
+const vReceipt=(p,target,state='published')=>({state,before:p,after:{...p,version:target.tag,kernelDigest:target.sha256,revision:p.revision+1},backup:vBackup(p)});
+function versionBinding(extra={}) {
+ const p=vProfile(),current=vGeneration(p.version,p.kernelDigest);
+ return {ListProfiles:async()=>[p],ListGroups:async()=>[group],ListPreviewProcesses:async()=>[],ListPreviewRecoveries:async()=>[],
+   StartPreviewProfile:async()=>{throw Error('Unexpected launch')},StopPreviewProfile:async()=>{throw Error('Unexpected stop')},
+   ListInstalledKernels:async()=>[current],ListPreviewBackups:async()=>({backups:[],unrecognized:0}),
+   UpdatePreviewProfileKernel:async()=>{throw Error('Unexpected update')},StagePreviewProfileRollback:async()=>{throw Error('Unexpected stage')},ApplyPreviewProfileRollback:async()=>{throw Error('Unexpected apply')},...extra};
+}
+const versionButton=u=>u.buttons().find(b=>b.textContent==='Manage Kernel Version');
+test('Version management is unavailable on active or recovery-marked profiles or without the recovery scan',async t=>{
+ const p=vProfile();let markers=[{profileId:p.id,state:'required'}],observed=[];
+ const b=versionBinding({ListPreviewProcesses:async()=>observed,ListPreviewRecoveries:async()=>markers});
+ const u=setup(t,{section:'profiles',locale:'en',binding:b});
+ await until(()=>versionButton(u)&&u.root.textContent.includes('Recovery required'));
+ assert(versionButton(u).disabled);versionButton(u).click();assert.equal(u.query('[role=dialog]'),null);
+ markers=[];observed=[runStatus(p.id,'running')];u.buttons().find(b=>b.textContent==='Refresh process status').click();await until(()=>u.root.textContent.includes('Observed running'));
+ assert(versionButton(u).disabled);
+ observed=[runStatus(p.id,'exited')];u.buttons().find(b=>b.textContent==='Refresh process status').click();await until(()=>versionButton(u)?.disabled===false);
+ u.open({section:'profiles',locale:'en',binding:{...b,ListPreviewRecoveries:undefined}});
+ await until(()=>versionButton(u)?.disabled===true);assert.equal(u.query('[role=dialog]'),null);
+});
+test('Update only offers strict newer verified same-family generations, requires channel opt-in, and validates receipt',async t=>{
+ const p=vProfile(),current=vGeneration(p.version,p.kernelDigest),stable=vGeneration('151.0.1.0',vDigest(2)),beta=vGeneration('152.0.1.0',vDigest(3),{prerelease:true}),unknown=vGeneration('153.0.1.0',vDigest(4),{prereleaseKnown:false});
+ let row=p,calls=[],finish;const busy=[];
+ const b=versionBinding({ListProfiles:async()=>[row],ListInstalledKernels:async()=>[current,stable,beta,unknown,vGeneration('149.0.1.0',vDigest(5)),vGeneration(p.version,vDigest(6)),vGeneration('154.0.1.0',vDigest(7),{state:'corrupt'}),vGeneration('v154.1',vDigest(8),{kernel:'camoucat'})],
+   UpdatePreviewProfileKernel(...args){calls.push(args);return new Promise(resolve=>{finish=()=>{const receipt=vReceipt(p,unknown);row=receipt.after;resolve(receipt)};})}});
+ const u=setup(t,{section:'profiles',locale:'en',binding:b,onMutationBusyChange:b=>busy.push(b)});
+ await until(()=>versionButton(u)&&!versionButton(u).disabled);versionButton(u).click();
+ await until(()=>u.query('#ob-version-select')?.options.length===4);
+ const picker=u.query('#ob-version-select'),target=[...picker.options].find(o=>o.textContent.startsWith(unknown.tag));assert(target);
+ selectOption(picker,target.value);await until(()=>u.query('#ob-version-beta'));assert(u.buttons().find(b=>b.textContent==='Update selected kernel').disabled);
+ u.query('#ob-version-beta').click();await until(()=>!u.buttons().find(b=>b.textContent==='Update selected kernel').disabled);assert.equal(calls.length,0);
+ u.buttons().find(b=>b.textContent==='Update selected kernel').click();await until(()=>finish);assert.deepEqual(calls,[[p.id,p.revision,unknown.kernel,unknown.sha256,true]]);
+ assert.deepEqual(busy,[true]);assert(u.buttons().find(b=>b.textContent==='Close').disabled);
+ finish();await until(()=>u.root.textContent.includes('Version change published.')&&u.query('tbody').textContent.includes(unknown.tag));
+ assert.equal(calls.length,1);assert.deepEqual(busy,[true,false]);assert(u.buttons().find(b=>b.textContent==='Update selected kernel').disabled);
+});
+test('Rollback preparation does not activate: exact historical generation, separate consent and durability warning',async t=>{
+ const p=vProfile(),current=vGeneration(p.version,p.kernelDigest),prior=vGeneration('149.0.1.0',vDigest(2),{prereleaseKnown:false});
+ const backup=vBackup(p,{id:id(601),version:prior.tag,kernelDigest:prior.sha256,revision:2}),bad=vBackup(p,{id:id(602),version:prior.tag,kernelDigest:vDigest(9),revision:1});
+ const badRevision={...backup,id:id(605),revision:p.revision};const stageID=id(603);let row=p,calls=[];
+ const b=versionBinding({ListProfiles:async()=>[row],ListInstalledKernels:async()=>[current,prior],ListPreviewBackups:async()=>({backups:[backup,bad,badRevision],unrecognized:2}),
+  StagePreviewProfileRollback:async(...args)=>{calls.push(['stage',...args]);return {id:stageID,backup,targetRevision:p.revision,durabilityUncertain:false}},
+  ApplyPreviewProfileRollback:async(...args)=>{calls.push(['apply',...args]);const receipt=vReceipt(p,prior,'published_unconfirmed');row=receipt.after;return receipt}});
+ const u=setup(t,{section:'profiles',locale:'en',binding:b});await until(()=>versionButton(u)&&!versionButton(u).disabled);versionButton(u).click();
+ await until(()=>u.buttons().find(b=>b.textContent==='Rollback Version'&&!b.disabled));u.buttons().find(b=>b.textContent==='Rollback Version').click();
+ await until(()=>u.query('#ob-backup-select')?.options.length===4);
+ const picker=u.query('#ob-backup-select');assert([...picker.options].find(o=>o.value===bad.id).disabled);assert([...picker.options].find(o=>o.value===badRevision.id).disabled);
+ selectOption(picker,backup.id);await until(()=>u.query('#ob-stage-beta'));assert(u.buttons().find(b=>b.textContent==='Prepare rollback copy').disabled);
+ u.query('#ob-stage-beta').click();await until(()=>!u.buttons().find(b=>b.textContent==='Prepare rollback copy').disabled);u.buttons().find(b=>b.textContent==='Prepare rollback copy').click();
+ await until(()=>u.root.textContent.includes('not applied')&&u.query('#ob-apply-consent'));
+ assert.deepEqual(calls,[['stage',p.id,p.revision,backup.id,prior.kernel,prior.sha256,true]]);
+ assert.equal(row.version,p.version);assert(u.buttons().find(b=>b.textContent==='Apply prepared rollback').disabled);
+ u.query('#ob-apply-consent').click();assert(u.buttons().find(b=>b.textContent==='Apply prepared rollback').disabled);
+ u.query('#ob-apply-beta').click();await until(()=>!u.buttons().find(b=>b.textContent==='Apply prepared rollback').disabled);
+ u.buttons().find(b=>b.textContent==='Apply prepared rollback').click();await until(()=>u.root.textContent.includes('Version change published, but disk durability is unconfirmed'));
+ assert.deepEqual(calls[1],['apply',p.id,p.revision,backup.id,stageID,prior.kernel,prior.sha256,true]);assert.equal(calls.length,2);
+ assert(u.buttons().find(b=>b.textContent==='Apply prepared rollback').disabled);assert(u.buttons().find(b=>b.textContent==='Read again').disabled);
+});
+test('Uncertain staged copy is explicitly not applied and does not permit retries',async t=>{
+ const p=vProfile(),prior=vGeneration('149.0.1.0',vDigest(2)),backup=vBackup(p,{version:prior.tag,kernelDigest:prior.sha256,revision:2});let calls=0;
+ const b=versionBinding({ListInstalledKernels:async()=>[vGeneration(p.version,p.kernelDigest),prior],ListPreviewBackups:async()=>({backups:[backup],unrecognized:0}),
+  StagePreviewProfileRollback:async()=>{calls++;return {id:id(604),backup,targetRevision:p.revision,durabilityUncertain:true}}});
+ const u=setup(t,{section:'profiles',locale:'en',binding:b});await until(()=>versionButton(u)&&!versionButton(u).disabled);versionButton(u).click();
+ await until(()=>u.buttons().find(b=>b.textContent==='Rollback Version'&&!b.disabled));u.buttons().find(b=>b.textContent==='Rollback Version').click();
+ await until(()=>u.query('#ob-backup-select')?.options.length===2);selectOption(u.query('#ob-backup-select'),backup.id);
+ await until(()=>!u.buttons().find(b=>b.textContent==='Prepare rollback copy').disabled);u.buttons().find(b=>b.textContent==='Prepare rollback copy').click();
+ await until(()=>u.root.textContent.includes('Rollback has not been applied'));assert.equal(calls,1);assert.equal(u.buttons().find(b=>b.textContent==='Apply prepared rollback'),undefined);assert(u.buttons().find(b=>b.textContent==='Read again').disabled);
+});
+test('Malformed version publication receipt remains unconfirmed and does not retry',async t=>{
+ const p=vProfile(),newer=vGeneration('151.0.1.0',vDigest(2));let calls=0,reads=0;
+ const b=versionBinding({ListProfiles:async()=>{reads++;return [p]},ListInstalledKernels:async()=>[vGeneration(p.version,p.kernelDigest),newer],UpdatePreviewProfileKernel:async()=>{calls++;return {...vReceipt(p,newer),after:{...p,version:newer.tag,kernelDigest:vDigest(9),revision:p.revision+1}}}});
+ const u=setup(t,{section:'profiles',locale:'en',binding:b});await until(()=>versionButton(u)&&!versionButton(u).disabled);versionButton(u).click();
+ await until(()=>u.query('#ob-version-select')?.options.length===2);selectOption(u.query('#ob-version-select'),u.query('#ob-version-select').options[1].value);
+ await until(()=>!u.buttons().find(b=>b.textContent==='Update selected kernel').disabled);u.buttons().find(b=>b.textContent==='Update selected kernel').click();
+ await until(()=>u.root.textContent.includes('Operation result unconfirmed'));
+ assert.equal(calls,1);assert(reads>=2);assert(u.buttons().find(b=>b.textContent==='Update selected kernel').disabled);
+});

@@ -4,7 +4,7 @@ const zh={
   running:'已观测到运行',stopping:'已观测到停止中',exited:'已观测到退出',failed:'已观测到异常结束',
   start:'打开窗口',stop:'停止窗口',starting:'正在请求启动…',stopRequested:'正在请求停止…',
   uncertainStart:'启动结果未确认；不会重复启动。请刷新观测状态。',uncertainStop:'停止结果未确认；不会重复停止。请刷新观测状态。',uncertainObserve:'上次运行进程当前未观测到，无法确认是否退出。',
-  recovery:'需要恢复：先前浏览器清理尚未确认。正常启动/停止已禁用。',refresh:'刷新进程状态',stale:'环境的修订号已变更。请检查刷新后的环境，再明确启动。',exit:'退出代码',pid:'进程号',
+  markerUnknown:'恢复标记状态未知。正常启动/停止已禁用。',markerReadFailed:'无法读取恢复标记。请刷新后再操作。',recovery:'需要恢复：先前浏览器清理尚未确认。正常启动/停止已禁用。',refresh:'刷新进程状态',stale:'环境的修订号已变更。请检查刷新后的环境，再明确启动。',exit:'退出代码',pid:'进程号',
 };
 export type ProcessLabels=typeof zh;
 const en:ProcessLabels={
@@ -13,7 +13,7 @@ const en:ProcessLabels={
   running:'Observed running',stopping:'Observed stopping',exited:'Observed exited',failed:'Observed failed exit',
   start:'Open Profile',stop:'Stop Profile',starting:'Requesting start…',stopRequested:'Requesting stop…',
   uncertainStart:'Start not confirmed; will not repeat. Refresh process status.',uncertainStop:'Stop not confirmed; will not repeat. Refresh process status.',uncertainObserve:'Previously running process not observed now; exit unconfirmed.',
-  recovery:'Recovery required: previous browser cleanup is unconfirmed. Normal start and stop are disabled.',refresh:'Refresh process status',stale:'Profile revision changed. Review the refreshed profile before explicitly starting again.',exit:'Exit code',pid:'PID',
+  markerUnknown:'Recovery marker state unknown. Normal start and stop are disabled.',markerReadFailed:'Recovery marker read failed. Refresh before operating.',recovery:'Recovery required: previous browser cleanup is unconfirmed. Normal start and stop are disabled.',refresh:'Refresh process status',stale:'Profile revision changed. Review the refreshed profile before explicitly starting again.',exit:'Exit code',pid:'PID',
 };
 const ru:ProcessLabels={
   scope:'Только наблюдения диспетчера предпросмотра миграции. Они не подтверждают загрузку страницы или остановку других браузеров.',
@@ -21,7 +21,7 @@ const ru:ProcessLabels={
   running:'Наблюдается работа',stopping:'Наблюдается остановка',exited:'Наблюдается выход',failed:'Наблюдается аварийный выход',
   start:'Открыть окно',stop:'Остановить окно',starting:'Запрос запуска…',stopRequested:'Запрос остановки…',
   uncertainStart:'Запуск не подтверждён; повторять не будем. Обновите статус.',uncertainStop:'Остановка не подтверждена; повторять не будем. Обновите статус.',uncertainObserve:'Ранее запущенный процесс не наблюдается; выход не подтверждён.',
-  recovery:'Требуется восстановление: очистка прежнего процесса не подтверждена. Запуск и остановка отключены.',refresh:'Обновить статус процессов',stale:'Версия профиля изменилась. Проверьте обновлённый профиль перед запуском.',exit:'Код завершения',pid:'PID',
+  markerUnknown:'Статус метки восстановления неизвестен. Запуск и остановка отключены.',markerReadFailed:'Не удалось прочитать метки восстановления. Обновите статус.',recovery:'Требуется восстановление: очистка прежнего процесса не подтверждена. Запуск и остановка отключены.',refresh:'Обновить статус процессов',stale:'Версия профиля изменилась. Проверьте обновлённый профиль перед запуском.',exit:'Код завершения',pid:'PID',
 };
 export function processLabels(locale:string):ProcessLabels{
   const l=locale.toLowerCase().split('-')[0];return l==='en'?en:l==='ru'?ru:zh;

@@ -9,6 +9,9 @@ import {usePreviewProcesses,type ProcessController} from './usePreviewProcesses'
 import {ProcessActionCell} from './ProcessActionCell';
 import {processLabels} from './processLabels';
 import {activeStatus} from './processData';
+import {VersionManager} from './VersionManager';
+import {supportsVersionManagement} from './versionData';
+import {versionLabels} from './versionLabels';
 
 export type Section = 'profiles'|'groups';
 export type ProfileStats={profileCount?:number;runningCount?:number};
@@ -24,13 +27,14 @@ export function ProfileGroupPage(props:ProfileGroupPageProps) {
   return <RecordSection key={props.section} {...props} processes={processes} handledCreateRequest={handledCreateRequest}/>;
 }
 function RecordSection({binding,section,locale,onMutationBusyChange,processes,createProfileRequest,onStats,handledCreateRequest}:ProfileGroupPageProps&{processes:ProcessController;handledCreateRequest:RefObject<number>}){
-  const t=labels(locale),m=mutationLabels(locale),pt=processLabels(locale);
+  const t=labels(locale),m=mutationLabels(locale),pt=processLabels(locale),vt=versionLabels(locale);
   const {snapshot,phase,refresh}=useSnapshot(binding);
   const [draft,setDraft]=useState(''), [query,setQuery]=useState('');
   const [groupSelection,setGroupSelection]=useState<string|null>(null);
   const [detail,setDetail]=useState<Group|null>(null);
   const [editor,setEditor]=useState<DraftKind|null>(null),[mutationBusy,setMutationBusy]=useState(false),[outcome,setOutcome]=useState<Outcome|null>(null);
   const [createUnavailable,setCreateUnavailable]=useState(false);
+  const [versionEditor,setVersionEditor]=useState<Profile|null>(null);
   const statsCallback=useRef(onStats);statsCallback.current=onStats;
   const [requestedPage,setPage]=useState(1), [size,setSize]=useState<number>(10);
   const showProfiles=section==='profiles'||detail!==null;
@@ -58,7 +62,7 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
   const emptyState=phase==='ready'&&snapshot&&total===0;
   const createKind:DraftKind=showProfiles?{kind:'profile',initialGroup:currentGroup??''}:{kind:'group'};
   const actionBusy=mutationBusy||!!processes.pending;
-  const editable=!!snapshot&&phase==='ready'&&!actionBusy;
+  const editable=!!snapshot&&phase==='ready'&&!actionBusy&&!versionEditor;
   const canCreate=editable&&!missingGroup&&supportsMutation(binding,createKind);
   const openEditor=(kind:DraftKind)=>{if(editable&&supportsMutation(binding,kind)){setOutcome(null);setCreateUnavailable(false);setEditor(kind);}};
   const busyChange=(value:boolean)=>{setMutationBusy(value);onMutationBusyChange?.(value);};
@@ -70,19 +74,27 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
     if(section!=='profiles'||typeof createProfileRequest!=='number'||!Number.isSafeInteger(createProfileRequest)||createProfileRequest<=handledCreateRequest.current)return;
     if(phase==='loading'||phase==='idle')return;
     handledCreateRequest.current=createProfileRequest;
-    if(editor)return; // Preserve the user's already-open draft.
+    if(editor||versionEditor)return; // Preserve the user's already-open draft or staged operation.
     if(canCreate){setOutcome(null);setCreateUnavailable(false);setEditor({kind:'profile',initialGroup:currentGroup??''});}
     else setCreateUnavailable(true);
-  },[section,createProfileRequest,handledCreateRequest,phase,canCreate,editor,currentGroup]);
+  },[section,createProfileRequest,handledCreateRequest,phase,canCreate,editor,versionEditor,currentGroup]);
 
   const stats=useMemo<ProfileStats>(()=>{
     if(phase!=='ready'||!snapshot)return {};
     const knownIDs=new Set(snapshot.profiles.map(row=>row.id));
     const active=[...processes.rows.values()].filter(activeStatus);
-    const knownRunning=processes.phase==='ready'&&!processes.pending&&processes.uncertain.size===0&&![...processes.rows.values()].some(row=>row.cleanupUnconfirmed)&&active.every(row=>knownIDs.has(row.profileId));
+    const knownRunning=processes.phase==='ready'&&(processes.recoveryPhase==='ready'||processes.recoveryPhase==='unavailable')&&processes.recoveries.size===0&&!processes.pending&&processes.uncertain.size===0&&![...processes.rows.values()].some(row=>row.cleanupUnconfirmed)&&active.every(row=>knownIDs.has(row.profileId));
     return {profileCount:snapshot.profiles.length,...(knownRunning?{runningCount:active.length}:{})};
-  },[phase,snapshot,processes.phase,processes.pending,processes.rows,processes.uncertain]);
+  },[phase,snapshot,processes.phase,processes.recoveryPhase,processes.recoveries,processes.pending,processes.rows,processes.uncertain]);
   useEffect(()=>{statsCallback.current?.(stats);},[stats.profileCount,stats.runningCount]);
+  // Version changes require a fresh metadata revision, an observed stopped
+  // supervisor state, and a successful persisted recovery scan. Backend
+  // independently holds the data-directory lease throughout the operation.
+  const versionSafe=(row:Profile)=>{
+    const latest=snapshot?.profiles.find(p=>p.id===row.id);
+    return phase==='ready'&&latest?.revision===row.revision&&latest.kernelDigest===row.kernelDigest&&processes.enabled&&processes.phase==='ready'&&processes.recoveryPhase==='ready'&&!processes.pending&&!processes.recoveries.has(row.id)&&!processes.uncertain.has(row.id)&&!activeStatus(processes.rows.get(row.id))&&!processes.rows.get(row.id)?.cleanupUnconfirmed;
+  };
+
 
 
   return <section className="ob-records" aria-label={showProfiles?t.profiles:t.groups}>
@@ -102,9 +114,10 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
       {showProfiles&&<button className="ob-rec-btn ob-rec-icon-btn ob-rec-right" aria-label={t.refresh} title={t.refresh} type="button" disabled={busy||unavailable||actionBusy} onClick={()=>void refresh()}><RefreshIcon/></button>}
     </form>
     <div className="ob-rec-notice" role="note">{supportsAny?m.localOnly:t.pending}</div>
-    {showProfiles&&processes.enabled&&<div className="ob-rec-notice ob-rec-process-notice">
+    {showProfiles&&(processes.enabled||processes.recoveryPhase!=='unavailable')&&<div className="ob-rec-notice ob-rec-process-notice">
       <span>{pt.scope}</span><button className="ob-rec-btn" disabled={actionBusy} onClick={()=>void processes.refresh()}>{pt.refresh}</button>
     </div>}
+    {showProfiles&&processes.recoveryPhase==='error'&&<p role="alert" className="ob-rec-error">{pt.markerReadFailed}</p>}
     {showProfiles&&processes.phase==='error'&&<p role="alert" className="ob-rec-error">{pt.readFailed}</p>}
     {showProfiles&&processes.stale&&<p role="alert" className="ob-rec-error">{pt.stale}</p>}
     {createUnavailable&&<p className="ob-rec-error" role="alert">{m.creationUnavailable}</p>}
@@ -116,9 +129,9 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
             [t.groupInfo,t.operation,t.groupCount,t.other].map((x,i)=><th key={i} scope="col">{x}</th>)}</tr></thead>
         <tbody>{showProfiles?(visible as Profile[]).map(row=><tr key={row.id}>
           <td>{t.notKnown}</td><th scope="row"><span className="ob-rec-name">{row.name}</span><small title={t.version} className="ob-rec-version">{row.family==='chromium'?'Chromium':'Firefox'} {row.version}</small></th>
-          <td><ProcessActionCell row={row} controller={processes} t={pt} locked={mutationBusy||!!editor} profileReady={phase==='ready'} refreshProfiles={()=>void refresh()}/></td><td>{t.notKnown}</td><td>{t.notKnown}</td>
+          <td><ProcessActionCell row={row} controller={processes} t={pt} locked={mutationBusy||!!editor||!!versionEditor} profileReady={phase==='ready'} refreshProfiles={()=>void refresh()}/></td><td>{t.notKnown}</td><td>{t.notKnown}</td>
           <td><span className="ob-rec-group-chip"><GroupIcon/>{row.groupId===''?t.unassigned:(byGroup.get(row.groupId)??t.unknownGroup)}</span></td>
-          <td>{t.notKnown}</td><td><button className="ob-rec-btn" disabled={!editable||!supportsMutation(binding,{kind:'profile',row})} onClick={()=>openEditor({kind:'profile',row})}>{m.rename}</button></td>
+          <td>{t.notKnown}</td><td><button className="ob-rec-btn" disabled={!editable||!supportsMutation(binding,{kind:'profile',row})} onClick={()=>openEditor({kind:'profile',row})}>{m.rename}</button>{supportsVersionManagement(binding,row)&&<button className="ob-rec-btn" disabled={!editable||!versionSafe(row)||!!editor} title={!versionSafe(row)?vt.unsafe:vt.title} onClick={()=>setVersionEditor(row)}>{vt.title}</button>}</td>
         </tr>):(visible as Group[]).map(row=><tr key={row.id}>
           <th scope="row"><span className="ob-rec-group-name"><GroupIcon/>{row.name}</span></th><td><button className="ob-rec-btn" disabled={actionBusy} onClick={()=>openGroup(row)}>{t.details}</button></td>
           <td>{groupCounts.get(row.id)??0}</td><td><button className="ob-rec-btn" disabled={!editable||!supportsMutation(binding,{kind:'group',row})} onClick={()=>openEditor({kind:'group',row})}>{m.renameGroup}</button></td>
@@ -136,6 +149,7 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
       <button className="ob-rec-btn" disabled={!snapshot||page<=1} onClick={()=>setPage(page-1)}>{t.previous}</button>
       <button className="ob-rec-btn" disabled={!snapshot||page>=pages} onClick={()=>setPage(page+1)}>{t.next}</button>
     </footer>
+    {versionEditor&&binding&&<VersionManager binding={binding} profile={versionEditor} locale={locale} safe={versionSafe(versionEditor)} onClose={()=>setVersionEditor(null)} onBusy={busyChange} onReconcile={()=>{void refresh();void processes.refresh();}}/>}
     {editor&&<DraftEditor draft={editor} binding={binding} groups={snapshot?.groups??[]} t={t} m={m} onClose={()=>setEditor(null)} onOutcome={done} onBusy={busyChange}/>}
   </section>;
 }

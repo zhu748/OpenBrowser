@@ -71,3 +71,50 @@ name because the new DTO lacks historical display metadata. Complex profile edit
 were compared in this environment, and all native visual checks remain blockers.
 
 After building, also run node --test src/profiles/tests/profile-entry.test.mjs to verify generated bindings and root navigation locks.
+
+Optional ListPreviewRecoveries() reports persisted preview profile IDs with
+required/unknown recovery markers after a host restart. It is a separate,
+read-only observation, not a process status. No PID, exit state or elapsed time
+is inferred from these records. A reported required/unknown marker locks the
+affected row and makes running count unknown; a failed/malformed scan retains
+previous markers and disables normal process commands until a successful read.
+When the method is unavailable, existing supervisor-only behavior remains
+unchanged. On initial, explicit refresh and post-command reconciliation both
+lists are read; the active-process poll rechecks markers on relevant state
+changes or unknown previous reads (unresolved command state at a limited
+rate), not on every active-status tick. The marker scan is informational;
+this UI never removes a marker or pretends to perform recovery.
+
+## Profile version transitions
+
+The optional version-management methods are ListPreviewBackups(profileID),
+UpdatePreviewProfileKernel(id, revision, kernel, digest, acceptPrerelease),
+StagePreviewProfileRollback(id, revision, backupID, kernel, digest,
+acceptPrerelease), and ApplyPreviewProfileRollback(id, revision, backupID,
+stageID, kernel, digest, acceptPrerelease). ProfileView's kernelDigest is a
+public installed-generation checksum, not a private data-directory identity.
+All actions remain unavailable for profiles lacking this digest, unavailable
+or stale metadata, active/uncertain supervisor state, incomplete recovery
+scan, or any recovery marker. The backend independently holds the stopped
+data directory lease; these are frontend eligibility checks, not authority.
+
+The draft verifies the exact current installed generation and offers only
+strictly newer, verified same-family targets for update. Ordering follows
+the backend's strict uint32 upstream tag grammar, not string sorting.
+Unknown and prerelease channels require an explicit opt-in. Rollback
+requires an older backup revision and version whose exact target digest
+and tag are installed and verified. The backup inventory is metadata only;
+the backend revalidates its contents. Stage and apply are separate user
+actions, with independent apply consent (and a new nonstable opt-in).
+Preparing a rollback copy never activates it or starts a browser. Update
+and apply publish a new data generation and preserve the prior data and
+backup. No automatic delete, launch, retry, or version switch is added.
+
+Receipts are checked against original identity, revision, pin and expected
+target. A mismatched or unknown result, stale revision, or published but
+unconfirmed durability triggers a fresh read of metadata, locks the old
+dialog, and requires closing/reopening to review before any new operation.
+A staged copy with uncertain durability is not eligible for apply. Backend
+paths, private data IDs and raw error details are neither queried nor
+rendered. Synthetic DOM tests cover these controls; real verified browser data
+and native modal visual comparison remain separate acceptance gates.

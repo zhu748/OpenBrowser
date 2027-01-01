@@ -43,3 +43,19 @@ export function reconcile(previous:Observation,rows:Map<string,ProcessStatus>):O
   }
   return {rows,uncertain};
 }
+
+// Persisted recovery markers are not process observations. Never synthesize
+// a PID, start time, or terminal state from a marker record.
+export type RecoveryState='required'|'unknown';
+export function parseRecoveryList(raw:unknown):Map<string,RecoveryState>{
+  if(raw===null)return new Map();
+  if(!Array.isArray(raw)||raw.length>10000)throw new Error('Invalid recovery marker list');
+  const rows=new Map<string,RecoveryState>();
+  for(const item of raw){
+    if(typeof item!=='object'||item===null)throw new Error('Invalid recovery marker');
+    const r=item as Record<string,unknown>;
+    if(!validID(r.profileId)||(r.state!=='required'&&r.state!=='unknown')||rows.has(r.profileId))throw new Error('Invalid recovery marker');
+    rows.set(r.profileId,r.state);
+  }
+  return rows;
+}
