@@ -247,6 +247,9 @@ func (s *Store) ApplyReviewedGroupBatchContext(ctx context.Context, batch Review
 	for _, p := range s.state.Profiles {
 		reservedIDs[p.ID], reservedIDs[p.DataDirID] = true, true
 	}
+	for _, p := range s.state.ProfileImports {
+		reservedIDs[p.TargetProfileID] = true
+	}
 	for id := range s.state.RetiredDataDirs {
 		reservedIDs[id] = true
 	}

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -283,7 +284,7 @@ func (s *Store) newID() (string, error) {
 		if _, ok := s.state.Profiles[id]; ok {
 			continue
 		}
-		if s.state.RetiredDataDirs[id] || s.state.previouslyImportedGroupID(id) {
+		if s.state.RetiredDataDirs[id] || s.state.previouslyImportedGroupID(id) || s.state.previouslyImportedProfileID(id) {
 			continue
 		}
 		exists := false
@@ -468,6 +469,19 @@ func (s *Store) CreateProfile(d ProfileDraft) (Profile, error) {
 	if e := s.checkState(); e != nil {
 		return Profile{}, e
 	}
+	return s.createProfileLocked(context.Background(), d, nil)
+}
+
+// createProfileLocked shares the existing private, exclusive data directory
+// allocation and atomic state proof. Only the trusted reviewed import path
+// passes provenance; its immutable receipt and new record publish together.
+func (s *Store) createProfileLocked(ctx context.Context, d ProfileDraft, reviewed *ReviewedProfileImport) (Profile, error) {
+	if ctx == nil {
+		return Profile{}, ErrInvalid
+	}
+	if e := ctx.Err(); e != nil {
+		return Profile{}, e
+	}
 	if e := s.validateDraft(d); e != nil {
 		return Profile{}, e
 	}
@@ -487,6 +501,9 @@ func (s *Store) CreateProfile(d ProfileDraft) (Profile, error) {
 		}
 		if dataID == id {
 			continue
+		}
+		if e = ctx.Err(); e != nil {
+			return Profile{}, e
 		}
 		e = s.data.Mkdir(dataID, 0700)
 		if errors.Is(e, os.ErrExist) {
@@ -530,10 +547,42 @@ func (s *Store) CreateProfile(d ProfileDraft) (Profile, error) {
 	p := Profile{ID: id, ProfileDraft: d, DataDirID: dataID, Revision: 1}
 	next := s.state.copy()
 	next.Profiles[id] = p
+	if reviewed != nil {
+		if next.ProfileImports == nil {
+			next.ProfileImports = make(profileImportLedger)
+		}
+		next.ProfileImports[reviewed.SourceKey] = profileImportProofFor(*reviewed, p)
+	}
 	// An unpublished failure may leave a private empty directory. Never reuse
 	// or delete it speculatively; a later allocation uses exclusive mkdir.
-	validate := func() error { _, e := s.visibleDataDirectory(dataID, info, true); return e }
-	if err := s.commit(next, validate); err != nil && !errors.Is(err, ErrDurabilityUncertain) {
+	validate := func() error {
+		if _, e := s.visibleDataDirectory(dataID, info, true); e != nil {
+			return e
+		}
+		if reviewed != nil {
+			// The imported profile must contain no browser or identity data.
+			// Reopen the exact owned directory for every proof: a reused
+			// directory enumeration offset could overlook inserted entries.
+			dir, e := s.data.Open(dataID)
+			if e != nil {
+				return e
+			}
+			defer dir.Close()
+			st, e := dir.Stat()
+			if e != nil || !privateCandidateDir(st) || !os.SameFile(info, st) {
+				return ErrCorrupt
+			}
+			rows, e := dir.ReadDir(1)
+			if len(rows) != 0 || !errors.Is(e, io.EOF) {
+				return ErrCorrupt
+			}
+			if _, e = s.visibleDataDirectory(dataID, info, true); e != nil {
+				return e
+			}
+		}
+		return nil
+	}
+	if err := s.commitContext(ctx, next, validate); err != nil && !errors.Is(err, ErrDurabilityUncertain) {
 		return Profile{}, err
 	} else {
 		s.activeDirs[dataID] = active

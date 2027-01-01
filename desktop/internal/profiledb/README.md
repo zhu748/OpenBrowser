@@ -42,3 +42,14 @@
 ## 每个环境的启动页请求
 
 `SetProfileOpenBlankPage(id, expectedRevision, wanted)` 保存一个布尔的、明确选择的下次启动参数。省略字段或 `false` 表示保留浏览器原生启动行为。`true` 只请求固定的本地 `about:blank`；不修改原生浏览器设置，不接受网址、命令、脚本、标识或任意参数，不启动/关闭现有进程。归档环境不能修改；旧 revision 拒绝；相同值不重写。更新仅影响此环境的字段与 revision，不改变其他环境、数据目录和内核锁定。后续 COW 及回滚保留该设置；在更新设置前准备的旧 generation candidate 因 revision 不一致而拒绝提交。Schema 2 仍可读取旧快照的缺省字段；显式 `null`、非布尔、重复字段拒绝。运行态实际页面由浏览器决定，需另行原生验证，不能把参数传递测试视为浏览器页面验证。
+
+## 逐条复核的旧环境空元数据导入
+
+`InspectReviewedProfileImport(sourceKey, sourceSHA256, planSHA256, sourceRow)` 和 `ApplyReviewedProfileImportContext(ctx, ReviewedProfileImport)` 只供可信 Go 迁移编排调用，不直接绑定前端。外层必须从已验证的本地冻结源产生稳定域分隔旧 ID 摘要、复核源/计划/行及精确安装代（归档 SHA 与展开树 SHA）。来源键跨快照永久保留；原始旧 ID、不需要的旧数据、浏览器配置、Cookie、凭据/扩展等不传入此存储。若缺可信旧库命名空间，同一个规范旧 ID 的重复来源应保守拒绝重建。
+
+- 新导入仅包含已复核名称、明确目标分组、所选的内核系列与安装代锁定。分组存在且 revision 精确一致；未分组要求 revision 0。与现有活动或归档环境名称 NFC/case/trim 等价时拒绝，不合并或覆盖。
+- 和普通新建共享独占随机 profile/data ID 分配。一笔 `commitContext` 同时发布新 Profile 和不可变 `profileImports` receipt；发布前后从受控根重新打开核对数据目录身份与**空目录**，不接受任何旧浏览器文件，不启动浏览器。不清理无法确证的未引用目录或文件。
+- receipt 保留已实际导入的来源摘要、行号、review/安装树摘要、随机目标 ID、初始 DataDirID 与 DTO 摘要；源名称不在 ledger 重新存储。旧源重新出现时只返回原实际来源 receipt 和当前元数据状态 (`present_unchanged`、`modified`、`archived`、`missing`)，`exactSource` 指当前源三元组是否与原 receipt 一致。即使目标改名、回滚、归档或删除，仍不重建、不复活、不申请新目录。`present_unchanged` 仅指 profile 元数据未变，不代表浏览器数据仍为空。
+- schema 2 缺省 `profileImports` 与旧版兼容；显式 null / 空 ledger / 缺失或未知 proof 字段 / 非规范 sourceRow / 标识冲突视为损坏。既存 ledger 在所有后续 commit 保留；已删除导入 profile ID 也永久禁止重新分配或被 reviewed group stage 复用。仅确认可见发布才返回 created；Windows 新发布提示 `ErrDurabilityUncertain`（无可移植目录 fsync），其他发布不确认返回空结果并要求人工重新观察，不自动重试。
+
+`go test -race -run '^TestReviewedProfileImport' ./internal/profiledb` 覆盖导入后真实重开、跨快照重复、归档/改名/删除、源冲突、目标组陈旧、并发同源、空目录 proof、取消、可见/不可确认发布及损坏 receipt。平台交叉编译不等同于真实 native 文件系统验收。

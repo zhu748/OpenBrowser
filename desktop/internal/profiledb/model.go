@@ -95,6 +95,9 @@ type snapshot struct {
 	// byte-compatible. Older previews refuse the new field rather than
 	// dropping proof. It contains no raw names or credentials.
 	GroupImports groupImportLedger `json:"groupImports,omitempty"`
+	// Immutable deduplication and original receipt for explicitly reviewed
+	// imported metadata-only profiles; no original source ID or payload.
+	ProfileImports profileImportLedger `json:"profileImports,omitempty"`
 }
 
 func emptySnapshot() snapshot {
@@ -112,6 +115,7 @@ func (s snapshot) copy() snapshot {
 		n.RetiredDataDirs[id] = v
 	}
 	n.GroupImports = copyGroupImports(s.GroupImports)
+	n.ProfileImports = copyProfileImports(s.ProfileImports)
 	return n
 }
 func validName(name string) bool {
@@ -178,5 +182,5 @@ func (s snapshot) validate() bool {
 		}
 		dirs[p.DataDirID] = true
 	}
-	return s.validateGroupImports()
+	return s.validateGroupImports() && s.validateProfileImports()
 }
