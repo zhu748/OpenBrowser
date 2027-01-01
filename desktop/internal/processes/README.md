@@ -46,7 +46,15 @@ process by reading a PID from disk.
   still needed. Windows creates the browser suspended, assigns it to a
   kill-on-close job, and resumes it only after containment; if the host crashes,
   closure of its job handle causes OS termination of the contained job.
-  Native Windows cleanup is not yet verified.
+  Before Windows spawn we flush the same pending marker to disk. Normal
+  shutdown closes the owned leader process handle, explicitly terminates
+  remaining job members, and queries job accounting until active process
+  count is zero (bounded) before clearing the marker. Host crash/uncertain
+  cleanup leaves the marker, because kill-on-close does not imply that all
+  asynchronous termination finished at lease release. A host that dies in the
+  tiny suspended CreateProcess-before-job-assignment interval may also leave
+  an unassigned suspended process; the marker still gates all reuse. Windows directory-entry
+  power-loss durability is not claimed; native CI validation is required.
 - These are not security boundaries for hostile executables. If the watchdog
   is itself killed, a detached Unix descendant survives a host crash, or the
   filesystem cannot durably record recovery state, do not claim automatic
@@ -54,7 +62,13 @@ process by reading a PID from disk.
   bypassed.
 - The event stream is bounded. If a subscriber falls behind, it receives the
   latest event instead of blocking starts/exits; a sequence gap means refresh
-  List. Status history is bounded to 128 terminal profiles plus active ones.
+  List. Status history is bounded to 128 resolved terminal profiles plus active
+  and unresolved ones.
+- Trusted profile backup code calls AcquireStoppedDataLease for the exact
+  direct managed directory, and keeps the returned closer throughout the
+  snapshot. The lock prevents concurrent managed browser launch, and the
+  recovery marker is checked after acquiring the lease. This does not lock
+  unrelated third-party applications.
 
 Run the native-process contract (no network, real disposable subprocesses):
 `go test -race ./internal/processes` from the desktop module. Windows/macOS

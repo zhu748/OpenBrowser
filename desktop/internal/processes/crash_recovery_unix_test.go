@@ -101,7 +101,26 @@ func TestWatchdogCrashLeavesPersistentAdmissionGate(t *testing.T) {
 	if err := watchdog.Kill(); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "supervisor notes lost caregiver", func() bool { st, _ := e.s.Status(spec.ProfileID); return st.State == Failed })
+	e.expectRecoveryOnShutdown = true
+	eventually(t, "supervisor notes lost caregiver", func() bool { st, _ := e.s.Status(spec.ProfileID); return st.State == Failed && st.CleanupUnconfirmed })
+	liveLease, err := os.OpenFile(filepath.Join(spec.DataDir, "helper.lease"), os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaseErr := lockFile(liveLease)
+	_ = liveLease.Close()
+	if !errors.Is(leaseErr, ErrBusy) {
+		t.Fatalf("expected live fixture after watchdog loss, got %v", leaseErr)
+	}
+	if err := e.s.Stop(t.Context(), spec.ProfileID); !errors.Is(err, ErrRecoveryRequired) {
+		t.Fatalf("Stop falsely claimed unknown browser was stopped: %v", err)
+	}
+	if _, err := e.s.Start(t.Context(), spec); !errors.Is(err, ErrRecoveryRequired) {
+		t.Fatalf("manager permitted duplicate after uncertain cleanup: %v", err)
+	}
+	if err := e.s.Shutdown(t.Context()); !errors.Is(err, ErrRecoveryRequired) {
+		t.Fatalf("Shutdown falsely claimed cleanup: %v", err)
+	}
 	if _, err := os.Lstat(filepath.Join(spec.DataDir, pendingMarker)); err != nil {
 		t.Fatalf("uncertain cleanup did not persist marker: %v", err)
 	}

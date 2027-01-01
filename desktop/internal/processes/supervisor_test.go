@@ -130,8 +130,9 @@ func fixture(args []string) int {
 }
 
 type env struct {
-	s         *Supervisor
-	k, d, exe string
+	s                        *Supervisor
+	k, d, exe                string
+	expectRecoveryOnShutdown bool
 }
 
 func setup(t *testing.T) *env {
@@ -151,28 +152,47 @@ func setup(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Link(src, exe); err != nil {
-		b, err := os.ReadFile(src)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(exe, b, 0700); err != nil {
-			t.Fatal(err)
-		}
+	// A hardlink is not an independent fixture: on NTFS it points to the
+	// running Go test image, so even a fixture that was never launched
+	// cannot be unlinked until this test runner exits. Copy the image on
+	// all platforms, so cleanup actually tests the supervised subprocesses.
+	b, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(exe, b, 0700); err != nil {
+		t.Fatal(err)
+	}
+	original, err := os.Stat(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied, err := os.Stat(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if os.SameFile(original, copied) {
+		t.Fatal("fixture unexpectedly aliases running test image")
 	}
 	s, err := New(k, d)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s.grace = 120 * time.Millisecond
+	e := &env{s: s, k: k, d: d, exe: exe}
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		defer cancel()
-		if err := s.Shutdown(ctx); err != nil {
+		err := s.Shutdown(ctx)
+		if e.expectRecoveryOnShutdown {
+			if !errors.Is(err, ErrRecoveryRequired) {
+				t.Errorf("expected unresolved cleanup, got %v", err)
+			}
+		} else if err != nil {
 			t.Errorf("cleanup: %v", err)
 		}
 	})
-	return &env{s, k, d, exe}
+	return e
 }
 func (e *env) spec(t *testing.T, id, mode string, f Family) LaunchSpec {
 	t.Helper()
@@ -300,7 +320,13 @@ func TestCrashRecordedAndRestartAllowed(t *testing.T) {
 	if _, err := e.s.Start(t.Context(), spec); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "crash is visible", func() bool { v, _ := e.s.Status(spec.ProfileID); return v.State == Failed && v.ExitCode == 17 })
+	eventually(t, "crash is visible", func() bool {
+		v, _ := e.s.Status(spec.ProfileID)
+		return v.State == Failed && v.ExitCode == 17 && !v.CleanupUnconfirmed
+	})
+	if err := e.s.Stop(t.Context(), spec.ProfileID); err != nil {
+		t.Fatalf("confirmed ordinary nonzero exit should be stoppable: %v", err)
+	}
 	if err := os.Remove(filepath.Join(spec.DataDir, "mode")); err != nil {
 		t.Fatal(err)
 	}
@@ -333,6 +359,11 @@ func TestTreeDiesWhenLeaderStopsOrExits(t *testing.T) {
 			}
 			defer f.Close()
 			eventually(t, "descendant released its OS lock", func() bool { return lockFile(f) == nil })
+			// On Windows this proves that all owned processes released the
+			// executable image after terminal status; never retry or ignore.
+			if err := os.Remove(e.exe); err != nil {
+				t.Fatalf("child image still in use after confirmed exit: %v", err)
+			}
 		})
 	}
 }
@@ -455,4 +486,14 @@ func crashHostFixture(args []string) int {
 		return 34
 	}
 	return 0
+}
+
+// A never-started browser fixture must be removable before the test host
+// itself exits. This catches NTFS image-lock aliasing independently of job
+// cleanup, rather than masking TempDir RemoveAll failures with retries.
+func TestIndependentFixtureImageCanBeRemovedWhileHostRuns(t *testing.T) {
+	e := setup(t)
+	if err := os.Remove(e.exe); err != nil {
+		t.Fatalf("independent fixture remains locked: %v", err)
+	}
 }

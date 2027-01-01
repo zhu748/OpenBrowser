@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -19,6 +20,7 @@ var (
 	createJob    = kernel32.NewProc("CreateJobObjectW")
 	setJob       = kernel32.NewProc("SetInformationJobObject")
 	assignJob    = kernel32.NewProc("AssignProcessToJobObject")
+	queryJob     = kernel32.NewProc("QueryInformationJobObject")
 	terminateJob = kernel32.NewProc("TerminateJobObject")
 	resumeThread = kernel32.NewProc("ResumeThread")
 	lockFileEx   = kernel32.NewProc("LockFileEx")
@@ -26,9 +28,10 @@ var (
 )
 
 type child struct {
-	id        int
-	mu        sync.Mutex
-	proc, job syscall.Handle
+	id           int
+	mu           sync.Mutex
+	proc, job    syscall.Handle
+	recoveryRoot *os.Root
 }
 
 func (p *child) pid() int { return p.id }
@@ -87,17 +90,43 @@ func spawn(ctx context.Context, req launchRequest, args []string, _ *os.File) (*
 	if ok == 0 {
 		return nil, errors.Join(fmt.Errorf("configure browser job: %w", e), syscall.CloseHandle(job))
 	}
+	// Record pending ownership before CreateProcess. On host death the
+	// kernel requests job termination, but lease release and completion of
+	// all asynchronous process termination are not one atomic operation.
+	// A fresh manager/snapshot cannot simply assume the job already exited.
+	root, err := os.OpenRoot(req.Spec.DataDir)
+	if err != nil {
+		return nil, errors.Join(err, syscall.CloseHandle(job))
+	}
+	if err := prepareRecovery(root); err != nil {
+		return nil, errors.Join(err, root.Close(), syscall.CloseHandle(job))
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, errors.Join(err, confirmRecovery(root), root.Close(), syscall.CloseHandle(job))
+	}
 	var si syscall.StartupInfo
 	si.Cb = uint32(unsafe.Sizeof(si))
 	var pi syscall.ProcessInformation
 	// Suspended launch is essential: starting normally and attaching a job
 	// afterwards lets the browser create untracked children in that window.
 	if err := syscall.CreateProcess(app, cmd, nil, nil, false, 0x4, nil, cwd, &si, &pi); err != nil {
-		return nil, errors.Join(err, syscall.CloseHandle(job))
+		return nil, errors.Join(err, confirmRecovery(root), root.Close(), syscall.CloseHandle(job))
 	}
 	abort := func(cause error) (*child, error) {
+		// TerminateProcess is asynchronous. Confirm the suspended child
+		// exited before releasing process/job ownership and its profile lease.
 		term := syscall.TerminateProcess(pi.Process, 1)
-		return nil, errors.Join(cause, term, syscall.CloseHandle(pi.Thread), syscall.CloseHandle(pi.Process), syscall.CloseHandle(job))
+		result, waitErr := syscall.WaitForSingleObject(pi.Process, 2000)
+		if waitErr == nil && result != syscall.WAIT_OBJECT_0 {
+			waitErr = fmt.Errorf("aborted browser exit not confirmed (wait result %d)", result)
+		}
+		cleanupErr := errors.Join(term, waitErr, syscall.CloseHandle(pi.Thread), syscall.CloseHandle(pi.Process), terminateOwnedJob(job), syscall.CloseHandle(job))
+		if cleanupErr == nil {
+			cleanupErr = confirmRecovery(root)
+		} else {
+			cleanupErr = errors.Join(ErrRecoveryRequired, cleanupErr)
+		}
+		return nil, errors.Join(cause, cleanupErr, root.Close())
 	}
 	ok, _, e = assignJob.Call(j, uintptr(pi.Process))
 	if ok == 0 {
@@ -108,9 +137,9 @@ func spawn(ctx context.Context, req launchRequest, args []string, _ *os.File) (*
 		return abort(fmt.Errorf("resume browser thread: %w", e))
 	}
 	if err := syscall.CloseHandle(pi.Thread); err != nil {
-		return nil, errors.Join(err, syscall.CloseHandle(job), syscall.CloseHandle(pi.Process))
+		return abort(err)
 	}
-	return &child{id: int(pi.ProcessId), proc: pi.Process, job: job}, nil
+	return &child{id: int(pi.ProcessId), proc: pi.Process, job: job, recoveryRoot: root}, nil
 }
 
 // Load User32 only from the system directory. One callback is shared for all
@@ -170,10 +199,60 @@ func (p *child) force() error {
 	}
 	return nil
 }
+
+// JobObjectBasicAccountingInformation is a fixed-layout Windows struct.
+// Unlike process-ID enumeration, its ActiveProcesses count concerns only
+// our job, and does not depend on stale PIDs or unrelated host processes.
+type jobAccounting struct {
+	Times                    [4]int64
+	TotalPageFaultCount      uint32
+	TotalProcesses           uint32
+	ActiveProcesses          uint32
+	TotalTerminatedProcesses uint32
+}
+
+func activeJobProcesses(job syscall.Handle) (uint32, error) {
+	var info jobAccounting
+	ok, _, err := queryJob.Call(uintptr(job), 1, uintptr(unsafe.Pointer(&info)), unsafe.Sizeof(info), 0)
+	if ok == 0 {
+		return 0, fmt.Errorf("query owned browser job: %w", err)
+	}
+	return info.ActiveProcesses, nil
+}
+func terminateOwnedJob(job syscall.Handle) error {
+	n, err := activeJobProcesses(job)
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return nil
+	}
+	ok, _, termErr := terminateJob.Call(uintptr(job), 1)
+	if ok == 0 {
+		// The last process may have exited between querying and terminating.
+		if n, qerr := activeJobProcesses(job); qerr == nil && n == 0 {
+			return nil
+		}
+		return fmt.Errorf("terminate remaining browser job: %w", termErr)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		n, err := activeJobProcesses(job)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("owned browser job still has %d active processes; cleanup not confirmed", n)
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+}
 func (p *child) wait() (int, error) {
 	result, err := syscall.WaitForSingleObject(p.proc, syscall.INFINITE)
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	code := -1
 	if err == nil && result == syscall.WAIT_OBJECT_0 {
 		var c uint32
@@ -185,10 +264,20 @@ func (p *child) wait() (int, error) {
 	} else if err == nil {
 		err = fmt.Errorf("unexpected browser wait result %d", result)
 	}
-	// Closing the last job handle terminates descendants even when the
-	// original process crashed. No PID scans or child command lines required.
-	err = errors.Join(err, syscall.CloseHandle(p.job), syscall.CloseHandle(p.proc))
-	p.job = 0
+	// Transfer ownership of the handles to this waiter; stop requests no
+	// longer need to target a numeric PID or wait on the cleanup mutex.
+	proc, job := p.proc, p.job
 	p.proc = 0
+	p.job = 0
+	p.mu.Unlock()
+	// Windows decrements ActiveProcesses when the process exits AND all
+	// references to it are released. Close our leader handle first, then
+	// terminate remaining owned processes and confirm active count is zero.
+	// Kill-on-close remains a last-resort safety net on failures/host crashes.
+	err = errors.Join(err, syscall.CloseHandle(proc), terminateOwnedJob(job), syscall.CloseHandle(job))
+	if err == nil {
+		err = confirmRecovery(p.recoveryRoot)
+	}
+	err = errors.Join(err, p.recoveryRoot.Close())
 	return code, err
 }

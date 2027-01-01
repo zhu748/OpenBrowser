@@ -238,7 +238,7 @@ func runWatchdog(control, output, lease *os.File) error {
 		return err
 	}
 	defer root.Close()
-	f, err := root.Open(".openbrowser-supervisor.lock")
+	f, err := root.Open(leaseName)
 	if err != nil {
 		return err
 	}

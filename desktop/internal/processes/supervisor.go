@@ -62,6 +62,9 @@ type Status struct {
 	// ExitCode is meaningful only in a terminal state; -1 denotes a signal or an unknown exit code.
 	ExitCode int    `json:"exitCode"`
 	Detail   string `json:"detail,omitempty"`
+	// CleanupUnconfirmed means ownership could not be safely resolved; a failed
+	// exit code alone does not set this flag. Do not present it as stopped.
+	CleanupUnconfirmed bool `json:"cleanupUnconfirmed,omitempty"`
 }
 
 type Event struct {
@@ -79,6 +82,11 @@ type run struct {
 	dir       string
 }
 
+type unresolvedRun struct {
+	status Status
+	dir    string
+}
+
 const recentLimit = 128
 
 type Supervisor struct {
@@ -89,6 +97,7 @@ type Supervisor struct {
 	grace                time.Duration
 	closed               bool
 	active               map[string]*run
+	unresolved           map[string]unresolvedRun
 	recent               []Status
 	subs                 map[chan Event]struct{}
 	sequence             uint64
@@ -107,7 +116,7 @@ func New(kernelRoot, dataRoot string) (*Supervisor, error) {
 		return nil, errors.New("kernel and user data roots must be disjoint")
 	}
 	admission, stopAdmission := context.WithCancel(context.Background())
-	return &Supervisor{admission: admission, stopAdmission: stopAdmission, kernelRoot: k, dataRoot: d, grace: 3 * time.Second, active: map[string]*run{}, subs: map[chan Event]struct{}{}}, nil
+	return &Supervisor{admission: admission, stopAdmission: stopAdmission, kernelRoot: k, dataRoot: d, grace: 3 * time.Second, active: map[string]*run{}, unresolved: map[string]unresolvedRun{}, subs: map[chan Event]struct{}{}}, nil
 }
 
 func canon(path string, dir bool) (string, error) {
@@ -196,6 +205,11 @@ func (s *Supervisor) Start(ctx context.Context, spec LaunchSpec) (Status, error)
 			return Status{}, ErrBusy
 		}
 	}
+	for id, r := range s.unresolved {
+		if id == spec.ProfileID || samePath(r.dir, dir) || within(dir, r.dir) || within(r.dir, dir) {
+			return Status{}, ErrRecoveryRequired
+		}
+	}
 	lock, err := lease(dir)
 	if err != nil {
 		return Status{}, err
@@ -230,24 +244,6 @@ func (s *Supervisor) Start(ctx context.Context, spec LaunchSpec) (Status, error)
 	return r.status, nil
 }
 
-func lease(dir string) (*os.File, error) {
-	base, err := os.OpenRoot(dir)
-	if err != nil {
-		return nil, err
-	}
-	defer base.Close()
-	// The inode is intentionally retained. Deleting it after unlocking opens a
-	// race between existing and replacement lock files in different managers.
-	f, err := base.OpenFile(".openbrowser-supervisor.lock", os.O_RDWR|os.O_CREATE, 0600)
-	if err != nil {
-		return nil, err
-	}
-	if err := lockFile(f); err != nil {
-		return nil, errors.Join(err, f.Close())
-	}
-	return f, nil
-}
-
 func (s *Supervisor) reap(r *run) {
 	code, waitErr := r.process.wait()
 	s.mu.Lock()
@@ -255,7 +251,12 @@ func (s *Supervisor) reap(r *run) {
 	if r.stopTimer != nil {
 		r.stopTimer.Stop()
 	}
-	r.stopErr = errors.Join(r.stopErr, waitErr, r.lock.Close())
+	leaseErr := r.lock.Close()
+	r.status.CleanupUnconfirmed = waitErr != nil || leaseErr != nil
+	r.stopErr = errors.Join(r.stopErr, waitErr, leaseErr)
+	if r.status.CleanupUnconfirmed {
+		r.stopErr = errors.Join(ErrRecoveryRequired, r.stopErr)
+	}
 	r.status.ExitCode = code
 	r.status.EndedAt = time.Now().UTC()
 	expected := r.status.State == Stopping
@@ -268,10 +269,16 @@ func (s *Supervisor) reap(r *run) {
 		r.status.Detail = fmt.Sprintf("browser exited with code %d", code)
 	}
 	delete(s.active, r.status.ProfileID)
-	if len(s.recent) == recentLimit {
-		s.recent = append(s.recent[:0], s.recent[1:]...)
+	if r.status.CleanupUnconfirmed {
+		// Unresolved ownership is not ordinary bounded status history. Do
+		// not evict the admission gate or report an idempotent successful Stop.
+		s.unresolved[r.status.ProfileID] = unresolvedRun{status: r.status, dir: r.dir}
+	} else {
+		if len(s.recent) == recentLimit {
+			s.recent = append(s.recent[:0], s.recent[1:]...)
+		}
+		s.recent = append(s.recent, r.status)
 	}
-	s.recent = append(s.recent, r.status)
 	s.emit(r.status)
 	close(r.done)
 	s.finishSubscriptions()
@@ -316,6 +323,9 @@ func (s *Supervisor) Stop(ctx context.Context, id string) error {
 	r := s.active[id]
 	if r == nil {
 		defer s.mu.Unlock()
+		if pending, ok := s.unresolved[id]; ok {
+			return errors.Join(ErrRecoveryRequired, errors.New(pending.status.Detail))
+		}
 		for _, st := range s.recent {
 			if st.ProfileID == id {
 				return nil
@@ -335,6 +345,10 @@ func (s *Supervisor) Shutdown(ctx context.Context) error {
 	s.stopAdmission()
 	s.mu.Lock()
 	s.closed = true
+	var errs []error
+	for id := range s.unresolved {
+		errs = append(errs, fmt.Errorf("%s: %w", id, ErrRecoveryRequired))
+	}
 	runs := make([]*run, 0, len(s.active))
 	for _, r := range s.active {
 		runs = append(runs, r)
@@ -342,7 +356,6 @@ func (s *Supervisor) Shutdown(ctx context.Context) error {
 	}
 	s.finishSubscriptions()
 	s.mu.Unlock()
-	var errs []error
 	for _, r := range runs {
 		if err := s.waitStop(ctx, r); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", r.status.ProfileID, err))
@@ -357,6 +370,9 @@ func (s *Supervisor) Status(id string) (Status, bool) {
 	if r := s.active[id]; r != nil {
 		return r.status, true
 	}
+	if r, ok := s.unresolved[id]; ok {
+		return r.status, true
+	}
 	for _, st := range s.recent {
 		if st.ProfileID == id {
 			return st, true
@@ -365,12 +381,15 @@ func (s *Supervisor) Status(id string) (Status, bool) {
 	return Status{}, false
 }
 
-// List returns active processes plus up to 128 recently finished profiles.
+// List returns active processes, unresolved ownership and up to 128 recently finished profiles.
 func (s *Supervisor) List() []Status {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	out := make([]Status, 0, len(s.recent)+len(s.active))
+	out := make([]Status, 0, len(s.recent)+len(s.active)+len(s.unresolved))
 	out = append(out, s.recent...)
+	for _, r := range s.unresolved {
+		out = append(out, r.status)
+	}
 	for _, r := range s.active {
 		out = append(out, r.status)
 	}
