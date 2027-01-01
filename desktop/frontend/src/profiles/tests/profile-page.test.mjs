@@ -85,3 +85,140 @@ test('Binding swap and late old response, invalid duplicate DTO and recovery',as
   await until(()=>u.query('tbody').children.length===1);
   assert.match(u.query('tbody').textContent,/Example window 99/);
 });
+
+function setInput(input,value){const w=input.ownerDocument.defaultView;Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype,'value').set.call(input,value);input.dispatchEvent(new w.Event('input',{bubbles:true}));}
+function selectOption(select,value){select.value=value;select.dispatchEvent(new select.ownerDocument.defaultView.Event('change',{bubbles:true}));}
+test('Create group requires explicit save; rename uses revision and stale result refreshes without retry',async t=>{
+  let groups=[],calls=[],reloads=0,finishCreate;const busy=[];
+  const binding={ListProfiles:async()=>[],ListGroups:async()=>{reloads++;return groups;},
+    CreatePreviewGroup(name){calls.push(['create',name]);return new Promise(resolve=>{finishCreate=()=>{groups=[{id:group.id,name,revision:1}];resolve({group:groups[0],durabilityUncertain:false});};});},
+    RenamePreviewGroup(id,revision,name){calls.push(['rename',id,revision,name]);groups=[{id,name:'Changed elsewhere',revision:2}];return Promise.reject('preview record revision is stale');}};
+  const u=setup(t,{section:'groups',locale:'en',binding,onMutationBusyChange:value=>busy.push(value)});
+  await until(()=>u.buttons().find(b=>b.textContent.includes('Create Project')&&!b.disabled));
+  u.buttons().find(b=>b.textContent.includes('Create Project')).click();
+  await until(()=>u.query('[role=dialog]'));
+  const name=u.query('#ob-draft-name');setInput(name,'Local draft group');await delay(10);assert.equal(calls.length,0);
+  u.buttons().find(b=>b.textContent==='Save').click();await until(()=>finishCreate);
+  assert.deepEqual(busy,[true]);assert(u.buttons().find(b=>b.textContent==='Saving…').disabled);
+  finishCreate();await until(()=>u.query('tbody')?.textContent.includes('Local draft group'));
+  assert.deepEqual(busy,[true,false]);assert.deepEqual(calls,[['create','Local draft group']]);
+  u.buttons().find(b=>b.textContent==='Edit project name').click();await until(()=>u.query('#ob-draft-name'));
+  assert(u.buttons().find(b=>b.textContent==='Save').disabled,'unchanged draft is a no-op');
+  setInput(u.query('#ob-draft-name'),'New name');await until(()=>!u.buttons().find(b=>b.textContent==='Save').disabled);
+  u.buttons().find(b=>b.textContent==='Save').click();
+  await until(()=>u.query('[role=alert]')?.textContent.includes('changed elsewhere'));
+  await until(()=>u.query('tbody').textContent.includes('Changed elsewhere'));
+  assert.deepEqual(calls[1],['rename',group.id,1,'New name']);assert.equal(calls.length,2);assert(reloads>=3);
+});
+test('Profile creation selects only an exact verified installed generation; rename does not send a digest',async t=>{
+  const sha='d'.repeat(64),other='e'.repeat(64);let rows=[],calls=[];
+  const binding={ListProfiles:async()=>rows,ListGroups:async()=>[group],
+    ListInstalledKernels:async()=>[
+      {kernel:'fingerprint-chromium',tag:'150.0.1',sha256:sha,state:'verified'},
+      {kernel:'camoucat',tag:'v146.1',sha256:other,state:'corrupt'},
+      {kernel:'camoucat',tag:'v147.1',sha256:other,state:'unverified'}],
+    CreatePreviewProfile:async(name,groupID,family,version,digest)=>{
+      calls.push(['create',name,groupID,family,version,digest]);rows=[makeProfile(88,{name,groupId:groupID,family,version})];
+      return {profile:rows[0],durabilityUncertain:true};
+    },
+    RenamePreviewProfile:async(id,revision,name,groupID)=>{
+      calls.push(['rename',id,revision,name,groupID]);rows=rows.map(row=>({...row,name,groupId:groupID,revision:row.revision+1}));
+      return {profile:rows[0],durabilityUncertain:false};
+    }};
+  const u=setup(t,{section:'profiles',locale:'en',binding});
+  await until(()=>u.buttons().find(b=>b.textContent==='Quick Create'&&!b.disabled));
+  u.buttons().find(b=>b.textContent==='Quick Create').click();
+  await until(()=>u.query('#ob-draft-generation')?.options.length===2);
+  const gen=u.query('#ob-draft-generation');assert.equal(gen.options[1].textContent.includes('150.0.1'),true);assert.equal(gen.value,'');
+  setInput(u.query('#ob-draft-name'),'Preview profile');selectOption(u.query('#ob-draft-group'),group.id);
+  assert(u.buttons().find(b=>b.textContent==='Save').disabled);
+  selectOption(gen,gen.options[1].value);await until(()=>!u.buttons().find(b=>b.textContent==='Save').disabled);
+  u.buttons().find(b=>b.textContent==='Save').click();
+  await until(()=>u.query('[role=alert]')?.textContent.includes('disk durability is unconfirmed'));
+  await until(()=>u.query('tbody').textContent.includes('Preview profile'));
+  assert.deepEqual(calls[0],['create','Preview profile',group.id,'chromium','150.0.1',sha]);
+  u.buttons().find(b=>b.textContent==='Edit name / project').click();await until(()=>u.query('#ob-draft-name'));
+  assert.equal(u.query('#ob-draft-generation'),null);
+  setInput(u.query('#ob-draft-name'),'Renamed');selectOption(u.query('#ob-draft-group'),'');
+  await until(()=>!u.buttons().find(b=>b.textContent==='Save').disabled);u.buttons().find(b=>b.textContent==='Save').click();
+  await until(()=>u.query('tbody').textContent.includes('Renamed'));
+  assert.deepEqual(calls[1],['rename',id(88),1,'Renamed','']);assert.equal(calls.length,2);
+});
+test('Unverified or unavailable installs cannot be used to create a profile',async t=>{
+  let creates=0;
+  const u=setup(t,{section:'profiles',locale:'en',binding:{ListProfiles:async()=>[],ListGroups:async()=>[],ListInstalledKernels:async()=>[{kernel:'camoucat',tag:'v146.1',sha256:'a'.repeat(64),state:'corrupt'}],CreatePreviewProfile(){creates++;throw Error('should not run')}}});
+  await until(()=>u.buttons().find(b=>b.textContent==='Quick Create'&&!b.disabled));u.buttons().find(b=>b.textContent==='Quick Create').click();
+  await until(()=>u.root.textContent.includes('No verified release'));
+  assert(u.buttons().find(b=>b.textContent==='Save').disabled);assert.equal(creates,0);
+  u.buttons().find(b=>b.textContent==='Cancel').click();await until(()=>!u.query('[role=dialog]'));
+});
+
+const runStatus=(profileId,state,overrides={})=>({profileId,state,pid:4242,exitCode:state==='failed'?1:0,startedAt:'2026-12-01T12:00:00Z',...(state==='exited'||state==='failed'?{endedAt:'2026-12-01T12:00:05Z'}:{}),detail:'/private/profile/path',...overrides});
+test('Explicit start and stop use only the profile identity/revision and display supervisor observations',async t=>{
+  const row=makeProfile(42),calls=[],busy=[];let observed=[],finishStart;
+  const binding={ListProfiles:async()=>[row],ListGroups:async()=>[group],ListPreviewProcesses:async()=>observed,
+    StartPreviewProfile(...args){calls.push(['start',...args]);return new Promise(resolve=>{finishStart=()=>{observed=[runStatus(row.id,'running')];resolve(observed[0]);};});},
+    StopPreviewProfile:async(...args)=>{calls.push(['stop',...args]);observed=[runStatus(row.id,'exited')];}};
+  const u=setup(t,{section:'profiles',locale:'en',binding,onMutationBusyChange:b=>busy.push(b)});
+  await until(()=>u.buttons().find(b=>b.textContent==='Open Profile'&&!b.disabled));
+  assert.match(u.query('.ob-rec-process-status').textContent,/No process observed/);
+  u.buttons().find(b=>b.textContent==='Open Profile').click();
+  await until(()=>finishStart);
+  assert.deepEqual(calls,[['start',row.id,row.revision]]);assert.deepEqual(busy,[true]);assert(u.buttons().find(b=>b.textContent==='Requesting start…').disabled);
+  finishStart();await until(()=>u.buttons().find(b=>b.textContent==='Stop Profile'&&!b.disabled));
+  assert.match(u.query('.ob-rec-process-status').textContent,/Observed running/);
+  assert.doesNotMatch(u.root.innerHTML,/private\/profile\/path/);
+  u.buttons().find(b=>b.textContent==='Stop Profile').click();
+  await until(()=>u.query('.ob-rec-process-status').textContent.includes('Observed exited'));
+  assert.deepEqual(calls,[['start',row.id,row.revision],['stop',row.id]]);
+  assert.deepEqual(busy,[true,false,true,false]);
+});
+test('Uncertain start/stop never replays; a fresh observation resolves it across profile/group navigation',async t=>{
+  const row=makeProfile(43),calls=[];const prior=runStatus(row.id,'exited');
+  let observed=[prior];const binding={ListProfiles:async()=>[row],ListGroups:async()=>[group],ListPreviewProcesses:async()=>observed,
+    StartPreviewProfile:async()=>{calls.push('start');throw Error('transport interrupted');},
+    StopPreviewProfile:async()=>{calls.push('stop');throw Error('transport interrupted');}};
+  const u=setup(t,{section:'profiles',locale:'en',binding});
+  await until(()=>u.buttons().find(b=>b.textContent==='Open Profile'&&!b.disabled));
+  u.buttons().find(b=>b.textContent==='Open Profile').click();
+  await until(()=>u.query('.ob-rec-process-status')?.textContent.includes('Start not confirmed'));
+  assert(u.buttons().find(b=>b.textContent==='Open Profile').disabled);
+  u.open({section:'groups',locale:'en',binding});await until(()=>u.query('[aria-label="Project Management"]'));
+  u.open({section:'profiles',locale:'en',binding});await until(()=>u.query('.ob-rec-process-status')?.textContent.includes('Start not confirmed'));
+  assert.deepEqual(calls,['start']);
+  observed=[runStatus(row.id,'running',{pid:4243,startedAt:'2026-12-01T12:01:00Z'})];
+  u.buttons().find(b=>b.textContent==='Refresh process status').click();await until(()=>u.buttons().find(b=>b.textContent==='Stop Profile'&&!b.disabled));
+  u.buttons().find(b=>b.textContent==='Stop Profile').click();await until(()=>u.query('.ob-rec-process-status').textContent.includes('Stop not confirmed'));
+  assert(u.buttons().find(b=>b.textContent==='Stop Profile').disabled);assert.deepEqual(calls,['start','stop']);
+  observed=[{...observed[0],state:'exited',endedAt:'2026-12-01T12:01:10Z'}];
+  u.buttons().find(b=>b.textContent==='Refresh process status').click();await until(()=>u.query('.ob-rec-process-status').textContent.includes('Observed exited'));
+  assert.deepEqual(calls,['start','stop']);
+});
+test('Disappearing active observation and cleanup-unconfirmed record are never rendered as a safe stop',async t=>{
+  const row=makeProfile(44);let observed=[runStatus(row.id,'running')],starts=0,stops=0;
+  const binding={ListProfiles:async()=>[row],ListGroups:async()=>[group],ListPreviewProcesses:async()=>observed,StartPreviewProfile:async()=>{starts++;throw Error('unexpected')},StopPreviewProfile:async()=>{stops++;throw Error('unexpected')}};
+  const u=setup(t,{section:'profiles',locale:'en',binding});
+  await until(()=>u.query('.ob-rec-process-status')?.textContent.includes('Observed running'));
+  observed=[];u.buttons().find(b=>b.textContent==='Refresh process status').click();
+  await until(()=>u.query('.ob-rec-process-status').textContent.includes('exit unconfirmed'));
+  assert(u.buttons().find(b=>b.textContent==='Open Profile').disabled);
+  observed=[runStatus(row.id,'failed',{cleanupUnconfirmed:true})];
+  u.buttons().find(b=>b.textContent==='Refresh process status').click();
+  await until(()=>u.query('.ob-rec-process-status').textContent.includes('Recovery required'));
+  assert(u.buttons().find(b=>b.textContent==='Open Profile').disabled);
+  observed=[];u.buttons().find(b=>b.textContent==='Refresh process status').click();
+  await delay(30);assert.match(u.query('.ob-rec-process-status').textContent,/Recovery required/);assert.equal(starts+stops,0);
+});
+test('Stale revision prompts refresh and a later deliberate start uses the newer revision',async t=>{
+  let current=makeProfile(45),observed=[],calls=[];
+  const binding={ListProfiles:async()=>[current],ListGroups:async()=>[group],ListPreviewProcesses:async()=>observed,
+    StartPreviewProfile:async(id,revision)=>{calls.push([id,revision]);if(revision===1){current={...current,revision:2,name:'Updated elsewhere'};throw Error('preview record revision is stale');}observed=[runStatus(id,'exited')];return observed[0];},
+    StopPreviewProfile:async()=>{throw Error('unexpected')}};
+  const u=setup(t,{section:'profiles',locale:'en',binding});
+  await until(()=>u.buttons().find(b=>b.textContent==='Open Profile'&&!b.disabled));u.buttons().find(b=>b.textContent==='Open Profile').click();
+  await until(()=>u.query('[role=alert]')?.textContent.includes('revision changed'));
+  await until(()=>u.query('tbody').textContent.includes('Updated elsewhere')&&u.buttons().find(b=>b.textContent==='Open Profile'&&!b.disabled));
+  assert.equal(calls.length,1);
+  u.buttons().find(b=>b.textContent==='Open Profile').click();await until(()=>u.query('.ob-rec-process-status').textContent.includes('Observed exited'));
+  assert.deepEqual(calls,[[current.id,1],[current.id,2]]);
+});

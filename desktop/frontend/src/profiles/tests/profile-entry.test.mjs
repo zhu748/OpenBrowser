@@ -1,0 +1,59 @@
+// Requires npm run build beforehand. Exercises actual Wails generated wrappers
+// and parent-navigation mutation lock through the built application entry.
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {setTimeout as delay} from 'node:timers/promises';
+import {JSDOM} from 'jsdom';
+const html=await fs.readFile('dist/index.html','utf8');
+const d=new JSDOM(html);
+const js=await fs.readFile(path.join('dist',d.window.document.querySelector('script[type=module]').getAttribute('src')),'utf8');d.window.close();
+async function until(fn){for(let i=0;i<150;i++){if(fn())return;await delay(10)}assert.fail('Expected view missing')}
+test('Built root forwards explicit create via Wails bridge and keeps draft mounted until response',async t=>{
+  const dom=new JSDOM(html,{runScripts:'outside-only',pretendToBeVisual:true,url:'https://fixture.invalid'});
+  const w=dom.window;w.matchMedia=()=>({matches:false,addEventListener(){},removeEventListener(){}});
+  Object.defineProperty(w.navigator,'language',{value:'en-US'});
+  let rows=[],called=[],finish;
+  w.go={main:{App:{ListKernelVersions:async()=>[],ListGroups:async()=>rows,ListProfiles:async()=>[],
+    CreatePreviewGroup(name){called.push(name);return new Promise(resolve=>{finish=()=>{rows=[{id:'f'.repeat(32),name,revision:1}];resolve({group:rows[0],durabilityUncertain:false});};});}}}};
+  w.eval(js);t.after(()=>dom.window.close());
+  const root=w.document.getElementById('app').shadowRoot;
+  const button=name=>[...root.querySelectorAll('button')].find(b=>b.textContent.trim()===name);
+  await until(()=>button('Groups'));button('Groups').click();
+  await until(()=>[...root.querySelectorAll('button')].find(b=>b.textContent.includes('Create Project')&&!b.disabled));
+  [...root.querySelectorAll('button')].find(b=>b.textContent.includes('Create Project')).click();
+  await until(()=>root.querySelector('#ob-draft-name'));
+  const field=root.querySelector('#ob-draft-name');
+  Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype,'value').set.call(field,'Entry point draft');
+  field.dispatchEvent(new w.Event('input',{bubbles:true}));
+  await delay(10);assert.equal(called.length,0);button('Save').click();await until(()=>finish);
+  assert.deepEqual(called,['Entry point draft']);assert(button('Kernels').disabled);assert(button('Profiles').disabled);
+  button('Profiles').click();assert(root.querySelector('[role=dialog]'));
+  finish();await until(()=>root.querySelector('tbody')?.textContent.includes('Entry point draft'));
+  assert.equal(button('Kernels').disabled,false);assert.equal(called.length,1);
+});
+test('Built entry retains an unconfirmed launch across kernel navigation and gates replay',async t=>{
+  const dom=new JSDOM(html,{runScripts:'outside-only',pretendToBeVisual:true,url:'https://fixture.invalid'});
+  const w=dom.window;w.matchMedia=()=>({matches:false,addEventListener(){},removeEventListener(){}});
+  Object.defineProperty(w.navigator,'language',{value:'en-US'});
+  const id='d'.repeat(32),profile={id,name:'Process fixture',groupId:'',family:'chromium',version:'150.0.1',revision:7};
+  let observed=[],calls=[],rejectStart;
+  const run={profileId:id,state:'running',pid:4242,exitCode:0,startedAt:'2026-12-01T12:00:00Z'};
+  w.go={main:{App:{ListKernelVersions:async()=>[],ListGroups:async()=>[],ListProfiles:async()=>[profile],ListPreviewProcesses:async()=>observed,
+    StartPreviewProfile(id,revision){calls.push(['start',id,revision]);return new Promise((_,reject)=>{rejectStart=reject;});},
+    StopPreviewProfile:async id=>{calls.push(['stop',id]);observed=[{...run,state:'exited',endedAt:'2026-12-01T12:00:05Z'}]}}}};
+  w.eval(js);t.after(()=>dom.window.close());
+  const root=w.document.getElementById('app').shadowRoot;
+  const button=name=>[...root.querySelectorAll('button')].find(b=>b.textContent.trim()===name);
+  await until(()=>button('Profiles'));button('Profiles').click();
+  await until(()=>button('Open Profile')&&!button('Open Profile').disabled);button('Open Profile').click();
+  await until(()=>rejectStart);assert(button('Kernels').disabled);rejectStart(Error('transport interrupted'));
+  await until(()=>root.textContent.includes('Start not confirmed')&&!button('Kernels').disabled);
+  button('Kernels').click();await until(()=>button('Kernels').getAttribute('aria-pressed')==='true');
+  button('Profiles').click();await until(()=>button('Profiles').getAttribute('aria-pressed')==='true');
+  assert(button('Open Profile').disabled);assert.deepEqual(calls,[['start',id,7]]);
+  observed=[run];button('Refresh process status').click();await until(()=>button('Stop Profile')&&!button('Stop Profile').disabled);
+  button('Stop Profile').click();await until(()=>root.textContent.includes('Observed exited'));
+  assert.deepEqual(calls,[['start',id,7],['stop',id]]);
+});

@@ -1,0 +1,28 @@
+.ob-appearance {
+  box-sizing:border-box; width:100%; max-width:900px; margin:auto; padding:24px;
+  --ap-fg:var(--colors-text-text-primary,#111213);--ap-panel:var(--colors-background-bg-action,#fff);
+  --ap-line:var(--colors-border-border-subtle,#dce6ee);--ap-border:var(--colors-border-border-base,#c4cfd6);
+  --ap-muted:var(--colors-text-text-tertiary,#575d60);--ap-blue:var(--colors-background-bg-brand,#11a3fd);--ap-warn:#a53c16;
+  font:13px/1.5 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  color:var(--ap-fg); background:var(--ap-panel);
+}
+:host([data-theme="dark"]) .ob-appearance{
+  --ap-fg:var(--colors-text-text-primary,#f4f5f5);--ap-panel:var(--colors-background-bg-overlay,#141c24);
+  --ap-line:var(--colors-border-border-subtle,#2f3b47);--ap-border:var(--colors-border-border-base,#48555b);
+  --ap-muted:var(--colors-text-text-tertiary,#989ca0);--ap-warn:#ffa88a;color-scheme:dark;
+}
+.ob-appearance *{box-sizing:border-box}
+.ob-ap-header{display:flex;align-items:center;gap:12px;justify-content:space-between;border-bottom:1px solid var(--ap-line);padding-bottom:12px}
+.ob-ap-header h1{font-size:18px;font-weight:650;margin:0}
+.ob-ap-description{color:var(--ap-muted);margin:12px 0 18px}
+.ob-ap-card{display:grid;grid-template-columns:minmax(100px,170px) minmax(140px,1fr);gap:12px;max-width:600px;border:1px solid var(--ap-line);border-radius:6px;padding:16px}
+.ob-ap-card label{align-self:center;font-weight:500}
+.ob-ap-card select,.ob-ap-btn{font:inherit;color:inherit;background:var(--ap-panel);min-height:32px;padding:5px 9px;border:1px solid var(--ap-border);border-radius:4px}
+.ob-ap-btn{cursor:pointer}
+.ob-ap-btn:disabled,.ob-ap-card select:disabled{opacity:.55;cursor:default}
+.ob-ap-primary{background:var(--ap-blue);color:#fff;border-color:var(--ap-blue)}
+.ob-ap-actions{grid-column:1/-1;display:flex;justify-content:flex-end}
+.ob-ap-notice{padding:10px 12px;border:1px solid var(--ap-line);border-radius:4px}
+.ob-ap-warning{color:var(--ap-warn)}
+.ob-ap-card select:focus-visible,.ob-ap-btn:focus-visible{outline:2px solid var(--ap-blue);outline-offset:2px}
+@media(max-width:540px){.ob-appearance{padding:14px}.ob-ap-card{grid-template-columns:1fr}.ob-ap-actions{grid-column:auto}}

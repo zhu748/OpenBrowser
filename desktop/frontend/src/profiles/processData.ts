@@ -1,0 +1,45 @@
+import type {ProfileBinding} from './data';
+export type ProcessState='running'|'stopping'|'exited'|'failed';
+export type ProcessStatus={profileId:string;state:ProcessState;pid:number;exitCode:number;startedAt:string;endedAt?:string;cleanupUnconfirmed:boolean};
+export type Action='start'|'stop'|'observe'|'recovery';
+export type Uncertain={action:Action;before?:ProcessStatus};
+export type Observation={rows:Map<string,ProcessStatus>;uncertain:Map<string,Uncertain>};
+export const processEnabled=(binding:ProfileBinding|undefined)=>typeof binding?.ListPreviewProcesses==='function'&&typeof binding.StartPreviewProfile==='function'&&typeof binding.StopPreviewProfile==='function';
+const validID=(x:unknown):x is string=>typeof x==='string'&&/^[0-9a-f]{32}$/.test(x);
+const validTime=(x:unknown):x is string=>typeof x==='string'&&Number.isFinite(Date.parse(x));
+const validState=(x:unknown):x is ProcessState=>x==='running'||x==='stopping'||x==='exited'||x==='failed';
+export const activeStatus=(s:ProcessStatus|undefined)=>s?.state==='running'||s?.state==='stopping';
+export function parseProcess(raw:unknown,expectedID?:string):ProcessStatus{
+  if(typeof raw!=='object'||raw===null)throw new Error('Invalid observed process');
+  const p=raw as Record<string,unknown>;
+  if(!validID(p.profileId)||(expectedID!==undefined&&p.profileId!==expectedID)||!validState(p.state)
+    ||typeof p.pid!=='number'||!Number.isSafeInteger(p.pid)||p.pid<=0
+    ||(p.cleanupUnconfirmed!==undefined&&typeof p.cleanupUnconfirmed!=='boolean')||typeof p.exitCode!=='number'||!Number.isSafeInteger(p.exitCode)||!validTime(p.startedAt))throw new Error('Invalid observed process');
+  const terminal=p.state==='exited'||p.state==='failed';
+  if(terminal&&(!validTime(p.endedAt)||Date.parse(p.endedAt)<Date.parse(p.startedAt)))throw new Error('Invalid terminal process time');
+  if(!terminal&&p.endedAt!==undefined&&p.endedAt!=='')throw new Error('Invalid active process time');
+  return {profileId:p.profileId,state:p.state,pid:p.pid,exitCode:p.exitCode,startedAt:p.startedAt,cleanupUnconfirmed:p.cleanupUnconfirmed===true,...(terminal?{endedAt:p.endedAt as string}:{})};
+}
+export function parseProcessList(raw:unknown):Map<string,ProcessStatus>{
+  if(raw===null)return new Map();
+  if(!Array.isArray(raw)||raw.length>10128)throw new Error('Invalid process list');
+  const rows=new Map<string,ProcessStatus>();
+  for(const item of raw){const status=parseProcess(item);if(rows.has(status.profileId))throw new Error('Duplicate process observation');rows.set(status.profileId,status);}
+  return rows;
+}
+const sameRun=(a:ProcessStatus,b:ProcessStatus)=>a.profileId===b.profileId&&a.pid===b.pid&&a.startedAt===b.startedAt;
+export function reconcile(previous:Observation,rows:Map<string,ProcessStatus>):Observation{
+  const uncertain=new Map(previous.uncertain);
+  // The supervisor list is bounded and only reflects this process manager.
+  // A missing previously active row is not proof that it stopped.
+  for(const [id,before] of previous.rows)if((activeStatus(before)||before.cleanupUnconfirmed)&&!rows.has(id)&&!uncertain.has(id))uncertain.set(id,{action:before.cleanupUnconfirmed?'recovery':'observe',before});
+  for(const [id,entry] of uncertain){
+    const observed=rows.get(id);
+    if(!observed)continue;
+    if(observed.cleanupUnconfirmed){uncertain.set(id,{action:'recovery',before:observed});continue;}
+    if(entry.action==='recovery'){if(entry.before&&!sameRun(entry.before,observed))uncertain.delete(id);continue;}
+    if(entry.action==='observe'||!entry.before||!sameRun(entry.before,observed)||
+      (entry.action==='stop'&&observed.state!=='running'))uncertain.delete(id);
+  }
+  return {rows,uncertain};
+}

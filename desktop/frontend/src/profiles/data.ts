@@ -1,6 +1,14 @@
 export type ProfileBinding = {
   ListProfiles(): Promise<unknown>;
   ListGroups(): Promise<unknown>;
+  ListInstalledKernels?():Promise<unknown>;
+  CreatePreviewGroup?(name:string):Promise<unknown>;
+  RenamePreviewGroup?(id:string,revision:number,name:string):Promise<unknown>;
+  CreatePreviewProfile?(name:string,groupID:string,family:string,version:string,digest:string):Promise<unknown>;
+  RenamePreviewProfile?(id:string,revision:number,name:string,groupID:string):Promise<unknown>;
+  StartPreviewProfile?(id:string,revision:number):Promise<unknown>;
+  StopPreviewProfile?(id:string):Promise<unknown>;
+  ListPreviewProcesses?():Promise<unknown>;
 };
 export type Group = {id:string; name:string; revision:number};
 export type Profile = {id:string; name:string; groupId:string; family:'chromium'|'firefox'; version:string; revision:number};
@@ -10,13 +18,13 @@ const idPattern = /^[0-9a-f]{32}$/;
 const versionPattern = /^[a-zA-Z0-9][a-zA-Z0-9._+-]{0,119}$/;
 const rec = (x:unknown):x is Record<string,unknown> => typeof x==='object' && x!==null;
 const validID=(x:unknown):x is string => typeof x==='string' && idPattern.test(x);
-const validName=(x:unknown):x is string => typeof x==='string' && x.trim().length>0 && Array.from(x).length<=100 && !/\p{Cc}/u.test(x);
+export const validName=(x:unknown):x is string => typeof x==='string' && x.trim().length>0 && Array.from(x).length<=100 && !/\p{Cc}/u.test(x);
 const validRevision=(x:unknown):x is number => typeof x==='number' && Number.isSafeInteger(x) && x>0;
-function group(x:unknown):Group {
+export function parseGroup(x:unknown):Group {
   if (!rec(x)||!validID(x.id)||!validName(x.name)||!validRevision(x.revision)) throw new Error('Invalid group list');
   return {id:x.id,name:x.name,revision:x.revision};
 }
-function profile(x:unknown):Profile {
+export function parseProfile(x:unknown):Profile {
   if (!rec(x)||!validID(x.id)||!validName(x.name)||!validRevision(x.revision)
       ||!(x.groupId===''||validID(x.groupId))||(x.family!=='chromium'&&x.family!=='firefox')
       ||typeof x.version!=='string'||!versionPattern.test(x.version)||!/[0-9]/.test(x.version)||x.version.includes('..')) throw new Error('Invalid profile list');
@@ -37,7 +45,7 @@ export async function readSnapshot(binding:ProfileBinding|undefined):Promise<Sna
   if(!hasProfileBinding(binding)) throw new Error('Missing desktop list binding');
   const [p,g] = await Promise.all([binding.ListProfiles(),binding.ListGroups()]);
   // A failed or malformed response must not publish a misleading partial inventory.
-  return {profiles:rows(p,profile),groups:rows(g,group)};
+  return {profiles:rows(p,parseProfile),groups:rows(g,parseGroup)};
 }
 export function searchProfiles(snapshot:Snapshot, query:string, groupId:string|null):Profile[] {
   const term=query.trim().toLocaleLowerCase();
@@ -52,4 +60,10 @@ export function countByGroup(profiles:Profile[]):Map<string,number> {
   const counts=new Map<string,number>();
   for(const row of profiles)counts.set(row.groupId,(counts.get(row.groupId)??0)+1);
   return counts;
+}
+
+// Error instances may cross the native/WebView realm; only a known message
+// may be matched by callers. Never render this unfiltered diagnostic.
+export function errorMessage(value:unknown):string{
+  return typeof value==='object'&&value!==null&&'message' in value&&typeof value.message==='string'?value.message:String(value);
 }

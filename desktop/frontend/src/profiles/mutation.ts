@@ -1,0 +1,55 @@
+import {errorMessage,parseGroup,parseProfile,validName,type Group,type Profile,type ProfileBinding} from './data';
+import {parseInventory,type InstalledKernel} from '../kernelInstall';
+export type DraftKind={kind:'group';row?:Group}|{kind:'profile';row?:Profile;initialGroup?:string};
+export type Generation=InstalledKernel&{kernel:'fingerprint-chromium'|'camoucat';tag:string;sha256:string;state:'verified'};
+export type MutationDraft={name:string;groupId:string;generation?:Generation};
+export type Outcome='saved'|'uncertain'|'stale'|'failed';
+export function supportsMutation(binding:ProfileBinding|undefined,kind:DraftKind):boolean{
+  if(!binding)return false;
+  if(kind.kind==='group')return typeof (kind.row?binding.RenamePreviewGroup:binding.CreatePreviewGroup)==='function';
+  if(kind.row)return typeof binding.RenamePreviewProfile==='function';
+  return typeof binding.CreatePreviewProfile==='function'&&typeof binding.ListInstalledKernels==='function';
+}
+export async function listVerifiedGenerations(binding:ProfileBinding|undefined):Promise<Generation[]>{
+  if(!binding?.ListInstalledKernels)throw new Error('Installed kernel service unavailable');
+  return parseInventory(await binding.ListInstalledKernels()).filter((r):r is Generation=>r.state==='verified'&&r.kernel!==null&&!!r.tag&&!!r.sha256);
+}
+function result(raw:unknown,kind:DraftKind,draft:MutationDraft):Outcome{
+  if(typeof raw!=='object'||raw===null)throw new Error('Cannot confirm mutation result');
+  const r=raw as Record<string,unknown>;
+  if(typeof r.durabilityUncertain!=='boolean')throw new Error('Cannot confirm durability');
+  const expected=draft.name.trim();
+  if(kind.kind==='group'){
+    const row=parseGroup(r.group);
+    if(row.name!==expected||(kind.row&&(row.id!==kind.row.id||row.revision<=kind.row.revision)))throw new Error('Cannot confirm group mutation');
+  } else {
+    const row=parseProfile(r.profile);
+    if(row.name!==expected||row.groupId!==draft.groupId||(kind.row&&(
+      row.id!==kind.row.id||row.revision<=kind.row.revision||row.version!==kind.row.version||row.family!==kind.row.family
+    )))throw new Error('Cannot confirm profile mutation');
+    if(!kind.row&&draft.generation&&(row.version!==draft.generation.tag||row.family!==(draft.generation.kernel==='fingerprint-chromium'?'chromium':'firefox')))throw new Error('Cannot confirm profile generation');
+  }
+  return r.durabilityUncertain?'uncertain':'saved';
+}
+export async function saveDraft(binding:ProfileBinding|undefined,kind:DraftKind,draft:MutationDraft):Promise<Outcome>{
+  if(!binding||!supportsMutation(binding,kind)||!validName(draft.name.trim()))return 'failed';
+  const name=draft.name.trim();
+  try {
+    let raw:unknown;
+    if(kind.kind==='group'){
+      raw=kind.row?await binding.RenamePreviewGroup!(kind.row.id,kind.row.revision,name):await binding.CreatePreviewGroup!(name);
+    } else if(kind.row){
+      raw=await binding.RenamePreviewProfile!(kind.row.id,kind.row.revision,name,draft.groupId);
+    } else {
+      const g=draft.generation;
+      if(!g||g.state!=='verified'||!g.tag||!/^[a-f0-9]{64}$/.test(g.sha256))return 'failed';
+      raw=await binding.CreatePreviewProfile!(name,draft.groupId,g.kernel==='fingerprint-chromium'?'chromium':'firefox',g.tag,g.sha256);
+    }
+    return result(raw,kind,draft);
+  } catch(e){
+    // Wails may reject with a string or Error. Match only a known public error,
+    // not arbitrary backend diagnostic text (which may contain private paths).
+    const message=errorMessage(e);
+    return message==='preview record revision is stale'?'stale':'failed';
+  }
+}

@@ -1,7 +1,6 @@
-# Desktop frontend: kernel-catalog migration slice
+# Desktop frontend: kernel and profile migration slices
 
-This isolated preview implements the release picker from the default workbench’s
-`/kernels` route. It does **not** replace the production renderer. Start the old
+This isolated preview implements the release picker, verified installation and basic profile/group management from the default workbench. It does **not** replace the production renderer. Start the old
 application unchanged from `Browserapp/` until all migration gates pass.
 
 - Run `npm ci`, `npm test`, and `npm run test:ui` here with Node 22.22.2+, 24.15+ or 26+ (the locked DOM test runtime requires these LTS patch levels).
@@ -15,10 +14,7 @@ application unchanged from `Browserapp/` until all migration gates pass.
   old kernel mount. The host bridges dark-mode styles for WebKit without relying
   on `:host-context`. The preview currently follows OS theme and language; the
   existing workbench's saved theme/locale need the settings bridge before cutover.
-- Inventory, selection of locally installed executables, update transactions and
-  install buttons remain visibly unavailable pending their real Go bindings.
-  Unknown quantities show “—” and are never reported as zero. The legacy app
-  retains those functions. This is not a full shell or a feature-parity claim.
+- Official release installation, cancellation, resumable retry, integrity-tagged inventory and basic profile/group creation or rename are wired to real Go handlers. An exact verified generation is required for a new profile. Local executable registration, full version-change workflows, other legacy operations and visual parity remain pending; unsupported controls are visibly unavailable. Unknown quantities show “—”, not zero. The legacy app remains unchanged. This is not a full shell or feature-parity claim.
 - `tests/renderer-smoke.test.mjs` exercises the actual built HTML/JS in a DOM
   runtime with *test-only* Wails fixtures. It does not verify native hosts,
   pixel parity, data migration or upstream network behavior.

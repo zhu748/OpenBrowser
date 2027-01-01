@@ -2,23 +2,31 @@ import {useEffect,useMemo,useState,type FormEvent} from 'react';
 import {countByGroup,searchGroups,searchProfiles,type ProfileBinding,type Profile,type Group} from './data';
 import {labels,type Labels} from './labels';
 import {useSnapshot} from './useSnapshot';
+import {DraftEditor} from './DraftEditor';
+import {mutationLabels} from './mutationLabels';
+import {supportsMutation,type DraftKind,type Outcome} from './mutation';
+import {usePreviewProcesses,type ProcessController} from './usePreviewProcesses';
+import {ProcessActionCell} from './ProcessActionCell';
+import {processLabels} from './processLabels';
 
 export type Section = 'profiles'|'groups';
-export type ProfileGroupPageProps={binding?:ProfileBinding;section:Section;locale:string};
+export type ProfileGroupPageProps={binding?:ProfileBinding;section:Section;locale:string;onMutationBusyChange?:(busy:boolean)=>void};
 const PAGE_SIZES=[10,20,50] as const;
 function RefreshIcon(){return <svg width="15" height="15" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.8" fill="none" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20.4 12a8.4 8.4 0 1 1-2.5-5.9M20 3v6h-6"/></svg>}
 function SearchIcon(){return <svg width="15" height="15" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.8" fill="none" strokeLinecap="round" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg>}
 function GroupIcon(){return <svg width="14" height="14" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.7" fill="none" strokeLinejoin="round" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5 9-5Z M3 12l9 5 9-5M3 16l9 5 9-5"/></svg>}
 export function ProfileGroupPage(props:ProfileGroupPageProps) {
   // Force separate query/detail state when parent navigation changes section.
-  return <RecordSection key={props.section} {...props}/>;
+  const processes=usePreviewProcesses(props.binding,props.onMutationBusyChange);
+  return <RecordSection key={props.section} {...props} processes={processes}/>;
 }
-function RecordSection({binding,section,locale}:ProfileGroupPageProps){
-  const t=labels(locale);
+function RecordSection({binding,section,locale,onMutationBusyChange,processes}:ProfileGroupPageProps&{processes:ProcessController}){
+  const t=labels(locale),m=mutationLabels(locale),pt=processLabels(locale);
   const {snapshot,phase,refresh}=useSnapshot(binding);
   const [draft,setDraft]=useState(''), [query,setQuery]=useState('');
   const [groupSelection,setGroupSelection]=useState<string|null>(null);
   const [detail,setDetail]=useState<Group|null>(null);
+  const [editor,setEditor]=useState<DraftKind|null>(null),[mutationBusy,setMutationBusy]=useState(false),[outcome,setOutcome]=useState<Outcome|null>(null);
   const [requestedPage,setPage]=useState(1), [size,setSize]=useState<number>(10);
   const showProfiles=section==='profiles'||detail!==null;
   const byGroup=useMemo(()=>new Map(snapshot?.groups.map(g=>[g.id,g.name])??[]),[snapshot]);
@@ -43,23 +51,38 @@ function RecordSection({binding,section,locale}:ProfileGroupPageProps){
   const openGroup=(g:Group)=>{setDetail(g);selectGroup(null);clearQuery();};
   const closeGroup=()=>{setDetail(null);clearQuery();};
   const emptyState=phase==='ready'&&snapshot&&total===0;
+  const createKind:DraftKind=showProfiles?{kind:'profile',initialGroup:currentGroup??''}:{kind:'group'};
+  const actionBusy=mutationBusy||!!processes.pending;
+  const editable=!!snapshot&&phase==='ready'&&!actionBusy;
+  const canCreate=editable&&!missingGroup&&supportsMutation(binding,createKind);
+  const openEditor=(kind:DraftKind)=>{if(editable&&supportsMutation(binding,kind)){setOutcome(null);setEditor(kind);}};
+  const busyChange=(value:boolean)=>{setMutationBusy(value);onMutationBusyChange?.(value);};
+  const done=(result:Outcome)=>{setEditor(null);setOutcome(result);void refresh();};
+  const supportsAny=!!(binding?.CreatePreviewProfile||binding?.CreatePreviewGroup||binding?.RenamePreviewProfile||binding?.RenamePreviewGroup);
+
   return <section className="ob-records" aria-label={showProfiles?t.profiles:t.groups}>
     {showProfiles?<header className="ob-rec-tabs">
-      {detail&&<button className="ob-rec-btn" onClick={closeGroup}>{t.back}</button>}
+      {detail&&<button className="ob-rec-btn" disabled={actionBusy} onClick={closeGroup}>{t.back}</button>}
       <h1>{detailTitle??t.allProfiles}</h1>
       {[t.favorite,t.opened,t.transfer,t.trash].map(label=><button className="ob-rec-tab" key={label} {...disabled}>{label}</button>)}
-    </header>:<header className="ob-rec-group-header"><h1>{t.groups}</h1><button className="ob-rec-btn ob-rec-primary" {...disabled}>＋ {t.newGroup}</button><button className="ob-rec-btn ob-rec-icon-btn" aria-label={t.refresh} title={t.refresh} disabled={busy||unavailable} onClick={()=>void refresh()}><RefreshIcon/></button></header>}
+    </header>:<header className="ob-rec-group-header"><h1>{t.groups}</h1><button className="ob-rec-btn ob-rec-primary" disabled={!canCreate} onClick={()=>openEditor(createKind)}>＋ {t.newGroup}</button><button className="ob-rec-btn ob-rec-icon-btn" aria-label={t.refresh} title={t.refresh} disabled={busy||unavailable||actionBusy} onClick={()=>void refresh()}><RefreshIcon/></button></header>}
     <form className="ob-rec-toolbar" onSubmit={search}>
-      {showProfiles&&<button className="ob-rec-btn ob-rec-quick" type="button" {...disabled}>{t.quick}</button>}
-      <label className="ob-rec-search"><SearchIcon/><input aria-label={t.search} placeholder={t.search} value={draft} onChange={e=>{setDraft(e.target.value); setQuery(e.target.value);setPage(1);}} disabled={unavailable}/></label>
-      {showProfiles&&!detail&&<label className="ob-rec-filter">{t.filter}<select aria-label={t.filterByGroup} disabled={unavailable||!snapshot} value={currentGroup??'*'} onChange={e=>selectGroup(e.target.value==='*'?null:e.target.value)}>
+      {showProfiles&&<button className="ob-rec-btn ob-rec-quick" type="button" disabled={!canCreate} title={canCreate?m.newProfile:t.unavailable} onClick={()=>openEditor(createKind)}>{t.quick}</button>}
+      <label className="ob-rec-search"><SearchIcon/><input aria-label={t.search} placeholder={t.search} value={draft} onChange={e=>{setDraft(e.target.value); setQuery(e.target.value);setPage(1);}} disabled={unavailable||actionBusy}/></label>
+      {showProfiles&&!detail&&<label className="ob-rec-filter">{t.filter}<select aria-label={t.filterByGroup} disabled={unavailable||!snapshot||actionBusy} value={currentGroup??'*'} onChange={e=>selectGroup(e.target.value==='*'?null:e.target.value)}>
         <option value="*">{t.allGroups}</option><option value="">{t.unassigned}</option>
         {missingGroup&&currentGroup&&<option value={currentGroup}>{t.unknownGroup}</option>}
         {snapshot?.groups.map(g=><option key={g.id} value={g.id}>{g.name}</option>)}
       </select></label>}
-      {showProfiles&&<button className="ob-rec-btn ob-rec-icon-btn ob-rec-right" aria-label={t.refresh} title={t.refresh} type="button" disabled={busy||unavailable} onClick={()=>void refresh()}><RefreshIcon/></button>}
+      {showProfiles&&<button className="ob-rec-btn ob-rec-icon-btn ob-rec-right" aria-label={t.refresh} title={t.refresh} type="button" disabled={busy||unavailable||actionBusy} onClick={()=>void refresh()}><RefreshIcon/></button>}
     </form>
-    <div className="ob-rec-notice" role="note">{t.pending}</div>
+    <div className="ob-rec-notice" role="note">{supportsAny?m.localOnly:t.pending}</div>
+    {showProfiles&&processes.enabled&&<div className="ob-rec-notice ob-rec-process-notice">
+      <span>{pt.scope}</span><button className="ob-rec-btn" disabled={actionBusy} onClick={()=>void processes.refresh()}>{pt.refresh}</button>
+    </div>}
+    {showProfiles&&processes.phase==='error'&&<p role="alert" className="ob-rec-error">{pt.readFailed}</p>}
+    {showProfiles&&processes.stale&&<p role="alert" className="ob-rec-error">{pt.stale}</p>}
+    {outcome&&<p className={outcome==='saved'?'ob-rec-notice':'ob-rec-error'} role={outcome==='saved'?'status':'alert'}>{m[outcome]}</p>}
     <div className="ob-rec-table-scroll" aria-busy={busy}>
       <table className="ob-rec-table" aria-label={showProfiles?t.profiles:t.groups}>
         <thead><tr>{showProfiles?
@@ -67,12 +90,12 @@ function RecordSection({binding,section,locale}:ProfileGroupPageProps){
             [t.groupInfo,t.operation,t.groupCount,t.other].map((x,i)=><th key={i} scope="col">{x}</th>)}</tr></thead>
         <tbody>{showProfiles?(visible as Profile[]).map(row=><tr key={row.id}>
           <td>{t.notKnown}</td><th scope="row"><span className="ob-rec-name">{row.name}</span><small title={t.version} className="ob-rec-version">{row.family==='chromium'?'Chromium':'Firefox'} {row.version}</small></th>
-          <td><button className="ob-rec-btn" {...disabled}>{t.open}</button></td><td>{t.notKnown}</td><td>{t.notKnown}</td>
+          <td><ProcessActionCell row={row} controller={processes} t={pt} locked={mutationBusy||!!editor} profileReady={phase==='ready'} refreshProfiles={()=>void refresh()}/></td><td>{t.notKnown}</td><td>{t.notKnown}</td>
           <td><span className="ob-rec-group-chip"><GroupIcon/>{row.groupId===''?t.unassigned:(byGroup.get(row.groupId)??t.unknownGroup)}</span></td>
-          <td>{t.notKnown}</td><td>{t.notKnown}</td>
+          <td>{t.notKnown}</td><td><button className="ob-rec-btn" disabled={!editable||!supportsMutation(binding,{kind:'profile',row})} onClick={()=>openEditor({kind:'profile',row})}>{m.rename}</button></td>
         </tr>):(visible as Group[]).map(row=><tr key={row.id}>
-          <th scope="row"><span className="ob-rec-group-name"><GroupIcon/>{row.name}</span></th><td><button className="ob-rec-btn" onClick={()=>openGroup(row)}>{t.details}</button></td>
-          <td>{groupCounts.get(row.id)??0}</td><td>{t.notKnown}</td>
+          <th scope="row"><span className="ob-rec-group-name"><GroupIcon/>{row.name}</span></th><td><button className="ob-rec-btn" disabled={actionBusy} onClick={()=>openGroup(row)}>{t.details}</button></td>
+          <td>{groupCounts.get(row.id)??0}</td><td><button className="ob-rec-btn" disabled={!editable||!supportsMutation(binding,{kind:'group',row})} onClick={()=>openEditor({kind:'group',row})}>{m.renameGroup}</button></td>
         </tr>)}</tbody>
       </table>
       {unavailable&&<p className="ob-rec-empty" role="status">{t.host}</p>}
@@ -87,5 +110,6 @@ function RecordSection({binding,section,locale}:ProfileGroupPageProps){
       <button className="ob-rec-btn" disabled={!snapshot||page<=1} onClick={()=>setPage(page-1)}>{t.previous}</button>
       <button className="ob-rec-btn" disabled={!snapshot||page>=pages} onClick={()=>setPage(page+1)}>{t.next}</button>
     </footer>
+    {editor&&<DraftEditor draft={editor} binding={binding} groups={snapshot?.groups??[]} t={t} m={m} onClose={()=>setEditor(null)} onOutcome={done} onBusy={busyChange}/>}
   </section>;
 }
