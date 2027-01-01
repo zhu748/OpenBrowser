@@ -1,0 +1,74 @@
+{
+  "baselineCommit": "229d6b4c08a5bb81076f5db9eed0b0a7a3cd207d",
+  "baselineManifestSha256": "1a51f1cc749b825ba437b86b076dd1652d1c2e87c1a0122720aa5a0b9e148393",
+  "previewCommit": "2b5485f36d4c442c739425324bf10a1703be7848",
+  "platform": "win32",
+  "contentPixels": [
+    1448,
+    960
+  ],
+  "method": "unnormalized exact-size native content; diagnostics only",
+  "captureErrors": [],
+  "cleanupErrors": [],
+  "visualParity": "not assessed; requires human review",
+  "pages": [
+    {
+      "section": "kernels",
+      "theme": "light",
+      "status": "measured",
+      "legacyRoute": "/kernels",
+      "meanAbsoluteChannelDifference": 4.4491,
+      "fractionMaxChannelDifferenceAbove16": 0.05447
+    },
+    {
+      "section": "kernels",
+      "theme": "dark",
+      "status": "measured",
+      "legacyRoute": "/kernels",
+      "meanAbsoluteChannelDifference": 5.373,
+      "fractionMaxChannelDifferenceAbove16": 0.087366
+    },
+    {
+      "section": "profiles",
+      "theme": "light",
+      "status": "measured",
+      "legacyRoute": "/browser/list",
+      "meanAbsoluteChannelDifference": 4.6033,
+      "fractionMaxChannelDifferenceAbove16": 0.052696
+    },
+    {
+      "section": "profiles",
+      "theme": "dark",
+      "status": "measured",
+      "legacyRoute": "/browser/list",
+      "meanAbsoluteChannelDifference": 7.7628,
+      "fractionMaxChannelDifferenceAbove16": 0.156674
+    },
+    {
+      "section": "groups",
+      "theme": "light",
+      "status": "measured",
+      "legacyRoute": "/projects/list",
+      "meanAbsoluteChannelDifference": 2.5779,
+      "fractionMaxChannelDifferenceAbove16": 0.023914
+    },
+    {
+      "section": "groups",
+      "theme": "dark",
+      "status": "measured",
+      "legacyRoute": "/projects/list",
+      "meanAbsoluteChannelDifference": 4.9223,
+      "fractionMaxChannelDifferenceAbove16": 0.103862
+    },
+    {
+      "section": "appearance",
+      "theme": "light",
+      "status": "no-legacy-counterpart"
+    },
+    {
+      "section": "appearance",
+      "theme": "dark",
+      "status": "no-legacy-counterpart"
+    }
+  ]
+}
