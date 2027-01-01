@@ -1,0 +1,671 @@
+{
+  "schema": "ob-native-content-v1",
+  "platform": "linux",
+  "hostMachine": "x86_64",
+  "osVersion": "Linux-7.0.0-1024-azure-x86_64-with-glibc2.43",
+  "locale": "zh-CN",
+  "contentPixels": [
+    1448,
+    960
+  ],
+  "scale": 1,
+  "sections": [
+    "kernels",
+    "profiles",
+    "groups",
+    "appearance",
+    "proxies"
+  ],
+  "data": "distinct disposable empty preview for each theme; explicit preferences",
+  "method": "native accessibility navigation and document bounds, owned client pixels only",
+  "visualParity": "not assessed",
+  "errors": [],
+  "cleanupErrors": [],
+  "pages": [
+    {
+      "section": "kernels",
+      "theme": "light",
+      "file": "kernels-light.png",
+      "sha256": "cc507b6b4af38aeb6174e8d701d4b148ea903b718cc80810e64c6ea5a20a6693",
+      "geometry": {
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "gdkScale": 1,
+        "boundsSource": "AT-SPI Document / X11 client drawable"
+      },
+      "marker": "尚无已安装内核。",
+      "medianLuma": 255,
+      "stdDevLuma": 24.971
+    },
+    {
+      "section": "profiles",
+      "theme": "light",
+      "file": "profiles-light.png",
+      "sha256": "46136a8cdba12686d68a100d0a4f2a763c2769249ca6d904c8922c132662e1f6",
+      "geometry": {
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "gdkScale": 1,
+        "boundsSource": "AT-SPI Document / X11 client drawable"
+      },
+      "marker": "暂无窗口",
+      "medianLuma": 255,
+      "stdDevLuma": 19.376
+    },
+    {
+      "section": "groups",
+      "theme": "light",
+      "file": "groups-light.png",
+      "sha256": "b7531d1dac9897d5f353c0de0268c9a14803ea67c51056f55e9faa93576de545",
+      "geometry": {
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "gdkScale": 1,
+        "boundsSource": "AT-SPI Document / X11 client drawable"
+      },
+      "marker": "暂无项目",
+      "medianLuma": 255,
+      "stdDevLuma": 18.708
+    },
+    {
+      "section": "appearance",
+      "theme": "light",
+      "error": "RuntimeError: RuntimeError('no unique allowed workspace menu action')",
+      "accessibility": [
+        {
+          "name": "OpenBrowser",
+          "role": "document-web",
+          "showing": true,
+          "enabled": true,
+          "expanded": false,
+          "expandable": false,
+          "hasPopup": false,
+          "withinWorkspaceMenu": false,
+          "actions": [
+            ""
+          ]
+        },
+        {
+          "name": "OpenBrowser",
+          "role": "image",
+          "showing": true,
+          "enabled": true,
+          "expanded": false,
+          "expandable": false,
+          "hasPopup": false,
+          "withinWorkspaceMenu": false,
+          "actions": [
+            ""
+          ]
+        },
+        {
+          "name": "API & AI MCP",
+          "role": "button",
+          "showing": true,
+          "enabled": true,
+          "expanded": false,
+          "expandable": false,
+          "hasPopup": false,
+          "withinWorkspaceMenu": false,
+          "actions": [
+            "press"
+          ]
+        },
+        {
+          "name": "本地工作区",
+          "role": "landmark",
+          "showing": true,
+          "enabled": true,
+          "expanded": false,
+          "expandable": false,
+          "hasPopup": false,
+          "withinWorkspaceMenu": false,
+          "actions": [
+            ""
+          ]
+        },
+        {
+          "name": "本地工作区菜单",
+          "role": "combo-box",
+          "showing": true,
+          "enabled": true,
+          "expanded": false,
+          "expandable": false,
+          "hasPopup": true,
+          "withinWorkspaceMenu": false,
+          "actions": [
+            "select"
+          ]
+        },
+        {
+          "name": "本地工作区",
+          "role": "menu",
+          "showing": true,
+          "enabled": true,
+          "expanded": false,
+          "expandable": false,
+          "hasPopup": false,
+          "withinWorkspaceMenu": false,
+          "actions": [
+            ""
+          ]
+        },
+        {
+          "name": "设置",
+          "role": "menu-item",
+          "showing": true,
+          "enabled": true,
+          "expanded": false,
+          "expandable": false,
+          "hasPopup": false,
+          "withinWorkspaceMenu": true,
+          "actions": [
+            ""
+          ]
+        },
+        {
+          "name": "API & AI MCP",
+          "role": "menu-item",
+          "showing": true,
+          "enabled": true,
+          "expanded": false,
+          "expandable": false,
+          "hasPopup": false,
+          "withinWorkspaceMenu": true,
+          "actions": [
+            ""
+          ]
+        },
+        {
+          "name": "语言",
+          "role": "menu-item",
+          "showing": true,
+          "enabled": true,
+          "expanded": false,
+          "expandable": false,
+          "hasPopup": false,
+          "withinWorkspaceMenu": true,
+          "actions": [
+            ""
+          ]
+        },
+        {
+          "name": "主题模式",
+          "role": "menu-item",
+          "showing": true,
+          "enabled": true,
+          "expanded": false,
+          "expandable": false,
+          "hasPopup": false,
+          "withinWorkspaceMenu": true,
+          "actions": [
+            ""
+          ]
+        },
+        {
+          "name": "<other>",
+          "role": "menu-item",
+          "showing": true,
+          "enabled": true,
+          "expanded": false,
+          "expandable": false,
+          "hasPopup": false,
+          "withinWorkspaceMenu": true,
+          "actions": [
+            ""
+          ]
+        },
+        {
+          "name": "",
+          "role": "panel",
+          "showing": true,
+          "enabled": true,
+          "expanded": false,
+          "expandable": false,
+          "hasPopup": false,
+          "withinWorkspaceMenu": false,
+          "actions": [
+            ""
+          ]
+        },
+        {
+          "name": "<other>",
+          "role": "combo-box",
+          "showing": true,
+          "enabled": true,
+          "expanded": false,
+          "expandable": false,
+          "hasPopup": false,
+          "withinWorkspaceMenu": false,
+          "actions": [
+            "select"
+          ]
+        },
+        {
+          "name": "",
+          "role": "menu",
+          "showing": false,
+          "enabled": true,
+          "expanded": false,
+          "expandable": false,
+          "hasPopup": false,
+          "withinWorkspaceMenu": false,
+          "actions": [
+            "select"
+          ]
+        },
+        {
+          "name": "<other>",
+          "role": "menu-item",
+          "showing": true,
+          "enabled": true,
+          "expanded": false,
+          "expandable": false,
+          "hasPopup": false,
+          "withinWorkspaceMenu": false,
+          "actions": [
+            ""
+          ]
+        },
+        {
+          "name": "<other>",
+          "role": "menu-item",
+          "showing": true,
+          "enabled": true,
+          "expanded": false,
+          "expandable": false,
+          "hasPopup": false,
+          "withinWorkspaceMenu": false,
+          "actions": [
+            ""
+          ]
+        },
+        {
+          "name": "<other>",
+          "role": "menu-item",
+          "showing": true,
+          "enabled": true,
+          "expanded": false,
+          "expandable": false,
+          "hasPopup": false,
+          "withinWorkspaceMenu": false,
+          "actions": [
+            ""
+          ]
+        }
+      ]
+    },
+    {
+      "section": "proxies",
+      "theme": "light",
+      "file": "proxies-light.png",
+      "sha256": "6c8da39364a44e9b124aca8f3149c85a7b6aa9879817f10a0a9acd326878171e",
+      "geometry": {
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "gdkScale": 1,
+        "boundsSource": "AT-SPI Document / X11 client drawable"
+      },
+      "marker": "暂无代理 IP",
+      "medianLuma": 255,
+      "stdDevLuma": 19.682
+    },
+    {
+      "section": "kernels",
+      "theme": "dark",
+      "file": "kernels-dark.png",
+      "sha256": "0620790366022b930443a738ea7e43bbf93854bad478c6c641b8d94af2a8c61d",
+      "geometry": {
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "gdkScale": 1,
+        "boundsSource": "AT-SPI Document / X11 client drawable"
+      },
+      "marker": "尚无已安装内核。",
+      "medianLuma": 26,
+      "stdDevLuma": 27.794
+    },
+    {
+      "section": "profiles",
+      "theme": "dark",
+      "file": "profiles-dark.png",
+      "sha256": "c53bc3a98591dd2890bdfd72a746d223c8a729c532491314eec56ec1ffdf941f",
+      "geometry": {
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "gdkScale": 1,
+        "boundsSource": "AT-SPI Document / X11 client drawable"
+      },
+      "marker": "暂无窗口",
+      "medianLuma": 14,
+      "stdDevLuma": 19.848
+    },
+    {
+      "section": "groups",
+      "theme": "dark",
+      "file": "groups-dark.png",
+      "sha256": "bdf5e5936e69131a3da8e148105ed8ecf0a8dbeeb9e7a0bd1b707439826e5d9f",
+      "geometry": {
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "gdkScale": 1,
+        "boundsSource": "AT-SPI Document / X11 client drawable"
+      },
+      "marker": "暂无项目",
+      "medianLuma": 14,
+      "stdDevLuma": 19.376
+    },
+    {
+      "section": "appearance",
+      "theme": "dark",
+      "error": "RuntimeError: RuntimeError('no unique allowed workspace menu action')",
+      "accessibility": [
+        {
+          "name": "OpenBrowser",
+          "role": "document-web",
+          "showing": true,
+          "enabled": true,
+          "expanded": false,
+          "expandable": false,
+          "hasPopup": false,
+          "withinWorkspaceMenu": false,
+          "actions": [
+            ""
+          ]
+        },
+        {
+          "name": "OpenBrowser",
+          "role": "image",
+          "showing": true,
+          "enabled": true,
+          "expanded": false,
+          "expandable": false,
+          "hasPopup": false,
+          "withinWorkspaceMenu": false,
+          "actions": [
+            ""
+          ]
+        },
+        {
+          "name": "API & AI MCP",
+          "role": "button",
+          "showing": true,
+          "enabled": true,
+          "expanded": false,
+          "expandable": false,
+          "hasPopup": false,
+          "withinWorkspaceMenu": false,
+          "actions": [
+            "press"
+          ]
+        },
+        {
+          "name": "本地工作区",
+          "role": "landmark",
+          "showing": true,
+          "enabled": true,
+          "expanded": false,
+          "expandable": false,
+          "hasPopup": false,
+          "withinWorkspaceMenu": false,
+          "actions": [
+            ""
+          ]
+        },
+        {
+          "name": "本地工作区菜单",
+          "role": "combo-box",
+          "showing": true,
+          "enabled": true,
+          "expanded": false,
+          "expandable": false,
+          "hasPopup": true,
+          "withinWorkspaceMenu": false,
+          "actions": [
+            "select"
+          ]
+        },
+        {
+          "name": "本地工作区",
+          "role": "menu",
+          "showing": true,
+          "enabled": true,
+          "expanded": false,
+          "expandable": false,
+          "hasPopup": false,
+          "withinWorkspaceMenu": false,
+          "actions": [
+            ""
+          ]
+        },
+        {
+          "name": "设置",
+          "role": "menu-item",
+          "showing": true,
+          "enabled": true,
+          "expanded": false,
+          "expandable": false,
+          "hasPopup": false,
+          "withinWorkspaceMenu": true,
+          "actions": [
+            ""
+          ]
+        },
+        {
+          "name": "API & AI MCP",
+          "role": "menu-item",
+          "showing": true,
+          "enabled": true,
+          "expanded": false,
+          "expandable": false,
+          "hasPopup": false,
+          "withinWorkspaceMenu": true,
+          "actions": [
+            ""
+          ]
+        },
+        {
+          "name": "语言",
+          "role": "menu-item",
+          "showing": true,
+          "enabled": true,
+          "expanded": false,
+          "expandable": false,
+          "hasPopup": false,
+          "withinWorkspaceMenu": true,
+          "actions": [
+            ""
+          ]
+        },
+        {
+          "name": "主题模式",
+          "role": "menu-item",
+          "showing": true,
+          "enabled": true,
+          "expanded": false,
+          "expandable": false,
+          "hasPopup": false,
+          "withinWorkspaceMenu": true,
+          "actions": [
+            ""
+          ]
+        },
+        {
+          "name": "<other>",
+          "role": "menu-item",
+          "showing": true,
+          "enabled": true,
+          "expanded": false,
+          "expandable": false,
+          "hasPopup": false,
+          "withinWorkspaceMenu": true,
+          "actions": [
+            ""
+          ]
+        },
+        {
+          "name": "",
+          "role": "panel",
+          "showing": true,
+          "enabled": true,
+          "expanded": false,
+          "expandable": false,
+          "hasPopup": false,
+          "withinWorkspaceMenu": false,
+          "actions": [
+            ""
+          ]
+        },
+        {
+          "name": "<other>",
+          "role": "combo-box",
+          "showing": true,
+          "enabled": true,
+          "expanded": false,
+          "expandable": false,
+          "hasPopup": false,
+          "withinWorkspaceMenu": false,
+          "actions": [
+            "select"
+          ]
+        },
+        {
+          "name": "",
+          "role": "menu",
+          "showing": false,
+          "enabled": true,
+          "expanded": false,
+          "expandable": false,
+          "hasPopup": false,
+          "withinWorkspaceMenu": false,
+          "actions": [
+            "select"
+          ]
+        },
+        {
+          "name": "<other>",
+          "role": "menu-item",
+          "showing": true,
+          "enabled": true,
+          "expanded": false,
+          "expandable": false,
+          "hasPopup": false,
+          "withinWorkspaceMenu": false,
+          "actions": [
+            ""
+          ]
+        },
+        {
+          "name": "<other>",
+          "role": "menu-item",
+          "showing": true,
+          "enabled": true,
+          "expanded": false,
+          "expandable": false,
+          "hasPopup": false,
+          "withinWorkspaceMenu": false,
+          "actions": [
+            ""
+          ]
+        },
+        {
+          "name": "<other>",
+          "role": "menu-item",
+          "showing": true,
+          "enabled": true,
+          "expanded": false,
+          "expandable": false,
+          "hasPopup": false,
+          "withinWorkspaceMenu": false,
+          "actions": [
+            ""
+          ]
+        }
+      ]
+    },
+    {
+      "section": "proxies",
+      "theme": "dark",
+      "file": "proxies-dark.png",
+      "sha256": "2ffd66449380f37015cac3895f27841786443efd32c1c2dc18330de3fa5f8062",
+      "geometry": {
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "gdkScale": 1,
+        "boundsSource": "AT-SPI Document / X11 client drawable"
+      },
+      "marker": "暂无代理 IP",
+      "medianLuma": 14,
+      "stdDevLuma": 20.493
+    }
+  ],
+  "arch": "x64",
+  "commit": "0a7b27a2cc5a49e477c948a80658d481bd7b44e3",
+  "dirtyCheckout": false,
+  "executableSha256": "881ee48e9172f2dd8ed08b995775a3cbc6e9c75b4cc02fd455c3b669e8cce722",
+  "fixtureSha256": "265888b2e56142e72aa641275d4f8d788d0aa258e9726a51e038b71fc3e58e0b"
+}
