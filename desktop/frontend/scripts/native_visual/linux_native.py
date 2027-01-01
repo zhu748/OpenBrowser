@@ -10,7 +10,7 @@ gi.require_version("Gdk", "3.0")
 gi.require_version("GdkX11", "3.0")
 from gi.repository import Atspi, Gdk, GdkX11
 from PIL import Image
-from menu_navigation import Control, TRIGGER, SETTINGS, MENU, TRIGGER_ROLES, ENTRY_ROLES, navigate
+from menu_navigation import Control, TRIGGER, SETTINGS, MIGRATION, MENU, TRIGGER_ROLES, ENTRY_ROLES, navigate
 
 
 TITLE = "OpenBrowser (migration preview)"
@@ -114,7 +114,7 @@ class Native:
         # desktop traversal, script injection, or remote debugging.
         self.frame.clear_cache()
         return [(n,self._describe_menu(n)) for n in self._nodes()
-                if n.get_name() in (TRIGGER,SETTINGS)]
+                if n.get_name() in (TRIGGER,SETTINGS,MIGRATION)]
 
     @staticmethod
     def _invoke_menu(n, index):
@@ -122,14 +122,14 @@ class Native:
         if not action or not Atspi.Action.do_action(action, index):
             raise RuntimeError("AT-SPI rejected workspace menu action")
 
-    def open_appearance(self, wait, marker):
-        navigate(self._read_menu, self._invoke_menu, wait, lambda: self.marker(marker))
+    def open_workspace_entry(self, wait, marker, entry):
+        navigate(self._read_menu, self._invoke_menu, wait, lambda: self.marker(marker), entry)
 
     def menu_diagnostics(self):
         # Bounded metadata (not text contents, descriptions, values, commands,
         # URLs, or coordinates). Only reveal reviewed product labels. Unknown
         # names are redacted even in this isolated empty-workspace harness.
-        allowed_names = {TRIGGER,SETTINGS,MENU,"OpenBrowser","OP OpenBrowser","语言","主题模式","API & AI MCP"}
+        allowed_names = {TRIGGER,SETTINGS,MIGRATION,MENU,"OpenBrowser","OP OpenBrowser","语言","主题模式","API & AI MCP"}
         relevant = TRIGGER_ROLES | ENTRY_ROLES | {"menu", "menu-bar", "panel"}
         rows = []
         for n in islice(self._nodes(), 220):

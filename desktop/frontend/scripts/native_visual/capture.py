@@ -90,20 +90,17 @@ def snap(ui, geom, theme, size):
 
 def capture_one(ui, name, theme, out, size=SIZE):
     _, buttons, marker = ({**PAGES, **OPTIONAL_PAGES})[name]
-    if name == "appearance" and hasattr(ui, "open_appearance"):
-        # AT-SPI maps aria-haspopup buttons differently than Windows UIA;
-        # delegate only Linux menu navigation to its role/action state machine.
-        ui.open_appearance(expect, marker)
-    elif name == "appearance":
-        # New shell's menu trigger can expose an ExpandCollapse pattern rather
-        # than Invoke. Once the menu opens, avoid toggling it shut on retries.
-        def navigate_appearance():
-            if ui.marker(marker) or ui.button(buttons) or ui.button(("设置",)):
-                return True
-            ui.button(("本地工作区菜单",), open_menu=True)
-            return ui.button(("设置",))
-        expect(navigate_appearance, "workspace appearance entry inaccessible")
-    elif name != "appearance":
+    if name in ("appearance", "migration"):
+        entry = "设置" if name == "appearance" else "迁移预演"
+        if hasattr(ui, "open_workspace_entry"):
+            ui.open_workspace_entry(expect, marker, entry)
+        else:
+            # Invoke the exact named menu item once visible; do not toggle a
+            # popup repeatedly while awaiting native accessibility children.
+            if not ui.marker(marker) and not ui.button((entry,)):
+                expect(lambda: ui.button(("本地工作区菜单",), open_menu=True), "workspace menu unavailable")
+                expect(lambda: ui.button((entry,)), f"workspace entry inaccessible: {entry}")
+    else:
         expect(lambda: ui.button(buttons), f"navigation for {name} not accessible")
     expect(lambda: ui.marker(marker), f"visible page marker not confirmed: {marker}")
     geom = fit(ui, size)
@@ -169,7 +166,7 @@ def cleanup_workspace(tmp, proc, ui, errors, theme):
 
 def capture(args):
     size = args.viewport
-    pages = capture_pages(args.include_proxies)
+    pages = capture_pages(args.include_proxies, args.include_extension_migration)
     out, app, fixture = [p.resolve() for p in (args.out, args.app, args.fixture)]
     out.mkdir(mode=0o700)  # Never overwrite or reuse an output directory.
     report = {"schema": SCHEMA, "platform":sys.platform,
@@ -210,7 +207,7 @@ def capture(args):
                             row.update(capture_one(ui, name, theme, out, size))
                         except Exception as e:
                             row["error"] = f"{type(e).__name__}: {e!r}"
-                            if name=="appearance" and hasattr(ui,"menu_diagnostics"):
+                            if name in ("appearance","migration") and hasattr(ui,"menu_diagnostics"):
                                 try:
                                     row["accessibility"] = ui.menu_diagnostics()
                                 except Exception as diag:
@@ -244,6 +241,8 @@ if __name__ == "__main__":
         p.add_argument(name, type=Path)
     p.add_argument("--include-proxies", action="store_true",
                    help="after proxy migration integration, capture only its isolated empty catalog")
+    p.add_argument("--include-extension-migration", action="store_true",
+                   help="capture restored empty extension inventory and read-only migration preflight without choosing files")
     p.add_argument("--viewport", type=parse_viewport, default=SIZE)
     p.add_argument("--allow-temporary-display-change", action="store_true",
                    help="Windows GitHub-hosted disposable runner only; restore prior display mode")

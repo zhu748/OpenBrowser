@@ -3,6 +3,7 @@ from dataclasses import dataclass
 
 TRIGGER = "本地工作区菜单"
 SETTINGS = "设置"
+MIGRATION = "迁移预演"
 MENU = "本地工作区"
 TRIGGER_ROLES = frozenset(("push-button", "toggle-button", "push-button-menu", "combo-box"))
 ENTRY_ROLES = frozenset(("menu-item", "push-button"))
@@ -40,10 +41,10 @@ def trigger(controls):
                   and (c.role!="combo-box" or c.has_popup or c.expandable))
 
 
-def settings(controls):
+def settings(controls, name=SETTINGS):
     # An exact MenuItem is itself semantically a menu entry. Alternative
     # push-button presentation must be within the named workspace menu.
-    return unique(controls, lambda c: c.name==SETTINGS and c.showing and c.enabled
+    return unique(controls, lambda c: c.name==name and c.showing and c.enabled
                   and c.role in ENTRY_ROLES and (c.role=="menu-item" or c.within_workspace_menu))
 
 
@@ -59,18 +60,20 @@ def choose_action(control, opening):
     raise RuntimeError("no unique allowed workspace menu action")
 
 
-def navigate(read, invoke, wait, ready):
+def navigate(read, invoke, wait, ready, entry=SETTINGS):
+    if entry not in (SETTINGS,MIGRATION):
+        raise ValueError("unapproved workspace menu entry")
     """Open once, then await the actual named menu item and page readiness."""
     if ready():
         return
-    already_visible = settings(read())
+    already_visible = settings(read(),entry)
     if not already_visible:
         target = wait(lambda: trigger(read()), "named workspace popup unavailable")
         node, control = target
         if not control.expanded:
             invoke(node, choose_action(control, opening=True))
         # Never repeatedly toggle a popup while its children are appearing.
-        already_visible = wait(lambda: settings(read()), "named settings menu item unavailable")
+        already_visible = wait(lambda: settings(read(),entry), "named settings menu item unavailable")
     node, control = already_visible
     invoke(node, choose_action(control, opening=False))
-    wait(ready, "appearance page marker not confirmed after menu selection")
+    wait(ready, "requested page marker not confirmed after menu selection")

@@ -1,7 +1,7 @@
 """Unit policy checks; only the CI native adapter exercises real AT-SPI."""
 from dataclasses import replace
 import unittest
-from menu_navigation import Control, TRIGGER, SETTINGS, trigger, settings, choose_action, navigate
+from menu_navigation import Control, TRIGGER, SETTINGS, MIGRATION, trigger, settings, choose_action, navigate
 
 
 class MenuPolicy(unittest.TestCase):
@@ -27,6 +27,12 @@ class MenuPolicy(unittest.TestCase):
         self.assertIsNone(settings([("unrelated",button)]))
         self.assertIsNotNone(settings([("entry",replace(button,within_workspace_menu=True))]))
         self.assertIsNone(settings([("hidden",replace(self.entry,showing=False))]))
+
+    def test_migration_named_entry_is_distinct_and_no_unapproved_route(self):
+        migration=replace(self.entry,name=MIGRATION)
+        self.assertEqual(settings([("settings",self.entry),("migration",migration)],MIGRATION),("migration",migration))
+        with self.assertRaisesRegex(ValueError,"unapproved"):
+            navigate(lambda:[],lambda *_:None,lambda *_:None,lambda:False,"delete")
 
     def test_prefer_expansion_do_not_guess_multiple_actions(self):
         self.assertEqual(choose_action(replace(self.popup,actions=("click","expand")),True),1)

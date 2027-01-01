@@ -120,6 +120,17 @@ class Gate(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"unexpected native page"):
             self.compare()
 
+    def test_extension_and_migration_requested_set_does_not_hide_missing_captures(self):
+        self.new["sections"] = list(capture_pages(False,True))
+        self.save()
+        report=self.compare()
+        self.assertEqual(len(report["pages"]),12)
+        self.assertEqual(sum(r["status"]=="unverified" for r in report["pages"]),4)
+        self.new["sections"].remove("migration")
+        self.save()
+        with self.assertRaisesRegex(ValueError,"requested section"):
+            self.compare()
+
     def test_cleanup_errors_do_not_relabel_capture(self):
         self.new["cleanupErrors"] = ["owned browser still closing"]
         self.save()

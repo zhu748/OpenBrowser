@@ -16,11 +16,20 @@ PAGES = {
     "groups": ("/projects/list", ("项目管理", "分组管理"), "暂无项目"),
     "appearance": (None, ("外观设置",), "重新读取"),
 }
-OPTIONAL_PAGES = {"proxies": ("/agent", ("代理 IP",), "暂无代理 IP")}
+OPTIONAL_PAGES = {
+    "proxies": ("/agent", ("代理 IP",), "暂无代理 IP"),
+    "extensions": ("/extensions", ("扩展中心",), "尚未导入本地扩展。"),
+    "migration": (None, ("迁移预演",), "旧版数据迁移预检"),
+}
 
 
-def capture_pages(include_proxies=False):
-    return {**PAGES, **OPTIONAL_PAGES} if include_proxies else dict(PAGES)
+def capture_pages(include_proxies=False, include_extension_migration=False):
+    pages = dict(PAGES)
+    if include_proxies:
+        pages["proxies"] = OPTIONAL_PAGES["proxies"]
+    if include_extension_migration:
+        pages.update((name, OPTIONAL_PAGES[name]) for name in ("extensions", "migration"))
+    return pages
 
 
 SCHEMA = "ob-native-content-v1"
@@ -107,9 +116,9 @@ def compare(base_dir, new_dir, *, trusted_baselines=BASE_MANIFEST_SHA256, legacy
         raise ValueError("legacy baseline recorded failures")
     legacy, preview = unique(old["pages"], "route"), unique(new["pages"], "section")
     sections = new.get("sections", list(PAGES))
-    if sections not in (list(PAGES), list(capture_pages(True))):
+    if sections not in [list(capture_pages(p,e)) for p in (False,True) for e in (False,True)]:
         raise ValueError("unknown or ambiguous requested section set")
-    pages = capture_pages("proxies" in sections)
+    pages = capture_pages("proxies" in sections, "extensions" in sections)
     if any(s not in pages or t not in THEMES for s,t in preview):
         raise ValueError("unexpected native page entry outside requested section set")
     results = []
