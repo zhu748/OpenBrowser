@@ -1,0 +1,331 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/zhu748/OpenBrowser/desktop/internal/kernels"
+)
+
+// installStore is deliberately not a renderer binding. Only trusted catalog
+// records are passed to storage; the renderer can never supply a file/URL.
+type installStore interface {
+	Install(context.Context, kernels.Version, kernels.Progress) (kernels.Installed, error)
+	InstalledVersionsContext(context.Context) ([]kernels.Installed, error)
+}
+
+type InstalledKernel struct {
+	Kernel string `json:"kernel"`
+	Tag    string `json:"tag"`
+	SHA256 string `json:"sha256"`
+	State  string `json:"state"`
+	Error  string `json:"error,omitempty"`
+}
+
+type KernelInstallStatus struct {
+	ID       string `json:"id"`
+	Kernel   string `json:"kernel"`
+	Tag      string `json:"tag"`
+	State    string `json:"state"`
+	Received int64  `json:"received"`
+	Total    int64  `json:"total"`
+	Error    string `json:"error,omitempty"`
+}
+type kernelJob struct {
+	status KernelInstallStatus
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+type inventoryRun struct {
+	generation uint64
+	waiters    int
+	done       chan struct{}
+	rows       []InstalledKernel
+	err        error
+}
+type kernelTasks struct {
+	mu         sync.Mutex
+	store      installStore
+	jobs       map[string]*kernelJob
+	order      []string
+	inventory  *inventoryRun
+	generation uint64
+}
+
+func newKernelTasks() *kernelTasks { return &kernelTasks{jobs: make(map[string]*kernelJob)} }
+
+// Preview must never open the production Electron application's data root.
+func previewDataRoot() (string, error) {
+	root, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	if !filepath.IsAbs(root) {
+		return "", errors.New("user config directory is not absolute")
+	}
+	if err = os.MkdirAll(root, 0700); err != nil {
+		return "", err
+	}
+	root, err = filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", err
+	}
+	parent, err := os.Stat(root)
+	if err != nil {
+		return "", err
+	}
+	if !parent.IsDir() || !privatePreviewDirectory(parent) {
+		return "", errors.New("unsafe preview data parent directory")
+	}
+	path := filepath.Join(root, "OpenBrowser-Migration-Preview")
+	if err = os.MkdirAll(path, 0700); err != nil {
+		return "", err
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || !privatePreviewDirectory(info) {
+		return "", errors.New("unsafe preview data directory")
+	}
+	return path, nil
+}
+
+func (a *App) installStore() (installStore, error) {
+	t := a.tasks
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.store != nil {
+		return t.store, nil
+	}
+	root, err := previewDataRoot()
+	if err != nil {
+		return nil, err
+	}
+	cache, err := kernels.NewCache(filepath.Join(root, "kernel-cache"))
+	if err != nil {
+		return nil, err
+	}
+	store, err := kernels.NewStore(filepath.Join(root, "kernels"), cache)
+	if err != nil {
+		return nil, err
+	}
+	t.store = store
+	return store, nil
+}
+
+func (a *App) ListInstalledKernels() ([]InstalledKernel, error) {
+	if err := a.ctx.Err(); err != nil {
+		return nil, err
+	}
+	store, err := a.installStore()
+	if err != nil {
+		return nil, err
+	}
+	t := a.tasks
+	t.mu.Lock()
+	if run := t.inventory; run != nil && run.generation == t.generation {
+		run.waiters++
+		t.mu.Unlock()
+		select {
+		case <-run.done:
+			return run.rows, run.err
+		case <-a.ctx.Done():
+			return nil, a.ctx.Err()
+		}
+	}
+	run := &inventoryRun{generation: t.generation, done: make(chan struct{})}
+	t.inventory = run
+	t.mu.Unlock()
+	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Minute)
+	defer cancel()
+	versions, err := store.InstalledVersionsContext(ctx)
+	if err == nil {
+		run.rows = make([]InstalledKernel, 0, len(versions))
+		for _, v := range versions {
+			run.rows = append(run.rows, InstalledKernel{string(v.Ref.Kernel), v.Tag, v.Ref.SHA256, v.Integrity, v.Diagnostic})
+		}
+	}
+	run.err = err
+	t.mu.Lock()
+	if t.inventory == run {
+		t.inventory = nil
+	}
+	close(run.done)
+	t.mu.Unlock()
+	return run.rows, run.err
+}
+
+func (a *App) findInstallVersion(ctx context.Context, kernel, tag, sha string, acceptPrerelease bool) (kernels.Version, error) {
+	if kernel != string(kernels.FingerprintChromium) && kernel != string(kernels.Camoucat) {
+		return kernels.Version{}, errors.New("unknown kernel")
+	}
+	if len(tag) > 128 || tag == "" || len(sha) != 64 {
+		return kernels.Version{}, errors.New("invalid release selection")
+	}
+	list, err := a.catalog.List(ctx, kernels.KernelID(kernel), kernels.HostPlatform())
+	if err != nil {
+		return kernels.Version{}, err
+	}
+	for _, v := range list {
+		if string(v.Kernel) == kernel && v.Tag == tag && v.Asset.SHA256 == sha {
+			if v.Prerelease && !acceptPrerelease {
+				return kernels.Version{}, errors.New("prerelease requires explicit confirmation")
+			}
+			return v, nil
+		}
+	}
+	return kernels.Version{}, errors.New("selected release changed or is unavailable; refresh the catalog")
+}
+
+// BeginKernelInstall starts one explicitly selected official version. It does
+// not activate a version, change profiles, or launch a browser.
+func (a *App) BeginKernelInstall(kernel, tag, sha string, acceptPrerelease bool) (KernelInstallStatus, error) {
+	if err := a.ctx.Err(); err != nil {
+		return KernelInstallStatus{}, err
+	}
+	ctx, cancel := context.WithTimeout(a.ctx, 60*time.Second)
+	v, err := a.findInstallVersion(ctx, kernel, tag, sha, acceptPrerelease)
+	cancel()
+	if err != nil {
+		return KernelInstallStatus{}, err
+	}
+	store, err := a.installStore()
+	if err != nil {
+		return KernelInstallStatus{}, err
+	}
+	t := a.tasks
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if err = a.ctx.Err(); err != nil {
+		return KernelInstallStatus{}, err
+	}
+	active := 0
+	for _, job := range t.jobs {
+		switch job.status.State {
+		case "downloading", "installing", "cancelling":
+			active++
+			if job.status.Kernel == kernel && job.status.Tag == tag {
+				return KernelInstallStatus{}, errors.New("this release already has an active installation")
+			}
+		}
+	}
+	if active >= 2 {
+		return KernelInstallStatus{}, errors.New("two installations already active")
+	}
+	for len(t.order) >= 64 {
+		removed := false
+		for i, id := range t.order {
+			j := t.jobs[id]
+			if j.status.State == "installed" || j.status.State == "failed" || j.status.State == "cancelled" || j.status.State == "published_unconfirmed" {
+				delete(t.jobs, id)
+				t.order = append(t.order[:i], t.order[i+1:]...)
+				removed = true
+				break
+			}
+		}
+		if !removed {
+			break
+		}
+	}
+	var idBytes [16]byte
+	if _, err = rand.Read(idBytes[:]); err != nil {
+		return KernelInstallStatus{}, err
+	}
+	id := hex.EncodeToString(idBytes[:])
+	if _, exists := t.jobs[id]; exists {
+		return KernelInstallStatus{}, errors.New("installation ID collision")
+	}
+	jobCtx, jobCancel := context.WithCancel(a.ctx)
+	job := &kernelJob{status: KernelInstallStatus{ID: id, Kernel: kernel, Tag: tag, State: "downloading", Total: v.Asset.Size}, cancel: jobCancel, done: make(chan struct{})}
+	t.jobs[id] = job
+	t.order = append(t.order, id)
+	go func() {
+		defer jobCancel()
+		defer close(job.done)
+		installed, err := store.Install(jobCtx, v, func(done, total int64) {
+			t.mu.Lock()
+			defer t.mu.Unlock()
+			if total > 0 && done >= 0 && done <= total {
+				job.status.Received = done
+				job.status.Total = total
+				if done == total && job.status.State != "cancelling" {
+					job.status.State = "installing"
+				}
+			}
+		})
+		if err == nil && (installed.Ref != (kernels.InstallRef{Kernel: v.Kernel, SHA256: v.Asset.SHA256}) || installed.Tag != v.Tag || installed.Integrity != "verified") {
+			err = errors.New("installation returned a different or unverified generation")
+		}
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		switch {
+		case err == nil:
+			job.status.State = "installed"
+			t.generation++
+			job.status.Received = job.status.Total
+		case errors.Is(err, kernels.ErrDurabilityUncertain):
+			job.status.State = "published_unconfirmed"
+			t.generation++
+			job.status.Error = err.Error()
+		case errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) && jobCtx.Err() != nil:
+			job.status.State = "cancelled"
+		default:
+			job.status.State = "failed"
+			job.status.Error = err.Error()
+		}
+	}()
+	return job.status, nil
+}
+func (a *App) GetKernelInstallStatus(id string) (KernelInstallStatus, error) {
+	t := a.tasks
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	j, ok := t.jobs[id]
+	if !ok {
+		return KernelInstallStatus{}, errors.New("unknown installation")
+	}
+	return j.status, nil
+}
+func (a *App) CancelKernelInstall(id string) (KernelInstallStatus, error) {
+	t := a.tasks
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	j, ok := t.jobs[id]
+	if !ok {
+		return KernelInstallStatus{}, errors.New("unknown installation")
+	}
+	switch j.status.State {
+	case "downloading", "installing":
+		j.status.State = "cancelling"
+		j.cancel()
+	}
+	return j.status, nil
+}
+
+func (a *App) waitKernelTasks(timeout time.Duration) {
+	t := a.tasks
+	t.mu.Lock()
+	jobs := make([]*kernelJob, 0, len(t.jobs))
+	for _, j := range t.jobs {
+		jobs = append(jobs, j)
+	}
+	t.mu.Unlock()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	for _, j := range jobs {
+		select {
+		case <-j.done:
+		case <-timer.C:
+			fmt.Fprintln(os.Stderr, "OpenBrowser preview: shutdown waiting for kernel installation timed out; staged files are not activated")
+			return
+		}
+	}
+}
