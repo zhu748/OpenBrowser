@@ -12,6 +12,7 @@ import (
 // HTTP transport URL. Only code-owned sentinels cross this boundary.
 var (
 	errKernelCatalogUnavailable = errors.New("official kernel release catalog unavailable")
+	errKernelInventoryChanged   = errors.New("local kernel inventory changed; refresh installed versions")
 	errKernelStoreUnavailable   = errors.New("local kernel inventory or storage unavailable")
 	errKernelInstallUnavailable = errors.New("kernel installation could not be completed")
 	errKernelGenerationMismatch = errors.New("installation returned a different or unverified generation")

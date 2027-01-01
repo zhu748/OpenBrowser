@@ -231,3 +231,26 @@ test('A first cache click delivered at inventory commit stays pending through ef
  finish({status:'ready',totals:{archiveCount:1,archiveBytes:1536,partialCount:0,partialBytes:0,lockCount:0,unknownCount:0,unprovenCount:0}});
  await until(()=>u.find('.km-cache-report [title="1536 B"]'));assert.equal(calls,1);
 });
+
+test('A failed or pending reread cannot offer an install from stale emptiness or claim a current count',async t=>{
+  const v=row();let resolveRead, rejectRead, scans=0, writes=0;
+  const u=await open(t,{ListKernelVersions:async()=>[v],ListInstalledKernels:()=>{scans++;return new Promise((ok,no)=>{resolveRead=ok;rejectRead=no})},
+    BeginKernelInstall:()=>{writes++;throw Error('unexpected')},GetKernelInstallStatus(){throw Error('unexpected')},CancelKernelInstall(){throw Error('unexpected')}});
+  u.button('Get available versions').click();await until(()=>u.find('#km-version-select').options.length===2&&scans===1);
+  u.choose(u.find('#km-version-select'),v.tag);await until(()=>u.find('#km-version-select').value===v.tag);
+  await delay(0);
+  const install=()=>u.button('Install selected version');
+  assert.equal(install().disabled,false,'explicit catalog-pinned first install remains independent of an initial scan');
+  resolveRead([]);await until(()=>!install().disabled&&u.find('.km-inventory-empty'));
+  u.find('.km-header-actions button').click();await until(()=>scans===2);
+  assert.equal(install().disabled,true,'refresh cannot turn a stale list into authority');
+  rejectRead(Error('unavailable'));await until(()=>u.root.textContent.includes('Refresh failed.'));
+  assert.equal(install().disabled,true);
+  assert.doesNotMatch(u.find('.km-installed-section').textContent,/No installed kernels\./);
+  assert.equal(u.find('.km-summary-number').textContent,'—');
+  install().click();assert.equal(writes,0);
+  u.find('.km-header-actions button').click();await until(()=>scans===3);
+  resolveRead([{kernel,tag:v.tag,sha256:sha,state:'verified'}]);
+  await until(()=>u.find('#km-version-select').selectedOptions[0]?.textContent?.includes(' · Installed'));
+  assert.equal(writes,0);
+});

@@ -35,17 +35,23 @@ export function KernelPage({binding,t,pageVisible=true}:{binding?:KernelBinding;
   const hint = busy?t.loading:m.state==='ready'?(m.rows.length?t.select:t.none):t.initial;
   const disabled={disabled:true,title:k.unavailableActions};
   const selected=m.rows.find(row=>row.tag===m.selected);
-  const selectedInstalled=isVerified(inventory.rows,selected);
+  const freshInventory=inventoryAvailable&&!inventory.pending&&!inventory.failed?inventory.rows:undefined;
+  const selectedInstalled=isVerified(freshInventory,selected);
   const sameJob=selected&&job.version&&selected.tag===job.version.tag&&selected.kernel===job.version.kernel&&selected.asset.sha256===job.version.asset.sha256;
   const uncertain=inst.isUnresolved(selected);
-  const canInstall=!!selected&&installerAvailable&&!occupied&&!busy&&!selectedInstalled&&!uncertain;
+  // A first-ever inventory read may run alongside an explicit catalog-pinned
+  // install (the store independently verifies/reuses its exact generation).
+  // Never use a retained stale result following a failed or still-pending
+  // refresh to offer a duplicate action or advertise a verified local match.
+  const canUseCatalogSelection=!inventory.failed&&(!inventory.rows||!!freshInventory);
+  const canInstall=!!selected&&canUseCatalogSelection&&installerAvailable&&!occupied&&!busy&&!selectedInstalled&&!uncertain;
   const begin=()=>{if(!canInstall||!selected)return;if(selected.prerelease)setConfirmation(selected);else void inst.begin(selected,false);};
   const confirm=()=>{if(!canInstall||!selected||confirmation!==selected)return;setConfirmation(null);void inst.begin(selected,true);};
   const installLabel=selectedInstalled?k.installedMatch:uncertain?k.unknown:sameJob&&job.status?.state==='cancelled'?k.resume:sameJob&&job.status?.state==='failed'?k.retry:t.install;
-  const all=inventory.rows,counts=kernelIDs.map(id=>all?.filter(r=>r.kernel===id).length);
+  const all=inventory.rows,counts=kernelIDs.map(id=>freshInventory?.filter(r=>r.kernel===id).length);
   const update=m.state==='ready'&&all&&!inventory.pending&&!inventory.failed?checkKernelUpdate(m.family,m.rows,all):null;
   const updateText=kernelUpdateStrings(t);
-  const verifiedCounts=kernelIDs.map(id=>all?.filter(r=>r.kernel===id&&r.state==='verified').length);
+  const verifiedCounts=kernelIDs.map(id=>freshInventory?.filter(r=>r.kernel===id&&r.state==='verified').length);
   const installStatus=job.status;
   const active=isActive(installStatus);
   const percent=installStatus?Math.floor(installStatus.received*100/installStatus.total):null;
@@ -75,8 +81,8 @@ export function KernelPage({binding,t,pageVisible=true}:{binding?:KernelBinding;
     {installStatus&&!active&&<div className={'km-banner '+(installStatus.state==='failed'||installStatus.state==='published_unconfirmed'||installStatus.state==='publication_unconfirmed'?'km-banner-error':'km-banner-status')} role={installStatus.state==='failed'||installStatus.state==='published_unconfirmed'||installStatus.state==='publication_unconfirmed'?'alert':'status'}><span className="km-banner-text">{k[installStatus.state]} ({label(installStatus.kernel)} {installStatus.tag})</span></div>}
     {job.warning&&<p className="km-inline-alert" role="alert">{job.warning==='begin'?k.beginError:job.warning==='cancel'?k.cancelError:k.monitorError}</p>}
     <section className={'km-card km-installed-section'+(emptyInventory?' km-installed-section-empty':'')} aria-labelledby="installed-title" aria-busy={inventory.pending}>
-      <div className="km-card-header"><div className="km-card-title-group"><h2 id="installed-title">{t.installed}</h2>{all&&<span className="km-count-badge">{all.length}</span>}</div>
-        <div className="km-segmented" role="tablist" aria-label={t.installed}>{(['all',...kernelIDs] as const).map((id,i)=><button key={id} className={'km-segment-btn'+(filter===id?' is-active':'')} role="tab" aria-selected={filter===id} disabled={!all} onClick={()=>setFilter(id)}>{i===0?t.all:label(id as Kernel)} <span>{i===0?all?.length??'—':counts[i-1]??'—'}</span></button>)}</div></div>
+      <div className="km-card-header"><div className="km-card-title-group"><h2 id="installed-title">{t.installed}</h2>{freshInventory&&<span className="km-count-badge">{freshInventory.length}</span>}</div>
+        <div className="km-segmented" role="tablist" aria-label={t.installed}>{(['all',...kernelIDs] as const).map((id,i)=><button key={id} className={'km-segment-btn'+(filter===id?' is-active':'')} role="tab" aria-selected={filter===id} disabled={!all} onClick={()=>setFilter(id)}>{i===0?t.all:label(id as Kernel)} <span>{i===0?freshInventory?.length??'—':counts[i-1]??'—'}</span></button>)}</div></div>
       {!inventoryAvailable&&<div className="km-empty-state km-empty-compact"><p>{k.inventoryUnavailable}</p></div>}
       {inventory.pending&&!all&&<p className="km-empty-state km-empty-compact">{k.inventoryLoading}</p>}
       {inventory.failed&&<p className="km-inline-alert" role="alert">{all?k.inventoryStale:k.inventoryError}</p>}
@@ -84,7 +90,7 @@ export function KernelPage({binding,t,pageVisible=true}:{binding?:KernelBinding;
         <InventoryIcon/><p className="km-empty-title">{k.inventoryEmpty}</p>
         <div className="km-empty-actions"><button className="km-btn km-btn-primary km-btn-sm" onClick={focusDownload}>{t.download}</button><button className="km-btn km-btn-secondary km-btn-sm" {...disabled}>{t.choose}</button></div>
       </div>}
-      {!emptyInventory&&visible?.length===0&&!inventory.pending&&<p className="km-empty-state km-empty-compact">{k.inventoryEmpty}</p>}
+      {!emptyInventory&&visible?.length===0&&!!freshInventory&&<p className="km-empty-state km-empty-compact">{k.inventoryEmpty}</p>}
       {!!visible?.length&&<ul className="km-list">{visible.map(row=><li className="km-row" key={rowKey(row)}><div className="km-row-main"><div className="km-row-info"><div className="km-row-headline"><strong className="km-row-name">{row.kernel?label(row.kernel):k.unknown} {row.tag||'—'}</strong><span className={'km-tag '+(row.state==='verified'?'km-tag-success':'km-tag-neutral')}>{k[row.state]}</span></div>{row.payloadBytes!==undefined&&<div className="km-row-path">{updateText.size}: {(row.payloadBytes/1048576).toFixed(1)} MiB</div>}{row.sha256&&<div className="km-row-path">SHA-256: {row.sha256.slice(0,12)}…</div>}</div></div></li>)}</ul>}
       {footprint&&(footprint.measured>0||footprint.unknown>0)&&<p className="km-card-desc km-footprint" title={updateText.scope}>{updateText.footprint}: <strong>{footprint.measured?formatMiB(footprint.bytes):updateText.unavailable}</strong> · {footprint.measured} {updateText.measured}{footprint.unknown>0?' · '+footprint.unknown+' '+updateText.unmeasured:''}</p>}
       {all&&<KernelCachePanel binding={binding} rows={all} available={!inventory.pending&&!inventory.failed&&!occupied} t={t}/>}
@@ -96,7 +102,7 @@ export function KernelPage({binding,t,pageVisible=true}:{binding?:KernelBinding;
         <div className="km-field km-field-engine"><label className="km-field-label" htmlFor="km-family-select">{t.family}</label><div className="km-select-wrap"><select ref={familyInput} className="km-select" id="km-family-select" value={m.family} onChange={e=>familyChange(e.target.value as Kernel)}>{kernelIDs.map(id=><option key={id} value={id}>{label(id)}</option>)}</select></div></div>
         <div className="km-field-action-align"><button className="km-btn km-btn-secondary" disabled={busy||noHost} aria-busy={busy} onClick={refresh}>{busy && <span className="km-btn-spinner" aria-hidden="true"/>}{t.query}</button></div>
       </div><div className="km-field-row"><div className="km-field km-field-version"><label className="km-field-label" htmlFor="km-version-select">{t.target}</label><div className={'km-select-wrap'+(!m.rows.length?' is-empty':'')}>
-        <select id="km-version-select" className="km-select" value={m.selected} disabled={!m.rows.length||busy} onChange={e=>{setConfirmation(null);dispatch({type:'select',tag:e.target.value});}}><option value="" disabled>{m.rows.length?t.select:''}</option>{m.rows.map(v=><option value={v.tag} key={v.tag}>{v.tag} · {v.prerelease?t.pre:t.stable}{isVerified(all,v)?' · '+k.installedMatch:''}</option>)}</select>
+        <select id="km-version-select" className="km-select" value={m.selected} disabled={!m.rows.length||busy} onChange={e=>{setConfirmation(null);dispatch({type:'select',tag:e.target.value});}}><option value="" disabled>{m.rows.length?t.select:''}</option>{m.rows.map(v=><option value={v.tag} key={v.tag}>{v.tag} · {v.prerelease?t.pre:t.stable}{isVerified(freshInventory,v)?' · '+k.installedMatch:''}</option>)}</select>
         {!m.rows.length&&<span className="km-select-placeholder" aria-hidden="true">{hint}</span>}</div></div>
         <div className="km-field-action-align"><button className="km-btn km-btn-primary" disabled={!canInstall} onClick={begin}>{installLabel}</button></div></div>
         {confirmation&&<div className="km-confirm-bar" role="group" aria-label={k.preConfirm}><span className="km-confirm-text">{k.preConfirm} ({confirmation.tag})</span><button className="km-btn km-btn-secondary km-btn-sm" onClick={()=>setConfirmation(null)}>{k.cancelConfirmation}</button><button className="km-btn km-btn-primary km-btn-sm" disabled={!canInstall} onClick={confirm}>{k.confirm}</button></div>}

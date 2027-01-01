@@ -145,6 +145,15 @@ func (a *App) ListInstalledKernels() ([]InstalledKernel, error) {
 	}
 	run.err = kernelStoreBoundaryError(err)
 	t.mu.Lock()
+	// A scan can finish after an install publishes (including a publication
+	// with uncertain durability). Never present its older emptiness/verified
+	// rows as the current inventory to either the owner or coalesced waiters.
+	// A later explicit refresh performs one new scan; no unbounded retries.
+	if e := ctx.Err(); e != nil {
+		run.rows, run.err = nil, kernelStoreBoundaryError(e)
+	} else if run.err == nil && t.generation != run.generation {
+		run.rows, run.err = nil, errKernelInventoryChanged
+	}
 	if t.inventory == run {
 		t.inventory = nil
 	}
