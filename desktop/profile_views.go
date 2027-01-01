@@ -22,6 +22,7 @@ type ProfileView struct {
 	KernelDigest string `json:"kernelDigest"`
 	Revision     uint64 `json:"revision"`
 	Favorite     bool   `json:"favorite"`
+	Remark       string `json:"remark"`
 }
 
 func (a *App) profileStore() (*profiledb.Store, error) {
@@ -42,7 +43,7 @@ func (a *App) profileStore() (*profiledb.Store, error) {
 	return p.store, err
 }
 func profileView(v profiledb.Profile) ProfileView {
-	return ProfileView{ID: v.ID, Name: v.Name, GroupID: v.GroupID, Family: string(v.Family), Version: v.Version, KernelDigest: v.KernelDigest, Revision: v.Revision, Favorite: v.Favorite}
+	return ProfileView{ID: v.ID, Name: v.Name, GroupID: v.GroupID, Family: string(v.Family), Version: v.Version, KernelDigest: v.KernelDigest, Revision: v.Revision, Favorite: v.Favorite, Remark: v.Remark}
 }
 func (a *App) ListProfiles() ([]ProfileView, error) {
 	s, err := a.profileStore()

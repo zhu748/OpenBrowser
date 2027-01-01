@@ -72,6 +72,9 @@ type Profile struct {
 	// Favorite is local display metadata, never a browser setting or pin.
 	// Omission in existing schema-2 snapshots means false.
 	Favorite bool `json:"favorite,omitempty"`
+	// Remark is optional non-sensitive local display text, not a browser
+	// setting or credential field. Omission in prior snapshots means empty.
+	Remark string `json:"remark,omitempty"`
 }
 
 type snapshot struct {
@@ -150,7 +153,7 @@ func (s snapshot) validate() bool {
 		dirs[id] = true
 	}
 	for id, p := range s.Profiles {
-		if id != p.ID || !idPattern.MatchString(id) || !validDraft(p.ProfileDraft) || !validRevision(p.Revision) ||
+		if id != p.ID || !idPattern.MatchString(id) || !validDraft(p.ProfileDraft) || !validRevision(p.Revision) || !validRemark(p.Remark) ||
 			!idPattern.MatchString(p.DataDirID) || dirs[p.DataDirID] {
 			return false
 		}
