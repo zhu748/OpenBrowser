@@ -14,7 +14,7 @@ const label=(k:Kernel)=>k==='fingerprint-chromium'?'Fingerprint Chromium':'Camou
 function DownloadIcon(){return <svg className="km-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 16v4h14v-4M12 3v12m-5-5 5 5 5-5"/></svg>;}
 function InventoryIcon(){return <span className="km-empty-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3"/></svg></span>;}
 
-export function KernelPage({binding,t}:{binding?:KernelBinding;t:Strings}) {
+export function KernelPage({binding,t,pageVisible=true}:{binding?:KernelBinding;t:Strings;pageVisible?:boolean}) {
   const [m,dispatch] = useReducer(reducer,initial);
   const ticket = useRef(0);
   const familyInput=useRef<HTMLSelectElement>(null);
@@ -88,7 +88,7 @@ export function KernelPage({binding,t}:{binding?:KernelBinding;t:Strings}) {
       {!!visible?.length&&<ul className="km-list">{visible.map(row=><li className="km-row" key={rowKey(row)}><div className="km-row-main"><div className="km-row-info"><div className="km-row-headline"><strong className="km-row-name">{row.kernel?label(row.kernel):k.unknown} {row.tag||'—'}</strong><span className={'km-tag '+(row.state==='verified'?'km-tag-success':'km-tag-neutral')}>{k[row.state]}</span></div>{row.payloadBytes!==undefined&&<div className="km-row-path">{updateText.size}: {(row.payloadBytes/1048576).toFixed(1)} MiB</div>}{row.sha256&&<div className="km-row-path">SHA-256: {row.sha256.slice(0,12)}…</div>}</div></div></li>)}</ul>}
       {footprint&&(footprint.measured>0||footprint.unknown>0)&&<p className="km-card-desc km-footprint" title={updateText.scope}>{updateText.footprint}: <strong>{footprint.measured?formatMiB(footprint.bytes):updateText.unavailable}</strong> · {footprint.measured} {updateText.measured}{footprint.unknown>0?' · '+footprint.unknown+' '+updateText.unmeasured:''}</p>}
       {all&&<KernelCachePanel binding={binding} rows={all} available={!inventory.pending&&!inventory.failed&&!occupied} t={t}/>}
-      {all&&<KernelCapabilitiesPanel binding={binding} rows={all} available={!inventory.pending&&!inventory.failed&&!occupied} t={t}/>}
+      {all&&<KernelCapabilitiesPanel binding={binding} rows={all} available={pageVisible&&!inventory.pending&&!inventory.failed&&!occupied} t={t}/>}
       <p className="km-card-desc km-availability-note">{k.unavailableActions}</p>
     </section>
     <div className="km-acquire-grid"><section className="km-card" aria-labelledby="download-title"><div className="km-card-header km-card-header-stack"><h2 id="download-title">{t.download}</h2><p className="km-card-desc">{t.description}</p></div>

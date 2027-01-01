@@ -55,6 +55,8 @@ export function GetPreviewAccount(arg1:string):Promise<accounts.Account>;
 
 export function GetPreviewKernelCapabilities(arg1:string,arg2:string):Promise<browserconfig.Capabilities>;
 
+export function GetPreviewKernelReferences(arg1:string,arg2:string,arg3:string):Promise<main.KernelReferenceReport>;
+
 export function GetPreviewLocalAPIStatus():Promise<main.LocalAPIStatus>;
 
 export function GetPreviewProfileSnapshot():Promise<main.PreviewProfileSnapshot>;

@@ -98,6 +98,10 @@ export function GetPreviewKernelCapabilities(arg1, arg2) {
   return window['go']['main']['App']['GetPreviewKernelCapabilities'](arg1, arg2);
 }
 
+export function GetPreviewKernelReferences(arg1, arg2, arg3) {
+  return window['go']['main']['App']['GetPreviewKernelReferences'](arg1, arg2, arg3);
+}
+
 export function GetPreviewLocalAPIStatus() {
   return window['go']['main']['App']['GetPreviewLocalAPIStatus']();
 }

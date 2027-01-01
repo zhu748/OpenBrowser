@@ -799,6 +799,44 @@ export namespace main {
 	        this.error = source["error"];
 	    }
 	}
+	export class KernelReferenceReport {
+	    status: string;
+	    kernel?: string;
+	    tag?: string;
+	    sha256?: string;
+	    counts?: profiledb.KernelReferences;
+	
+	    static createFrom(source: any = {}) {
+	        return new KernelReferenceReport(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.status = source["status"];
+	        this.kernel = source["kernel"];
+	        this.tag = source["tag"];
+	        this.sha256 = source["sha256"];
+	        this.counts = this.convertValues(source["counts"], profiledb.KernelReferences);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class KernelVersion {
 	    kernel: string;
 	    tag: string;
@@ -1858,6 +1896,20 @@ export namespace profiledb {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
 	        this.status = source["status"];
+	    }
+	}
+	export class KernelReferences {
+	    active: number;
+	    archived: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new KernelReferences(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.active = source["active"];
+	        this.archived = source["archived"];
 	    }
 	}
 
