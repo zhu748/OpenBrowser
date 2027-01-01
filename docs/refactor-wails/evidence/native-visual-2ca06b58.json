@@ -1,0 +1,97 @@
+{
+  "runId": 53187017130,
+  "commit": "2ca06b58c299722aeaf42b5833dbc1e88f063abc",
+  "baselineCommit": "229d6b4c08a5bb81076f5db9eed0b0a7a3cd207d",
+  "platforms": {
+    "ubuntu": {
+      "artifactId": 18420611845,
+      "artifactUrl": "https://github.com/zhu748/OpenBrowser/actions/runs/53187017130/artifacts/18420611845",
+      "zipSha256": "dcd186ce3ed9b269284aff5c3401d3c604147c7425f4d0ad11b5cbf3b10ae93e",
+      "manifestSha256": "33fd9a1bb9e634d2d2fb98f6b80b134eaac4f77cd9fa7242636027557c7e7e72",
+      "comparisonSha256": "00216e224a47e5fec5ebfece0ec2543e023ed45325e89f1310373bc80437dff4",
+      "baselineZipSha256": "9fc2c1d6565ce357536566ece8c842aed2f70fbcff52e98ba887e7739faed876",
+      "baselineManifestSha256": "6e6d589eb03d8168661a327a90d756dcf4c238c2cf1ee511b368f019e0a4424f",
+      "dirtyCheckout": false,
+      "captureCases": 20,
+      "metricsRecomputed": 14,
+      "noLegacyCounterpart": 6,
+      "legacySourcePNGHashesVerified": 40,
+      "previewPNGHashesVerified": 20,
+      "largestMeanDifference": [
+        6.3113,
+        0.109981,
+        "profiles",
+        "dark"
+      ],
+      "largestFractionAbove16": [
+        6.3113,
+        0.109981,
+        "profiles",
+        "dark"
+      ],
+      "meanOfMeasuredMeanDifference": 3.9328,
+      "meanOfFractionAbove16": 0.053602,
+      "visualParity": "not assessed; requires human review",
+      "captureErrors": 0,
+      "cleanupErrors": 0,
+      "display": null
+    },
+    "windows": {
+      "artifactId": 18420886375,
+      "artifactUrl": "https://github.com/zhu748/OpenBrowser/actions/runs/53187017130/artifacts/18420886375",
+      "zipSha256": "aeeed21897c24d7736d85afa2d4b26449cf18d3d4517971d31c9bfd4fbb366e5",
+      "manifestSha256": "1fb733a795b6a556a49d13628c03f29e0b2a8ebfe4fd5a7cd474ef7264be1b72",
+      "comparisonSha256": "1e404bff726e74737cf03e089338a421321b0698988797301272168b57b7b6ee",
+      "baselineZipSha256": "2b2b71f4537ae4b1b5919da5d612ad12f4f189cbd2210887e0a22d6575c45821",
+      "baselineManifestSha256": "1a51f1cc749b825ba437b86b076dd1652d1c2e87c1a0122720aa5a0b9e148393",
+      "dirtyCheckout": false,
+      "captureCases": 20,
+      "metricsRecomputed": 14,
+      "noLegacyCounterpart": 6,
+      "legacySourcePNGHashesVerified": 40,
+      "previewPNGHashesVerified": 20,
+      "largestMeanDifference": [
+        6.0564,
+        0.105793,
+        "profiles",
+        "dark"
+      ],
+      "largestFractionAbove16": [
+        6.0564,
+        0.105793,
+        "profiles",
+        "dark"
+      ],
+      "meanOfMeasuredMeanDifference": 3.4839,
+      "meanOfFractionAbove16": 0.04969,
+      "visualParity": "not assessed; requires human review",
+      "captureErrors": 0,
+      "cleanupErrors": 0,
+      "display": {
+        "before": [
+          1024,
+          768
+        ],
+        "requestedContent": [
+          1448,
+          960
+        ],
+        "changed": true,
+        "during": [
+          1680,
+          1050
+        ],
+        "restored": [
+          1024,
+          768
+        ]
+      }
+    }
+  },
+  "limits": [
+    "Only 10 captured sections, light/dark and zh-CN, exact 1448x960, disposable empty preview.",
+    "Seven sections have legacy counterpart metrics; three have no counterpart.",
+    "Both manifests report dirtyCheckout=false; this is a clean comparison at the stated commit, not a substitute for populated view or interaction acceptance.",
+    "No visual parity acceptance threshold, seeded dialogs/populated tables, other locales/viewports, actual browser kernel or business-flow validation."
+  ]
+}

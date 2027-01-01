@@ -1,0 +1,154 @@
+{
+  "schema": "ob-remote-camoucat-concurrency-run-evidence-v1",
+  "commit": "32eb1db95a22a51b350de432ab54a7e2d49ba75c",
+  "jobId": 164706672240,
+  "runId": 53188017150,
+  "artifactId": 18420804197,
+  "artifactZipSha256": "f0df58c5afe2bfcee9853e90c2be95fccdccae8491861190652f3cca6c903181",
+  "receiptSha256": "263fcec01b8972ee378db5472aea546eb74c4fe103c8e913bac5fc6449824e9c",
+  "testBinarySha256": "f70b41cb9dea98475306ec19245f151280e91ad8f8132fb6ec2b9d8a9eef07d8",
+  "target": {
+    "kernel": "camoucat",
+    "tag": "v159.0-beta.54",
+    "os": "linux",
+    "arch": "amd64",
+    "assetName": "camoucat-159.0-beta.54-lin.x86_64.zip",
+    "assetBytes": 1736981392,
+    "archiveSha256": "120c0be0073fb6918fd4af8b0c643cc43454146e39546c59b9b2ae41881e4336",
+    "treeSha256": "714a52225b64f06c3728dca4e7ca0ce5fcfe737cb531b58f3f4852d1f2b2ef22",
+    "testOnlyPrerelease": true
+  },
+  "status": "partial_capacity_blocked",
+  "tiers": [
+    {
+      "requested": 5,
+      "status": "passed",
+      "ownedStarts": 5,
+      "peakSimultaneous": 5,
+      "overlapMs": 7131,
+      "peersAfterIndependentStopMs": 2031,
+      "resources": {
+        "samples": 50,
+        "peakHostMemoryUsed": 3369246720,
+        "peakCgroupMemoryCurrent": 9674199040,
+        "peakCgroupMemoryObserved": true,
+        "peakHostTasks": 1041,
+        "peakCgroupTasksCurrent": 846,
+        "peakCgroupTasksObserved": true,
+        "minimumPrivateDiskAvailable": 8162271232,
+        "peakAggregateLeaderRSS": 2370875392,
+        "peakLeaderCpuMilliCores": 2045,
+        "leaderCpuSamples": 41
+      },
+      "requiredAtAdmission": {
+        "memory": 6174015488,
+        "disk": 2751463424,
+        "tasks": 896,
+        "cpuMilliCores": 2000
+      },
+      "admission": {
+        "hostMemoryTotal": 16760320000,
+        "hostMemoryAvailable": 15535120384,
+        "memoryHeadroom": 15535120384,
+        "cgroupMemoryCurrent": 7382659072,
+        "cgroupMemoryCurrentObserved": true,
+        "privateDiskAvailable": 8380149760,
+        "hostTasks": 269,
+        "hostLoad1Milli": 2270,
+        "cgroupTasksCurrent": 74,
+        "cgroupTasksCurrentObserved": true,
+        "taskHeadroom": 17362,
+        "cpuMilliCores": 4000,
+        "cgroupV2Verified": true
+      },
+      "blockedReason": null
+    },
+    {
+      "requested": 10,
+      "status": "passed",
+      "ownedStarts": 10,
+      "peakSimultaneous": 10,
+      "overlapMs": 7124,
+      "peersAfterIndependentStopMs": 2031,
+      "resources": {
+        "samples": 60,
+        "peakHostMemoryUsed": 4743532544,
+        "peakCgroupMemoryCurrent": 11125768192,
+        "peakCgroupMemoryObserved": true,
+        "peakHostTasks": 1780,
+        "peakCgroupTasksCurrent": 1585,
+        "peakCgroupTasksObserved": true,
+        "minimumPrivateDiskAvailable": 7945740288,
+        "peakAggregateLeaderRSS": 3942256640,
+        "peakLeaderCpuMilliCores": 1607,
+        "leaderCpuSamples": 46
+      },
+      "requiredAtAdmission": {
+        "memory": 10200547328,
+        "disk": 4429185024,
+        "tasks": 1536,
+        "cpuMilliCores": 3000
+      },
+      "admission": {
+        "hostMemoryTotal": 16760320000,
+        "hostMemoryAvailable": 15273836544,
+        "memoryHeadroom": 15273836544,
+        "cgroupMemoryCurrent": 7483412480,
+        "cgroupMemoryCurrentObserved": true,
+        "privateDiskAvailable": 8380149760,
+        "hostTasks": 267,
+        "hostLoad1Milli": 3260,
+        "cgroupTasksCurrent": 72,
+        "cgroupTasksCurrentObserved": true,
+        "taskHeadroom": 17364,
+        "cpuMilliCores": 4000,
+        "cgroupV2Verified": true
+      },
+      "blockedReason": null
+    },
+    {
+      "requested": 20,
+      "status": "capacity_blocked",
+      "ownedStarts": 0,
+      "peakSimultaneous": 0,
+      "overlapMs": 0,
+      "peersAfterIndependentStopMs": 0,
+      "resources": {
+        "samples": 0,
+        "peakHostMemoryUsed": 0,
+        "peakCgroupMemoryCurrent": 0,
+        "peakCgroupMemoryObserved": false,
+        "peakHostTasks": 0,
+        "peakCgroupTasksCurrent": 0,
+        "peakCgroupTasksObserved": false,
+        "minimumPrivateDiskAvailable": 0,
+        "peakAggregateLeaderRSS": 0,
+        "peakLeaderCpuMilliCores": 0,
+        "leaderCpuSamples": 0
+      },
+      "requiredAtAdmission": {
+        "memory": 18253611008,
+        "disk": 7784628224,
+        "tasks": 2816,
+        "cpuMilliCores": 5000
+      },
+      "admission": {
+        "hostMemoryTotal": 16760320000,
+        "hostMemoryAvailable": 15477596160,
+        "memoryHeadroom": 15477596160,
+        "cgroupMemoryCurrent": 7477510144,
+        "cgroupMemoryCurrentObserved": true,
+        "privateDiskAvailable": 8380149760,
+        "hostTasks": 269,
+        "hostLoad1Milli": 2470,
+        "cgroupTasksCurrent": 74,
+        "cgroupTasksCurrentObserved": true,
+        "taskHeadroom": 17362,
+        "cpuMilliCores": 4000,
+        "cgroupV2Verified": true
+      },
+      "blockedReason": "memory_headroom"
+    }
+  ],
+  "scope": "True 5 and 10 exact native Camoucat short-time simultaneous owned environments passed; 20 not started (capacity blocked); no content, UA, external traffic, full process-tree attribution or soak claim."
+}
