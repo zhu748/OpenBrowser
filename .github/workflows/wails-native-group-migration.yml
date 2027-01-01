@@ -1,0 +1,141 @@
+name: Native reviewed group-name migration (Ubuntu preview)
+
+# Standalone, bounded acceptance run. Only its own harness changes or an
+# explicit dispatch opt in; no ordinary-push workload and no release.
+on:
+  push:
+    branches: ['refactor/wails-go-react']
+    paths:
+      - '.github/workflows/wails-native-group-migration.yml'
+      - 'desktop/frontend/scripts/native_migration/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  group-import:
+    if: github.ref_name == 'refactor/wails-go-react'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: desktop
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Require disposable non-root hosted Linux x64 runner
+        id: guard
+        working-directory: .
+        env:
+          KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          [[ "$KIND" == github-hosted && "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 ]]
+          [[ $(id -u) != 0 && $(uname -m) == x86_64 ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        id: checkout
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        id: go
+        with:
+          go-version-file: desktop/go.mod
+          cache-dependency-path: desktop/go.sum
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        id: node
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: desktop/frontend/package-lock.json
+      - name: Offline policy tests and production renderer build
+        id: frontend
+        run: |
+          set -euo pipefail
+          [[ $(git rev-parse HEAD) == "$GITHUB_SHA" && -z $(git status --porcelain) ]]
+          /usr/bin/python3 -m unittest discover -s frontend/scripts/native_migration -p 'test_*.py'
+          go run -ldflags "-s -w" -tags bindings .
+          git diff --exit-code -- frontend/wailsjs/go
+          npm ci --prefix frontend
+          npm run build --prefix frontend
+      - name: Install ordinary native desktop/accessibility dependencies
+        id: native_deps
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev xvfb xauth dbus-x11 openbox wmctrl xdotool x11-utils x11-apps imagemagick gir1.2-gtk-3.0 gir1.2-atspi-2.0 at-spi2-core libatk-adaptor python3-gi python3-pil
+          /usr/bin/python3 -c 'import gi; gi.require_version("Atspi","2.0"); from gi.repository import Atspi'
+      - name: Build exact native preview and existing fixture/offline CLI
+        id: native_build
+        run: |
+          set -euo pipefail
+          go build -tags desktop,production,webkit2_41 -o OpenBrowser-preview .
+          go build -o "$RUNNER_TEMP/group-migration-settings-fixture" ./frontend/scripts/native_visual/fixture
+          go build -o "$RUNNER_TEMP/group-migration-legacy-snapshot" ./cmd/legacy-snapshot
+          [[ $(git rev-parse HEAD) == "$GITHUB_SHA" && -z $(git status --porcelain) ]]
+      - name: Actual GTK picker, explicit two-name group import and same-config reopen
+        id: native
+        env:
+          REPORT_DIR: ${{ runner.temp }}/native-group-migration-${{ github.run_id }}-${{ github.run_attempt }}
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1920x1080x24 -dpi 96' sh -eu -c '
+            openbox >/dev/null 2>&1 & wm=$!
+            trap "kill $wm 2>/dev/null || true" EXIT
+            /usr/bin/python3 frontend/scripts/native_migration/acceptance.py ./OpenBrowser-preview "$RUNNER_TEMP/group-migration-settings-fixture" "$RUNNER_TEMP/group-migration-legacy-snapshot" "$REPORT_DIR"
+          '
+      - name: Finalize or retain bounded phase receipt even on failure
+        if: always() && runner.environment == 'github-hosted'
+        working-directory: .
+        env:
+          REPORT_DIR: ${{ runner.temp }}/native-group-migration-${{ github.run_id }}-${{ github.run_attempt }}
+          NATIVE_OUTCOME: ${{ steps.native.outcome }}
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 - <<'PY'
+          import json,os,re
+          from pathlib import Path
+          root=Path(os.environ['REPORT_DIR'])
+          base=Path(os.environ['RUNNER_TEMP']).resolve()
+          commit=os.environ['GITHUB_SHA']
+          assert re.fullmatch('[0-9a-f]{40}',commit)
+          assert not root.is_symlink() and root.parent.resolve()==base and root.name.startswith('native-group-migration-')
+          path=root/'report.json'
+          if not path.exists():
+              root.mkdir(mode=0o700,exist_ok=True)
+              with path.open('x',encoding='utf8') as stream:
+                  json.dump({'schema':'ob-native-group-migration-v1','commit':commit,'status':'incomplete',
+                             'phases':[],'failurePhase':'workflow_preflight','failureCode':'no_native_receipt'},stream)
+                  stream.write('\n')
+          assert path.is_file() and not path.is_symlink() and path.stat().st_size<=64*1024
+          report=json.loads(path.read_text(encoding='utf8'))
+          if os.environ.get('NATIVE_OUTCOME')=='success':
+              assert report.get('schema')=='ob-native-group-migration-v1' and report.get('commit')==commit
+              assert report.get('status')=='succeeded' and report.get('verifiedGroups')==2 and report.get('verifiedProfiles')==0
+              assert report.get('nativeReadbackConfirmed') is True and report.get('sourceFilesUnchanged') is True
+              assert report.get('firstStoreSHA256')==report.get('reopenedStoreSHA256') and re.fullmatch('[0-9a-f]{64}',report.get('firstStoreSHA256',''))
+              assert [p.get('name') for p in report.get('phases',[])]==[
+                  'native_prerequisites','synthetic_snapshot_and_stage','initial_empty_preview',
+                  'native_snapshot_chooser_and_review','native_stage_chooser_and_review',
+                  'explicit_group_consent_and_readback','actual_group_and_profile_pages',
+                  'first_orderly_shutdown_and_store_proof','native_reopen_same_private_config',
+                  'reopened_group_and_profile_pages','second_orderly_shutdown_and_source_proof']
+              assert all(p.get('passed') is True and type(p.get('durationMs')) is int and p['durationMs']>=0 for p in report['phases'])
+          else:
+              # Never publish a green receipt if the process/runner failed
+              # after a locally written report; preserve exact phase evidence.
+              report['status']='incomplete'
+              report.setdefault('failurePhase','native_step')
+              report.setdefault('failureCode','native_step_not_successful')
+              path.write_text(json.dumps(report,ensure_ascii=False,indent=2)+'\n',encoding='utf8')
+          PY
+      - name: Upload sanitized acceptance receipt only
+        if: always() && runner.environment == 'github-hosted'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: openbrowser-native-group-migration-ubuntu-x64
+          path: ${{ runner.temp }}/native-group-migration-${{ github.run_id }}-${{ github.run_attempt }}/report.json
+          retention-days: 14
+          if-no-files-found: error

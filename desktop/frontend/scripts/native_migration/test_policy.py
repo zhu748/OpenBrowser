@@ -1,0 +1,73 @@
+import unittest
+from dataclasses import replace
+from policy import (Control, GateError, WindowEvidence, SNAPSHOT_TITLE, STAGE_TITLE,
+                    action_index, focused_location, parse_window_properties,
+                    prove_owned_modal, unique, control_matches, verify_review_manifest)
+
+
+class PolicyTests(unittest.TestCase):
+    def test_chooser_requires_exact_native_owner_and_pid(self):
+        app = 51
+        parent = 0x100a
+        evidence = WindowEvidence(0x10b0, app, SNAPSHOT_TITLE, parent)
+        kwargs = dict(expected_pid=app, main_xid=parent, title=SNAPSHOT_TITLE,
+                      atspi_pid=app, atspi_role="file-chooser")
+        prove_owned_modal(evidence, **kwargs)
+        for item in (replace(evidence, xid=parent), replace(evidence, transient_for=0),
+                     replace(evidence, pid=52), replace(evidence, title=STAGE_TITLE)):
+            with self.assertRaises(GateError):
+                prove_owned_modal(item, **kwargs)
+        for override in ({"atspi_pid": 52}, {"atspi_role": "frame"}, {"title": "Unrelated dialog"}):
+            with self.assertRaises(GateError):
+                prove_owned_modal(evidence, **(kwargs | override))
+
+    def test_xprop_exact_owner_pid(self):
+        text = "WM_TRANSIENT_FOR(WINDOW): window id # 0x100a\n_NET_WM_PID(CARDINAL) = 51\n"
+        self.assertEqual(parse_window_properties(text), (0x100a, 51))
+        for bad in ("", text + text, text.replace("0x100a", "unknown"), text.replace("51", "not-a-pid")):
+            with self.assertRaises(GateError):
+                parse_window_properties(bad)
+
+    def test_control_needs_exact_name_unique_role_and_usable_action(self):
+        ok = Control("选择快照并预检", "push-button", True, True, True, actions=("click",))
+        rows = [(object(), ok), (object(), replace(ok, name="other"))]
+        self.assertEqual(unique(rows, lambda c: control_matches(c, ok.name, {"push-button"}))[1], ok)
+        with self.assertRaises(GateError):
+            unique(rows + [(object(), ok)], lambda c: control_matches(c, ok.name, {"push-button"}))
+        self.assertIsNone(unique(rows, lambda c: control_matches(c, ok.name, {"check-box"})))
+        self.assertEqual(action_index(ok, ("click", "press")), 0)
+        for bad in (replace(ok, enabled=False), replace(ok, showing=False),
+                    replace(ok, actions=("unknown",)), replace(ok, actions=("click", "click"))):
+            with self.assertRaises(GateError):
+                action_index(bad, ("click", "press"))
+        unnamed = replace(ok, actions=("",))
+        with self.assertRaises(GateError):
+            action_index(unnamed, ("click",))
+        self.assertEqual(action_index(unnamed, ("click",), allow_unnamed=True), 0)
+
+    def test_location_must_be_focused_editable_text(self):
+        location = Control("", "text", True, True, True, editable=True, focused=True)
+        self.assertTrue(focused_location(location))
+        for bad in (replace(location, focused=False), replace(location, editable=False),
+                    replace(location, role="password-text"), replace(location, showing=False),
+                    replace(location, enabled=False)):
+            self.assertFalse(focused_location(bad))
+
+    def test_exact_inert_manifest_subset(self):
+        groups = {"ga": "迁移测试 A", "gb": "迁移测试 B"}
+        manifest = {"schema": 1, "kind": "openbrowser-legacy-group-metadata-stage",
+                    "sourceSha256": "a" * 64, "approvedPlanSha256": "b" * 64, "applyAllowed": False,
+                    "groups": [{"sourceRow": str(i + 1), "legacyId": key, "targetId": str(i) * 32, "name": value}
+                               for i, (key, value) in enumerate(groups.items())]}
+        kwargs = dict(source="a" * 64, plan="b" * 64, expected_groups=groups)
+        self.assertEqual(verify_review_manifest(manifest, **kwargs), {"0" * 32: groups["ga"], "1" * 32: groups["gb"]})
+        for bad in (manifest | {"applyAllowed": True}, manifest | {"sourceSha256": "c" * 64},
+                    manifest | {"groups": manifest["groups"][:1]},
+                    manifest | {"groups": [manifest["groups"][0], manifest["groups"][0]]},
+                    manifest | {"groups": [manifest["groups"][0] | {"name": "unexpected"}, manifest["groups"][1]]}):
+            with self.assertRaises(GateError):
+                verify_review_manifest(bad, **kwargs)
+
+
+if __name__ == "__main__":
+    unittest.main()
