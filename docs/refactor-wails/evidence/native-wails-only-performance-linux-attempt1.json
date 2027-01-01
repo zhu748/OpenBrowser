@@ -1,0 +1,1215 @@
+{
+  "schema": "ob-native-perf-wails-only-v1",
+  "mode": "wails-only",
+  "comparisonAllowed": false,
+  "legacyLaunched": false,
+  "status": "measured",
+  "platform": "linux",
+  "os": "Linux-7.0.0-1020-azure-x86_64-with-glibc2.39",
+  "arch": "x86_64",
+  "logicalCpuCount": 4,
+  "physicalMemoryBytes": 16759279616,
+  "toolVersions": {
+    "python": "3.12.3",
+    "psutil": "5.9.8",
+    "pillow": "10.2.0",
+    "AT-SPI": "native distro GI"
+  },
+  "locale": "zh-CN",
+  "theme": "light",
+  "viewport": [
+    1448,
+    960
+  ],
+  "scale": 1,
+  "offline": "verified disposable Linux net/PID/mount namespaces and loopback-only checks",
+  "runsRequested": 3,
+  "settleSeconds": 5,
+  "sampleSeconds": 6,
+  "targetPollIntervalSeconds": 0.5,
+  "browserFlags": [],
+  "pageOrder": [
+    "kernels",
+    "profiles"
+  ],
+  "routes": [
+    "/kernels",
+    "/browser/list"
+  ],
+  "runs": [
+    {
+      "platform": "linux",
+      "variant": "wails",
+      "initialPage": "kernels",
+      "pages": {
+        "kernels": {
+          "ready": true,
+          "marker": "尚无已安装内核。",
+          "geometry": {
+            "client": [
+              1448,
+              960
+            ],
+            "contentInClient": [
+              0,
+              0,
+              1448,
+              960
+            ],
+            "gdkScale": 1,
+            "boundsSource": "AT-SPI Document / X11 client drawable"
+          },
+          "readyMsSinceLaunch": 3352.785605000008,
+          "routeActionToReadyMs": 950.3391690000171,
+          "stableSurface": true,
+          "markerRetained": true,
+          "settledSurfaceMsSinceLaunch": 3940.8202909999945,
+          "window": {
+            "samples": 13,
+            "elapsedSeconds": 5.999962071500022,
+            "observationIssues": [],
+            "sampleOffsetsSeconds": [
+              0.0,
+              0.500060402000031,
+              1.0000087525000083,
+              1.500045450000016,
+              2.000007793000009,
+              2.5000093380000123,
+              2.9999862810000195,
+              3.4999418120000314,
+              4.000000395000001,
+              4.499999178499991,
+              4.999970869500004,
+              5.500004804000014,
+              5.999962071500022
+            ],
+            "groups": {
+              "tree": {
+                "observed": true,
+                "stableSampledIdentities": true,
+                "completeSampledCounters": true,
+                "observedProcessCountMin": 3,
+                "observedProcessCountMax": 3,
+                "observedWorkingSetSamplesBytes": [
+                  473632768,
+                  473632768,
+                  473628672,
+                  473333760,
+                  473333760,
+                  473333760,
+                  473333760,
+                  471896064,
+                  471879680,
+                  471879680,
+                  471879680,
+                  471879680,
+                  471879680
+                ],
+                "observedWorkingSetMedianBytes": 473333760,
+                "observedWorkingSetMinBytes": 471879680,
+                "observedWorkingSetMaxBytes": 473632768,
+                "sampledCpuDeltaSeconds": 0.0,
+                "sampledMeanCpuCores": 0.0,
+                "commonIdentityCpuDeltaLowerBoundSeconds": 0.0
+              },
+              "host": {
+                "observed": true,
+                "stableSampledIdentities": true,
+                "completeSampledCounters": true,
+                "observedProcessCountMin": 1,
+                "observedProcessCountMax": 1,
+                "observedWorkingSetSamplesBytes": [
+                  199229440,
+                  199229440,
+                  199229440,
+                  199229440,
+                  199229440,
+                  199229440,
+                  199229440,
+                  198914048,
+                  198766592,
+                  198766592,
+                  198766592,
+                  198766592,
+                  198766592
+                ],
+                "observedWorkingSetMedianBytes": 199229440,
+                "observedWorkingSetMinBytes": 198766592,
+                "observedWorkingSetMaxBytes": 199229440,
+                "sampledCpuDeltaSeconds": 0.0,
+                "sampledMeanCpuCores": 0.0,
+                "commonIdentityCpuDeltaLowerBoundSeconds": 0.0
+              },
+              "webview2": {
+                "observed": false,
+                "stableSampledIdentities": true,
+                "completeSampledCounters": false,
+                "observedProcessCountMin": 0,
+                "observedProcessCountMax": 0,
+                "observedWorkingSetSamplesBytes": [],
+                "observedWorkingSetMedianBytes": null,
+                "observedWorkingSetMinBytes": null,
+                "observedWorkingSetMaxBytes": null,
+                "sampledCpuDeltaSeconds": null,
+                "sampledMeanCpuCores": null,
+                "commonIdentityCpuDeltaLowerBoundSeconds": null
+              },
+              "webkitgtk": {
+                "observed": true,
+                "stableSampledIdentities": true,
+                "completeSampledCounters": true,
+                "observedProcessCountMin": 2,
+                "observedProcessCountMax": 2,
+                "observedWorkingSetSamplesBytes": [
+                  274403328,
+                  274403328,
+                  274399232,
+                  274104320,
+                  274104320,
+                  274104320,
+                  274104320,
+                  272982016,
+                  273113088,
+                  273113088,
+                  273113088,
+                  273113088,
+                  273113088
+                ],
+                "observedWorkingSetMedianBytes": 274104320,
+                "observedWorkingSetMinBytes": 272982016,
+                "observedWorkingSetMaxBytes": 274403328,
+                "sampledCpuDeltaSeconds": 0.0,
+                "sampledMeanCpuCores": 0.0,
+                "commonIdentityCpuDeltaLowerBoundSeconds": 0.0
+              },
+              "electronChildren": {
+                "observed": false,
+                "stableSampledIdentities": true,
+                "completeSampledCounters": false,
+                "observedProcessCountMin": 0,
+                "observedProcessCountMax": 0,
+                "observedWorkingSetSamplesBytes": [],
+                "observedWorkingSetMedianBytes": null,
+                "observedWorkingSetMinBytes": null,
+                "observedWorkingSetMaxBytes": null,
+                "sampledCpuDeltaSeconds": null,
+                "sampledMeanCpuCores": null,
+                "commonIdentityCpuDeltaLowerBoundSeconds": null
+              },
+              "otherOwned": {
+                "observed": false,
+                "stableSampledIdentities": true,
+                "completeSampledCounters": false,
+                "observedProcessCountMin": 0,
+                "observedProcessCountMax": 0,
+                "observedWorkingSetSamplesBytes": [],
+                "observedWorkingSetMedianBytes": null,
+                "observedWorkingSetMinBytes": null,
+                "observedWorkingSetMaxBytes": null,
+                "sampledCpuDeltaSeconds": null,
+                "sampledMeanCpuCores": null,
+                "commonIdentityCpuDeltaLowerBoundSeconds": null
+              }
+            }
+          }
+        },
+        "profiles": {
+          "ready": true,
+          "marker": "暂无窗口",
+          "geometry": {
+            "client": [
+              1448,
+              960
+            ],
+            "contentInClient": [
+              0,
+              0,
+              1448,
+              960
+            ],
+            "gdkScale": 1,
+            "boundsSource": "AT-SPI Document / X11 client drawable"
+          },
+          "readyMsSinceLaunch": 15716.345603999996,
+          "routeActionToReadyMs": 536.7401689999838,
+          "stableSurface": true,
+          "markerRetained": true,
+          "settledSurfaceMsSinceLaunch": 16313.530961999988,
+          "window": {
+            "samples": 13,
+            "elapsedSeconds": 5.999924321499975,
+            "observationIssues": [],
+            "sampleOffsetsSeconds": [
+              0.0,
+              0.5000130999999897,
+              0.9999786654999809,
+              1.5000009824999836,
+              2.000033310499987,
+              2.5000176924999664,
+              3.0000157439999953,
+              3.499950348499965,
+              4.000054330499978,
+              4.499948030499979,
+              4.999970325999982,
+              5.4999363399999766,
+              5.999924321499975
+            ],
+            "groups": {
+              "tree": {
+                "observed": true,
+                "stableSampledIdentities": true,
+                "completeSampledCounters": true,
+                "observedProcessCountMin": 3,
+                "observedProcessCountMax": 3,
+                "observedWorkingSetSamplesBytes": [
+                  489377792,
+                  489377792,
+                  489377792,
+                  489377792,
+                  489377792,
+                  489377792,
+                  489377792,
+                  489377792,
+                  489377792,
+                  476839936,
+                  476831744,
+                  476831744,
+                  476831744
+                ],
+                "observedWorkingSetMedianBytes": 489377792,
+                "observedWorkingSetMinBytes": 476831744,
+                "observedWorkingSetMaxBytes": 489377792,
+                "sampledCpuDeltaSeconds": 0.010000000000000009,
+                "sampledMeanCpuCores": 0.0016666876887373838,
+                "commonIdentityCpuDeltaLowerBoundSeconds": 0.010000000000000009
+              },
+              "host": {
+                "observed": true,
+                "stableSampledIdentities": true,
+                "completeSampledCounters": true,
+                "observedProcessCountMin": 1,
+                "observedProcessCountMax": 1,
+                "observedWorkingSetSamplesBytes": [
+                  203710464,
+                  203710464,
+                  203710464,
+                  203710464,
+                  203710464,
+                  203710464,
+                  203710464,
+                  203710464,
+                  203710464,
+                  203173888,
+                  203165696,
+                  203165696,
+                  203165696
+                ],
+                "observedWorkingSetMedianBytes": 203710464,
+                "observedWorkingSetMinBytes": 203165696,
+                "observedWorkingSetMaxBytes": 203710464,
+                "sampledCpuDeltaSeconds": 0.0,
+                "sampledMeanCpuCores": 0.0,
+                "commonIdentityCpuDeltaLowerBoundSeconds": 0.0
+              },
+              "webview2": {
+                "observed": false,
+                "stableSampledIdentities": true,
+                "completeSampledCounters": false,
+                "observedProcessCountMin": 0,
+                "observedProcessCountMax": 0,
+                "observedWorkingSetSamplesBytes": [],
+                "observedWorkingSetMedianBytes": null,
+                "observedWorkingSetMinBytes": null,
+                "observedWorkingSetMaxBytes": null,
+                "sampledCpuDeltaSeconds": null,
+                "sampledMeanCpuCores": null,
+                "commonIdentityCpuDeltaLowerBoundSeconds": null
+              },
+              "webkitgtk": {
+                "observed": true,
+                "stableSampledIdentities": true,
+                "completeSampledCounters": true,
+                "observedProcessCountMin": 2,
+                "observedProcessCountMax": 2,
+                "observedWorkingSetSamplesBytes": [
+                  285667328,
+                  285667328,
+                  285667328,
+                  285667328,
+                  285667328,
+                  285667328,
+                  285667328,
+                  285667328,
+                  285667328,
+                  273666048,
+                  273666048,
+                  273666048,
+                  273666048
+                ],
+                "observedWorkingSetMedianBytes": 285667328,
+                "observedWorkingSetMinBytes": 273666048,
+                "observedWorkingSetMaxBytes": 285667328,
+                "sampledCpuDeltaSeconds": 0.010000000000000009,
+                "sampledMeanCpuCores": 0.0016666876887373838,
+                "commonIdentityCpuDeltaLowerBoundSeconds": 0.010000000000000009
+              },
+              "electronChildren": {
+                "observed": false,
+                "stableSampledIdentities": true,
+                "completeSampledCounters": false,
+                "observedProcessCountMin": 0,
+                "observedProcessCountMax": 0,
+                "observedWorkingSetSamplesBytes": [],
+                "observedWorkingSetMedianBytes": null,
+                "observedWorkingSetMinBytes": null,
+                "observedWorkingSetMaxBytes": null,
+                "sampledCpuDeltaSeconds": null,
+                "sampledMeanCpuCores": null,
+                "commonIdentityCpuDeltaLowerBoundSeconds": null
+              },
+              "otherOwned": {
+                "observed": false,
+                "stableSampledIdentities": true,
+                "completeSampledCounters": false,
+                "observedProcessCountMin": 0,
+                "observedProcessCountMax": 0,
+                "observedWorkingSetSamplesBytes": [],
+                "observedWorkingSetMedianBytes": null,
+                "observedWorkingSetMinBytes": null,
+                "observedWorkingSetMaxBytes": null,
+                "sampledCpuDeltaSeconds": null,
+                "sampledMeanCpuCores": null,
+                "commonIdentityCpuDeltaLowerBoundSeconds": null
+              }
+            }
+          }
+        }
+      },
+      "cleanupErrors": [],
+      "workspaceRetained": false,
+      "lastStage": "measurement complete",
+      "initialReadyMs": 2401.4800019999993,
+      "gracefulCloseMs": 19.29046000000767,
+      "returncode": 0,
+      "remainingObservedChildren": 0,
+      "run": 1
+    },
+    {
+      "platform": "linux",
+      "variant": "wails",
+      "initialPage": "kernels",
+      "pages": {
+        "kernels": {
+          "ready": true,
+          "marker": "尚无已安装内核。",
+          "geometry": {
+            "client": [
+              1448,
+              960
+            ],
+            "contentInClient": [
+              0,
+              0,
+              1448,
+              960
+            ],
+            "gdkScale": 1,
+            "boundsSource": "AT-SPI Document / X11 client drawable"
+          },
+          "readyMsSinceLaunch": 1508.5049870000091,
+          "routeActionToReadyMs": 868.1789959999833,
+          "stableSurface": true,
+          "markerRetained": true,
+          "settledSurfaceMsSinceLaunch": 2092.8617580000264,
+          "window": {
+            "samples": 13,
+            "elapsedSeconds": 6.000005779500015,
+            "observationIssues": [],
+            "sampleOffsetsSeconds": [
+              0.0,
+              0.5000333840000053,
+              1.000010229499992,
+              1.5000398020000034,
+              1.9999712544999966,
+              2.500006418499993,
+              2.9999991540000224,
+              3.500012784500001,
+              4.000017964499989,
+              4.4999972945000195,
+              5.000010266000004,
+              5.500023432500001,
+              6.000005779500015
+            ],
+            "groups": {
+              "tree": {
+                "observed": true,
+                "stableSampledIdentities": true,
+                "completeSampledCounters": true,
+                "observedProcessCountMin": 3,
+                "observedProcessCountMax": 3,
+                "observedWorkingSetSamplesBytes": [
+                  475631616,
+                  475631616,
+                  475631616,
+                  475533312,
+                  475521024,
+                  475521024,
+                  475521024,
+                  475205632,
+                  469815296,
+                  469815296,
+                  469815296,
+                  469815296,
+                  469815296
+                ],
+                "observedWorkingSetMedianBytes": 475521024,
+                "observedWorkingSetMinBytes": 469815296,
+                "observedWorkingSetMaxBytes": 475631616,
+                "sampledCpuDeltaSeconds": 0.020000000000000018,
+                "sampledMeanCpuCores": 0.0033333301225030878,
+                "commonIdentityCpuDeltaLowerBoundSeconds": 0.020000000000000018
+              },
+              "host": {
+                "observed": true,
+                "stableSampledIdentities": true,
+                "completeSampledCounters": true,
+                "observedProcessCountMin": 1,
+                "observedProcessCountMax": 1,
+                "observedWorkingSetSamplesBytes": [
+                  201818112,
+                  201818112,
+                  201818112,
+                  201818112,
+                  201818112,
+                  201818112,
+                  201818112,
+                  201502720,
+                  201383936,
+                  201383936,
+                  201383936,
+                  201383936,
+                  201383936
+                ],
+                "observedWorkingSetMedianBytes": 201818112,
+                "observedWorkingSetMinBytes": 201383936,
+                "observedWorkingSetMaxBytes": 201818112,
+                "sampledCpuDeltaSeconds": 0.010000000000000009,
+                "sampledMeanCpuCores": 0.0016666650612515439,
+                "commonIdentityCpuDeltaLowerBoundSeconds": 0.010000000000000009
+              },
+              "webview2": {
+                "observed": false,
+                "stableSampledIdentities": true,
+                "completeSampledCounters": false,
+                "observedProcessCountMin": 0,
+                "observedProcessCountMax": 0,
+                "observedWorkingSetSamplesBytes": [],
+                "observedWorkingSetMedianBytes": null,
+                "observedWorkingSetMinBytes": null,
+                "observedWorkingSetMaxBytes": null,
+                "sampledCpuDeltaSeconds": null,
+                "sampledMeanCpuCores": null,
+                "commonIdentityCpuDeltaLowerBoundSeconds": null
+              },
+              "webkitgtk": {
+                "observed": true,
+                "stableSampledIdentities": true,
+                "completeSampledCounters": true,
+                "observedProcessCountMin": 2,
+                "observedProcessCountMax": 2,
+                "observedWorkingSetSamplesBytes": [
+                  273813504,
+                  273813504,
+                  273813504,
+                  273715200,
+                  273702912,
+                  273702912,
+                  273702912,
+                  273702912,
+                  268431360,
+                  268431360,
+                  268431360,
+                  268431360,
+                  268431360
+                ],
+                "observedWorkingSetMedianBytes": 273702912,
+                "observedWorkingSetMinBytes": 268431360,
+                "observedWorkingSetMaxBytes": 273813504,
+                "sampledCpuDeltaSeconds": 0.010000000000000009,
+                "sampledMeanCpuCores": 0.0016666650612515439,
+                "commonIdentityCpuDeltaLowerBoundSeconds": 0.010000000000000009
+              },
+              "electronChildren": {
+                "observed": false,
+                "stableSampledIdentities": true,
+                "completeSampledCounters": false,
+                "observedProcessCountMin": 0,
+                "observedProcessCountMax": 0,
+                "observedWorkingSetSamplesBytes": [],
+                "observedWorkingSetMedianBytes": null,
+                "observedWorkingSetMinBytes": null,
+                "observedWorkingSetMaxBytes": null,
+                "sampledCpuDeltaSeconds": null,
+                "sampledMeanCpuCores": null,
+                "commonIdentityCpuDeltaLowerBoundSeconds": null
+              },
+              "otherOwned": {
+                "observed": false,
+                "stableSampledIdentities": true,
+                "completeSampledCounters": false,
+                "observedProcessCountMin": 0,
+                "observedProcessCountMax": 0,
+                "observedWorkingSetSamplesBytes": [],
+                "observedWorkingSetMedianBytes": null,
+                "observedWorkingSetMinBytes": null,
+                "observedWorkingSetMaxBytes": null,
+                "sampledCpuDeltaSeconds": null,
+                "sampledMeanCpuCores": null,
+                "commonIdentityCpuDeltaLowerBoundSeconds": null
+              }
+            }
+          }
+        },
+        "profiles": {
+          "ready": true,
+          "marker": "暂无窗口",
+          "geometry": {
+            "client": [
+              1448,
+              960
+            ],
+            "contentInClient": [
+              0,
+              0,
+              1448,
+              960
+            ],
+            "gdkScale": 1,
+            "boundsSource": "AT-SPI Document / X11 client drawable"
+          },
+          "readyMsSinceLaunch": 13858.254378000027,
+          "routeActionToReadyMs": 534.306153000017,
+          "stableSurface": true,
+          "markerRetained": true,
+          "settledSurfaceMsSinceLaunch": 14449.110632000014,
+          "window": {
+            "samples": 13,
+            "elapsedSeconds": 6.000020117499986,
+            "observationIssues": [],
+            "sampleOffsetsSeconds": [
+              0.0,
+              0.5000520330000029,
+              0.9999824580000052,
+              1.4999885100000085,
+              2.0000509355000133,
+              2.499982172000017,
+              2.9999938114999907,
+              3.4999534904999905,
+              4.000007197999992,
+              4.499988229499991,
+              4.999938462000017,
+              5.5000439265000125,
+              6.000020117499986
+            ],
+            "groups": {
+              "tree": {
+                "observed": true,
+                "stableSampledIdentities": true,
+                "completeSampledCounters": true,
+                "observedProcessCountMin": 3,
+                "observedProcessCountMax": 3,
+                "observedWorkingSetSamplesBytes": [
+                  489537536,
+                  489488384,
+                  489488384,
+                  489488384,
+                  489488384,
+                  489488384,
+                  489488384,
+                  489488384,
+                  489488384,
+                  479154176,
+                  479154176,
+                  479154176,
+                  479154176
+                ],
+                "observedWorkingSetMedianBytes": 489488384,
+                "observedWorkingSetMinBytes": 479154176,
+                "observedWorkingSetMaxBytes": 489537536,
+                "sampledCpuDeltaSeconds": 0.010000000000000009,
+                "sampledMeanCpuCores": 0.0016666610784909642,
+                "commonIdentityCpuDeltaLowerBoundSeconds": 0.010000000000000009
+              },
+              "host": {
+                "observed": true,
+                "stableSampledIdentities": true,
+                "completeSampledCounters": true,
+                "observedProcessCountMin": 1,
+                "observedProcessCountMax": 1,
+                "observedWorkingSetSamplesBytes": [
+                  206360576,
+                  206360576,
+                  206360576,
+                  206360576,
+                  206360576,
+                  206360576,
+                  206360576,
+                  206360576,
+                  206360576,
+                  205942784,
+                  205942784,
+                  205942784,
+                  205942784
+                ],
+                "observedWorkingSetMedianBytes": 206360576,
+                "observedWorkingSetMinBytes": 205942784,
+                "observedWorkingSetMaxBytes": 206360576,
+                "sampledCpuDeltaSeconds": 0.0,
+                "sampledMeanCpuCores": 0.0,
+                "commonIdentityCpuDeltaLowerBoundSeconds": 0.0
+              },
+              "webview2": {
+                "observed": false,
+                "stableSampledIdentities": true,
+                "completeSampledCounters": false,
+                "observedProcessCountMin": 0,
+                "observedProcessCountMax": 0,
+                "observedWorkingSetSamplesBytes": [],
+                "observedWorkingSetMedianBytes": null,
+                "observedWorkingSetMinBytes": null,
+                "observedWorkingSetMaxBytes": null,
+                "sampledCpuDeltaSeconds": null,
+                "sampledMeanCpuCores": null,
+                "commonIdentityCpuDeltaLowerBoundSeconds": null
+              },
+              "webkitgtk": {
+                "observed": true,
+                "stableSampledIdentities": true,
+                "completeSampledCounters": true,
+                "observedProcessCountMin": 2,
+                "observedProcessCountMax": 2,
+                "observedWorkingSetSamplesBytes": [
+                  283176960,
+                  283127808,
+                  283127808,
+                  283127808,
+                  283127808,
+                  283127808,
+                  283127808,
+                  283127808,
+                  283127808,
+                  273211392,
+                  273211392,
+                  273211392,
+                  273211392
+                ],
+                "observedWorkingSetMedianBytes": 283127808,
+                "observedWorkingSetMinBytes": 273211392,
+                "observedWorkingSetMaxBytes": 283176960,
+                "sampledCpuDeltaSeconds": 0.010000000000000009,
+                "sampledMeanCpuCores": 0.0016666610784909642,
+                "commonIdentityCpuDeltaLowerBoundSeconds": 0.010000000000000009
+              },
+              "electronChildren": {
+                "observed": false,
+                "stableSampledIdentities": true,
+                "completeSampledCounters": false,
+                "observedProcessCountMin": 0,
+                "observedProcessCountMax": 0,
+                "observedWorkingSetSamplesBytes": [],
+                "observedWorkingSetMedianBytes": null,
+                "observedWorkingSetMinBytes": null,
+                "observedWorkingSetMaxBytes": null,
+                "sampledCpuDeltaSeconds": null,
+                "sampledMeanCpuCores": null,
+                "commonIdentityCpuDeltaLowerBoundSeconds": null
+              },
+              "otherOwned": {
+                "observed": false,
+                "stableSampledIdentities": true,
+                "completeSampledCounters": false,
+                "observedProcessCountMin": 0,
+                "observedProcessCountMax": 0,
+                "observedWorkingSetSamplesBytes": [],
+                "observedWorkingSetMedianBytes": null,
+                "observedWorkingSetMinBytes": null,
+                "observedWorkingSetMaxBytes": null,
+                "sampledCpuDeltaSeconds": null,
+                "sampledMeanCpuCores": null,
+                "commonIdentityCpuDeltaLowerBoundSeconds": null
+              }
+            }
+          }
+        }
+      },
+      "cleanupErrors": [],
+      "workspaceRetained": false,
+      "lastStage": "measurement complete",
+      "initialReadyMs": 639.3661230000021,
+      "gracefulCloseMs": 19.26577800000473,
+      "returncode": 0,
+      "remainingObservedChildren": 0,
+      "run": 2
+    },
+    {
+      "platform": "linux",
+      "variant": "wails",
+      "initialPage": "kernels",
+      "pages": {
+        "kernels": {
+          "ready": true,
+          "marker": "尚无已安装内核。",
+          "geometry": {
+            "client": [
+              1448,
+              960
+            ],
+            "contentInClient": [
+              0,
+              0,
+              1448,
+              960
+            ],
+            "gdkScale": 1,
+            "boundsSource": "AT-SPI Document / X11 client drawable"
+          },
+          "readyMsSinceLaunch": 1498.7482790000115,
+          "routeActionToReadyMs": 872.8441410000016,
+          "stableSurface": true,
+          "markerRetained": true,
+          "settledSurfaceMsSinceLaunch": 2085.301795000021,
+          "window": {
+            "samples": 13,
+            "elapsedSeconds": 6.000073108000009,
+            "observationIssues": [],
+            "sampleOffsetsSeconds": [
+              0.0,
+              0.500045868500024,
+              1.0000002440000344,
+              1.5000603905000105,
+              1.999990586000024,
+              2.4999890619999974,
+              2.999999702000025,
+              3.4999798100000135,
+              4.000010051000004,
+              4.500045173500013,
+              5.000034371000027,
+              5.499996618500006,
+              6.000073108000009
+            ],
+            "groups": {
+              "tree": {
+                "observed": true,
+                "stableSampledIdentities": true,
+                "completeSampledCounters": true,
+                "observedProcessCountMin": 3,
+                "observedProcessCountMax": 3,
+                "observedWorkingSetSamplesBytes": [
+                  468725760,
+                  468725760,
+                  468725760,
+                  468594688,
+                  468586496,
+                  468586496,
+                  468586496,
+                  467095552,
+                  462008320,
+                  462008320,
+                  462008320,
+                  462008320,
+                  462008320
+                ],
+                "observedWorkingSetMedianBytes": 468586496,
+                "observedWorkingSetMinBytes": 462008320,
+                "observedWorkingSetMaxBytes": 468725760,
+                "sampledCpuDeltaSeconds": 0.010000000000000009,
+                "sampledMeanCpuCores": 0.0016666463591363282,
+                "commonIdentityCpuDeltaLowerBoundSeconds": 0.010000000000000009
+              },
+              "host": {
+                "observed": true,
+                "stableSampledIdentities": true,
+                "completeSampledCounters": true,
+                "observedProcessCountMin": 1,
+                "observedProcessCountMax": 1,
+                "observedWorkingSetSamplesBytes": [
+                  201351168,
+                  201351168,
+                  201351168,
+                  201351168,
+                  201351168,
+                  201351168,
+                  201351168,
+                  201035776,
+                  200908800,
+                  200908800,
+                  200908800,
+                  200908800,
+                  200908800
+                ],
+                "observedWorkingSetMedianBytes": 201351168,
+                "observedWorkingSetMinBytes": 200908800,
+                "observedWorkingSetMaxBytes": 201351168,
+                "sampledCpuDeltaSeconds": 0.0,
+                "sampledMeanCpuCores": 0.0,
+                "commonIdentityCpuDeltaLowerBoundSeconds": 0.0
+              },
+              "webview2": {
+                "observed": false,
+                "stableSampledIdentities": true,
+                "completeSampledCounters": false,
+                "observedProcessCountMin": 0,
+                "observedProcessCountMax": 0,
+                "observedWorkingSetSamplesBytes": [],
+                "observedWorkingSetMedianBytes": null,
+                "observedWorkingSetMinBytes": null,
+                "observedWorkingSetMaxBytes": null,
+                "sampledCpuDeltaSeconds": null,
+                "sampledMeanCpuCores": null,
+                "commonIdentityCpuDeltaLowerBoundSeconds": null
+              },
+              "webkitgtk": {
+                "observed": true,
+                "stableSampledIdentities": true,
+                "completeSampledCounters": true,
+                "observedProcessCountMin": 2,
+                "observedProcessCountMax": 2,
+                "observedWorkingSetSamplesBytes": [
+                  267374592,
+                  267374592,
+                  267374592,
+                  267243520,
+                  267235328,
+                  267235328,
+                  267235328,
+                  266059776,
+                  261099520,
+                  261099520,
+                  261099520,
+                  261099520,
+                  261099520
+                ],
+                "observedWorkingSetMedianBytes": 267235328,
+                "observedWorkingSetMinBytes": 261099520,
+                "observedWorkingSetMaxBytes": 267374592,
+                "sampledCpuDeltaSeconds": 0.010000000000000009,
+                "sampledMeanCpuCores": 0.0016666463591363282,
+                "commonIdentityCpuDeltaLowerBoundSeconds": 0.010000000000000009
+              },
+              "electronChildren": {
+                "observed": false,
+                "stableSampledIdentities": true,
+                "completeSampledCounters": false,
+                "observedProcessCountMin": 0,
+                "observedProcessCountMax": 0,
+                "observedWorkingSetSamplesBytes": [],
+                "observedWorkingSetMedianBytes": null,
+                "observedWorkingSetMinBytes": null,
+                "observedWorkingSetMaxBytes": null,
+                "sampledCpuDeltaSeconds": null,
+                "sampledMeanCpuCores": null,
+                "commonIdentityCpuDeltaLowerBoundSeconds": null
+              },
+              "otherOwned": {
+                "observed": false,
+                "stableSampledIdentities": true,
+                "completeSampledCounters": false,
+                "observedProcessCountMin": 0,
+                "observedProcessCountMax": 0,
+                "observedWorkingSetSamplesBytes": [],
+                "observedWorkingSetMedianBytes": null,
+                "observedWorkingSetMinBytes": null,
+                "observedWorkingSetMaxBytes": null,
+                "sampledCpuDeltaSeconds": null,
+                "sampledMeanCpuCores": null,
+                "commonIdentityCpuDeltaLowerBoundSeconds": null
+              }
+            }
+          }
+        },
+        "profiles": {
+          "ready": true,
+          "marker": "暂无窗口",
+          "geometry": {
+            "client": [
+              1448,
+              960
+            ],
+            "contentInClient": [
+              0,
+              0,
+              1448,
+              960
+            ],
+            "gdkScale": 1,
+            "boundsSource": "AT-SPI Document / X11 client drawable"
+          },
+          "readyMsSinceLaunch": 13853.990568000001,
+          "routeActionToReadyMs": 535.2911180000035,
+          "stableSurface": true,
+          "markerRetained": true,
+          "settledSurfaceMsSinceLaunch": 14446.054766000003,
+          "window": {
+            "samples": 13,
+            "elapsedSeconds": 6.00001690900001,
+            "observationIssues": [],
+            "sampleOffsetsSeconds": [
+              0.0,
+              0.5000692454999864,
+              1.0001475029999938,
+              1.5001889859999835,
+              2.000054699999964,
+              2.500043887000004,
+              3.000055697499988,
+              3.500057896499982,
+              4.000207590000002,
+              4.500032554499967,
+              5.000028761500005,
+              5.500228940499994,
+              6.00001690900001
+            ],
+            "groups": {
+              "tree": {
+                "observed": true,
+                "stableSampledIdentities": true,
+                "completeSampledCounters": true,
+                "observedProcessCountMin": 3,
+                "observedProcessCountMax": 3,
+                "observedWorkingSetSamplesBytes": [
+                  481366016,
+                  481337344,
+                  481337344,
+                  481337344,
+                  481337344,
+                  481337344,
+                  481337344,
+                  481337344,
+                  481337344,
+                  471404544,
+                  471404544,
+                  471404544,
+                  471404544
+                ],
+                "observedWorkingSetMedianBytes": 481337344,
+                "observedWorkingSetMinBytes": 471404544,
+                "observedWorkingSetMaxBytes": 481366016,
+                "sampledCpuDeltaSeconds": 0.0,
+                "sampledMeanCpuCores": 0.0,
+                "commonIdentityCpuDeltaLowerBoundSeconds": 0.0
+              },
+              "host": {
+                "observed": true,
+                "stableSampledIdentities": true,
+                "completeSampledCounters": true,
+                "observedProcessCountMin": 1,
+                "observedProcessCountMax": 1,
+                "observedWorkingSetSamplesBytes": [
+                  205836288,
+                  205836288,
+                  205836288,
+                  205836288,
+                  205836288,
+                  205836288,
+                  205836288,
+                  205836288,
+                  205836288,
+                  205418496,
+                  205418496,
+                  205418496,
+                  205418496
+                ],
+                "observedWorkingSetMedianBytes": 205836288,
+                "observedWorkingSetMinBytes": 205418496,
+                "observedWorkingSetMaxBytes": 205836288,
+                "sampledCpuDeltaSeconds": 0.0,
+                "sampledMeanCpuCores": 0.0,
+                "commonIdentityCpuDeltaLowerBoundSeconds": 0.0
+              },
+              "webview2": {
+                "observed": false,
+                "stableSampledIdentities": true,
+                "completeSampledCounters": false,
+                "observedProcessCountMin": 0,
+                "observedProcessCountMax": 0,
+                "observedWorkingSetSamplesBytes": [],
+                "observedWorkingSetMedianBytes": null,
+                "observedWorkingSetMinBytes": null,
+                "observedWorkingSetMaxBytes": null,
+                "sampledCpuDeltaSeconds": null,
+                "sampledMeanCpuCores": null,
+                "commonIdentityCpuDeltaLowerBoundSeconds": null
+              },
+              "webkitgtk": {
+                "observed": true,
+                "stableSampledIdentities": true,
+                "completeSampledCounters": true,
+                "observedProcessCountMin": 2,
+                "observedProcessCountMax": 2,
+                "observedWorkingSetSamplesBytes": [
+                  275529728,
+                  275501056,
+                  275501056,
+                  275501056,
+                  275501056,
+                  275501056,
+                  275501056,
+                  275501056,
+                  275501056,
+                  265986048,
+                  265986048,
+                  265986048,
+                  265986048
+                ],
+                "observedWorkingSetMedianBytes": 275501056,
+                "observedWorkingSetMinBytes": 265986048,
+                "observedWorkingSetMaxBytes": 275529728,
+                "sampledCpuDeltaSeconds": 0.0,
+                "sampledMeanCpuCores": 0.0,
+                "commonIdentityCpuDeltaLowerBoundSeconds": 0.0
+              },
+              "electronChildren": {
+                "observed": false,
+                "stableSampledIdentities": true,
+                "completeSampledCounters": false,
+                "observedProcessCountMin": 0,
+                "observedProcessCountMax": 0,
+                "observedWorkingSetSamplesBytes": [],
+                "observedWorkingSetMedianBytes": null,
+                "observedWorkingSetMinBytes": null,
+                "observedWorkingSetMaxBytes": null,
+                "sampledCpuDeltaSeconds": null,
+                "sampledMeanCpuCores": null,
+                "commonIdentityCpuDeltaLowerBoundSeconds": null
+              },
+              "otherOwned": {
+                "observed": false,
+                "stableSampledIdentities": true,
+                "completeSampledCounters": false,
+                "observedProcessCountMin": 0,
+                "observedProcessCountMax": 0,
+                "observedWorkingSetSamplesBytes": [],
+                "observedWorkingSetMedianBytes": null,
+                "observedWorkingSetMinBytes": null,
+                "observedWorkingSetMaxBytes": null,
+                "sampledCpuDeltaSeconds": null,
+                "sampledMeanCpuCores": null,
+                "commonIdentityCpuDeltaLowerBoundSeconds": null
+              }
+            }
+          }
+        }
+      },
+      "cleanupErrors": [],
+      "workspaceRetained": false,
+      "lastStage": "measurement complete",
+      "initialReadyMs": 624.9938509999993,
+      "gracefulCloseMs": 19.656288000021505,
+      "returncode": 0,
+      "remainingObservedChildren": 0,
+      "run": 3
+    }
+  ],
+  "cleanupErrors": [],
+  "limitations": [
+    "Wails preview only. No legacy process launched or measured; no speedup, savings, comparison or feature-parity claim.",
+    "Empty synthetic data only; no browser profile launch, kernel download, proxy, remote API, automation, or user data.",
+    "Initial visible marker is observed by scoped native accessibility after host launch, before viewport fit. Exact viewport and stable-surface timings include UI observation and resize overhead.",
+    "Measure the default kernel page first, then the local profile page. Launch-to-profile-ready includes preceding kernel observation and idle window.",
+    "Fresh private app data each run, not a cold OS filesystem/page cache; isolation and preparation costs are excluded from launch timing.",
+    "Private Xvfb at 96 DPI, scale 1 and software GL via the existing capture fixture; not a normal hardware-rendered desktop benchmark.",
+    "RSS is a sum over observed owned identities and can double count shared pages; not system-wide memory. CPU cores are sampled user+system delta divided by the observed interval.",
+    "Only descendants proved by process identities; detached or broker-owned processes and births/deaths between polls may be missed. Missing engine identities, counter errors, viewport changes or cleanup uncertainty invalidate the aggregate.",
+    "All requested fresh runs must succeed. Incomplete raw observations are retained but not summarized as measured performance.",
+    "Only this exact Linux x64 preview commit, environment, viewport and empty workbench; no long-run stability or other-OS inference.",
+    "Ordinary native WebKit sandbox preserved; any sandbox denial fails the gate and is never retried with a weakened sandbox."
+  ],
+  "guestLoopbackPreflight": "passed",
+  "artifacts": {
+    "wails": {
+      "commit": "83dbf2ec3533cfeadf97d45d867f98ccc2966917",
+      "executableSha256": "2df7b08fbd4d8d12a81d9b34a5aec95bb365429679105b44dd93f5a6d6fae682",
+      "fixtureSha256": "cbe7774b6a7802ae2731bca8ad9487580f959129d74b8ef5317a926114936e8f",
+      "build": "desktop,production"
+    }
+  },
+  "guestLoopbackPostflight": "passed",
+  "summary": {
+    "requestedRuns": 3,
+    "eligibleRuns": [
+      1,
+      2,
+      3
+    ],
+    "absoluteMetrics": {
+      "initialVisibleMarkerObservedMsSinceLaunchMedian": 639.3661230000021,
+      "gracefulCloseMsMedian": 19.29046000000767,
+      "pages": {
+        "kernels": {
+          "exactViewportReadyObservedMsSinceLaunchMedian": 1508.5049870000091,
+          "pageObservationToReadyMsMedian": 872.8441410000016,
+          "stableSurfaceObservedMsSinceLaunchMedian": 2092.8617580000264,
+          "observedSampleSecondsMedian": 6.000005779500015,
+          "groups": {
+            "tree": {
+              "medianOfObservedRssMediansBytes": 473333760,
+              "medianSampledCpuDeltaSeconds": 0.010000000000000009,
+              "medianSampledMeanCpuCores": 0.0016666463591363282
+            },
+            "host": {
+              "medianOfObservedRssMediansBytes": 201351168,
+              "medianSampledCpuDeltaSeconds": 0.0,
+              "medianSampledMeanCpuCores": 0.0
+            },
+            "webkitgtk": {
+              "medianOfObservedRssMediansBytes": 273702912,
+              "medianSampledCpuDeltaSeconds": 0.010000000000000009,
+              "medianSampledMeanCpuCores": 0.0016666463591363282
+            }
+          }
+        },
+        "profiles": {
+          "exactViewportReadyObservedMsSinceLaunchMedian": 13858.254378000027,
+          "pageObservationToReadyMsMedian": 535.2911180000035,
+          "stableSurfaceObservedMsSinceLaunchMedian": 14449.110632000014,
+          "observedSampleSecondsMedian": 6.00001690900001,
+          "groups": {
+            "tree": {
+              "medianOfObservedRssMediansBytes": 489377792,
+              "medianSampledCpuDeltaSeconds": 0.010000000000000009,
+              "medianSampledMeanCpuCores": 0.0016666610784909642
+            },
+            "host": {
+              "medianOfObservedRssMediansBytes": 205836288,
+              "medianSampledCpuDeltaSeconds": 0.0,
+              "medianSampledMeanCpuCores": 0.0
+            },
+            "webkitgtk": {
+              "medianOfObservedRssMediansBytes": 283127808,
+              "medianSampledCpuDeltaSeconds": 0.010000000000000009,
+              "medianSampledMeanCpuCores": 0.0016666610784909642
+            }
+          }
+        }
+      }
+    }
+  },
+  "ci": {
+    "runner": "github-hosted",
+    "runnerImage": "ubuntu24",
+    "runnerImageVersion": "20261129.29.1",
+    "previewRequestedCommit": "83dbf2ec3533cfeadf97d45d867f98ccc2966917",
+    "gates": {
+      "runner_gate": "success",
+      "preview_checkout": "success",
+      "revisions": "success",
+      "node_setup": "success",
+      "go_setup": "success",
+      "prerequisites": "success",
+      "offline_tests": "success",
+      "bindings": "success",
+      "frontend": "success",
+      "preview_build": "success",
+      "native_gate": "success"
+    }
+  }
+}
