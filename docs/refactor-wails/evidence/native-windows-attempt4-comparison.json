@@ -1,0 +1,90 @@
+{
+  "baselineCommit": "229d6b4c08a5bb81076f5db9eed0b0a7a3cd207d",
+  "baselineManifestSha256": "1a51f1cc749b825ba437b86b076dd1652d1c2e87c1a0122720aa5a0b9e148393",
+  "previewCommit": "0a7b27a2cc5a49e477c948a80658d481bd7b44e3",
+  "platform": "win32",
+  "contentPixels": [
+    1448,
+    960
+  ],
+  "method": "unnormalized exact-size native content; diagnostics only",
+  "captureErrors": [],
+  "cleanupErrors": [],
+  "visualParity": "not assessed; requires human review",
+  "pages": [
+    {
+      "section": "kernels",
+      "theme": "light",
+      "status": "measured",
+      "legacyRoute": "/kernels",
+      "meanAbsoluteChannelDifference": 4.4458,
+      "fractionMaxChannelDifferenceAbove16": 0.054462
+    },
+    {
+      "section": "kernels",
+      "theme": "dark",
+      "status": "measured",
+      "legacyRoute": "/kernels",
+      "meanAbsoluteChannelDifference": 5.3508,
+      "fractionMaxChannelDifferenceAbove16": 0.087342
+    },
+    {
+      "section": "profiles",
+      "theme": "light",
+      "status": "measured",
+      "legacyRoute": "/browser/list",
+      "meanAbsoluteChannelDifference": 4.6001,
+      "fractionMaxChannelDifferenceAbove16": 0.052687
+    },
+    {
+      "section": "profiles",
+      "theme": "dark",
+      "status": "measured",
+      "legacyRoute": "/browser/list",
+      "meanAbsoluteChannelDifference": 7.7531,
+      "fractionMaxChannelDifferenceAbove16": 0.156618
+    },
+    {
+      "section": "groups",
+      "theme": "light",
+      "status": "measured",
+      "legacyRoute": "/projects/list",
+      "meanAbsoluteChannelDifference": 2.5746,
+      "fractionMaxChannelDifferenceAbove16": 0.023905
+    },
+    {
+      "section": "groups",
+      "theme": "dark",
+      "status": "measured",
+      "legacyRoute": "/projects/list",
+      "meanAbsoluteChannelDifference": 4.9126,
+      "fractionMaxChannelDifferenceAbove16": 0.103806
+    },
+    {
+      "section": "appearance",
+      "theme": "light",
+      "status": "no-legacy-counterpart"
+    },
+    {
+      "section": "appearance",
+      "theme": "dark",
+      "status": "no-legacy-counterpart"
+    },
+    {
+      "section": "proxies",
+      "theme": "light",
+      "status": "measured",
+      "legacyRoute": "/agent",
+      "meanAbsoluteChannelDifference": 3.5832,
+      "fractionMaxChannelDifferenceAbove16": 0.038461
+    },
+    {
+      "section": "proxies",
+      "theme": "dark",
+      "status": "measured",
+      "legacyRoute": "/agent",
+      "meanAbsoluteChannelDifference": 5.0232,
+      "fractionMaxChannelDifferenceAbove16": 0.082015
+    }
+  ]
+}
