@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import re
 from acceptance import PHASES,CODES,KERNEL_FAILURE_CODES,STEPS,HASH,validated_kernel_receipt
+from source_inspection import source_proof
 
 CHOOSER_TRUE=('sameOwnedModal','activeWindowMatches','homeSelected','filesTableFound','nameColumnFound','parentMarkerFound','snapshotRowFound','stageRowFound','sourceRowFound','targetRowProven','exactSelectionReadback','exactNativeEntryReadback','entryBoundBeforeSelection','sameEntryReadback','showLocationFound','showLocationAttempted','selectionAttempted','acceptAttempted','openControlFound','openShowing','openEnabled','modalClosed','sourceUnchangedAtClosure')
 HASH_FIELDS=('appSha256','settingsFixtureSHA256','cliSHA256','kernelFixtureSHA256','sourceSHA256','planSHA256','reviewSHA256','firstStoreSHA256','reopenedStoreSHA256')
@@ -15,6 +16,19 @@ def chooser(p):
             and p.get('entryMode') in ('target','target_slash') and type(p.get('entryFocusedReadback')) is bool
             and all(type(p.get(k)) is int and p[k]==1 for k in ('selectionAttempts','acceptAttempts','selectedCount','openActionCount'))
             and type(p.get('observations')) is int and 3<=p['observations']<=100)
+
+def source_inspection(p,complete=False):
+    model=source_proof()
+    if type(p) is not dict or set(p)!=set(model):return False
+    for k,v in model.items():
+        if type(v) is bool and type(p[k]) is not bool:return False
+        if type(v) is int and (type(p[k]) is not int or not 0<=p[k]<=(48 if k=='observations' else 12)):return False
+    if p['submitActionAccepted'] and not p['submitAttempted']:return False
+    if p['submitAttempted'] and not (p['sourceOptionExact'] and p['sourceSelectionReadback'] and p['submitFound'] and p['submitShowing'] and p['submitEnabled'] and p['submitActionRecognized'] and p['submitActionCount']==1):return False
+    if p['submitActionRecognized'] and not (p['submitFound'] and p['submitShowing'] and p['submitEnabled'] and p['submitActionCount']==1):return False
+    if not p['submitFound'] and (p['submitShowing'] or p['submitEnabled'] or p['submitActionCount']):return False
+    return not complete or p['submitActionAccepted'] and p['observations']>=2
+
 
 def bounded_phases(rows):
     result=[]
@@ -32,7 +46,8 @@ def success(r,commit):
             and r['firstStoreSHA256']==r['reopenedStoreSHA256'] and type(r.get('verifiedProfiles')) is int and r['verifiedProfiles']==1 and type(r.get('verifiedGroups')) is int and r['verifiedGroups']==0 and type(r.get('ownedBrowserProcessCount')) is int and r['ownedBrowserProcessCount']==0 and type(r.get('syntheticSourceFileCount')) is int and r['syntheticSourceFileCount']==3
             and all(r.get(k) is True for k in TRUE_FIELDS) and all(r.get(k) is False for k in FALSE_FIELDS)
             and validated_kernel_receipt(r.get('kernelInstall'),'install') and validated_kernel_receipt(r.get('kernelFinalVerify'),'verify')
-            and type(r.get('chooserSelectionProofs')) is list and len(r['chooserSelectionProofs'])==2 and all(chooser(p) for p in r['chooserSelectionProofs']))
+            and type(r.get('chooserSelectionProofs')) is list and len(r['chooserSelectionProofs'])==2 and all(chooser(p) for p in r['chooserSelectionProofs'])
+            and type(r.get('sourceInspectionProofs')) is list and len(r['sourceInspectionProofs'])==3 and all(source_inspection(p,True) for p in r['sourceInspectionProofs']))
 
 def sanitize(r,commit,outcome):
     valid=outcome=='success' and success(r,commit)
@@ -50,6 +65,9 @@ def sanitize(r,commit,outcome):
     proofs=r.get('chooserSelectionProofs')
     if type(proofs) is list and len(proofs)<=2:
         out['chooserSelectionProofs']=[{k:p[k] for k in CHOOSER_TRUE+('title','entryMode','entryFocusedReadback','selectionAttempts','acceptAttempts','selectedCount','openActionCount','observations')} for p in proofs if chooser(p)]
+    inspections=r.get('sourceInspectionProofs')
+    if type(inspections) is list and len(inspections)<=3:
+        out['sourceInspectionProofs']=[p for p in inspections if source_inspection(p)]
     if not valid:
         phase=r.get('failurePhase');code=r.get('failureCode');out['failurePhase']=phase if phase in PHASES else 'native_or_preflight';out['failureCode']=code if type(code) is str and code in CODES and outcome!='success' else 'native_receipt_unverified';k=r.get('kernelFixtureFailureCode')
         if type(k) is str and k in KERNEL_FAILURE_CODES:out['kernelFixtureFailureCode']=k

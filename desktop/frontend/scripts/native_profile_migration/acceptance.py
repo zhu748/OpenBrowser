@@ -20,6 +20,7 @@ sys.path.insert(0,str(GROUP))
 spec=importlib.util.spec_from_file_location('group_native_acceptance',GROUP/'acceptance.py')
 group=importlib.util.module_from_spec(spec);spec.loader.exec_module(group)
 from policy import GateError,require,SNAPSHOT_TITLE,SNAPSHOT_CONSENT,capture_private_home
+from source_inspection import source_proof,wait_source_submit,LABEL as SOURCE_SUBMIT_LABEL,ROLES as SOURCE_SUBMIT_ROLES,ACTIONS as SOURCE_SUBMIT_ACTIONS
 
 TAG='158.0.8127.107'
 ARCHIVE='c2a1f0aae7e04b66a9e3603275399a15c56fc701658fd9a563e0e075c8050963'
@@ -33,7 +34,7 @@ SOURCE_KEY=hashlib.sha256(b'openbrowser-legacy-profile-id-v1\0p1').hexdigest()
 HASH=re.compile(r'[0-9a-f]{64}'); ID=re.compile(r'[0-9a-f]{32}')
 PREVIEW=Path('config/OpenBrowser-Migration-Preview')
 PHASES=('native_prerequisites','synthetic_snapshot_and_stage','exact_official_installed_generation','initial_empty_preview','native_snapshot_readonly_review','first_exact_mapping_and_cancel_no_write','second_exact_mapping_and_explicit_create','new_empty_profile_and_ledger_readback','first_orderly_shutdown_and_store_proof','native_reopen_same_private_config','reopened_native_snapshot_and_prior_mapping','second_orderly_shutdown_and_source_tree_proof')
-CODES=group.CODES|{'exact_kernel_fixture_unconfirmed','profile_native_select_unconfirmed','profile_native_text_unconfirmed','profile_review_unconfirmed','profile_cancel_changed_store','profile_ledger_unconfirmed','profile_data_not_empty','profile_process_observed','profile_prior_mapping_unconfirmed','profile_owned_frame_unconfirmed','profile_store_changed'}
+CODES=group.CODES|{'exact_kernel_fixture_unconfirmed','profile_native_select_unconfirmed','profile_native_text_unconfirmed','profile_review_unconfirmed','profile_cancel_changed_store','profile_ledger_unconfirmed','profile_data_not_empty','profile_process_observed','profile_prior_mapping_unconfirmed','profile_owned_frame_unconfirmed','profile_store_changed','profile_source_option_unconfirmed','profile_source_submit_observation_bound','profile_source_submit_changed','profile_source_submit_action_unconfirmed','profile_source_submit_not_found','profile_source_submit_not_showing','profile_source_submit_not_enabled','profile_source_submit_timeout'}
 KERNEL_FAILURE_CODES={'host_or_mode_unconfirmed','private_fixture_unconfirmed','capacity_unconfirmed','catalog_rate_limited','catalog_canceled','catalog_deadline','catalog_transport','catalog_http_unauthorized','catalog_http_forbidden','catalog_http_not_found','catalog_http_client_error','catalog_http_server_error','catalog_http_unexpected_status','catalog_metadata_read','catalog_metadata_too_large','catalog_metadata_json','catalog_metadata_shape','catalog_pagination_limit','catalog_unclassified','exact_official_release_unconfirmed','private_cache_unconfirmed','private_store_unconfirmed','official_install_unconfirmed','exact_tree_unconfirmed','executable_identity_unconfirmed','inventory_unconfirmed'}
 STEPS=frozenset(('project_navigation','project_rows','profile_navigation','profile_empty_marker','migration_navigation','snapshot_consent','owned_snapshot_chooser','snapshot_readonly_markers','source_row_selection','inspect_previous_mapping','new_name_input','explicit_ungrouped','exact_family_selection','exact_generation_selection','review_exact_mapping','review_digest_readback','unconfirmed_create_disabled','cancel_review','explicit_empty_profile_consent','create_empty_profile','new_profile_readback','reopened_prior_mapping'))
 
@@ -210,6 +211,31 @@ def choose_combo(ui,label,expected):
         s=row[2]
         return Atspi.Selection.get_n_selected_children(s)==1 and Atspi.Selection.is_child_selected(s,index) and Atspi.Selection.get_selected_child(s,0)==row[0] and text_equals(row[0],expected)
     wait(selected,'profile_native_select_unconfirmed',5)
+    return selected
+
+
+def inspect_source(ui,receipt):
+    # Record the one actual choice and independently re-observe it at every
+    # bounded button readiness observation. No second selection/action retry.
+    proof=source_proof();receipt.value.setdefault('sourceInspectionProofs',[]).append(proof)
+    receipt.step('source_row_selection');selected=choose_combo(ui,'选择已审核源记录',SOURCE_OPTION)
+    proof['sourceOptionExact']=True;proof['sourceSelectionReadback']=True
+    receipt.step('inspect_previous_mapping')
+    def observe():
+        try:ok=bool(selected())
+        except GateError:ok=False
+        proof['sourceSelectionReadback']=ok
+        require(ok,'profile_source_option_unconfirmed')
+        frame_guard(ui)
+        return ui.find_control(SOURCE_SUBMIT_LABEL,SOURCE_SUBMIT_ROLES)
+    def reveal(pair):
+        # Same exact accessible control from owned fresh observation only.
+        ui.reveal(pair[0])
+    def invoke(pair):
+        receipt.write()
+        ui.invoke(pair[0],SOURCE_SUBMIT_LABEL,SOURCE_SUBMIT_ROLES,approved_actions=SOURCE_SUBMIT_ACTIONS,observed=pair[1])
+    wait_source_submit(observe,reveal,invoke,proof)
+    receipt.write()
 
 
 def set_name(ui):
@@ -232,8 +258,7 @@ def snapshot_review(ui,snapshot,home_proof,verify_sources,source,plan,receipt):
 
 
 def map_and_review(ui,source,plan,receipt):
-    receipt.step('source_row_selection');choose_combo(ui,'选择已审核源记录',SOURCE_OPTION)
-    receipt.step('inspect_previous_mapping');ui.click_product('核对源记录及历史映射');ui.require_text('选择全新空环境的配置')
+    inspect_source(ui,receipt);ui.require_text('选择全新空环境的配置')
     receipt.step('new_name_input');set_name(ui)
     receipt.step('explicit_ungrouped');choose_combo(ui,'新分组','不分组')
     receipt.step('exact_family_selection');choose_combo(ui,'浏览器系列','Chromium')
@@ -270,7 +295,7 @@ def run(args,receipt):
         receipt.start('new_empty_profile_and_ledger_readback');receipt.step('new_profile_readback');review=expected_review(source,plan);first=verify_store(tmp,source,plan,review);ui.require_text(first[0]);ui.require_text('#1');verify_no_browser_process(session,tmp);wait(lambda:ui.button(PAGES['profiles'][1]),'profile_navigation_missing');ui.require_text(NAME);ui.require_text('未观测到进程');verify_no_browser_process(session,tmp);verify_sources();receipt.value.update(reviewSHA256=review,firstStoreSHA256=first[-1],verifiedProfiles=1,verifiedGroups=0,emptyDataDirConfirmed=True,browserLaunchRequested=False,nativeNoProcessReadback=True);receipt.end()
         receipt.start('first_orderly_shutdown_and_store_proof');session.close();session=None;verify_store(tmp,source,plan,review,first);receipt.end()
         receipt.start('native_reopen_same_private_config');session=group.Session(app,tmp,env);ui=session.ui;ui.require_text('Fingerprint Chromium '+TAG);wait(lambda:ui.button(PAGES['profiles'][1]),'profile_navigation_missing');ui.require_text(NAME);ui.require_text('未观测到进程');verify_store(tmp,source,plan,review,first);verify_no_browser_process(session,tmp);receipt.end()
-        receipt.start('reopened_native_snapshot_and_prior_mapping');receipt.value['chooserSelectionProofs'].append(snapshot_review(ui,snapshot,home_proof,verify_sources,source,plan,receipt));receipt.step('source_row_selection');choose_combo(ui,'选择已审核源记录',SOURCE_OPTION);receipt.step('reopened_prior_mapping');ui.click_product('核对源记录及历史映射');ui.require_status('此前已对该源记录进行映射，未新增环境。');ui.require_text('此前映射的环境仍在活跃列表中。');ui.require_text(first[0]);ui.require_text('#1');verify_store(tmp,source,plan,review,first);verify_no_browser_process(session,tmp);receipt.value['priorMappingNoNewWrite']=True;receipt.end()
+        receipt.start('reopened_native_snapshot_and_prior_mapping');receipt.value['chooserSelectionProofs'].append(snapshot_review(ui,snapshot,home_proof,verify_sources,source,plan,receipt));inspect_source(ui,receipt);receipt.step('reopened_prior_mapping');ui.require_status('此前已对该源记录进行映射，未新增环境。');ui.require_text('此前映射的环境仍在活跃列表中。');ui.require_text(first[0]);ui.require_text('#1');verify_store(tmp,source,plan,review,first);verify_no_browser_process(session,tmp);receipt.value['priorMappingNoNewWrite']=True;receipt.end()
         receipt.start('second_orderly_shutdown_and_source_tree_proof');session.close();session=None;final=verify_store(tmp,source,plan,review,first);home_proof.verify();verify_sources();receipt.value['kernelFinalVerify']=prepare_kernel(kernel_fixture,tmp,env,'verify',receipt);receipt.value.update(reopenedStoreSHA256=final[-1],sourceFilesUnchanged=True,ownedBrowserProcessObserved=False,ownedBrowserProcessCount=0);shutil.rmtree(tmp);tmp=None;receipt.end();receipt.passed()
     except Exception as error:
         if session is not None:

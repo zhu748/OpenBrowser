@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from acceptance import (ARCHIVE,TREE,TAG,KERNEL,ASSET_BYTES,SOURCE_KEY,NAME,PHASES,expected_draft,expected_review,compact,verify_profile_json,verify_store,verify_empty_store,validated_kernel_receipt,PREVIEW,group,GateError)
 from receipt import CHOOSER_TRUE,HASH_FIELDS,TRUE_FIELDS,FALSE_FIELDS,sanitize
+from source_inspection import source_proof
 
 class Contracts(unittest.TestCase):
     def source(self):return ('c'*64,'d'*64)
@@ -39,8 +40,9 @@ class Contracts(unittest.TestCase):
         commit='a'*40;r={'schema':'ob-native-profile-migration-v1','commit':commit,'status':'succeeded','phases':[{'name':n,'passed':True,'durationMs':1} for n in PHASES],'verifiedProfiles':1,'verifiedGroups':0,'ownedBrowserProcessCount':0,'syntheticSourceFileCount':3,'kernelInstall':self.kernel('install'),'kernelFinalVerify':self.kernel('verify')}
         r.update({k:'b'*64 for k in HASH_FIELDS});r.update({k:True for k in TRUE_FIELDS});r.update({k:False for k in FALSE_FIELDS})
         chooser={k:True for k in CHOOSER_TRUE};chooser.update(title='Select a verified offline SQLite snapshot directory',entryMode='target_slash',entryFocusedReadback=True,selectionAttempts=1,acceptAttempts=1,selectedCount=1,openActionCount=1,observations=5);r['chooserSelectionProofs']=[chooser,dict(chooser)]
+        p=source_proof();p.update(sourceOptionExact=True,sourceSelectionReadback=True,submitFound=True,submitShowing=True,submitEnabled=True,submitActionCount=1,submitActionRecognized=True,submitAttempted=True,submitActionAccepted=True,observations=2);r['sourceInspectionProofs']=[p,dict(p),dict(p)]
         out,ok=sanitize(r,commit,'success');self.assertTrue(ok);self.assertEqual(out['status'],'succeeded')
-        for mutate in (lambda x:x.update(cancelNoWriteConfirmed=False),lambda x:x.update(priorMappingNoNewWrite=False),lambda x:x.update(ownedBrowserProcessObserved=True),lambda x:x.update(ownedBrowserProcessCount=1),lambda x:x.update(nativeNoProcessReadback=False),lambda x:x.update(verifiedProfiles=2),lambda x:x.update(reopenedStoreSHA256='c'*64),lambda x:x['kernelInstall'].update(status='incomplete'),lambda x:x['chooserSelectionProofs'][0].update(entryMode='other'),lambda x:x['phases'].pop()):
+        for mutate in (lambda x:x.update(cancelNoWriteConfirmed=False),lambda x:x.update(priorMappingNoNewWrite=False),lambda x:x.update(ownedBrowserProcessObserved=True),lambda x:x.update(ownedBrowserProcessCount=1),lambda x:x.update(nativeNoProcessReadback=False),lambda x:x.update(verifiedProfiles=2),lambda x:x.update(reopenedStoreSHA256='c'*64),lambda x:x['kernelInstall'].update(status='incomplete'),lambda x:x['chooserSelectionProofs'][0].update(entryMode='other'),lambda x:x['phases'].pop(),lambda x:x['sourceInspectionProofs'][0].update(submitEnabled=False),lambda x:x['sourceInspectionProofs'][1].update(sourceSelectionReadback=False),lambda x:x['sourceInspectionProofs'].pop()):
             v=copy.deepcopy(r);mutate(v);v['rawPath']='/private/hidden';out,ok=sanitize(v,commit,'success');self.assertFalse(ok);self.assertEqual(out['status'],'incomplete');self.assertNotIn('rawPath',out)
         out,ok=sanitize(r,commit,'failure');self.assertFalse(ok);self.assertEqual(out['status'],'incomplete')
 
