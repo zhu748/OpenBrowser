@@ -137,7 +137,7 @@ jobs:
                       assert type(proof.get('observations')) is int and 3<=proof['observations']<=100
                       assert type(proof.get('openActionCount')) is int and proof['openActionCount']==1
                       assert type(proof.get('selectedCount')) is int and proof.get('selectedCount')==1
-                      assert proof.get('entryMode')=='target' and type(proof.get('entryFocusedReadback')) is bool
+                      assert proof.get('entryMode') in ('target','target_slash') and type(proof.get('entryFocusedReadback')) is bool
                       assert all(proof.get(k) is True for k in (
                           'sameOwnedModal','activeWindowMatches','homeSelected','filesTableFound','nameColumnFound',
                           'parentMarkerFound','snapshotRowFound','stageRowFound','sourceRowFound','targetRowProven',

@@ -106,6 +106,25 @@ def bound_location(rows, bound, *, after_selection):
         return None
     return pair
 
+# GTK 3.24.52 SELECT_FOLDER may append one native separator while completing
+# a directory basename. These are the only two ASCII literal forms for each
+# reviewed fixture target; no path parsing, trimming or normalization.
+TARGET_ENTRY_MODES=frozenset(("target","target_slash"))
+
+
+def native_entry_mode(basename, count, read_exact):
+    require(basename in ("snapshot","stage"),"unsafe_synthetic_destination")
+    require(type(count) is int and count>=0,"chooser_location_readback_failed")
+    if count==0:
+        return "empty"
+    expected=basename if count==len(basename) else basename+"/" if count==len(basename)+1 else None
+    if expected is None:
+        return "other"  # never read unexpected-length text
+    if read_exact(count)!=expected:
+        return "other"
+    return "target" if expected==basename else "target_slash"
+
+
 # The Open control is a GTK push-button; no other action or fallback key
 # sequence is authorized. Polling is observation only until the one accept.
 OPEN_ACTIONS = ("click", "press", "activate")
@@ -213,7 +232,7 @@ class FolderListEvidence:
     rows: tuple[FolderRow,...]
     selected_rows: tuple[int,...]
     selected_row_flags: tuple[int,...]
-    entry_mode: str # empty / target / other / unavailable
+    entry_mode: str # empty / target / target_slash / other / unavailable
 
 
 def proven_folder_row(e, target, *, after=False):
@@ -235,7 +254,7 @@ def proven_folder_row(e, target, *, after=False):
         return None
     row=next(r.index for r in e.rows if r.key==target)
     if after:
-        require(e.selected_rows==(row,) and e.entry_mode=="target","chooser_selection_readback_failed")
+        require(e.selected_rows==(row,) and e.entry_mode in TARGET_ENTRY_MODES,"chooser_selection_readback_failed")
     else:
         require(len(e.selected_rows)<=1 and row not in e.selected_rows and
                 all(i in {r.index for r in e.rows} for i in e.selected_rows) and e.entry_mode=="empty",

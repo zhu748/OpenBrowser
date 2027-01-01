@@ -1,0 +1,60 @@
+{
+  "schema": "ob-native-group-migration-evidence-v1",
+  "commit": "76f4842d97620a08c2589cfe3b63d64cbc07129b",
+  "runId": 53194792836,
+  "jobId": 164728192843,
+  "artifactId": 18423409214,
+  "runURL": "https://github.com/zhu748/OpenBrowser/actions/runs/53194792836",
+  "jobURL": "https://github.com/zhu748/OpenBrowser/actions/runs/53194792836/job/164728192843",
+  "artifactURL": "https://github.com/zhu748/OpenBrowser/actions/runs/53194792836/artifacts/18423409214",
+  "artifactZipBytes": 1813,
+  "artifactZipSHA256": "c03c64fc8a9d8dacd1ad740851b8507ce3f0be1e053a0558674352543406e0d6",
+  "receiptMember": "report.json",
+  "receiptFile": "native-migration-chooser-76f4842d.json",
+  "receiptSHA256": "13fa7108ef632fb129a3155730a11b6bf62e37c29ca0bee19a360b0e87aa22cc",
+  "receiptBytes": 4715,
+  "status": "incomplete",
+  "passedPhases": [
+    "native_prerequisites",
+    "synthetic_snapshot_and_stage",
+    "initial_empty_preview"
+  ],
+  "failurePhase": "native_snapshot_chooser_and_review",
+  "failureStep": "owned_snapshot_chooser",
+  "failureCode": "chooser_selection_readback_failed",
+  "observations": {
+    "exactOwnedActiveModal": true,
+    "targetFolderRowProven": true,
+    "selectionAttempts": 1,
+    "selectedCount": 1,
+    "exactSelectionReadback": true,
+    "entryBoundBeforeSelection": true,
+    "sameEntryReadback": true,
+    "entryFocusedReadback": true,
+    "entryMode": "other",
+    "exactNativeEntryReadback": false,
+    "acceptAttempts": 0,
+    "openControlChecked": false,
+    "modalClosed": false,
+    "sourceUnchangedAtClosureConfirmed": false
+  },
+  "officialGTKSource": [
+    "https://github.com/GNOME/gtk/blob/3.24.52/gtk/gtkfilechooserwidget.c#L5381-L5448",
+    "https://github.com/GNOME/gtk/blob/3.24.52/gtk/gtkfilechooserwidget.c#L5493-L5505",
+    "https://github.com/GNOME/gtk/blob/3.24.52/gtk/gtkfilechooserentry.c#L599-L613"
+  ],
+  "interpretation": "The selected native row and same original focused location entry were independently confirmed; its nonempty value did not exactly match the basename and no Open action occurred. No raw text was recorded. Exact GTK 3.24.52 upstream source explicitly supports one native trailing directory separator during directory completion/comparison. The narrow offline-tested correction recognizes only the reviewed fixed basename or that same literal plus one slash, with distinct mode labels, identical row/entry/ownership proofs and no text read at unexpected lengths. It does NOT establish that this run contained a trailing slash. No native success is asserted for the correction.",
+  "notExecuted": [
+    "native snapshot read-only review",
+    "stage directory selection and review",
+    "explicit two-name import",
+    "independent store readback",
+    "normal shutdown and same-config reopen",
+    "source unchanged at closure and final byte proof"
+  ],
+  "limits": [
+    "Two synthetic group names, one Ubuntu Linux x64 runtime, zh-CN light theme.",
+    "No original user data, full legacy migration, credentials, browser launch, other OS or power-loss claims.",
+    "Private X11/DBus/HOME; no external navigation. Network namespace not asserted."
+  ]
+}

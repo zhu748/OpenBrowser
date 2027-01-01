@@ -19,7 +19,7 @@ class ReceiptTests(unittest.TestCase):
     def report(self):
         result={'schema':'ob-native-group-migration-v1','commit':'a'*40,'status':'succeeded','verifiedGroups':2,'verifiedProfiles':0,'nativeReadbackConfirmed':True,'sourceFilesUnchanged':True,'reviewedGroupCount':2,'syntheticSourceFileCount':3,'phases':[{'name':p,'passed':True,'durationMs':1} for p in PHASES]}
         result.update({k:'b'*64 for k in ('appSha256','fixtureSha256','cliSha256','sourceSHA256','planSHA256','manifestSHA256','firstStoreSHA256','reopenedStoreSHA256')})
-        result['chooserSelectionProofs']=[dict({k:True for k in PROVEN},title=title,selectionAttempts=1,acceptAttempts=1,observations=4,openActionCount=1,selectedCount=1,entryMode='target',entryFocusedReadback=focus) for title,focus in [('Select a verified offline SQLite snapshot directory',False),('Select a private reviewed group metadata staging directory',True)]]
+        result['chooserSelectionProofs']=[dict({k:True for k in PROVEN},title=title,selectionAttempts=1,acceptAttempts=1,observations=4,openActionCount=1,selectedCount=1,entryMode='target_slash' if not focus else 'target',entryFocusedReadback=focus) for title,focus in [('Select a verified offline SQLite snapshot directory',False),('Select a private reviewed group metadata staging directory',True)]]
         return result
 
     def run_receipt(self,report):
@@ -33,7 +33,7 @@ class ReceiptTests(unittest.TestCase):
         code,result=self.run_receipt(self.report());self.assertEqual(code,0);self.assertEqual(result['status'],'succeeded')
 
     def test_missing_wrong_or_ambiguous_entry_or_other_gate_never_completes(self):
-        for mutate in (lambda p:p.pop('entryBoundBeforeSelection'),lambda p:p.update(sameEntryReadback=False),lambda p:p.update(entryMode='empty'),lambda p:p.update(entryMode='other'),lambda p:p.update(entryMode='unavailable'),lambda p:p.update(entryFocusedReadback='false'),lambda p:p.update(exactNativeEntryReadback=False),lambda p:p.update(activeWindowMatches=False),lambda p:p.update(selectedCount=2),lambda p:p.update(acceptAttempts=2)):
+        for mutate in (lambda p:p.pop('entryBoundBeforeSelection'),lambda p:p.update(sameEntryReadback=False),lambda p:p.update(entryMode='empty'),lambda p:p.update(entryMode='other'),lambda p:p.update(entryMode='target//'),lambda p:p.update(entryMode='snapshot/'),lambda p:p.update(entryMode='unavailable'),lambda p:p.update(entryFocusedReadback='false'),lambda p:p.update(exactNativeEntryReadback=False),lambda p:p.update(activeWindowMatches=False),lambda p:p.update(selectedCount=2),lambda p:p.update(acceptAttempts=2)):
             r=self.report();mutate(r['chooserSelectionProofs'][0]);code,result=self.run_receipt(r);self.assertNotEqual(code,0);self.assertEqual(result['status'],'incomplete');self.assertEqual(result['failureCode'],'native_receipt_unverified')
 
 if __name__=='__main__':unittest.main()

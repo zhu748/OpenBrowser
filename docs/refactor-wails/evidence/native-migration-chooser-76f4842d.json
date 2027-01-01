@@ -1,0 +1,155 @@
+{
+  "schema": "ob-native-group-migration-v1",
+  "commit": "76f4842d97620a08c2589cfe3b63d64cbc07129b",
+  "status": "incomplete",
+  "phases": [
+    {
+      "name": "native_prerequisites",
+      "passed": true,
+      "durationMs": 218
+    },
+    {
+      "name": "synthetic_snapshot_and_stage",
+      "passed": true,
+      "durationMs": 57
+    },
+    {
+      "name": "initial_empty_preview",
+      "passed": true,
+      "durationMs": 2461
+    },
+    {
+      "name": "native_snapshot_chooser_and_review",
+      "passed": false,
+      "durationMs": 12672
+    }
+  ],
+  "scope": "real production Wails/GTK chooser and accessible controls; synthetic SQLite and private preview configuration only",
+  "limits": [
+    "Two synthetic group names, one Ubuntu Linux x64 runtime, zh-CN light theme.",
+    "No original user data, full legacy migration, credentials, browser launch, other OS or power-loss claims.",
+    "Private X11/DBus/HOME; no external navigation. Network namespace not asserted."
+  ],
+  "appSha256": "d16d12b9ed49a2a9c82ff0b9bd05c7cbaf235c885fa5cc11f55df0bced09dd69",
+  "fixtureSha256": "3a362cb672e88d0046138e9f66c36bcbabc1ceb4dd7ca99b5571529e7caaaf53",
+  "cliSha256": "c7d6066e5b5af6d6b539f8ea9a1777cda2d1b940ed0d7feaa13519f63f2f6ac4",
+  "sourceSHA256": "c518dcfc63eb068759a6b3cdfd310bc43fc7e35aea76a83e3512fa2b16e3abad",
+  "planSHA256": "6d8abcba19f9e2da432afc65b883e537689171dc781def371f820f7e9c78724f",
+  "manifestSHA256": "781816afa9af61d20120c7f866f160e4952f1636c8147abb609a4a87bdaa9859",
+  "reviewedGroupCount": 2,
+  "syntheticSourceFileCount": 3,
+  "nativeDiagnostic": {
+    "reviewedControls": [
+      {
+        "name": "窗口管理",
+        "role": "push-button",
+        "roleEnum": 43,
+        "visible": true,
+        "showing": true,
+        "enabled": false,
+        "checked": false,
+        "actionCount": 1
+      },
+      {
+        "name": "项目管理",
+        "role": "push-button",
+        "roleEnum": 43,
+        "visible": true,
+        "showing": true,
+        "enabled": false,
+        "checked": false,
+        "actionCount": 1
+      },
+      {
+        "name": "本地工作区菜单",
+        "role": "combo-box",
+        "roleEnum": 11,
+        "visible": true,
+        "showing": true,
+        "enabled": false,
+        "checked": false,
+        "actionCount": 1
+      },
+      {
+        "name": "旧版数据迁移预检",
+        "role": "<other>",
+        "roleEnum": 110,
+        "visible": true,
+        "showing": true,
+        "enabled": true,
+        "checked": false,
+        "actionCount": 1
+      },
+      {
+        "name": "旧版数据迁移预检",
+        "role": "heading",
+        "roleEnum": 83,
+        "visible": true,
+        "showing": true,
+        "enabled": true,
+        "checked": false,
+        "actionCount": 1
+      },
+      {
+        "name": "我确认将选择一份独立、已验证的离线 SQLite 快照目录，而非正在使用的数据目录。",
+        "role": "check-box",
+        "roleEnum": 7,
+        "visible": true,
+        "showing": true,
+        "enabled": false,
+        "checked": false,
+        "actionCount": 1
+      }
+    ],
+    "reviewedDialogs": [
+      {
+        "title": "Select a private reviewed group metadata staging directory",
+        "ownedAppSeen": true,
+        "atspiMatches": 0,
+        "x11Matches": 0
+      },
+      {
+        "title": "Select a verified offline SQLite snapshot directory",
+        "ownedAppSeen": true,
+        "atspiMatches": 1,
+        "x11Matches": 1
+      }
+    ],
+    "chooserAcceptance": {
+      "title": "Select a verified offline SQLite snapshot directory",
+      "observations": 3,
+      "sameOwnedModal": true,
+      "activeWindowMatches": true,
+      "homeSelected": true,
+      "filesTableFound": true,
+      "nameColumnFound": true,
+      "parentMarkerFound": true,
+      "snapshotRowFound": true,
+      "stageRowFound": true,
+      "sourceRowFound": true,
+      "targetRowProven": true,
+      "selectedCount": 1,
+      "exactSelectionReadback": true,
+      "exactNativeEntryReadback": false,
+      "entryBoundBeforeSelection": true,
+      "sameEntryReadback": true,
+      "entryFocusedReadback": true,
+      "entryMode": "other",
+      "showLocationFound": true,
+      "showLocationAttempted": true,
+      "selectionAttempted": true,
+      "acceptAttempted": false,
+      "selectionAttempts": 1,
+      "acceptAttempts": 0,
+      "modalClosed": false,
+      "sourceUnchangedAtClosure": false,
+      "openControlFound": false,
+      "openShowing": false,
+      "openEnabled": false,
+      "openActionCount": 0
+    }
+  },
+  "failurePhase": "native_snapshot_chooser_and_review",
+  "failureStep": "owned_snapshot_chooser",
+  "failureCode": "chooser_selection_readback_failed"
+}

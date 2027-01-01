@@ -6,7 +6,7 @@ import time
 # The harness adds the adjacent native_visual directory to sys.path.
 from linux_native import Native, Atspi, output
 from policy import (GateError, Control, WindowEvidence, FolderRow, FolderListEvidence, IMPORT_TITLE, CHOOSER_TITLES, SNAPSHOT_TITLE, STAGE_TITLE,
-                    OPEN_ACTIONS, OPEN_ROLES, accept_ready_open, action_index, canonical_role, control_matches, focused_location, bound_location, parse_window_properties,
+                    OPEN_ACTIONS, OPEN_ROLES, accept_ready_open, action_index, canonical_role, control_matches, focused_location, bound_location, native_entry_mode, TARGET_ENTRY_MODES, parse_window_properties,
                     prove_owned_modal, proven_folder_row, select_proven_folder, require, unique)
 
 BUTTON_ROLES = frozenset(("push-button", "toggle-button", "menu-item"))
@@ -367,9 +367,10 @@ class MigrationNative(Native):
                 return "empty"
             if bound_entry is None:
                 return "other"
-            if count==len(destination.name) and Atspi.Text.get_text(t,0,count)==destination.name:
-                return "target"
-            return "other"
+            # Only the two exact literal lengths may be queried: the known
+            # ASCII target basename or the same plus one GTK directory slash.
+            # Never read or normalize arbitrary location text.
+            return native_entry_mode(destination.name,count,lambda n:Atspi.Text.get_text(t,0,n))
 
         def showing_in_table(cell, table_node):
             # GtkCellAccessible SHOWING can follow mapping of the entire
@@ -442,7 +443,7 @@ class MigrationNative(Native):
                          snapshotRowFound=any(r.key=="snapshot" for r in rows),
                          stageRowFound=any(r.key=="stage" for r in rows),
                          sourceRowFound=any(r.key=="source" for r in rows),
-                         selectedCount=count,exactNativeEntryReadback=mode=="target",entryMode=mode)
+                         selectedCount=count,exactNativeEntryReadback=mode in TARGET_ENTRY_MODES,entryMode=mode)
             evidence=FolderListEvidence(True,n,m,column,tuple(rows),selected,flags,mode)
             # Files are proved directories independently by the fixture
             # lstat/inode/mode/nonce checks plus GtkFileChooser SELECT_FOLDER

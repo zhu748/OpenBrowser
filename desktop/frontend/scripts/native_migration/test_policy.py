@@ -3,7 +3,7 @@ import tempfile
 from pathlib import Path
 from dataclasses import replace
 from policy import (Control, GateError, WindowEvidence, FolderRow, FolderListEvidence, SNAPSHOT_TITLE, STAGE_TITLE,
-                    accept_ready_open, action_index, canonical_role, capture_private_home, focused_location, bound_location, parse_window_properties,
+                    accept_ready_open, action_index, canonical_role, capture_private_home, focused_location, bound_location, native_entry_mode, parse_window_properties,
                     prove_owned_modal, proven_folder_row, select_proven_folder, unique, control_matches, verify_review_manifest)
 
 
@@ -167,6 +167,22 @@ class PolicyTests(unittest.TestCase):
         with self.assertRaisesRegex(GateError,"chooser_location_readback_failed"):
             bound_location([later],later,after_selection=True)  # cannot bind after focus loss
 
+    def test_native_entry_only_exact_target_basename_or_single_directory_slash(self):
+        for basename in ("snapshot","stage"):
+            for actual,expected in ((basename,"target"),(basename+"/","target_slash"),("","empty"),(basename+"//","other"),("/"+basename,"other"),(basename+"\\","other"),("../"+basename,"other"),(basename+"/..","other"),(basename+" ","other"),(" "+basename,"other"),("x"+basename[1:],"other"),(basename.upper(),"other"),("stage" if basename=="snapshot" else "snapshot","other")):
+                calls=[]
+                def read(n):
+                    calls.append(n)
+                    return actual
+                self.assertEqual(native_entry_mode(basename,len(actual),read),expected,actual)
+                self.assertEqual(calls,[len(actual)] if len(actual) in (len(basename),len(basename)+1) else [])
+        for bad in ("/snapshot","snapshot/","..","frozen-source","snapshot//","other"):
+            with self.assertRaisesRegex(GateError,"unsafe_synthetic_destination"):
+                native_entry_mode(bad,len(bad),lambda _:self.fail("read unreviewed basename"))
+        with self.assertRaisesRegex(GateError,"chooser_location_readback_failed"):
+            native_entry_mode("snapshot",-1,lambda _:self.fail("read invalid count"))
+        self.assertEqual(native_entry_mode("snapshot",8,lambda _:"snapshot/"),"other")
+
     def fixture_folder_evidence(self):
         rows=tuple(FolderRow(k,i,True,True,True) for i,k in enumerate(("source","snapshot","stage","marker")))
         return FolderListEvidence(True,4,4,0,rows,(),(),"empty")
@@ -213,7 +229,7 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(proven_folder_row(after,"snapshot",after=True),1)
         # GTK single-select may initially highlight one other known row.
         before=replace(before,selected_rows=(0,),selected_row_flags=(0,))
-        after=replace(before,selected_rows=(2,),selected_row_flags=(2,),entry_mode="target")
+        after=replace(before,selected_rows=(2,),selected_row_flags=(2,),entry_mode="target_slash")
         observed=iter(((table,before),(table,before),(table,after)))
         self.assertEqual(select_proven_folder(lambda:next(observed),apply,"stage"),2)
         self.assertEqual(selected,[(table,1),(table,2)])
@@ -246,6 +262,7 @@ class PolicyTests(unittest.TestCase):
             with self.assertRaisesRegex(GateError,"chooser_folder_row_changed"):
                 select_proven_folder(lambda:next(observed),lambda *_:self.fail("selected after proof changed"),"snapshot")
         for after in (replace(before,selected_rows=(2,),selected_row_flags=(2,),entry_mode="target"),
+                      replace(before,selected_rows=(2,),selected_row_flags=(2,),entry_mode="target_slash"),
                       replace(before,selected_rows=(0,1),selected_row_flags=(0,1),entry_mode="target"),
                       replace(before,selected_rows=(1,),selected_row_flags=(),entry_mode="target"),
                       replace(before,selected_rows=(1,),selected_row_flags=(1,),entry_mode="other"),

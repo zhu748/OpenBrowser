@@ -33,8 +33,15 @@ binding, browser launch, external site, or user's files are involved.
   location object bound when it was uniquely focused, visible, enabled,
   editable and empty before selecting. Re-observe that exact object, name,
   role and process in the same active owned modal; it may lose focus after
-  row selection, but no other entry or changed content is accepted. No action
-  sets focus or edits an entry. With the same parent/marker/file proofs wait
+  row selection, but no other entry is accepted. GTK 3.24.52's directory
+  completion may append a single `/`: only the reviewed target's ASCII
+  basename (`snapshot` or `stage`) or that same basename plus exactly one
+  `/` is accepted byte-for-byte, with distinct fixed receipt modes. Any
+  other length is never read; no absolute path, double slash, traversal,
+  alternate name, trimming or normalization is allowed. The independently
+  selected row and nonce-bound private parent still must prove the same
+  target. No action sets focus or edits an entry. With the same
+  parent/marker/file proofs wait
   at most six seconds for the unique
   Open push-button. Each poll and final observation reverify same owned active
   modal, directory identities, parent/row, exact selection, and source hashes.
@@ -44,6 +51,8 @@ binding, browser launch, external site, or user's files are involved.
   Upstream behavior: [GtkFileChooserDialog selection sensitivity](https://github.com/GNOME/gtk/blob/gtk-3-24/gtk/gtkfilechooserdialog.c#L362-L378),
   [GTK 3.24.52 chooser entry update](https://github.com/GNOME/gtk/blob/3.24.52/gtk/gtkfilechooserwidget.c#L5381-L5448),
   [GTK 3.24.52 list selection callback](https://github.com/GNOME/gtk/blob/3.24.52/gtk/gtkfilechooserwidget.c#L7992-L8008),
+  [GTK 3.24.52 single directory separator in entry comparison](https://github.com/GNOME/gtk/blob/3.24.52/gtk/gtkfilechooserwidget.c#L5493-L5505),
+  [GTK 3.24.52 directory entry completion](https://github.com/GNOME/gtk/blob/3.24.52/gtk/gtkfilechooserentry.c#L599-L613),
   [GTK file chooser accessibility action](https://github.com/GNOME/gtk/blob/gtk-3-24/gtk/a11y/gtkfilechooserwidgetaccessible.c#L51-L87)
   and [AT-SPI row selection](https://docs.gtk.org/atspi2/method.Table.add_row_selection.html).
 - Confirms both independent affirmative UI gates, the native read-only
