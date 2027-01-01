@@ -69,3 +69,25 @@ No check button was clicked or schema/counts verified, so native SQLite UI
 acceptance remains unproven. This receipt does not isolate whether the
 button itself or its accessible ancestor was absent; it is not evidence of
 product conversion failure.
+
+### Independent follow-up for the SQLite observation only
+
+The product source has a named `section aria-labelledby=ob-mi-sqlite-title`,
+matching H2, exact English check label, generated Wails binding and an
+existing-open-store guard. Previous native pagination already met that store
+precondition. Source inspection does not establish which GTK/AT-SPI role,
+visibility or ancestry failed in the original observation. Do not loosen the
+existing unique button and named-panel click gate on this basis.
+
+Use only `[verify-metadata-sqlite-only]` (or the independent `sqlite_only`
+dispatch input) for the follow-up. This creates a single new synthetic
+workspace, opens Projects and confirms its first exact ten names and total
+27 to establish the normal open-store precondition; it does **not** type a
+page, invoke Previous, capture the three pagination screenshots or report
+pagination as passed. It navigates to the migration route and invokes at
+most one check action if the original strict gate is met. On SQLite failure
+only, preserve fixed-label match counts, bounded role enumeration, visibility,
+enabled and ancestry classifications (no arbitrary text or paths), plus an
+owned synthetic migration screenshot if its heading is confirmed. The
+original close and metadata byte-hash gates are unchanged. Diagnostics are
+read-only and do not authorize fallback clicks or coordinate input.

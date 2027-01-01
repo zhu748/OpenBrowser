@@ -116,7 +116,82 @@ def sqlite_result(ui):
     return {"verified":True,"sourceSchema":2,"targetSchema":1,"counts":dict(SQL_COUNTS)}
 
 
-def run_sqlite_check(ui,out):
+def sqlite_failure_diagnostics(ui,out):
+    # Observation-only, limited to predefined product anchors in the already
+    # confirmed synthetic app. Do not turn diagnostic evidence into permission
+    # to click; sqlite_card remains the only action gate.
+    anchors={"migrationHeading":"Legacy data migration dry-run","cardHeading":SQL_TITLE,
+             "checkButton":SQL_BUTTON,"verified":SQL_VERIFIED,"schema":SQL_SCHEMA,
+             "working":"Checking metadata in memory…",
+             "unsupported":"This host does not support the read-only compatibility check.",
+             "unavailable":"Check unavailable or unsuccessful. Open the normal preview Profiles page first, then return and check again. No result was verified.",
+             "busy":"Preview metadata is busy. No result was verified. Try manually when operations finish.",
+             "changed":"The source changed during the check. No result was verified. Run a new check manually.",
+             "failed":"Could not verify the compatibility response. No result was verified."}
+    roles={"frame","document-web","document-frame","landmark","section","panel","grouping",
+           "heading","paragraph","text","label","push-button","toggle-button","status","status-bar",
+           "alert","description-list","description-term","description-value","filler","unknown"}
+    fixed_name={v:k for k,v in anchors.items()}
+    def describe(n):
+        states=n.get_state_set()
+        role=ui._role(n)
+        name=n.get_name() or ""
+        return {"role":role if role in roles else "other","roleEnum":int(n.get_role()),
+                "nameClass":fixed_name.get(name,"other" if name else "empty"),
+                "showing":states.contains(Atspi.StateType.SHOWING),
+                "visible":states.contains(Atspi.StateType.VISIBLE),
+                "enabled":states.contains(Atspi.StateType.ENABLED)}
+    observations={key:{"nameMatches":0,"textMatches":0,"nodes":[]} for key in anchors}
+    ui.frame.clear_cache()
+    unavailable=0
+    lengths={len(v) for v in anchors.values()}
+    for n in ui._nodes():
+        try:
+            name=n.get_name() or ""
+            text=None
+            ti=n.get_text_iface()
+            if ti:
+                length=Atspi.Text.get_character_count(ti)
+                if length in lengths:
+                    candidate=Atspi.Text.get_text(ti,0,length)
+                    if candidate in fixed_name:text=candidate
+        except Exception:
+            unavailable+=1
+            continue
+        keys={fixed_name[value] for value in (name,text) if value in fixed_name}
+        for key in keys:
+            row=observations[key]
+            row["nameMatches"]+=int(name==anchors[key])
+            row["textMatches"]+=int(text==anchors[key])
+            if len(row["nodes"])>=12:continue
+            info=describe(n)
+            action=n.get_action_iface()
+            count=Atspi.Action.get_n_actions(action) if action else 0
+            info["actionCount"]=count if 0<=count<=12 else "out_of_bound"
+            ancestry=[]
+            parent=n.get_parent()
+            for _ in range(12):
+                if not parent:break
+                a=describe(parent);ancestry.append(a)
+                if a["role"]=="frame":break
+                parent=parent.get_parent()
+            info["ancestors"]=ancestry
+            row["nodes"].append(info)
+    result={"anchors":observations,"unavailableNodes":unavailable,"migrationHeadingConfirmed":ui.marker(anchors["migrationHeading"])}
+    # A screenshot of a confirmed synthetic migration frame is useful even
+    # if accessibility metadata is incomplete. No coordinate click follows.
+    if result["migrationHeadingConfirmed"]:
+        try:
+            geom=fit(ui,SIZE)
+            png=out/"sqlite-failure.png"
+            snap(ui,geom,"light",SIZE).save(png)
+            result["screenshot"]={"file":png.name,"sha256":digest(png),"geometry":geom}
+        except Exception as error:
+            result["screenshotError"]=type(error).__name__
+    return result
+
+
+def run_sqlite_check(ui,out,report):
     ui.open_workspace_entry(expect,"Legacy data migration dry-run",MIGRATION)
     card,button=expect(lambda:sqlite_card(ui),"SQLite check card not observed")
     if sqlite_result(ui):raise RuntimeError("unexpected SQLite result before explicit click")
@@ -124,8 +199,13 @@ def run_sqlite_check(ui,out):
     if not button.get_state_set().contains(Atspi.StateType.ENABLED):
         raise RuntimeError("SQLite check button disabled")
     action=button.get_action_iface()
-    if not action or Atspi.Action.get_n_actions(action)!=1 or not Atspi.Action.do_action(action,0):
+    if not action or Atspi.Action.get_n_actions(action)!=1 or report["sqliteClickAttempts"]!=0:
         raise RuntimeError("AT-SPI rejected scoped SQLite check button")
+    report["sqliteClickAttempts"]=1
+    accepted=Atspi.Action.do_action(action,0)
+    report["sqliteClickAccepted"]=bool(accepted)
+    write_report(out/"receipt.json",report)
+    if not accepted:raise RuntimeError("AT-SPI rejected scoped SQLite check button")
     result=expect(lambda:sqlite_result(ui),"SQLite exact schema and counts not observed",seconds=25)
     geom=fit(ui,SIZE)
     png=out/"sqlite-check.png"
@@ -238,9 +318,11 @@ def capture_step(ui, rows, number, out):
 
 
 def main():
-    if len(sys.argv) not in (4,5) or (len(sys.argv)==5 and sys.argv[4]!="--check-sqlite"):
-        raise SystemExit("usage: acceptance.py APP FIXTURE NEW_OUTPUT [--check-sqlite]")
+    if len(sys.argv) not in (4,5) or (len(sys.argv)==5 and sys.argv[4] not in ("--check-sqlite","--sqlite-only")):
+        raise SystemExit("usage: acceptance.py APP FIXTURE NEW_OUTPUT [--check-sqlite|--sqlite-only]")
     check_sqlite=len(sys.argv)==5
+    sqlite_only=check_sqlite and sys.argv[4]=="--sqlite-only"
+    page_steps=("precondition",) if sqlite_only else ("default","enterLast","previous")
     app,fixture,out=map(lambda x:Path(x).resolve(),sys.argv[1:4])
     out.mkdir(mode=0o700)
     manifest=out/"receipt.json"
@@ -248,6 +330,8 @@ def main():
             "data":"27 synthetic group metadata records; zero profiles; fresh private preview",
             "locale":"en","theme":"light","viewport":list(SIZE),"network":"No browser downloads, catalog requests, external navigation or backend mocks; OS-level egress not audited.",
             "steps":{},"errors":[],"cleanupErrors":[],"paginationObserved":False,
+            "paginationMode":"not_requested" if sqlite_only else "requested",
+            "sqliteClickAttempts":0,"sqliteClickAccepted":False,
             "sqliteCheck":"not_reached" if check_sqlite else "not_requested"}
     write_report(manifest,report)
     proc=ui=tmp=None
@@ -273,39 +357,47 @@ def main():
         ui=EnglishNative(proc)
         fit(ui,SIZE)
         expect(lambda:ui.button(("Projects",)),"owned Projects navigation unavailable")
-        report["steps"]["default"]=capture_step(ui,names[:10],1,out)
-        if field_value(ui)!="1":
-            raise RuntimeError("default page input not 1")
-        report["steps"]["default"]["pageInput"]="1"
-        # Ten actual rows plus total 27 and page 1/3 independently prove
-        # the default page size; no hidden select/dropdown assumption.
-        report["steps"]["default"]["pageSize"]=10
-        write_report(manifest,report)
-        jump_to_last(ui)
-        report["steps"]["enterLast"]=capture_step(ui,names[20:],3,out)
-        if field_value(ui)!="3":raise RuntimeError("last page input not 3")
-        report["steps"]["enterLast"]["pageInput"]="3"
-        report["steps"]["enterLast"]["action"]="native key Return"
-        write_report(manifest,report)
-        expect(lambda:ui.button(("Previous",)),"owned Previous navigation unavailable")
-        report["steps"]["previous"]=capture_step(ui,names[10:20],2,out)
-        if field_value(ui)!="2":raise RuntimeError("previous page input not 2")
-        report["steps"]["previous"]["pageInput"]="2"
-        report["steps"]["previous"]["action"]="owned native Previous button"
-        report["paginationObserved"]=True
-        write_report(manifest,report)
+        if sqlite_only:
+            # This single observed view proves the existing profile store is
+            # open on the intended seed, not another pagination test.
+            precondition=expect(lambda:page_rows(ui,names[:10],1),"seeded local metadata precondition not observed")
+            report["steps"]["precondition"]={"storeOpenedOnSyntheticGroups":True,
+                "total":precondition["total"],"visibleNames":precondition["visibleNames"]}
+            write_report(manifest,report)
+        else:
+            report["steps"]["default"]=capture_step(ui,names[:10],1,out)
+            if field_value(ui)!="1":
+                raise RuntimeError("default page input not 1")
+            report["steps"]["default"]["pageInput"]="1"
+            # Ten actual rows plus total 27 and page 1/3 independently prove
+            # the default page size; no hidden select/dropdown assumption.
+            report["steps"]["default"]["pageSize"]=10
+            write_report(manifest,report)
+            jump_to_last(ui)
+            report["steps"]["enterLast"]=capture_step(ui,names[20:],3,out)
+            if field_value(ui)!="3":raise RuntimeError("last page input not 3")
+            report["steps"]["enterLast"]["pageInput"]="3"
+            report["steps"]["enterLast"]["action"]="native key Return"
+            write_report(manifest,report)
+            expect(lambda:ui.button(("Previous",)),"owned Previous navigation unavailable")
+            report["steps"]["previous"]=capture_step(ui,names[10:20],2,out)
+            if field_value(ui)!="2":raise RuntimeError("previous page input not 2")
+            report["steps"]["previous"]["pageInput"]="2"
+            report["steps"]["previous"]["action"]="owned native Previous button"
+            report["paginationObserved"]=True
+            write_report(manifest,report)
         if check_sqlite:
             report["sqliteCheck"]="started"
             write_report(manifest,report)
-            report["steps"]["sqliteCheck"]=run_sqlite_check(ui,out)
+            report["steps"]["sqliteCheck"]=run_sqlite_check(ui,out,report)
             report["sqliteCheck"]="verified"
             write_report(manifest,report)
     except Exception as ex:
         # The scenario operates on synthetic names only; report error class and
         # known local assertion label, never raw host paths or arbitrary output.
         if report["sqliteCheck"]=="started":report["sqliteCheck"]="failed"
-        failure={"type":type(ex).__name__,"stage":"sqliteCheck" if report["sqliteCheck"]=="failed" else next((k for k in ("seed","default","enterLast","previous") if k not in report["steps"]),"after steps")}
-        safe_labels=("owned Projects navigation unavailable","page 1 exact row range and footer not observed",
+        failure={"type":type(ex).__name__,"stage":"sqliteCheck" if report["sqliteCheck"]=="failed" else next((k for k in ("seed",)+page_steps if k not in report["steps"]),"after steps")}
+        safe_labels=("owned Projects navigation unavailable","seeded local metadata precondition not observed","page 1 exact row range and footer not observed",
                      "page 2 exact row range and footer not observed","page 3 exact row range and footer not observed",
                      "default page input not 1","unique enabled native page input unavailable",
                      "native page input value unavailable","AT-SPI could not focus the page input",
@@ -322,6 +414,12 @@ def main():
                 failure["reason"]=label
                 break
         if ui is not None and failure["stage"]=="sqliteCheck":
+            for known in ("unique SQLite check button unavailable","SQLite check button not within named panel"):
+                if known in str(ex):failure["anchorReason"]=known
+            try:
+                failure["nativeDiagnostics"]=sqlite_failure_diagnostics(ui,out)
+            except Exception as diagnostic_error:
+                failure["diagnosticsError"]=type(diagnostic_error).__name__
             try:
                 failure["scopedExpectedTokensObserved"]=sqlite_tokens(ui)
             except Exception:
@@ -372,7 +470,7 @@ def main():
                 report["steps"]["workspaceRemoved"]=not tmp.exists()
             except Exception as ex:
                 report["cleanupErrors"].append({"stage":"workspaceRemoval","type":type(ex).__name__})
-        report["passed"]=not report["errors"] and not report["cleanupErrors"] and all(k in report["steps"] for k in ("seed","default","enterLast","previous","close","metadataAfter","workspaceRemoved")) and report["steps"].get("workspaceRemoved") is True and report["paginationObserved"] and (not check_sqlite or report["sqliteCheck"]=="verified")
+        report["passed"]=not report["errors"] and not report["cleanupErrors"] and all(k in report["steps"] for k in ("seed",)+page_steps+("close","metadataAfter","workspaceRemoved")) and report["steps"].get("workspaceRemoved") is True and (sqlite_only or report["paginationObserved"]) and (not check_sqlite or (report["sqliteCheck"]=="verified" and report["sqliteClickAttempts"]==1 and report["sqliteClickAccepted"]))
         write_report(manifest,report)
     return 0 if report["passed"] else 1
 

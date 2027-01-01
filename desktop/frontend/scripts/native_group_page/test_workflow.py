@@ -1,4 +1,5 @@
 """Regression contract for pre-checkout steps, runnable from any directory."""
+import ast
 from pathlib import Path
 import re
 import unittest
@@ -27,6 +28,24 @@ class WorkflowContract(unittest.TestCase):
         guard = next(block for block in commands if "Require disposable non-root hosted Linux x64 runner" in block)
         for requirement in ("github-hosted", "$RUNNER_OS", "$RUNNER_ARCH", "$(id -u) != 0", "x86_64"):
             self.assertIn(requirement, guard)
+
+    def test_sqlite_only_marker_does_not_repeat_page_navigation(self):
+        source=WORKFLOW.read_text(encoding="utf-8")
+        job_guard=next(line for line in source.splitlines() if line.startswith("    if: github.ref_name"))
+        self.assertIn("[verify-metadata-sqlite-only]",job_guard)
+        self.assertIn('if [ "$SQLITE_ONLY" = true ]; then set -- --sqlite-only;',source)
+        tree=ast.parse(Path(__file__).with_name("acceptance.py").read_text(encoding="utf-8"))
+        modes=[n for n in ast.walk(tree) if isinstance(n,ast.If) and
+               isinstance(n.test,ast.Name) and n.test.id=="sqlite_only"]
+        self.assertEqual(len(modes),1)
+        body=ast.Module(body=modes[0].body,type_ignores=[])
+        other=ast.Module(body=modes[0].orelse,type_ignores=[])
+        called=lambda branch:{n.func.id for n in ast.walk(branch)
+                              if isinstance(n,ast.Call) and isinstance(n.func,ast.Name)}
+        self.assertNotIn("jump_to_last",called(body))
+        self.assertNotIn("capture_step",called(body))
+        self.assertIn("jump_to_last",called(other))
+        self.assertIn("capture_step",called(other))
 
 
 if __name__ == "__main__":

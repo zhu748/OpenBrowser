@@ -1,6 +1,6 @@
 name: Seeded native group pagination (Ubuntu preview)
 
-# Explicit short native gate: opt in with [verify-group-page] on this branch,
+# Explicit short native gates: [verify-group-page] or [verify-metadata-sqlite-only],
 # or manually dispatch on this branch. An ordinary push skips all native work.
 on:
   push:
@@ -11,13 +11,17 @@ on:
         description: Also check in-memory SQLite metadata equivalence after pagination
         type: boolean
         default: false
+      sqlite_only:
+        description: Only open the synthetic groups and observe the SQLite check; no pagination
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   native-group-page:
-    if: github.ref_name == 'refactor/wails-go-react' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[verify-group-page]'))
+    if: github.ref_name == 'refactor/wails-go-react' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[verify-group-page]') || contains(github.event.head_commit.message, '[verify-metadata-sqlite-only]'))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -73,12 +77,13 @@ jobs:
         env:
           REPORT_DIR: ${{ runner.temp }}/native-group-page-${{ github.run_id }}-${{ github.run_attempt }}
           CHECK_SQLITE: ${{ contains(github.event.head_commit.message, '[verify-metadata-sqlite]') || inputs.check_sqlite == true }}
+          SQLITE_ONLY: ${{ contains(github.event.head_commit.message, '[verify-metadata-sqlite-only]') || inputs.sqlite_only == true }}
         run: |
           set -euo pipefail
           dbus-run-session -- xvfb-run -a -s '-screen 0 1920x1080x24 -dpi 96' sh -eu -c '
             openbox >/dev/null 2>&1 & wm=$!
             trap "kill $wm 2>/dev/null || true" EXIT
-            if [ "$CHECK_SQLITE" = true ]; then set -- --check-sqlite; else set --; fi
+            if [ "$SQLITE_ONLY" = true ]; then set -- --sqlite-only; elif [ "$CHECK_SQLITE" = true ]; then set -- --check-sqlite; else set --; fi
             /usr/bin/python3 frontend/scripts/native_group_page/acceptance.py "$RUNNER_TEMP/group-page-preview" "$RUNNER_TEMP/group-page-fixture" "$REPORT_DIR" "$@"
           '
       - name: Upload synthetic page screenshot and receipt evidence only
