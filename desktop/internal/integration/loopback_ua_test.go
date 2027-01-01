@@ -63,6 +63,10 @@ type loopbackUAPhaseCounts struct {
 	RejectedNavigationMeta           uint16 `json:"rejectedNavigationMeta"`
 	RejectedNavigationState          uint16 `json:"rejectedNavigationState"`
 	RejectedReceiptMeta              uint16 `json:"rejectedReceiptMeta"`
+	RejectedReceiptOriginCount       uint16 `json:"rejectedReceiptOriginCount"`
+	RejectedReceiptOriginMismatch    uint16 `json:"rejectedReceiptOriginMismatch"`
+	RejectedReceiptContentType       uint16 `json:"rejectedReceiptContentType"`
+	RejectedReceiptFetchMeta         uint16 `json:"rejectedReceiptFetchMeta"`
 	RejectedReceiptBody              uint16 `json:"rejectedReceiptBody"`
 	RejectedReceiptState             uint16 `json:"rejectedReceiptState"`
 	RejectedReceiptUAHeaderMismatch  uint16 `json:"rejectedReceiptUaHeaderMismatch"`
@@ -81,7 +85,10 @@ const (
 	diagUAHeader
 	diagNavigationMeta
 	diagNavigationState
-	diagReceiptMeta
+	diagReceiptOriginCount
+	diagReceiptOriginMismatch
+	diagReceiptContentType
+	diagReceiptFetchMeta
 	diagReceiptBody
 	diagReceiptState
 	diagReceiptUAHeaderMismatch
@@ -119,8 +126,18 @@ func (s *loopbackUAServer) recordDiagnostic(method string, outcome loopbackDiagn
 		bump(&d.RejectedNavigationMeta)
 	case diagNavigationState:
 		bump(&d.RejectedNavigationState)
-	case diagReceiptMeta:
+	case diagReceiptOriginCount:
 		bump(&d.RejectedReceiptMeta)
+		bump(&d.RejectedReceiptOriginCount)
+	case diagReceiptOriginMismatch:
+		bump(&d.RejectedReceiptMeta)
+		bump(&d.RejectedReceiptOriginMismatch)
+	case diagReceiptContentType:
+		bump(&d.RejectedReceiptMeta)
+		bump(&d.RejectedReceiptContentType)
+	case diagReceiptFetchMeta:
+		bump(&d.RejectedReceiptMeta)
+		bump(&d.RejectedReceiptFetchMeta)
 	case diagReceiptBody:
 		bump(&d.RejectedReceiptBody)
 	case diagReceiptState:
@@ -315,17 +332,40 @@ func (s *loopbackUAServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.recordDiagnostic(r.Method, diagNavigationAccepted)
 		// All interpolated strings are locally generated hex/path literals;
 		// the nonce also binds the only permitted inline script.
+		// The Fetch standard serializes the Origin of a non-GET/HEAD,
+		// non-cors request as null under a no-referrer policy. The fixture's
+		// strict same-origin proof would reject such a conforming request.
+		// For this fixed loopback POST alone request strict-origin: the
+		// browser sends its origin, not the path or nonce. The document's
+		// no-referrer baseline remains, same-origin mode/CSP still disallow
+		// cross-origin requests, redirects are refused, credentials omitted.
+		// https://fetch.spec.whatwg.org/#origin-header
+		// https://w3c.github.io/webappsec-referrer-policy/#referrer-policy-strict-origin
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'nonce-"+round.challenge+"'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = fmt.Fprintf(w, "<!doctype html><meta charset=utf-8><title>Local UA receipt</title><script nonce=%q>fetch(%q,{method:'POST',mode:'same-origin',credentials:'omit',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({challenge:%q,userAgent:navigator.userAgent})});</script>", round.challenge, s.receiptPath, round.challenge)
+		_, _ = fmt.Fprintf(w, "<!doctype html><meta charset=utf-8><title>Local UA receipt</title><script nonce=%q>fetch(%q,{method:'POST',mode:'same-origin',referrerPolicy:'strict-origin',redirect:'error',credentials:'omit',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({challenge:%q,userAgent:navigator.userAgent})});</script>", round.challenge, s.receiptPath, round.challenge)
 	case r.Method == http.MethodPost && r.URL.Path == s.receiptPath:
 		origin, hasOrigin := uaSingleHeader(r, "Origin")
 		content, hasContent := uaSingleHeader(r, "Content-Type")
-		if !hasOrigin || origin != s.origin || !hasContent || content != "application/json" ||
-			!uaAllowedFetch(r, "Sec-Fetch-Site", "same-origin") ||
+		if !hasOrigin {
+			s.recordDiagnostic(r.Method, diagReceiptOriginCount)
+			http.Error(w, "invalid receipt origin", http.StatusForbidden)
+			return
+		}
+		if origin != s.origin {
+			s.recordDiagnostic(r.Method, diagReceiptOriginMismatch)
+			http.Error(w, "invalid receipt origin", http.StatusForbidden)
+			return
+		}
+		if !hasContent || content != "application/json" {
+			s.recordDiagnostic(r.Method, diagReceiptContentType)
+			http.Error(w, "invalid receipt origin", http.StatusForbidden)
+			return
+		}
+		if !uaAllowedFetch(r, "Sec-Fetch-Site", "same-origin") ||
 			!uaAllowedFetch(r, "Sec-Fetch-Mode", "same-origin", "cors") ||
 			!uaAllowedFetch(r, "Sec-Fetch-Dest", "empty") {
-			s.recordDiagnostic(r.Method, diagReceiptMeta)
+			s.recordDiagnostic(r.Method, diagReceiptFetchMeta)
 			http.Error(w, "invalid receipt origin", http.StatusForbidden)
 			return
 		}

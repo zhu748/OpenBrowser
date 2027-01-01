@@ -84,6 +84,8 @@ func TestLoopbackDefaultUAReceiptProtocol(t *testing.T) {
 		!strings.Contains(page.Header().Get("Content-Security-Policy"), "default-src 'none'") ||
 		!strings.Contains(page.Header().Get("Content-Security-Policy"), "connect-src 'self'") ||
 		!strings.Contains(page.Body.String(), "navigator.userAgent") || !strings.Contains(page.Body.String(), s.receiptPath) ||
+		!strings.Contains(page.Body.String(), "mode:'same-origin',referrerPolicy:'strict-origin',redirect:'error',credentials:'omit'") ||
+		page.Header().Get("Referrer-Policy") != "no-referrer" ||
 		page.Header().Get("Cache-Control") != "no-store, max-age=0" {
 		t.Fatal("test page did not publish only its nonced, no-store same-origin receipt script")
 	}
@@ -96,8 +98,12 @@ func TestLoopbackDefaultUAReceiptProtocol(t *testing.T) {
 		{"missing Origin", body, func(r *http.Request) { r.Header.Del("Origin") }, http.StatusForbidden},
 		{"duplicate Origin", body, func(r *http.Request) { r.Header.Add("Origin", s.origin) }, http.StatusForbidden},
 		{"foreign Origin", body, func(r *http.Request) { r.Header.Set("Origin", "http://wrong.invalid") }, http.StatusForbidden},
+		{"null Origin", body, func(r *http.Request) { r.Header.Set("Origin", "null") }, http.StatusForbidden},
 		{"unexpected fetch site", body, func(r *http.Request) { r.Header.Set("Sec-Fetch-Site", "cross-site") }, http.StatusForbidden},
+		{"unexpected fetch mode", body, func(r *http.Request) { r.Header.Set("Sec-Fetch-Mode", "no-cors") }, http.StatusForbidden},
+		{"unexpected fetch destination", body, func(r *http.Request) { r.Header.Set("Sec-Fetch-Dest", "image") }, http.StatusForbidden},
 		{"non-JSON", body, func(r *http.Request) { r.Header.Set("Content-Type", "text/plain") }, http.StatusForbidden},
+		{"duplicate JSON type", body, func(r *http.Request) { r.Header.Add("Content-Type", "application/json") }, http.StatusForbidden},
 		{"different UA header", body, func(r *http.Request) { r.Header.Set("User-Agent", "Different/1.0") }, http.StatusConflict},
 		{"wrong challenge", fixtureUAJSON(strings.Repeat("9", 48), "Navigator/1.0"), nil, http.StatusConflict},
 		{"empty navigator", fixtureUAJSON(firstChallenge, " "), nil, http.StatusBadRequest},
@@ -138,7 +144,7 @@ func TestLoopbackDefaultUAReceiptProtocol(t *testing.T) {
 	if got := fixtureUAResponse(s, fixtureUARequest(s, http.MethodPost, s.receiptPath, body)).Code; got != http.StatusConflict {
 		t.Fatal("duplicate receipt accepted", got)
 	}
-	wantFirst := loopbackUAPhaseCounts{GetSeen: 10, PostSeen: 17, NavigationAccepted: 1, ReceiptAccepted: 1, RejectedRequestShape: 4, RejectedUAHeader: 2, RejectedNavigationMeta: 3, RejectedReceiptMeta: 5, RejectedReceiptBody: 7, RejectedReceiptState: 2, RejectedReceiptUAHeaderMismatch: 1, RejectedReceiptChallengeMismatch: 1}
+	wantFirst := loopbackUAPhaseCounts{GetSeen: 10, PostSeen: 21, NavigationAccepted: 1, ReceiptAccepted: 1, RejectedRequestShape: 4, RejectedUAHeader: 2, RejectedNavigationMeta: 3, RejectedReceiptMeta: 9, RejectedReceiptOriginCount: 2, RejectedReceiptOriginMismatch: 2, RejectedReceiptContentType: 2, RejectedReceiptFetchMeta: 3, RejectedReceiptBody: 7, RejectedReceiptState: 2, RejectedReceiptUAHeaderMismatch: 1, RejectedReceiptChallengeMismatch: 1}
 	if got := s.diagnosticSnapshot(); got != wantFirst {
 		t.Fatal("unexpected first-round phase counts", got)
 	}
