@@ -63,3 +63,23 @@ first failed stage. Separate failure cleanup fields record whether the
 supervisor shutdown returned nil, the separate stopped-data lease/identity
 was proved, and the isolation postflight was observed. They never override
 the overall two-cycle gate or claim a prior native run passed.
+
+Revision 3 adds a test-only rooted, read-only payload snapshot before the
+first launch. A successful baseline must independently reproduce the fixed
+known official tree digest using the existing lexical encoding. The scan is
+bounded in entry count, depth, file/path sizes, total hashed bytes and time.
+If (and only if) production `CheckedExecutable` later rejects integrity and
+the separately observed failure cleanup, same stopped-data lease and isolation
+postflight all pass, compare the still-same rooted synthetic payload. Never
+repair, delete, chmod, adopt or launch a rejected tree. Existing official
+regular files are compared by local SHA-256 only; newly added files or
+changed-kind entries are never opened for their contents. Links are observed
+without following. Before/after file and directory stability is checked;
+replacement or unstable/bounded observations stay unverified. The receipt
+separately counts added/removed/kind/mode/owner/size/existing-byte/link/mtime/
+inode changes (categories can overlap), with bounded details containing only
+a per-run salted anonymous relative-path digest and an exact published
+Chromium filename allowlist at the executable's directory. No raw unknown
+names, path salt, raw per-file hash, file contents, profile data or absolute
+paths are written. This is diagnosis only; the native lifecycle result
+remains failed when integrity does not match. Prior v1/v2 evidence is unchanged.

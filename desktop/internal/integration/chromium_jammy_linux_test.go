@@ -66,17 +66,18 @@ func jammyWorkspace() (string, string, error) {
 }
 
 type jammyReceipt struct {
-	Schema           string               `json:"schema"`
-	Status           string               `json:"status"`
-	Identity         sharedIdentity       `json:"identity"`
-	Phases           []sharedPhase        `json:"phases"`
-	CyclesStarted    int                  `json:"cyclesStarted"`
-	CyclesCompleted  int                  `json:"cyclesCompleted"`
-	FailurePhase     string               `json:"failurePhase,omitempty"`
-	FailureCode      string               `json:"failureCode,omitempty"`
-	Diagnostics      []sharedDiagnostic   `json:"diagnostics,omitempty"`
-	CleanupConfirmed bool                 `json:"cleanupConfirmed"`
-	FailureCleanup   *jammyFailureCleanup `json:"failureCleanup,omitempty"`
+	Schema            string               `json:"schema"`
+	Status            string               `json:"status"`
+	Identity          sharedIdentity       `json:"identity"`
+	Phases            []sharedPhase        `json:"phases"`
+	CyclesStarted     int                  `json:"cyclesStarted"`
+	CyclesCompleted   int                  `json:"cyclesCompleted"`
+	FailurePhase      string               `json:"failurePhase,omitempty"`
+	FailureCode       string               `json:"failureCode,omitempty"`
+	Diagnostics       []sharedDiagnostic   `json:"diagnostics,omitempty"`
+	CleanupConfirmed  bool                 `json:"cleanupConfirmed"`
+	FailureCleanup    *jammyFailureCleanup `json:"failureCleanup,omitempty"`
+	PayloadDifference *jammyTreeDiff       `json:"payloadDifference,omitempty"`
 }
 
 // These are three separate observations, not the two-cycle acceptance gate.
@@ -112,6 +113,8 @@ func jammyFailureCode(err error) string {
 		return "profile_identity_unconfirmed"
 	case errors.Is(err, errJammyStartReceipt):
 		return "supervisor_start_receipt_unconfirmed"
+	case errors.Is(err, errJammyTreeSnapshot):
+		return "readonly_payload_observation_unconfirmed"
 	case errors.Is(err, processes.ErrRecoveryRequired):
 		return "supervisor_recovery_required"
 	case errors.Is(err, processes.ErrBusy):
@@ -303,7 +306,7 @@ func TestLiveChromiumJammyShort(t *testing.T) {
 	if err != nil {
 		t.Fatal("binary identity unconfirmed")
 	}
-	r, phase := jammyRecorder(t, out, "chromium-runtime.json", "ob-chromium-jammy-runtime-v2", id)
+	r, phase := jammyRecorder(t, out, "chromium-runtime.json", "ob-chromium-jammy-runtime-v3", id)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	phase("isolation_preflight", func() error { return guardSharedIsolation(ctx) })
@@ -344,6 +347,22 @@ func TestLiveChromiumJammyShort(t *testing.T) {
 		return e
 	})
 	phase("native_loader_dependencies", func() error { return jammyDependencyPreflight(ctx, exe) })
+	payload := filepath.Join(storeDir, "versions", string(jammyRef.Kernel)+"-"+jammyArchive, "payload")
+	var baseline *jammyTreeSnapshot
+	phase("readonly_payload_baseline", func() error {
+		if !sharedPathWithin(payload, exe) {
+			return errJammyTreeSnapshot
+		}
+		rel, e := filepath.Rel(payload, exe)
+		if e != nil {
+			return errJammyTreeSnapshot
+		}
+		c, done := context.WithTimeout(ctx, 12*time.Second)
+		defer done()
+		baseline, e = openJammyTreeSnapshot(c, payload, filepath.ToSlash(filepath.Dir(rel)), jammyTree)
+		return e
+	})
+	defer baseline.root.Close()
 	var manager *processes.Supervisor
 	dataRoot := filepath.Join(runtimeRoot, "profiles")
 	dir := filepath.Join(dataRoot, "owned")
@@ -410,8 +429,21 @@ func TestLiveChromiumJammyShort(t *testing.T) {
 		post, cancelPost := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancelPost()
 		r.FailureCleanup.IsolationPostflightConfirmed = guardSharedIsolation(post) == nil
-		if !r.FailureCleanup.SupervisorShutdownReturnedNil || !r.FailureCleanup.StoppedLeaseConfirmed || !r.FailureCleanup.IsolationPostflightConfirmed {
+		allKnown := r.FailureCleanup.SupervisorShutdownReturnedNil && r.FailureCleanup.StoppedLeaseConfirmed && r.FailureCleanup.IsolationPostflightConfirmed
+		if !allKnown {
 			t.Error("independent failure cleanup or isolation observation unconfirmed")
+		}
+		// A rejected verified tree stays rejected. Only observe its read-only
+		// difference after owned cleanup and isolated state were confirmed.
+		if r.FailureCode == "kernel_integrity_rejected" {
+			if !allKnown {
+				r.PayloadDifference = &jammyTreeDiff{Status: "cleanup_or_isolation_unconfirmed", BaselineDigest: baseline.digest, BeforeEntries: len(baseline.entries), Details: []jammyTreeChange{}}
+			} else {
+				diffCtx, cancelDiff := context.WithTimeout(context.Background(), 12*time.Second)
+				defer cancelDiff()
+				diff := baseline.diff(diffCtx, payload)
+				r.PayloadDifference = &diff
+			}
 		}
 	}()
 	profileID := "chromium-jammy-owned"
