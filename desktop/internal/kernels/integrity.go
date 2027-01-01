@@ -130,7 +130,7 @@ func (s *Store) Verify(ctx context.Context, ref InstallRef) (Installed, error) {
 	if e != nil {
 		return Installed{}, e
 	}
-	if e = verify(ctx, root, m); e != nil {
+	if m.VerifiedPayloadBytes, e = verifiedPayloadBytes(ctx, root, m); e != nil {
 		return Installed{}, e
 	}
 	m.Integrity = "verified"

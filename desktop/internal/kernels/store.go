@@ -25,8 +25,8 @@ type InstallRef struct {
 	SHA256 string   `json:"sha256"`
 }
 type Installed struct {
-	// VerifiedPayloadBytes is an observation from inventory, never trusted from a manifest.
-	VerifiedPayloadBytes *int64     `json:"-"`
+	// VerifiedPayloadBytes is measured only during a successful complete payload check; never trusted from a manifest.
+	VerifiedPayloadBytes int64      `json:"-"`
 	PrereleaseKnown      bool       `json:"prereleaseKnown"`
 	Prerelease           bool       `json:"prerelease"`
 	Integrity            string     `json:"integrity,omitempty"`
@@ -377,13 +377,15 @@ func (s *Store) Install(ctx context.Context, v Version, notify Progress) (instal
 		if m.Tag != v.Tag || m.AssetName != v.Asset.Name {
 			return Installed{}, ErrReleaseIdentityConflict
 		}
-		if err := verify(ctx, root, m); err != nil {
+		size, err := verifiedPayloadBytes(ctx, root, m)
+		if err != nil {
 			return Installed{}, err
 		}
 		if e := s.checkInstallRoots(root, versions); e != nil {
 			return Installed{}, e
 		}
 		m.Integrity = "verified"
+		m.VerifiedPayloadBytes = size
 		return m, nil
 	} else if !errors.Is(e, os.ErrNotExist) {
 		return Installed{}, e
@@ -421,6 +423,7 @@ func (s *Store) Install(ctx context.Context, v Version, notify Progress) (instal
 		return Installed{}, e
 	}
 	var entry, treeDigest string
+	var payloadBytes int64
 	func() {
 		switch v.Asset.Format {
 		case "zip":
@@ -451,13 +454,13 @@ func (s *Store) Install(ctx context.Context, v Version, notify Progress) (instal
 			e = payload.Chmod(filepath.FromSlash(entry), 0755)
 		}
 		if e == nil {
-			treeDigest, e = treeHash(ctx, payload)
+			treeDigest, payloadBytes, e = measuredTreeHash(ctx, payload)
 		}
 	}()
 	if e != nil {
 		return Installed{}, e
 	}
-	m := Installed{Prerelease: v.Prerelease, PrereleaseKnown: true, TreeSHA256: treeDigest, Ref: ref, Tag: v.Tag, Platform: p, Executable: entry, AssetName: v.Asset.Name, CreatedAt: time.Now().UTC()}
+	m := Installed{VerifiedPayloadBytes: payloadBytes, Prerelease: v.Prerelease, PrereleaseKnown: true, TreeSHA256: treeDigest, Ref: ref, Tag: v.Tag, Platform: p, Executable: entry, AssetName: v.Asset.Name, CreatedAt: time.Now().UTC()}
 	if e = stage.check(stage.name); e != nil {
 		return Installed{}, e
 	}
@@ -700,7 +703,7 @@ func (s *Store) InstalledVersionsContext(ctx context.Context) ([]Installed, erro
 			var size int64
 			size, err = verifiedPayloadBytes(ctx, r, m)
 			if err == nil {
-				m.VerifiedPayloadBytes = &size
+				m.VerifiedPayloadBytes = size
 			}
 		}
 		if err == nil {

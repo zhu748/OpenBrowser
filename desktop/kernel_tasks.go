@@ -132,7 +132,11 @@ func (a *App) ListInstalledKernels() ([]InstalledKernel, error) {
 	if err == nil {
 		run.rows = make([]InstalledKernel, 0, len(versions))
 		for _, v := range versions {
-			run.rows = append(run.rows, InstalledKernel{PayloadBytes: v.VerifiedPayloadBytes, Kernel: string(v.Ref.Kernel), Tag: v.Tag, SHA256: v.Ref.SHA256, State: v.Integrity, Error: kernelInventoryDiagnostic(v), PrereleaseKnown: v.PrereleaseKnown, Prerelease: v.Prerelease})
+			var size *int64
+			if v.Integrity == "verified" && v.VerifiedPayloadBytes > 0 {
+				size = &v.VerifiedPayloadBytes
+			}
+			run.rows = append(run.rows, InstalledKernel{PayloadBytes: size, Kernel: string(v.Ref.Kernel), Tag: v.Tag, SHA256: v.Ref.SHA256, State: v.Integrity, Error: kernelInventoryDiagnostic(v), PrereleaseKnown: v.PrereleaseKnown, Prerelease: v.Prerelease})
 		}
 	}
 	run.err = kernelStoreBoundaryError(err)
