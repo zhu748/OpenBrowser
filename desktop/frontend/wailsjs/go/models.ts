@@ -1386,6 +1386,42 @@ export namespace main {
 		    return a;
 		}
 	}
+	export class PreviewMetadataSQLiteCheck {
+	    status: string;
+	    sourceSchema?: number;
+	    targetSchema?: number;
+	    counts?: profiledb.MetadataSQLiteCounts;
+	
+	    static createFrom(source: any = {}) {
+	        return new PreviewMetadataSQLiteCheck(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.status = source["status"];
+	        this.sourceSchema = source["sourceSchema"];
+	        this.targetSchema = source["targetSchema"];
+	        this.counts = this.convertValues(source["counts"], profiledb.MetadataSQLiteCounts);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class ProfileCatalogRow {
 	    id: string;
 	    tags: string[];
@@ -1910,6 +1946,30 @@ export namespace profiledb {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.active = source["active"];
 	        this.archived = source["archived"];
+	    }
+	}
+	export class MetadataSQLiteCounts {
+	    activeProfiles: number;
+	    archivedProfiles: number;
+	    groups: number;
+	    retiredDirectories: number;
+	    groupImportBatches: number;
+	    groupImportRows: number;
+	    profileImports: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new MetadataSQLiteCounts(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.activeProfiles = source["activeProfiles"];
+	        this.archivedProfiles = source["archivedProfiles"];
+	        this.groups = source["groups"];
+	        this.retiredDirectories = source["retiredDirectories"];
+	        this.groupImportBatches = source["groupImportBatches"];
+	        this.groupImportRows = source["groupImportRows"];
+	        this.profileImports = source["profileImports"];
 	    }
 	}
 

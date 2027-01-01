@@ -8,9 +8,10 @@ import (
 )
 
 type profileState struct {
-	mu         sync.Mutex
-	operations sync.Mutex
-	store      *profiledb.Store
+	mu          sync.Mutex
+	operations  sync.Mutex
+	sqliteCheck sync.Mutex
+	store       *profiledb.Store
 }
 
 type ProfileView struct {

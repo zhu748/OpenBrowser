@@ -25,6 +25,8 @@ export function CancelPreviewMigrationGroupStage(arg1:string):Promise<void>;
 
 export function CancelPreviewMigrationProfile(arg1:string):Promise<void>;
 
+export function CheckPreviewMetadataSQLite():Promise<main.PreviewMetadataSQLiteCheck>;
+
 export function CommitPreviewExtensionImport(arg1:string):Promise<main.ExtensionImportResult>;
 
 export function CreatePreviewAccount(arg1:string,arg2:string,arg3:string):Promise<main.AccountMutation>;

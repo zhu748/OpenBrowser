@@ -38,6 +38,10 @@ export function CancelPreviewMigrationProfile(arg1) {
   return window['go']['main']['App']['CancelPreviewMigrationProfile'](arg1);
 }
 
+export function CheckPreviewMetadataSQLite() {
+  return window['go']['main']['App']['CheckPreviewMetadataSQLite']();
+}
+
 export function CommitPreviewExtensionImport(arg1) {
   return window['go']['main']['App']['CommitPreviewExtensionImport'](arg1);
 }
