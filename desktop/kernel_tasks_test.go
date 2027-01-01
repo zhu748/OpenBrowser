@@ -89,7 +89,10 @@ func TestInstallRequiresMatchingDigestAndExplicitBeta(t *testing.T) {
 }
 func TestKernelInstallLimitsCancellationAndShutdown(t *testing.T) {
 	v1, v2, v3 := testRelease("v1", false), testRelease("v2", false), testRelease("v3", false)
-	a, f := newTaskApp(v1, v2, v3)
+	v2.Asset.SHA256, v3.Asset.SHA256 = strings.Repeat("b", 64), strings.Repeat("c", 64)
+	alias := v1
+	alias.Tag = "v1-alias" // different tag cannot admit the same immutable install generation
+	a, f := newTaskApp(v1, v2, v3, alias)
 	j1, err := a.BeginKernelInstall(string(v1.Kernel), v1.Tag, v1.Asset.SHA256, false)
 	if err != nil {
 		t.Fatal(err)
@@ -97,6 +100,9 @@ func TestKernelInstallLimitsCancellationAndShutdown(t *testing.T) {
 	<-f.started
 	if _, err = a.BeginKernelInstall(string(v1.Kernel), v1.Tag, v1.Asset.SHA256, false); err == nil {
 		t.Fatal("duplicate admitted")
+	}
+	if _, err = a.BeginKernelInstall(string(alias.Kernel), alias.Tag, alias.Asset.SHA256, false); err == nil {
+		t.Fatal("same generation under another tag admitted")
 	}
 	j2, err := a.BeginKernelInstall(string(v2.Kernel), v2.Tag, v2.Asset.SHA256, false)
 	if err != nil {
