@@ -67,11 +67,12 @@ type release struct {
 var (
 	// ErrCatalogRateLimited is code-owned; no remote response text crosses
 	// the desktop boundary. The catalog never retries a rate-limited request.
-	ErrCatalogRateLimited = errors.New("official kernel release catalog rate limited; wait for the cooldown before refreshing manually")
-	chromiumTag           = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$`)
-	geckoTag              = regexp.MustCompile(`^v([0-9]+(?:\.[0-9]+){1,3})(-(?:alpha|beta|rc)\.[0-9]+)?$`)
-	shaDigest             = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
-	safeChromiumAsset     = regexp.MustCompile(`^ungoogled-chromium[-_]([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)-[0-9]+(?:\.[0-9]+)?([-_].+)$`)
+	ErrCatalogRateLimited    = errors.New("official kernel release catalog rate limited; wait for the cooldown before refreshing manually")
+	ErrCatalogReleaseChanged = errors.New("official kernel release changed during this catalog check; refresh before selecting a version")
+	chromiumTag              = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$`)
+	geckoTag                 = regexp.MustCompile(`^v([0-9]+(?:\.[0-9]+){1,3})(-(?:alpha|beta|rc)\.[0-9]+)?$`)
+	shaDigest                = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+	safeChromiumAsset        = regexp.MustCompile(`^ungoogled-chromium[-_]([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)-[0-9]+(?:\.[0-9]+)?([-_].+)$`)
 )
 
 func repository(id KernelID) (string, error) {
@@ -309,6 +310,10 @@ func (c *Catalog) ListWithObservation(ctx context.Context, id KernelID, p Platfo
 		return nil, CatalogObservation{}, errors.New("missing target platform")
 	}
 	versions := make([]Version, 0)
+	// Page-number pagination is not a snapshot. For any recognized tag that
+	// appears twice, its host-specific selection must agree: zero denotes
+	// ineligible; otherwise this is the one-based index in versions.
+	byTag := make(map[string]int)
 	for n := 1; ; n++ {
 		if n > 30 {
 			return nil, CatalogObservation{}, catalogFailure("catalog_pagination_limit", errors.New("release pagination limit exceeded; catalog incomplete"))
@@ -320,9 +325,30 @@ func (c *Catalog) ListWithObservation(ctx context.Context, id KernelID, p Platfo
 		observed.Pages++
 		observed.ReleaseRows += len(page)
 		for _, r := range page {
-			if v, ok := selectVersion(id, repo, p, r); ok {
-				versions = append(versions, v)
+			if !validTag(id, r.Tag) {
+				continue
+			}
+			v, eligible := selectVersion(id, repo, p, r)
+			if eligible {
 				observed.EligibleRows++
+			}
+			if idx, exists := byTag[r.Tag]; exists {
+				if (idx != 0) != eligible {
+					return nil, CatalogObservation{}, ErrCatalogReleaseChanged
+				}
+				if eligible {
+					first := versions[idx-1]
+					if first.Asset != v.Asset || first.Prerelease != v.Prerelease || !first.PublishedAt.Equal(v.PublishedAt) {
+						return nil, CatalogObservation{}, ErrCatalogReleaseChanged
+					}
+				}
+				continue
+			}
+			if eligible {
+				versions = append(versions, v)
+				byTag[r.Tag] = len(versions)
+			} else {
+				byTag[r.Tag] = 0
 			}
 		}
 		if len(page) < 100 {
@@ -335,16 +361,8 @@ func (c *Catalog) ListWithObservation(ctx context.Context, id KernelID, p Platfo
 		}
 		return versions[i].PublishedAt.After(versions[j].PublishedAt)
 	})
-	top := make([]Version, 0, 10)
-	seen := map[string]bool{}
-	for _, v := range versions {
-		if !seen[v.Tag] {
-			top = append(top, v)
-			seen[v.Tag] = true
-		}
-		if len(top) == 10 {
-			break
-		}
-	}
+	// A caller retaining ten results should not retain all historical rows.
+	top := make([]Version, min(len(versions), 10))
+	copy(top, versions)
 	return top, observed, nil
 }

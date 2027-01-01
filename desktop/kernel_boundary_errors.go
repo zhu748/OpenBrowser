@@ -19,7 +19,7 @@ var (
 )
 
 func kernelCatalogBoundaryError(err error) error {
-	return previewBoundaryError(err, errKernelCatalogUnavailable, kernels.ErrCatalogRateLimited)
+	return previewBoundaryError(err, errKernelCatalogUnavailable, kernels.ErrCatalogRateLimited, kernels.ErrCatalogReleaseChanged)
 }
 
 func kernelBoundaryError(err, fallback error) error {

@@ -42,6 +42,8 @@ func CatalogFailureCode(err error) string {
 		return ""
 	}
 	switch {
+	case errors.Is(err, ErrCatalogReleaseChanged):
+		return "catalog_release_changed"
 	case errors.Is(err, ErrCatalogRateLimited):
 		return "catalog_rate_limited"
 	case errors.Is(err, context.Canceled):

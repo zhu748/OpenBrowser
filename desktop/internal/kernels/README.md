@@ -195,3 +195,16 @@ boundary. This is a bounded metadata observation, not archive integrity or
 content verification, unique physical allocation, lock-owner detection,
 reclaimable space, or a guarantee against another process or same-user
 adversarial changes between samples.
+
+### Catalogue observations across page boundaries
+
+The official releases feed uses page numbers, not an atomic snapshot. If a
+recognized tag appears more than once within a single listing, its selection
+for this host must agree: eligibility, effective prerelease status, publish
+instant and all selected asset fields. An identical repeat counts as a raw
+eligible row for diagnostics but appears once in the latest-ten result. A
+conflict discards the entire listing (including any earlier apparently good
+rows); install revalidation returns the same explicit refresh error without
+creating a job. There is no automatic retry or fallback to an old listing.
+This detects observed contradictions, not changes that never appear in either
+response. Previously verified installed generations are not modified.
