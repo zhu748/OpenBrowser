@@ -1,5 +1,29 @@
 # OpenBrowser Wails/React/Go migration status
 
+**Current verified preview checkpoint (not a production replacement).**
+At [17384c9e](https://github.com/zhu748/OpenBrowser/commit/17384c9eeea7c8b6ef01caeef1a6d757fefed018),
+the [native Windows and Ubuntu regular checks](https://github.com/zhu748/OpenBrowser/actions/runs/53197276141)
+and [the unsigned Windows installer](evidence/windows-installer-artifact-17384c9e.json) passed.
+The exact Windows package includes the restored single-field name, note,
+project and pinned-version searches. The [owned Ubuntu Wails window](evidence/native-sqlite-17384c9e-artifact.json)
+also verified source/candidate schema 2/1 and 27 groups/0 profiles with one
+explicit read-only click, then closed without changing the source.
+The [first one-profile native attempt](evidence/native-profile-migration-17384c9e-evidence.json)
+installed the actual verified official Chromium archive and reviewed the frozen
+synthetic source through the native chooser, but could not operate the source
+inspection button; cancellation, creation and restart are **not** certified.
+The follow-up checks the exact selected source and button's enabled/visible
+state before issuing at most one action; a bounded wait is not a pass.
+
+The [Jammy Chromium repeat attempt](evidence/chromium-jammy-fa460d3f-evidence.json)
+confirmed the independent workdir, first launch and stop, but found a new empty
+directory next to the executable and rejected restart before spawning the
+browser. Do not bypass verification. A historical advisory now applies only
+to the exact verified archive, tree, tag and target; it is not a diagnosis of
+the user's current host. No 8/24-hour run, production cutover, or release.
+See the [30 original acceptance gates](GATES.zh-CN.md) for remaining work.
+
+
 - Baseline: `main` at `229d6b4c08a5bb81076f5db9eed0b0a7a3cd207d`; clean fresh clone; independent branch `refactor/wails-go-react`. Legacy entry points are unchanged; new code is under `desktop/`.
 - Current stage: resumed from the 133-commit native checkpoint at `17114c3b`. See [current handoff and acceptance boundaries](RESUME-2027-01-01.zh-CN.md). The dated checkpoints below are historical, not a full product parity claim.
 - Legacy default entry: `Browserapp/npm start` → `rebuild:ui` → Electron main.js → default Vue workbench. `start:source` is the alternate source renderer, not UI parity evidence. `docs/rebuild/CHANNEL-MAP.md`, `CHANNEL-INVENTORY.json`, `ADAPTER-MAP.json` and historic screenshots are inputs, not current test results.
