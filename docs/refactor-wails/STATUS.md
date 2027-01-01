@@ -227,3 +227,12 @@ incompatible with existing real built-entry single-script tests. Retained the
 current robust startup/appearance behavior; did not change warning threshold,
 production configuration or tests to fake performance. Reconsider only with
 real graph-aware entry tests and measured native A/B improvement.
+
+Clean immutable archived source `cb7c54e38e6c097d31dacd1ef4afbed8e5d386be`
+(127 commits; tree `5118e1cd110ba5feb15f830c903383b56961b5eb`) passed Go module
+verification, vet and race + legacyinterop on all 17 packages, exact regenerated
+Wails binding equality, production React build, all 203 frontend tests
+(8 model + 127 DOM/built/shell + 68 module), 21 native visual policy and 22
+native performance policy tests. Subsequent commits before synchronization
+modify only documentation and request a fresh Windows package checkpoint.
+Remote native tests pending, no claims of new package availability yet.
