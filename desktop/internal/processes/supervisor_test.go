@@ -76,6 +76,36 @@ func fixture(args []string) int {
 		return 12
 	}
 	mode, _ := os.ReadFile(filepath.Join(dir, "mode"))
+	if runtime.GOOS == "linux" && (string(mode) == "cwd-empty-child" || string(mode) == "cwd-retain-file") {
+		// Synthetic only: prove cwd was an empty, distinct child of this
+		// owned profile. Mimic the actual observed single empty relative
+		// directory, or deliberately leave a regular file for recovery.
+		cwd, e := os.Readlink("/proc/self/cwd")
+		if e != nil || filepath.Dir(cwd) != dir || !strings.HasPrefix(filepath.Base(cwd), ".openbrowser-supervisor-work-") {
+			return 61
+		}
+		info, e := os.Stat(".")
+		if e != nil || info.Mode().Perm() != 0700 {
+			return 62
+		}
+		entries, e := os.ReadDir(".")
+		if e != nil || len(entries) != 0 {
+			return 63
+		}
+		if os.Getenv("PWD") != cwd {
+			return 64
+		}
+		if string(mode) == "cwd-empty-child" {
+			if e = os.Mkdir("relative-empty", 0755); e != nil {
+				return 65
+			}
+		} else if e = os.WriteFile("retain", []byte("synthetic residue"), 0600); e != nil {
+			return 66
+		}
+		if e = os.WriteFile(filepath.Join(dir, "cwd.fixture"), []byte(cwd), 0600); e != nil {
+			return 67
+		}
+	}
 	if string(mode) == "recovery-gate" {
 		f, err := os.OpenFile(filepath.Join(dir, "helper.lease"), os.O_CREATE|os.O_RDWR, 0600)
 		if err != nil {

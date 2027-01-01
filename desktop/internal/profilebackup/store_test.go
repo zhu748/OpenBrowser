@@ -316,3 +316,28 @@ func TestPrivateSnapshotPermissions(t *testing.T) {
 		t.Fatal("unprivate backup payload accepted", e)
 	}
 }
+
+func TestReservedSupervisorWorkingDirectoryCannotEnterBackup(t *testing.T) {
+	f := makeFixture(t)
+	ctx := context.Background()
+	// Simulate a retained scratch even if an external actor has removed the
+	// marker. Ordinary backup/restore cannot traverse or adopt this subtree.
+	residue := filepath.Join(f.data, ".openbrowser-supervisor-work-synthetic", "keep")
+	put(t, residue, []byte("synthetic recovery residue"))
+	if _, e := f.s.Create(ctx, f.p.ID, f.p.Revision); !errors.Is(e, ErrUnsafe) {
+		t.Fatalf("backup accepted retained working directory: %v", e)
+	}
+	checkText(t, residue, "synthetic recovery residue")
+	dirEmpty(t, f.s, snapshotDir)
+	// The same bounded walker verifies backup payloads for import/restore.
+	restorePayload := t.TempDir()
+	put(t, filepath.Join(restorePayload, ".openbrowser-supervisor-work-synthetic", "keep"), []byte("synthetic restore residue"))
+	root, e := os.OpenRoot(restorePayload)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer root.Close()
+	if _, e = walk(ctx, root, nil, false); !errors.Is(e, ErrUnsafe) {
+		t.Fatalf("restore walk accepted retained working directory: %v", e)
+	}
+}

@@ -4,9 +4,20 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 )
 
 const pendingMarker = ".openbrowser-supervisor.pending"
+const supervisorWorkdirPrefix = ".openbrowser-supervisor-work-"
+
+// IsReservedSupervisorWorkdir rejects the private per-run scratch namespace
+// from backup/import even if a recovery marker has been externally removed.
+// name is a slash-separated profile-relative name from the trusted backup
+// walker, not a launch path. Never delete or adopt a matching directory.
+func IsReservedSupervisorWorkdir(name string) bool {
+	first, _, _ := strings.Cut(name, "/")
+	return strings.HasPrefix(strings.ToLower(first), supervisorWorkdirPrefix)
+}
 
 // CheckManagedProfileRecovery is a read-only, point-in-time observation for
 // the trusted backend, using the persisted direct profile data directory

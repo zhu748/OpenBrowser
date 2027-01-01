@@ -112,3 +112,48 @@ not as administrator. The supervisor never changes tokens, user accounts or
 host policy. Graceful Windows stop verifies each window's owner is a member
 of the owned Job Object, retains the process handle during the check, and
 posts WM_CLOSE best-effort. Job cleanup/recovery rules remain authoritative.
+
+## Ordinary Linux Chromium working directory ownership
+
+Only the dedicated POSIX watchdog for the Chromium family on Linux creates
+a fresh random `.openbrowser-supervisor-work-…` directory under its verified,
+owner-only managed profile root. This is not the profile itself, a reusable
+workspace, an installed-kernel path, or a renderer-controlled parameter. The
+watchdog first holds the original exclusive lease and writes the usual durable
+recovery marker. It verifies the private parent and lease identity, performs
+exclusive mkdir (0700), opens the new child with directory-only/no-follow
+descriptors and checks its exact identity and initial emptiness. A Linux
+`fchdir` on that descriptor is limited to this one-browser watchdog process;
+the absolute verified binary inherits that cwd using the ordinary exec path,
+with the existing fixed arguments and Go's normal PWD handling. The original
+watchdog cwd remains held by descriptor for restoration. Darwin, Windows and
+Firefox launch cwd behavior is unchanged. No sandbox, browser environment
+option or identity argument is added.
+
+Only after the watchdog independently confirms its owned process tree is gone
+(or a failed pre-exec start has no owned children), it restores the original
+cwd via its held descriptor and checks the fresh workspace. A completely empty
+workspace, or precisely one newly created empty directory within it, is the
+only permissible cleanup. Before each nonrecursive `unlinkat(AT_REMOVEDIR)`,
+the original profile/lease, scratch and sole child inode/owner/no-link and
+same-filesystem identities are checked. Afterwards the still-held removed
+directory must have zero links and the direct name must be absent. It cannot
+remove a regular file, symbolic link, nonempty directory, arbitrary profile
+contents or recursively remove a tree. Multiple/unknown/nonempty/replaced
+entries, permission/identity uncertainty, unexpected crash, or lost ownership
+keep the workspace and the pending recovery marker; the ordinary stopped-data
+lease and backup/restore gates refuse them. Even if the marker is externally
+removed, backup/import rejects the reserved workspace prefix instead of
+copying or reading its contents. There is no cleanup sweep of historical or
+other directories. The marker is removed only after confirmed cleanup and
+parent durability. As with the existing lease implementation, hostile
+same-UID concurrent filesystem mutation is not a supported security model;
+Linux rmdir by name is not an atomic inode-CAS. The held-root checks, empty
+directory-only deletion and post-removal evidence fail closed on detected
+uncertainty, not a claim of a general same-user sandbox.
+
+The installed kernel tree remains immutable under existing integrity checks.
+A previously altered official generation is still rejected; this change never
+ignores, edits or auto-removes such a generation. Obtain a new verified clean
+install through normal product selection/installation, preserving existing
+profile data and resolving the affected generation explicitly.

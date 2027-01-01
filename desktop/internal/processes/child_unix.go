@@ -23,9 +23,14 @@ type directChild struct {
 
 func startupDiagnosticsSupported() bool { return true }
 
-func spawnDirect(exe string, args []string, captureDiagnostics bool) (*directChild, error) {
+func spawnDirect(exe string, args []string, captureDiagnostics bool, privateCwd bool) (*directChild, error) {
 	cmd := exec.Command(exe, args...)
 	cmd.Dir = filepath.Dir(exe)
+	if privateCwd {
+		// Only the dedicated Linux Chromium watchdog can opt into this
+		// after changing cwd through its owned directory descriptor.
+		cmd.Dir = "."
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	var capture *stderrCapture
 	if captureDiagnostics {

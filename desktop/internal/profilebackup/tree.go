@@ -15,6 +15,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/zhu748/OpenBrowser/desktop/internal/processes"
 )
 
 const leaseFile = ".openbrowser-supervisor.lock"
@@ -85,6 +87,11 @@ func walk(ctx context.Context, src, dst *os.Root, skipLease bool) (treeInfo, err
 		}
 		if name == "." {
 			return nil
+		}
+		if processes.IsReservedSupervisorWorkdir(name) {
+			// Do not read, copy, import or delete an unconfirmed private
+			// launch workspace, even if its marker is unexpectedly absent.
+			return fmt.Errorf("%w: unconfirmed browser working directory requires recovery", ErrUnsafe)
 		}
 		path := filepath.FromSlash(name)
 		fi, e := src.Lstat(path)

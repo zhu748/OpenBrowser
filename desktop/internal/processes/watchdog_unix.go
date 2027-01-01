@@ -27,6 +27,14 @@ type response struct {
 	Diagnostics DiagnosticReport `json:"diagnostics,omitzero"`
 }
 
+// Implemented only for the ordinary Linux Chromium family. No public or
+// renderer-supplied path, filesystem operation or launch flag is accepted.
+type watchdogWorkingDirectory interface {
+	Enter() error
+	Cleanup() error
+	Close() error
+}
+
 func stringify(e error) string {
 	if e == nil {
 		return ""
@@ -271,8 +279,31 @@ func runWatchdog(control, output, lease *os.File) error {
 	if err := prepareRecovery(root); err != nil {
 		return err
 	}
-	browser, err := spawnDirect(exe, args, req.CaptureStartupDiagnostics)
+	workdir, err := prepareBrowserWorkingDirectory(root, dir, lease, req.Spec.Family)
 	if err != nil {
+		// Ownership or successful creation may be uncertain; preserve
+		// the already durable recovery marker, never adopt or delete it.
+		return err
+	}
+	if workdir != nil {
+		defer workdir.Close()
+		if err = workdir.Enter(); err != nil {
+			return err
+		}
+	}
+	browser, err := spawnDirect(exe, args, req.CaptureStartupDiagnostics, workdir != nil)
+	if err != nil {
+		if workdir != nil {
+			// Go has waited for a failed exec; require the independent
+			// subreaper confirmation anyway before any scratch cleanup.
+			confirm := confirmOwnedTreeGone(0)
+			if confirm != nil {
+				return errors.Join(err, confirm)
+			}
+			if clean := workdir.Cleanup(); clean != nil {
+				return errors.Join(err, clean)
+			}
+		}
 		return errors.Join(err, confirmRecovery(root))
 	}
 
@@ -330,7 +361,17 @@ func runWatchdog(control, output, lease *os.File) error {
 			// blocked marker. A normal nonzero browser exit code is not a
 			// cleanup failure in itself.
 			if result.Error == "" {
-				cleanupErr = errors.Join(cleanupErr, confirmRecovery(root))
+				if workdir != nil {
+					if cleanupErr == nil {
+						cleanupErr = workdir.Cleanup()
+					}
+					if cleanupErr == nil {
+						cleanupErr = confirmRecovery(root)
+					}
+				} else {
+					// Preserve existing Darwin and Firefox behavior.
+					cleanupErr = errors.Join(cleanupErr, confirmRecovery(root))
+				}
 			}
 			result.Error = stringify(errors.Join(fromMessage(result.Error), cleanupErr))
 			_ = json.NewEncoder(output).Encode(result)
