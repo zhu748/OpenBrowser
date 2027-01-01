@@ -2,7 +2,7 @@
 
 Scope: isolated `refactor/wails-go-react` branch only. Existing production branch and data remain untouched. A slice passing its unit tests does not certify the entire product. Test on synthetic or explicitly exported data; never migrate a real profile by default. The new preview is not feature-complete.
 
-[Current architecture and Wails v2/v3 decision](ARCHITECTURE.zh-CN.md).
+[Current architecture and Wails v2/v3 decision](ARCHITECTURE.zh-CN.md). [Current Chinese crosswalk to the original 30 acceptance gates](GATES.zh-CN.md).
 
 **Resumed checkpoint from `17114c3b`:** [current additions and separate evidence categories](RESUME-2027-01-01.zh-CN.md). Numbers and links in the historical baseline matrix below refer to their recorded commits, not to the new executable.
 
