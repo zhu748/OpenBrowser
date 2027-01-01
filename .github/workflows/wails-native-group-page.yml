@@ -1,0 +1,82 @@
+name: Seeded native group pagination (Ubuntu preview)
+
+# Explicit short native gate: opt in with [verify-group-page] on this branch,
+# or manually dispatch on this branch. An ordinary push skips all native work.
+on:
+  push:
+    branches: ['refactor/wails-go-react']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native-group-page:
+    if: github.ref_name == 'refactor/wails-go-react' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[verify-group-page]'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+        working-directory: desktop
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Require disposable non-root hosted Linux x64 runner
+        env:
+          KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          [[ "$KIND" == github-hosted && "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 ]]
+          [[ $(id -u) != 0 && $(uname -m) == x86_64 ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: desktop/go.mod
+          cache-dependency-path: desktop/go.sum
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: desktop/frontend/package-lock.json
+      - name: Verify exact source and build production renderer
+        run: |
+          set -euo pipefail
+          [[ $(git rev-parse HEAD) == "$GITHUB_SHA" && -z $(git status --porcelain) ]]
+          go test -race ./frontend/scripts/native_group_page/fixture
+          go run -ldflags "-s -w" -tags bindings .
+          git diff --exit-code -- frontend/wailsjs/go
+          npm ci --prefix frontend
+          npm run build --prefix frontend
+      - name: Install ordinary native GTK/WebKit accessibility prerequisites
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev xvfb xauth dbus-x11 openbox wmctrl xdotool x11-apps imagemagick gir1.2-gtk-3.0 gir1.2-atspi-2.0 at-spi2-core libatk-adaptor python3-gi python3-pil python3-psutil
+      - name: Build exact native preview and synthetic group fixture
+        run: |
+          set -euo pipefail
+          go build -tags desktop,production,webkit2_41 -o "$RUNNER_TEMP/group-page-preview" .
+          go build -o "$RUNNER_TEMP/group-page-fixture" ./frontend/scripts/native_group_page/fixture
+          [[ $(git rev-parse HEAD) == "$GITHUB_SHA" && -z $(git status --porcelain) ]]
+      - name: Real seeded project page, native Enter jump and Previous
+        timeout-minutes: 5
+        env:
+          REPORT_DIR: ${{ runner.temp }}/native-group-page-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1920x1080x24 -dpi 96' sh -eu -c '
+            openbox >/dev/null 2>&1 & wm=$!
+            trap "kill $wm 2>/dev/null || true" EXIT
+            /usr/bin/python3 frontend/scripts/native_group_page/acceptance.py "$RUNNER_TEMP/group-page-preview" "$RUNNER_TEMP/group-page-fixture" "$REPORT_DIR"
+          '
+      - name: Upload synthetic page screenshot and receipt evidence only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: openbrowser-native-group-page
+          path: ${{ runner.temp }}/native-group-page-${{ github.run_id }}-${{ github.run_attempt }}/
+          retention-days: 14
+          if-no-files-found: warn

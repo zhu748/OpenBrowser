@@ -1,0 +1,36 @@
+# Seeded native project pagination acceptance
+
+A short opt-in Ubuntu hosted runner gate, independent of group migration,
+browser execution and ordinary visual comparison. Use a branch head commit
+containing `[verify-group-page]` (or manual workflow dispatch on the designated
+refactor branch). A skipped job is **not** a pass. There is no automatic retry.
+
+The Go fixture calls the actual local settings and profile store APIs to
+create a new English/light preview directory, 27 synthetic groups and zero
+browser profiles; it refuses any already-existing config directory. The
+expected name sequence comes from real `ListGroups`, whose order is by ID.
+The production-tagged Wails executable runs under a private Xvfb/DBus session:
+
+1. Verify the owned X11 window by process ID, title and matching AT-SPI frame.
+2. Navigate to Project Management and observe the actual first 10 exact
+   rows, Total 27, Page 1 / 3, and page input 1.
+3. Focus only the unique native page entry within that frame, confirm native
+   focus, type 3 and press Return. Observe the exact final seven rows,
+   same total, Page 3 / 3 and input 3.
+4. Invoke the owned native Previous button. Observe the exact middle ten
+   rows, same total, Page 2 / 3 and input 2.
+5. Close the native window normally, require zero exit, wait for observed
+   descendants to exit, compare all fixture profile metadata byte hashes,
+   prove browser-data remains empty, and remove only the disposable tree.
+
+No browser is downloaded, launched or configured. No production user data,
+external navigation, release-catalog request, DOM injection, fake Wails
+binding, system security change or explicit network request is involved;
+OS-level egress is not audited. Artifacts consist only of the phase receipt
+and owned, synthetic native client screenshots. Early failure does not
+become a pass, and the desktop is not killed by process name. The test is
+not a Windows interaction, original/new visual comparison or migration test.
+
+Local fixture tests: from desktop, `go test -race ./frontend/scripts/native_group_page/fixture`.
+The workflow installs native prerequisites before entering the actual isolated
+scenario. Do not claim native success before the real job completes.
