@@ -61,7 +61,7 @@ func (a *App) ListKernelVersions(kernel string) ([]KernelVersion, error) {
 	defer cancel()
 	versions, err := a.catalog.List(ctx, kernels.KernelID(kernel), kernels.HostPlatform())
 	if err != nil {
-		return nil, err
+		return nil, kernelCatalogBoundaryError(err)
 	}
 	out := make([]KernelVersion, 0, len(versions))
 	for _, v := range versions {

@@ -22,12 +22,12 @@ func (s *testCatalog) List(ctx context.Context, id kernels.KernelID, p kernels.P
 	}
 	return []kernels.Version{{Kernel: id, Tag: "fixture"}}, s.err
 }
-func TestListKernelVersionsUsesHostAndPropagatesError(t *testing.T) {
-	expected := errors.New("catalog unavailable")
+func TestListKernelVersionsUsesHostAndRedactsError(t *testing.T) {
+	expected := errors.New("catalog unavailable: /private/sentinel/user-config")
 	s := &testCatalog{err: expected}
 	a := NewApp(s)
 	_, err := a.ListKernelVersions(string(kernels.Camoucat))
-	if !errors.Is(err, expected) {
+	if !errors.Is(err, errKernelCatalogUnavailable) || errors.Is(err, expected) {
 		t.Fatalf("error = %v", err)
 	}
 	if s.id != kernels.Camoucat || !reflect.DeepEqual(s.platform, kernels.HostPlatform()) {

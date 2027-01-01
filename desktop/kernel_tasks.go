@@ -42,6 +42,7 @@ type KernelInstallStatus struct {
 }
 type kernelJob struct {
 	status KernelInstallStatus
+	ref    kernels.InstallRef
 	cancel context.CancelFunc
 	done   chan struct{}
 }
@@ -56,12 +57,15 @@ type kernelTasks struct {
 	mu         sync.Mutex
 	store      installStore
 	jobs       map[string]*kernelJob
+	blocked    map[kernels.InstallRef]struct{} // exact prior uncertain publications; retained for this store session
 	order      []string
 	inventory  *inventoryRun
 	generation uint64
 }
 
-func newKernelTasks() *kernelTasks { return &kernelTasks{jobs: make(map[string]*kernelJob)} }
+func newKernelTasks() *kernelTasks {
+	return &kernelTasks{jobs: make(map[string]*kernelJob), blocked: make(map[kernels.InstallRef]struct{})}
+}
 
 // Preview must never open the production Electron application's data root.
 func previewDataRoot() (string, error) {
@@ -72,32 +76,7 @@ func previewDataRoot() (string, error) {
 	if !filepath.IsAbs(root) {
 		return "", errors.New("user config directory is not absolute")
 	}
-	if err = os.MkdirAll(root, 0700); err != nil {
-		return "", err
-	}
-	root, err = filepath.EvalSymlinks(root)
-	if err != nil {
-		return "", err
-	}
-	parent, err := os.Stat(root)
-	if err != nil {
-		return "", err
-	}
-	if !parent.IsDir() || !privatePreviewDirectory(parent) {
-		return "", errors.New("unsafe preview data parent directory")
-	}
-	path := filepath.Join(root, "OpenBrowser-Migration-Preview")
-	if err = os.MkdirAll(path, 0700); err != nil {
-		return "", err
-	}
-	info, err := os.Lstat(path)
-	if err != nil {
-		return "", err
-	}
-	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || !privatePreviewDirectory(info) {
-		return "", errors.New("unsafe preview data directory")
-	}
-	return path, nil
+	return preparePreviewRoot(root)
 }
 
 func (a *App) installStore() (installStore, error) {
@@ -129,7 +108,7 @@ func (a *App) ListInstalledKernels() ([]InstalledKernel, error) {
 	}
 	store, err := a.installStore()
 	if err != nil {
-		return nil, err
+		return nil, kernelStoreBoundaryError(err)
 	}
 	t := a.tasks
 	t.mu.Lock()
@@ -152,10 +131,10 @@ func (a *App) ListInstalledKernels() ([]InstalledKernel, error) {
 	if err == nil {
 		run.rows = make([]InstalledKernel, 0, len(versions))
 		for _, v := range versions {
-			run.rows = append(run.rows, InstalledKernel{Kernel: string(v.Ref.Kernel), Tag: v.Tag, SHA256: v.Ref.SHA256, State: v.Integrity, Error: v.Diagnostic, PrereleaseKnown: v.PrereleaseKnown, Prerelease: v.Prerelease})
+			run.rows = append(run.rows, InstalledKernel{Kernel: string(v.Ref.Kernel), Tag: v.Tag, SHA256: v.Ref.SHA256, State: v.Integrity, Error: kernelInventoryDiagnostic(v), PrereleaseKnown: v.PrereleaseKnown, Prerelease: v.Prerelease})
 		}
 	}
-	run.err = err
+	run.err = kernelStoreBoundaryError(err)
 	t.mu.Lock()
 	if t.inventory == run {
 		t.inventory = nil
@@ -174,7 +153,7 @@ func (a *App) findInstallVersion(ctx context.Context, kernel, tag, sha string, a
 	}
 	list, err := a.catalog.List(ctx, kernels.KernelID(kernel), kernels.HostPlatform())
 	if err != nil {
-		return kernels.Version{}, err
+		return kernels.Version{}, kernelCatalogBoundaryError(err)
 	}
 	for _, v := range list {
 		if string(v.Kernel) == kernel && v.Tag == tag && v.Asset.SHA256 == sha {
@@ -201,7 +180,7 @@ func (a *App) BeginKernelInstall(kernel, tag, sha string, acceptPrerelease bool)
 	}
 	store, err := a.installStore()
 	if err != nil {
-		return KernelInstallStatus{}, err
+		return KernelInstallStatus{}, kernelStoreBoundaryError(err)
 	}
 	t := a.tasks
 	t.mu.Lock()
@@ -209,12 +188,16 @@ func (a *App) BeginKernelInstall(kernel, tag, sha string, acceptPrerelease bool)
 	if err = a.ctx.Err(); err != nil {
 		return KernelInstallStatus{}, err
 	}
+	ref := kernels.InstallRef{Kernel: v.Kernel, SHA256: v.Asset.SHA256}
+	if _, unresolved := t.blocked[ref]; unresolved || len(t.blocked) >= 64 {
+		return KernelInstallStatus{}, kernels.ErrInstallPublicationUnconfirmed
+	}
 	active := 0
 	for _, job := range t.jobs {
 		switch job.status.State {
 		case "downloading", "installing", "cancelling":
 			active++
-			if job.status.Kernel == kernel && job.status.Tag == tag {
+			if job.ref == ref || job.status.Kernel == kernel && job.status.Tag == tag {
 				return KernelInstallStatus{}, errors.New("this release already has an active installation")
 			}
 		}
@@ -226,7 +209,7 @@ func (a *App) BeginKernelInstall(kernel, tag, sha string, acceptPrerelease bool)
 		removed := false
 		for i, id := range t.order {
 			j := t.jobs[id]
-			if j.status.State == "installed" || j.status.State == "failed" || j.status.State == "cancelled" || j.status.State == "published_unconfirmed" {
+			if j.status.State == "installed" || j.status.State == "failed" || j.status.State == "cancelled" || j.status.State == "published_unconfirmed" || j.status.State == "publication_unconfirmed" {
 				delete(t.jobs, id)
 				t.order = append(t.order[:i], t.order[i+1:]...)
 				removed = true
@@ -239,14 +222,14 @@ func (a *App) BeginKernelInstall(kernel, tag, sha string, acceptPrerelease bool)
 	}
 	var idBytes [16]byte
 	if _, err = rand.Read(idBytes[:]); err != nil {
-		return KernelInstallStatus{}, err
+		return KernelInstallStatus{}, errKernelInstallUnavailable
 	}
 	id := hex.EncodeToString(idBytes[:])
 	if _, exists := t.jobs[id]; exists {
 		return KernelInstallStatus{}, errors.New("installation ID collision")
 	}
 	jobCtx, jobCancel := context.WithCancel(a.ctx)
-	job := &kernelJob{status: KernelInstallStatus{ID: id, Kernel: kernel, Tag: tag, State: "downloading", Total: v.Asset.Size}, cancel: jobCancel, done: make(chan struct{})}
+	job := &kernelJob{ref: ref, status: KernelInstallStatus{ID: id, Kernel: kernel, Tag: tag, State: "downloading", Total: v.Asset.Size}, cancel: jobCancel, done: make(chan struct{})}
 	t.jobs[id] = job
 	t.order = append(t.order, id)
 	go func() {
@@ -264,7 +247,7 @@ func (a *App) BeginKernelInstall(kernel, tag, sha string, acceptPrerelease bool)
 			}
 		})
 		if err == nil && (installed.Ref != (kernels.InstallRef{Kernel: v.Kernel, SHA256: v.Asset.SHA256}) || installed.Tag != v.Tag || installed.Integrity != "verified") {
-			err = errors.New("installation returned a different or unverified generation")
+			err = errKernelGenerationMismatch
 		}
 		t.mu.Lock()
 		defer t.mu.Unlock()
@@ -273,15 +256,21 @@ func (a *App) BeginKernelInstall(kernel, tag, sha string, acceptPrerelease bool)
 			job.status.State = "installed"
 			t.generation++
 			job.status.Received = job.status.Total
+		case errors.Is(err, kernels.ErrInstallPublicationUnconfirmed):
+			job.status.State = "publication_unconfirmed"
+			t.blocked[ref] = struct{}{}
+			t.generation++
+			job.status.Error = kernels.ErrInstallPublicationUnconfirmed.Error()
 		case errors.Is(err, kernels.ErrDurabilityUncertain):
 			job.status.State = "published_unconfirmed"
+			t.blocked[ref] = struct{}{}
 			t.generation++
-			job.status.Error = err.Error()
+			job.status.Error = kernelInstallBoundaryError(err).Error()
 		case errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) && jobCtx.Err() != nil:
 			job.status.State = "cancelled"
 		default:
 			job.status.State = "failed"
-			job.status.Error = err.Error()
+			job.status.Error = kernelInstallBoundaryError(err).Error()
 		}
 	}()
 	return job.status, nil
