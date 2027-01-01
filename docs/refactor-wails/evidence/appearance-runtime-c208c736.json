@@ -1,0 +1,65 @@
+{
+  "schema": "ob-native-website-appearance-ci-v1",
+  "status": "incomplete",
+  "target": {
+    "kernel": "camoucat",
+    "tag": "v159.0-beta.54",
+    "os": "linux",
+    "arch": "amd64",
+    "assetName": "camoucat-159.0-beta.54-lin.x86_64.zip",
+    "assetBytes": 1736981392,
+    "archiveSha256": "120c0be0073fb6918fd4af8b0c643cc43454146e39546c59b9b2ae41881e4336",
+    "treeSha256": "714a52225b64f06c3728dca4e7ca0ce5fcfe737cb531b58f3f4852d1f2b2ef22",
+    "testOnlyPrerelease": true
+  },
+  "previewRequestedCommit": "c208c736bfb87970ce8039a3bcb75037427acb83",
+  "testBinarySha256": "d8b14cf87cb4642c25d7c295176a57766388ab0e5da35bc6fb9f36e67d057046",
+  "nativeGate": "failure",
+  "runtime": {
+    "schema": "ob-native-website-appearance-v1",
+    "status": "incomplete",
+    "identity": {
+      "commit": "c208c736bfb87970ce8039a3bcb75037427acb83",
+      "testBinarySha256": "d8b14cf87cb4642c25d7c295176a57766388ab0e5da35bc6fb9f36e67d057046",
+      "target": {
+        "kernel": "camoucat",
+        "tag": "v159.0-beta.54",
+        "os": "linux",
+        "arch": "amd64",
+        "assetName": "camoucat-159.0-beta.54-lin.x86_64.zip",
+        "assetBytes": 1736981392,
+        "archiveSha256": "120c0be0073fb6918fd4af8b0c643cc43454146e39546c59b9b2ae41881e4336",
+        "treeSha256": "714a52225b64f06c3728dca4e7ca0ce5fcfe737cb531b58f3f4852d1f2b2ef22",
+        "testOnlyPrerelease": true
+      }
+    },
+    "phases": [
+      {
+        "name": "artifact_isolation_and_profiles_verified",
+        "passed": false,
+        "durationMs": 3
+      },
+      {
+        "name": "owned_shutdown",
+        "passed": true,
+        "durationMs": 0
+      },
+      {
+        "name": "isolation_postflight",
+        "passed": false,
+        "durationMs": 2
+      },
+      {
+        "name": "profile_store_closed",
+        "passed": true,
+        "durationMs": 0
+      }
+    ],
+    "observations": {},
+    "failureCode": "prerequisite_or_lifecycle_unconfirmed"
+  },
+  "limitations": [
+    "Ordinary browser-native Website appearance only; no external pages, profile data reads, privacy setting changes or identity modifications.",
+    "Only exact pinned Linux amd64 test beta; not a general adapter capability."
+  ]
+}
