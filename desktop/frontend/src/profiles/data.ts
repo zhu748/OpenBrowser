@@ -1,7 +1,8 @@
 import {validRemarkText} from './remarkText';
 export type ProfileBinding = {
-  ListProfiles(): Promise<unknown>;
-  ListGroups(): Promise<unknown>;
+  GetPreviewProfileSnapshot?():Promise<unknown>;
+  ListProfiles?(): Promise<unknown>;
+  ListGroups?(): Promise<unknown>;
   ListArchivedPreviewProfiles?():Promise<unknown>;
   ArchivePreviewProfile?(id:string,expectedRevision:number):Promise<unknown>;
   RestoreArchivedPreviewProfile?(id:string,expectedRevision:number):Promise<unknown>;
@@ -25,7 +26,7 @@ export type ProfileBinding = {
 };
 export type Group = {id:string; name:string; revision:number};
 export type Profile = {id:string; name:string; groupId:string; family:'chromium'|'firefox'; version:string; kernelDigest?:string; revision:number; favorite?:boolean; remark?:string; archived?:boolean};
-export type Snapshot = {profiles:Profile[]; groups:Group[]};
+export type Snapshot = {profiles:Profile[]; groups:Group[]; consistency?:'atomic'|'legacy-split'};
 export const maxRows = 10000;
 const idPattern = /^[0-9a-f]{32}$/;
 const versionPattern = /^[a-zA-Z0-9][a-zA-Z0-9._+-]{0,119}$/;
@@ -47,18 +48,35 @@ export function parseProfile(x:unknown):Profile {
 export function rows<T extends {id:string}>(raw:unknown,parse:(x:unknown)=>T):T[] {
   if (raw===null) return [];
   if (!Array.isArray(raw)||raw.length>maxRows) throw new Error('Invalid desktop list');
-  const result = raw.map(parse);
+  const result = Array.from({length:raw.length},(_,i)=>parse(raw[i]));
   if (new Set(result.map(row=>row.id)).size!==result.length) throw new Error('Duplicate desktop list entries');
   return result;
 }
 export function hasProfileBinding(binding:ProfileBinding|undefined):binding is ProfileBinding {
-  return typeof binding?.ListProfiles==='function' && typeof binding?.ListGroups==='function';
+  return typeof binding?.GetPreviewProfileSnapshot==='function'||typeof binding?.ListProfiles==='function'&&typeof binding?.ListGroups==='function';
 }
-// A native archive-capable host must identify the partition explicitly.
-export const archiveAware=(binding:ProfileBinding|undefined)=>typeof binding?.ListArchivedPreviewProfiles==='function'||typeof binding?.ArchivePreviewProfile==='function'||typeof binding?.RestoreArchivedPreviewProfile==='function';
+// A modern atomic or archive-capable host identifies the partition explicitly.
+export const archiveAware=(binding:ProfileBinding|undefined)=>typeof binding?.GetPreviewProfileSnapshot==='function'||typeof binding?.ListArchivedPreviewProfiles==='function'||typeof binding?.ArchivePreviewProfile==='function'||typeof binding?.RestoreArchivedPreviewProfile==='function';
 export const isActiveProfile=(binding:ProfileBinding|undefined,p:Profile)=>p.archived!==true&&(!archiveAware(binding)||p.archived===false);
+export function parseAtomicSnapshot(raw:unknown):Snapshot {
+  if(!rec(raw)||Array.isArray(raw)||raw.consistency!=='atomic'||!Array.isArray(raw.profiles)||!Array.isArray(raw.groups))throw Error('Invalid atomic profile snapshot');
+  // The modern native method promises one coherent, non-null active view.
+  // Never infer an omitted field, accept an orphaned group reference, or
+  // publish any part of an invalid observation.
+  const profiles=rows(raw.profiles,parseProfile),groups=rows(raw.groups,parseGroup);
+  const groupIDs=new Set(groups.map(group=>group.id));
+  if(profiles.some(row=>row.archived!==false||typeof row.favorite!=='boolean'||typeof row.remark!=='string'||typeof row.kernelDigest!=='string'||row.groupId!==''&&!groupIDs.has(row.groupId)))throw Error('Invalid atomic profile snapshot');
+  return {profiles,groups,consistency:'atomic'};
+}
 export async function readSnapshot(binding:ProfileBinding|undefined):Promise<Snapshot> {
   if(!hasProfileBinding(binding)) throw new Error('Missing desktop list binding');
+  // Advertised atomic service is authoritative. A malformed result or
+  // rejected call never downgrades to two separately observed lists.
+  if(binding.GetPreviewProfileSnapshot!==undefined){
+    if(typeof binding.GetPreviewProfileSnapshot!=='function')throw Error('Invalid atomic profile binding');
+    return parseAtomicSnapshot(await binding.GetPreviewProfileSnapshot());
+  }
+  if(typeof binding.ListProfiles!=='function'||typeof binding.ListGroups!=='function')throw Error('Missing desktop list binding');
   const [p,g] = await Promise.all([binding.ListProfiles(),binding.ListGroups()]);
   // The modern favorite-capable service guarantees non-nil arrays. Keep
   // old-host compatibility without treating a malformed modern null list
@@ -67,7 +85,7 @@ export async function readSnapshot(binding:ProfileBinding|undefined):Promise<Sna
   // A failed or malformed response must not publish a misleading partial inventory.
   const profiles=rows(p,parseProfile);
   if(profiles.some(row=>!isActiveProfile(binding,row)))throw Error('Invalid active profile partition');
-  return {profiles,groups:rows(g,parseGroup)};
+  return {profiles,groups:rows(g,parseGroup),consistency:'legacy-split'};
 }
 export function searchProfiles(snapshot:Snapshot, query:string, groupId:string|null,includeRemarks=false):Profile[] {
   const term=query.trim().toLocaleLowerCase();

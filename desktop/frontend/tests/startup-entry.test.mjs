@@ -63,3 +63,31 @@ test('First-visit appearance draft stays unsaved across navigation; API view unm
   await u.nav('localapi');await until(()=>u.button('.ob-localapi','Enable read-only API')&&!u.button('.ob-localapi','Enable read-only API').disabled);assert.equal(f.count('GetPreviewLocalAPIStatus'),1);assert(!u.root.textContent.includes(token));u.button('.ob-localapi','Enable read-only API').click();await until(()=>u.q('[data-localapi-token]')?.textContent===token&&!u.q('.ob-shell-menu-trigger').disabled);
   await u.nav('kernels');assert.equal(u.q('.ob-localapi'),null);assert(!u.root.textContent.includes(token));assert(!u.root.innerHTML.includes(token));await u.nav('localapi');await until(()=>u.q('.ob-la-no-token'));assert.equal(f.count('GetPreviewLocalAPIStatus'),2);assert.equal(f.count('EnablePreviewLocalAPI'),1);assert(!u.root.textContent.includes(token));
 });
+
+const atomicProfile=(n,extra={})=>profile(n,{archived:false,favorite:false,remark:'',...extra});
+const atomic=(profiles=[atomicProfile(1),atomicProfile(2)],groups=[group])=>({profiles,groups,consistency:'atomic'});
+test('Modern desktop uses five initial native reads instead of six, one active metadata snapshot and no legacy split or archive scan',async t=>{
+ let response=atomic(),pending;
+ const f=fixture({GetPreviewProfileSnapshot:async()=>pending?pending.promise:response,ListArchivedPreviewProfiles:async()=>[]});const u=await open(t,f.binding);
+ await until(()=>u.stat('profiles')==='2'&&u.stat('running')==='0');
+ assert.equal(u.q('.ob-records'),null);assert.equal(u.q('.ob-appearance'),null);assert.equal(u.q('.ob-localapi'),null);
+ assert.deepEqual(f.calls.map(c=>c[0]).sort(),['GetPreviewSettings','GetPreviewProfileSnapshot','ListInstalledKernels','ListPreviewProcesses','ListPreviewRecoveries'].sort());
+ assert.equal(f.count('ListProfiles'),0);assert.equal(f.count('ListGroups'),0);assert.equal(f.count('ListArchivedPreviewProfiles'),0);
+ await u.nav('profiles');await until(()=>u.q('tbody')?.children.length===2);await u.nav('groups');await until(()=>u.q('.ob-rec-group-header'));await u.nav('profiles');
+ assert.equal(f.count('GetPreviewProfileSnapshot'),1);assert.equal(f.count('ListArchivedPreviewProfiles'),0);
+ u.q('.ob-records [aria-label="Refresh"]').click();await until(()=>f.count('GetPreviewProfileSnapshot')===2&&u.q('.ob-rec-table-scroll')?.getAttribute('aria-busy')==='false');
+ pending=deferred();u.advance(2100);await u.nav('groups');await until(()=>f.count('GetPreviewProfileSnapshot')===3&&u.stat('profiles')==='—'&&u.q('.ob-rec-table-scroll')?.getAttribute('aria-busy')==='true');
+ pending.resolve({...atomic(),groups:null});await until(()=>u.q('.ob-records [role=alert]'));assert.equal(u.stat('profiles'),'—');assert(u.button('.ob-records','Edit project name').disabled);assert.equal(f.count('ListProfiles'),0);assert.equal(f.count('ListGroups'),0);
+ pending=undefined;response=atomic([atomicProfile(7)]);u.q('.ob-records [aria-label="Refresh"]').click();await until(()=>u.stat('profiles')==='1'&&u.q('.ob-rec-table-scroll')?.getAttribute('aria-busy')==='false');
+ assert.equal(f.count('GetPreviewProfileSnapshot'),4);assert.equal(f.count('ListProfiles'),0);assert.equal(f.count('ListGroups'),0);assert.equal(f.count('ListArchivedPreviewProfiles'),0);assert.equal(f.count('ListPreviewProcesses'),1);assert.equal(f.count('ListPreviewRecoveries'),1);
+});
+test('Getter-only desktop coalesces pending startup across routes, no fallback on transport failure, recovers only after explicit read',async t=>{
+ const first=deferred();let pending=first;
+ const f=fixture({GetPreviewProfileSnapshot:async()=>pending?pending.promise:atomic([atomicProfile(9)])});
+ delete f.binding.ListProfiles;delete f.binding.ListGroups;
+ const u=await open(t,f.binding);await until(()=>f.count('GetPreviewProfileSnapshot')===1);assert.equal(u.stat('profiles'),'—');assert.equal(u.q('.ob-records'),null);
+ await u.nav('groups');await until(()=>u.q('.ob-rec-table-scroll')?.getAttribute('aria-busy')==='true');await u.nav('profiles');assert.equal(f.count('GetPreviewProfileSnapshot'),1);assert(u.button('.ob-records','Quick Create').disabled);
+ first.reject(Error('/private/atomic-rejected'));await until(()=>u.q('.ob-records [role=alert]'));assert.equal(u.stat('profiles'),'—');assert.doesNotMatch(u.root.innerHTML,/private\/atomic-rejected/);assert.equal(f.count('GetPreviewProfileSnapshot'),1);
+ pending=undefined;u.q('.ob-records [aria-label="Refresh"]').click();await until(()=>u.stat('profiles')==='1'&&u.q('tbody')?.textContent.includes('Synthetic profile 9'));
+ assert.equal(f.count('GetPreviewProfileSnapshot'),2);assert.equal(f.count('ListProfiles'),0);assert.equal(f.count('ListGroups'),0);
+});

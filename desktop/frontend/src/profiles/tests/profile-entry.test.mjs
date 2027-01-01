@@ -162,3 +162,23 @@ test('Built Wails archive and restore bridge is explicit, startup lazy, locks bo
  assert.equal(archived.length,0);assert.equal(active[0].revision,10);assert.equal(active[0].kernelDigest,original.kernelDigest);assert.equal(active[0].favorite,original.favorite);assert.equal(active[0].remark,original.remark);
  button('All Profiles').click();await until(()=>q('table').getAttribute('aria-label')==='Profile Management'&&q('tbody').children.length===1);assert(button('Open Profile'));assert.equal(calls.length,2);
 });
+
+test('Built modern snapshot readback holds favorite CAS navigation lock and malformed atomic response never downgrades or replays',async t=>{
+ const dom=new JSDOM(html,{runScripts:'outside-only',pretendToBeVisual:true,url:'https://fixture.invalid'}),w=dom.window;
+ w.matchMedia=()=>({matches:false,addEventListener(){},removeEventListener(){}});Object.defineProperty(w.navigator,'language',{value:'en-US'});
+ const id='c'.repeat(32),original={id,name:'Atomic favorite fixture',groupId:'',family:'chromium',version:'150.0.1.0',kernelDigest:'c'.repeat(64),revision:6,favorite:false,remark:'Local note',archived:false};
+ let row=original,calls=[],atomicReads=0,splitReads=0,finishWrite,finishRead,hold=false;
+ w.go={main:{App:{ListKernelVersions:async()=>[],
+   GetPreviewProfileSnapshot:async()=>{atomicReads++;return hold?new Promise(r=>{finishRead=()=>r({profiles:[{...row,archived:undefined}],groups:[],consistency:'atomic'})}):{profiles:[row],groups:[],consistency:'atomic'}},
+   ListProfiles:async()=>{splitReads++;return [row]},ListGroups:async()=>{splitReads++;return []},
+   SetPreviewProfileFavorite(id,revision,favorite){calls.push([id,revision,favorite]);return new Promise(r=>{finishWrite=()=>{row={...row,revision:revision+1,favorite};hold=true;r({profile:row,durabilityUncertain:false})}})},
+ }}};
+ w.eval(js);t.after(()=>dom.window.close());const root=w.document.getElementById('app').shadowRoot,q=s=>root.querySelector(s);
+ await until(()=>q('[data-shell-route=profiles]'));q('[data-shell-route=profiles]').click();await until(()=>q('.ob-rec-bookmark')&&!q('.ob-rec-bookmark').disabled);
+ assert.equal(atomicReads,1);assert.equal(splitReads,0);q('.ob-rec-bookmark').click();await until(()=>finishWrite&&q('[data-shell-route=kernels]').disabled);assert.deepEqual(calls,[[id,6,true]]);
+ finishWrite();await until(()=>finishRead);assert(q('[data-shell-route=kernels]').disabled);assert(q('.ob-shell-menu-trigger').disabled);assert.equal(q('.ob-rec-bookmark').getAttribute('aria-pressed'),'false');hold=false;finishRead();
+ await until(()=>root.textContent.includes('Could not confirm favorite save outcome')&&!q('[data-shell-route=kernels]').disabled&&q('.ob-rec-bookmark').disabled);
+ assert.equal(q('.ob-rec-bookmark').getAttribute('aria-pressed'),'false');assert.equal(atomicReads,2);assert.equal(splitReads,0);assert.equal(calls.length,1);
+ q('[aria-label=Refresh]').click();await until(()=>q('.ob-rec-bookmark')?.getAttribute('aria-pressed')==='true'&&!q('.ob-rec-bookmark').disabled);
+ assert.equal(atomicReads,3);assert.equal(splitReads,0);assert.equal(calls.length,1);assert.equal(row.archived,false);assert.equal(row.remark,original.remark);assert.equal(row.kernelDigest,original.kernelDigest);
+});

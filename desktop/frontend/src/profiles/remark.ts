@@ -4,7 +4,7 @@ import {validRemarkText} from './remarkText';
 export type RemarkOutcome='saved'|'durability'|'stale'|'uncertain';
 export type RemarkReceipt={profile:Profile;outcome:'saved'|'durability'};
 export function knowsRemarks(snapshot:Snapshot|undefined,binding:ProfileBinding|undefined):boolean{
-  return !!snapshot&&snapshot.profiles.every(p=>typeof p.remark==='string')&&(snapshot.profiles.length>0||typeof binding?.SetPreviewProfileRemark==='function');
+  return !!snapshot&&snapshot.profiles.every(p=>typeof p.remark==='string')&&(snapshot.consistency==='atomic'||snapshot.profiles.length>0||typeof binding?.SetPreviewProfileRemark==='function');
 }
 export function canSetRemark(binding:ProfileBinding|undefined,row:Profile):boolean{
   return isActiveProfile(binding,row)&&typeof binding?.SetPreviewProfileRemark==='function'&&validRemarkText(row.remark)&&typeof row.favorite==='boolean'&&typeof row.kernelDigest==='string'&&/^[0-9a-f]{64}$/.test(row.kernelDigest)&&Number.isSafeInteger(row.revision)&&row.revision>0&&row.revision<Number.MAX_SAFE_INTEGER;

@@ -50,6 +50,10 @@ export function CreatePreviewTemplate(arg1, arg2, arg3, arg4, arg5) {
   return window['go']['main']['App']['CreatePreviewTemplate'](arg1, arg2, arg3, arg4, arg5);
 }
 
+export function DeleteEmptyPreviewGroup(arg1, arg2) {
+  return window['go']['main']['App']['DeleteEmptyPreviewGroup'](arg1, arg2);
+}
+
 export function DisablePreviewLocalAPI() {
   return window['go']['main']['App']['DisablePreviewLocalAPI']();
 }
@@ -68,6 +72,10 @@ export function GetPreviewAccount(arg1) {
 
 export function GetPreviewLocalAPIStatus() {
   return window['go']['main']['App']['GetPreviewLocalAPIStatus']();
+}
+
+export function GetPreviewProfileSnapshot() {
+  return window['go']['main']['App']['GetPreviewProfileSnapshot']();
 }
 
 export function GetPreviewSettings() {

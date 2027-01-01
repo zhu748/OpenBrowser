@@ -4,7 +4,7 @@ export type FavoriteReceipt={profile:Profile;outcome:'saved'|'durability'};
 // A legacy host may omit favorite entirely. Do not infer false for unknown
 // rows, nor infer capability from a vacuously empty legacy list.
 export function knowsFavorites(snapshot:Snapshot|undefined,binding:ProfileBinding|undefined):boolean{
-  return !!snapshot&&snapshot.profiles.every(p=>typeof p.favorite==='boolean')&&(snapshot.profiles.length>0||typeof binding?.SetPreviewProfileFavorite==='function');
+  return !!snapshot&&snapshot.profiles.every(p=>typeof p.favorite==='boolean')&&(snapshot.consistency==='atomic'||snapshot.profiles.length>0||typeof binding?.SetPreviewProfileFavorite==='function');
 }
 export function canSetFavorite(binding:ProfileBinding|undefined,row:Profile):boolean{
   return isActiveProfile(binding,row)&&typeof binding?.SetPreviewProfileFavorite==='function'&&typeof row.favorite==='boolean'&&(typeof binding?.SetPreviewProfileRemark!=='function'||typeof row.remark==='string')&&typeof row.kernelDigest==='string'&&/^[0-9a-f]{64}$/.test(row.kernelDigest)&&Number.isSafeInteger(row.revision)&&row.revision>0&&row.revision<Number.MAX_SAFE_INTEGER;

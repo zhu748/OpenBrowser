@@ -772,3 +772,58 @@ test('Archive transition stale, durability, unknown or mismatched observation re
    await delay(20);assert.equal(calls,1);
  });
 });
+
+const atomicView=(profiles=[archiveProfile()],groups=[group])=>({profiles,groups,consistency:'atomic'});
+test('Atomic snapshot wire is one strict non-null active partition with complete typed fields, unique records, FK, and safe projection',async t=>{
+ const u=setup(t,{section:'profiles',locale:'en'});await until(()=>u.w.snapshotModelFixture);
+ const f=u.w.snapshotModelFixture,p=archiveProfile(),other=archiveProfile({id:id(98),groupId:'',favorite:false,remark:''});
+ const raw={...atomicView([other,p]),path:'/private/raw',profiles:[{...other,dataDirId:'/private/identity'},p]};
+ const result=f.parseAtomicSnapshot(raw);assert.equal(result.consistency,'atomic');assert.equal(result.profiles[0].id,other.id);assert.equal(result.profiles[1].id,p.id);assert(!('path' in result));assert(!('dataDirId' in result.profiles[0]));assert.equal(result.profiles[0].favorite,false);
+ assert.equal(f.parseAtomicSnapshot(atomicView([],[])).profiles.length,0);
+ for(const bad of [null,[],{...raw,consistency:undefined},{...raw,consistency:'legacy-split'},{...raw,profiles:null},{...raw,groups:null},{...raw,profiles:undefined},{...raw,groups:undefined},
+   atomicView([{...p,archived:undefined}]),atomicView([{...p,archived:true}]),atomicView([{...p,archived:0}]),atomicView([{...p,favorite:undefined}]),atomicView([{...p,favorite:0}]),atomicView([{...p,remark:undefined}]),atomicView([{...p,remark:null}]),atomicView([{...p,remark:'https://fixture.invalid'}]),
+   atomicView([{...p,kernelDigest:undefined}]),atomicView([{...p,kernelDigest:'A'.repeat(64)}]),atomicView([{...p,groupId:id(4000)}]),atomicView([p],[]),atomicView([p,p]),atomicView([p],[group,group]),
+   atomicView([p],[{...group,revision:0}]),atomicView(Array(1)),atomicView(Array(10001)),atomicView([],Array(10001))])assert.throws(()=>f.parseAtomicSnapshot(bad));
+});
+test('Atomic getter is authoritative, standalone, and never downgrades on malformed or failed response; old split remains compatible',async t=>{
+ const u=setup(t,{section:'profiles',locale:'en'});await until(()=>u.w.snapshotModelFixture);
+ const f=u.w.snapshotModelFixture,p=archiveProfile();let calls=[],reply=atomicView([p]),fail=false;
+ const binding={GetPreviewProfileSnapshot:async()=>{calls.push('atomic');if(fail)throw Error('/private/snapshot');return reply},ListProfiles:async()=>{calls.push('profiles');return [p]},ListGroups:async()=>{calls.push('groups');return [group]}};
+ assert(f.hasProfileBinding({GetPreviewProfileSnapshot:binding.GetPreviewProfileSnapshot}));assert(!f.hasProfileBinding({ListProfiles:binding.ListProfiles}));assert(!f.hasProfileBinding({ListGroups:binding.ListGroups}));
+ assert.equal((await f.readSnapshot(binding)).consistency,'atomic');assert.deepEqual(calls,['atomic']);reply={...reply,groups:null};
+ await assert.rejects(()=>f.readSnapshot(binding));assert.deepEqual(calls,['atomic','atomic']);fail=true;await assert.rejects(()=>f.readSnapshot(binding));assert.deepEqual(calls,['atomic','atomic','atomic']);
+ await assert.rejects(()=>f.readSnapshot({...binding,GetPreviewProfileSnapshot:null}));assert.deepEqual(calls,['atomic','atomic','atomic']);
+ const legacy=await f.readSnapshot({ListProfiles:async()=>{calls.push('profiles');return [makeProfile(1,{groupId:id(444)})]},ListGroups:async()=>{calls.push('groups');return null}});
+ assert.equal(legacy.consistency,'legacy-split');assert.equal(legacy.profiles[0].archived,undefined);assert.equal(legacy.groups.length,0);assert.deepEqual(calls.slice(-2),['profiles','groups']);
+});
+test('Atomic-only renderer preserves last data but withdraws counts and edit capability after malformed observation; manual refresh recovers without split fallback',async t=>{
+ const p=archiveProfile(),stats=[];let calls=0,reply=atomicView([p]);
+ const b={GetPreviewProfileSnapshot:async()=>{calls++;return reply},RenamePreviewProfile:async()=>{throw Error('unexpected mutation')},ListPreviewProcesses:async()=>[],ListPreviewRecoveries:async()=>[],StartPreviewProfile:async()=>{throw Error('unexpected launch')},StopPreviewProfile:async()=>{throw Error('unexpected stop')}};
+ const u=setup(t,{section:'profiles',locale:'en',binding:b,onStats:s=>stats.push(s)});
+ await until(()=>u.query('tbody')?.children.length===1&&stats.at(-1)?.profileCount===1);assert.equal(calls,1);
+ assert(u.buttons().find(b=>b.textContent==='Favorites')&&!u.buttons().find(b=>b.textContent==='Favorites').disabled);
+ reply=atomicView([{...p,groupId:id(3000)}]);u.query('[aria-label=Refresh]').click();await until(()=>u.root.textContent.includes('last successfully loaded')&&stats.at(-1)?.profileCount===undefined);
+ assert.match(u.query('tbody').textContent,/Archive example/);assert.equal(calls,2);assert(u.buttons().find(b=>b.textContent==='Open Profile').disabled);
+ reply=atomicView([],[]);u.query('[aria-label=Refresh]').click();await until(()=>stats.at(-1)?.profileCount===0&&!u.query('[role=alert]'));assert.equal(calls,3);assert(!u.buttons().find(b=>b.textContent==='Favorites').disabled);
+});
+test('Late atomic response and late legacy response cannot cross a changed native binding owner',async t=>{
+ const p=archiveProfile();let fulfillOld,fulfillLegacy;
+ const first={GetPreviewProfileSnapshot:()=>new Promise(r=>{fulfillOld=r})},u=setup(t,{section:'profiles',locale:'en',binding:first});
+ await until(()=>fulfillOld);
+ const second={ListProfiles:()=>new Promise(r=>{fulfillLegacy=r}),ListGroups:async()=>[group]};
+ u.open({section:'profiles',locale:'en',binding:second});await until(()=>fulfillLegacy);
+ fulfillOld(atomicView([p]));await delay(20);assert(!u.query('tbody')?.textContent.includes(p.name));
+ const stats=[],third={GetPreviewProfileSnapshot:async()=>atomicView([archiveProfile({id:id(102),name:'Current atomic'})])};
+ u.open({section:'profiles',locale:'en',binding:third,onStats:s=>stats.push(s)});await until(()=>u.query('tbody')?.textContent.includes('Current atomic')&&stats.at(-1)?.profileCount===1);assert.equal(stats.at(-1).runningCount,undefined);fulfillLegacy([makeProfile(4)]);await delay(20);assert.match(u.query('tbody').textContent,/Current atomic/);assert.doesNotMatch(u.query('tbody').textContent,/Example window 4|Archive example/);
+});
+test('Atomic-host profile creation receipt must include exact active marker, empty note, false favorite, and pinned digest even for independent bindings',async t=>{
+ const u=setup(t,{section:'profiles',locale:'en'});await until(()=>u.w.snapshotModelFixture);
+ const f=u.w.snapshotModelFixture,p=archiveProfile({name:'New profile',revision:1,favorite:false,remark:'',archived:false}),generation=vGeneration(p.version,p.kernelDigest),draft={name:p.name,groupId:p.groupId,generation};
+ let reply=p,calls=0;
+ const binding={GetPreviewProfileSnapshot:async()=>atomicView([reply]),ListInstalledKernels:async()=>[generation],CreatePreviewProfile:async()=>{calls++;return {profile:reply,durabilityUncertain:false}}};
+ assert.equal(await f.saveDraft(binding,{kind:'profile'},draft),'saved');
+ for(const row of [{...p,archived:undefined},{...p,archived:true},{...p,favorite:undefined},{...p,favorite:true},{...p,remark:undefined},{...p,remark:'Changed'},{...p,kernelDigest:undefined},{...p,kernelDigest:vDigest(9)}]){
+   reply=row;assert.equal(await f.saveDraft(binding,{kind:'profile'},draft),'failed');
+ }
+ assert.equal(calls,9);
+});

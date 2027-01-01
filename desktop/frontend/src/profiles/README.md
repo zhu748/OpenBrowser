@@ -203,3 +203,27 @@ profile; the backup modal does not expose creation or version transitions.
 Other profile mutation receipts also preserve an observed archived marker.
 Tests use synthetic fixtures and the built generated Wails wrapper, not real
 browser data or native execution.
+
+## Atomic active metadata observation
+
+Optional GetPreviewProfileSnapshot() returns one authoritative active
+metadata view, with exact consistency marker `atomic`, complete explicit
+active profile fields, bounded non-null arrays, unique IDs and every
+nonempty group reference present in that same group array. Both arrays
+are validated together before publishing any rows; unknown/private fields
+are discarded. The advertised getter is used independently of old
+ListProfiles/ListGroups, including when those methods are absent. A
+rejected or malformed atomic observation preserves prior rows only as
+stale, withdraws counts and mutation readiness, and never falls back to
+split lists. Legacy hosts with no getter retain their compatible split
+read and are marked internally `legacy-split`, not atomic.
+
+The existing bounded monotonic freshness, in-flight coalescing, binding
+ownership and forced mutation/readback semantics remain unchanged.
+Archive, backups, process and recovery observations remain independently
+read and are never described as part of an atomic active metadata view.
+Synthetic built-entry checks measure two-to-one active metadata
+calls per observation, six-to-five complete startup native reads, zero
+legacy calls when the getter exists, and one pending read shared by
+immediate route switches. These are operation counts, not wall-clock
+performance or native visual parity claims.

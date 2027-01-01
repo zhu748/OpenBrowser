@@ -425,6 +425,22 @@ export namespace main {
 		    return a;
 		}
 	}
+	export class EmptyGroupDeletion {
+	    id: string;
+	    deleted: boolean;
+	    durabilityUncertain: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new EmptyGroupDeletion(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.deleted = source["deleted"];
+	        this.durabilityUncertain = source["durabilityUncertain"];
+	    }
+	}
 	export class ExtensionView {
 	    id: string;
 	    sha256: string;
@@ -825,6 +841,70 @@ export namespace main {
 		    return a;
 		}
 	}
+	export class ProfileView {
+	    id: string;
+	    name: string;
+	    groupId: string;
+	    family: string;
+	    version: string;
+	    kernelDigest: string;
+	    revision: number;
+	    favorite: boolean;
+	    remark: string;
+	    archived: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new ProfileView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.groupId = source["groupId"];
+	        this.family = source["family"];
+	        this.version = source["version"];
+	        this.kernelDigest = source["kernelDigest"];
+	        this.revision = source["revision"];
+	        this.favorite = source["favorite"];
+	        this.remark = source["remark"];
+	        this.archived = source["archived"];
+	    }
+	}
+	export class PreviewProfileSnapshot {
+	    profiles: ProfileView[];
+	    groups: profiledb.Group[];
+	    consistency: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PreviewProfileSnapshot(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.profiles = this.convertValues(source["profiles"], ProfileView);
+	        this.groups = this.convertValues(source["groups"], profiledb.Group);
+	        this.consistency = source["consistency"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class PreviewRollbackStage {
 	    id: string;
 	    backup: PreviewBackup;
@@ -860,36 +940,6 @@ export namespace main {
 		    }
 		    return a;
 		}
-	}
-	export class ProfileView {
-	    id: string;
-	    name: string;
-	    groupId: string;
-	    family: string;
-	    version: string;
-	    kernelDigest: string;
-	    revision: number;
-	    favorite: boolean;
-	    remark: string;
-	    archived: boolean;
-	
-	    static createFrom(source: any = {}) {
-	        return new ProfileView(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.id = source["id"];
-	        this.name = source["name"];
-	        this.groupId = source["groupId"];
-	        this.family = source["family"];
-	        this.version = source["version"];
-	        this.kernelDigest = source["kernelDigest"];
-	        this.revision = source["revision"];
-	        this.favorite = source["favorite"];
-	        this.remark = source["remark"];
-	        this.archived = source["archived"];
-	    }
 	}
 	export class PreviewVersionReceipt {
 	    state: string;

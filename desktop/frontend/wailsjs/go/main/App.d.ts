@@ -30,6 +30,8 @@ export function CreatePreviewProxy(arg1:string,arg2:string,arg3:string,arg4:numb
 
 export function CreatePreviewTemplate(arg1:string,arg2:string,arg3:string,arg4:string,arg5:string):Promise<main.TemplateMutation>;
 
+export function DeleteEmptyPreviewGroup(arg1:string,arg2:number):Promise<main.EmptyGroupDeletion>;
+
 export function DisablePreviewLocalAPI():Promise<void>;
 
 export function EnablePreviewLocalAPI():Promise<main.LocalAPIEnabled>;
@@ -39,6 +41,8 @@ export function GetKernelInstallStatus(arg1:string):Promise<main.KernelInstallSt
 export function GetPreviewAccount(arg1:string):Promise<accounts.Account>;
 
 export function GetPreviewLocalAPIStatus():Promise<main.LocalAPIStatus>;
+
+export function GetPreviewProfileSnapshot():Promise<main.PreviewProfileSnapshot>;
 
 export function GetPreviewSettings():Promise<settings.Preferences>;
 
