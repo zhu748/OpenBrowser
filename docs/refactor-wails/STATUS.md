@@ -216,3 +216,14 @@ Local subsequent feature checkpoints: reversible stopped archive/restore native 
 - Offline-only synthetic SQLite snapshot recovery backend uses a descriptor-bound VFS and immutable source cohort, private output and no-replace exact publication proof, bounded scratch input/output; 29 module tests, Linux race ×3, vet, Windows/macOS cross builds passed. Native Windows/macOS execution and strict SQLite process-level memory proof remain pending; no Wails picker or import/apply binding, no access to actual data. Windows known visible output may still carry explicit directory-durability uncertainty.
 - Shared-generation isolated native lifecycle workflow awaits a fresh branch synchronization. It tests only synthetic blank local profile data, exact shared immutable generation, independent lifecycle and cleanup; no identity mutation, external navigation or weakened browser sandbox.
 - Full clean committed-source regression and the next native Windows/Ubuntu CI pending; the verified 111-commit unsigned installer remains the currently delivered package.
+
+Read-only Vite in-memory A/B: single real production entry 671,146 B / gzip
+200,509 B; candidate lazy-load of only the low-frequency migration review
+page would make initial entry 634,788 B / gzip 190,057 B plus a first-visit
+37,584 B / gzip 11,344 B chunk (total 672,372 B). Initial byte reduction
+5.42%, not native elapsed time or a network saving for embedded Wails assets;
+still above 500 KB warning. The candidate introduces an ESM dependency graph
+incompatible with existing real built-entry single-script tests. Retained the
+current robust startup/appearance behavior; did not change warning threshold,
+production configuration or tests to fake performance. Reconsider only with
+real graph-aware entry tests and measured native A/B improvement.
