@@ -1,0 +1,43 @@
+/* Measured parity adjustments for the maintained kernel preview only. The
+   underlying component layout remains the owned kernels.css; no third-party
+   styles/assets or placeholder inventory rows are imported.
+   Windows native 1448 x 960 baseline (229d6b4c):
+   dark panel #293038, page #05101a; empty installed card y268..524;
+   acquisition cards y542..786. Prior preview (1b81929b) card #141c24,
+   empty installed card y266..432 and acquisition y449..688. */
+.kernel-page {
+  --km-card-bg: #ffffff;
+  --km-subtle-bg: #f1f5f8;
+  --km-border: #c7d1d6;
+  --km-border-soft: #e2e9ee;
+  --km-brand-soft: #def3ff;
+  padding-block-start: clamp(20px, 2.65vw, 30px);
+}
+:host([data-theme="dark"]) .kernel-page {
+  --km-page-bg: #05101a;
+  --km-card-bg: #293038;
+  --km-subtle-bg: #293038;
+  --km-hover-bg: #303942;
+  --km-border: #48555b;
+  --km-border-soft: #303b42;
+  --km-border-strong: #48555b;
+  --km-brand-soft: rgba(17, 163, 253, 0.16);
+  --km-text: #fafafa;
+}
+.kernel-page .km-header-download { min-inline-size: 172px; }
+.kernel-page .km-installed-section-empty { min-block-size: 256px; }
+.kernel-page .km-inventory-empty {
+  flex: 1 1 auto;
+  padding: 22px 20px 10px;
+}
+.kernel-page .km-availability-note {
+  margin: 0 16px 12px;
+  overflow-wrap: anywhere;
+}
+.kernel-page .km-acquire-grid > .km-card { min-block-size: 246px; }
+.kernel-page .km-segment-btn:disabled { opacity: .6; cursor: default; }
+@media (max-width: 760px) {
+  .kernel-page .km-header-download { min-inline-size: 0; }
+  .kernel-page .km-installed-section-empty,
+  .kernel-page .km-acquire-grid > .km-card { min-block-size: 0; }
+}

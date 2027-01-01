@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import { StrictMode, useEffect, useState } from 'react';
 import css from '../../../Browserapp/frontend/src/kernels/kernels.css?inline';
+import kernelPreviewCss from './kernel-preview.css?inline';
 import type { CatalogBinding } from './catalog';
 import { ListKernelVersions, ListInstalledKernels, BeginKernelInstall, GetKernelInstallStatus, CancelKernelInstall, ListProfiles, ListGroups, CreatePreviewGroup, RenamePreviewGroup, CreatePreviewProfile, RenamePreviewProfile, StartPreviewProfile, StopPreviewProfile, ListPreviewProcesses, ListPreviewRecoveries, GetPreviewSettings, UpdatePreviewSettings, ListPreviewBackups, UpdatePreviewProfileKernel, StagePreviewProfileRollback, ApplyPreviewProfileRollback, EnablePreviewLocalAPI, GetPreviewLocalAPIStatus, DisablePreviewLocalAPI } from '../wailsjs/go/main/App';
 import { strings } from './strings';
@@ -22,7 +23,7 @@ const host = document.getElementById('app')!;
 const shadow = host.shadowRoot ?? host.attachShadow({mode:'open'});
 const style = document.createElement('style');
 // WebKitGTK does not implement :host-context consistently; the desktop host itself carries data-theme.
-style.textContent = css.replaceAll(':host-context([data-theme="dark"])',':host([data-theme="dark"])') + profileCss + appearanceCss + shellCss + localAPICss + `
+style.textContent = css.replaceAll(':host-context([data-theme="dark"])',':host([data-theme="dark"])') + kernelPreviewCss + profileCss + appearanceCss + shellCss + localAPICss + `
 .preview-root{width:100%;height:100%;min-width:0;min-height:0;overflow:hidden}.preview-panel{min-height:0;flex:1;overflow:auto}.preview-panel[hidden]{display:none!important}
 `;
 

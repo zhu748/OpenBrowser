@@ -6,6 +6,9 @@ import { installStrings } from './installStrings';
 import type { Strings } from './strings';
 
 const label=(k:Kernel)=>k==='fingerprint-chromium'?'Fingerprint Chromium':'Camoucat';
+function DownloadIcon(){return <svg className="km-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 16v4h14v-4M12 3v12m-5-5 5 5 5-5"/></svg>;}
+function InventoryIcon(){return <span className="km-empty-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8M12 18v3"/></svg></span>;}
+
 export function KernelPage({binding,t}:{binding?:KernelBinding;t:Strings}) {
   const [m,dispatch] = useReducer(reducer,initial);
   const ticket = useRef(0);
@@ -40,16 +43,18 @@ export function KernelPage({binding,t}:{binding?:KernelBinding;t:Strings}) {
   const active=isActive(installStatus);
   const percent=installStatus?Math.floor(installStatus.received*100/installStatus.total):null;
   const visible=all?.filter(r=>filter==='all'||filter===r.kernel);
+  const emptyInventory=all?.length===0&&!inventory.pending&&!inventory.failed;
+  const focusDownload=()=>familyInput.current?.focus();
   return <section className="kernel-page" aria-labelledby="kernel-title">
     <header className="km-header"><div className="km-header-main">
       <div className="km-header-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 15h3M1 9h3M1 15h3"/></svg></div>
       <div className="km-header-copy"><h1 id="kernel-title">{t.title}</h1><p className="km-subtitle">{t.subtitle}</p></div></div>
       <div className="km-header-actions"><button className="km-btn km-btn-secondary" disabled={!inventoryAvailable||inventory.pending} onClick={()=>void inst.refreshInventory()}><svg className="km-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"/></svg>{t.refresh}</button>
-        <button className="km-btn km-btn-primary" onClick={()=>familyInput.current?.focus()}>{t.download}</button>
+        <button className="km-btn km-btn-primary km-header-download" onClick={focusDownload}><DownloadIcon/>{t.download}</button>
       </div>
     </header>
     <section className="km-summary-grid" aria-label={t.overview}>
-      <article className="km-summary-card km-summary-default"><div className="km-summary-label">{t.primary}</div><div className="km-summary-empty">—</div></article>
+      <article className="km-summary-card km-summary-default"><div className="km-summary-label">{t.primary}</div><div className="km-summary-empty">{emptyInventory?k.inventoryEmpty:"—"}</div></article>
       {[t.chrome,t.firefox].map((text,i)=><article className="km-summary-card" key={text}><div className="km-summary-label">{text}</div><div className="km-summary-stat-row"><strong className="km-summary-number" title={k.verified}>{verifiedCounts[i]??'—'}</strong><span className="km-summary-unit">{t.units}</span></div></article>)}
     </section>
     {job.beginning&&<section className="km-progress-card" role="status">{k.beginning}</section>}
@@ -61,15 +66,19 @@ export function KernelPage({binding,t}:{binding?:KernelBinding;t:Strings}) {
     </section>}
     {installStatus&&!active&&<div className={'km-banner '+(installStatus.state==='failed'||installStatus.state==='published_unconfirmed'?'km-banner-error':'km-banner-status')} role={installStatus.state==='failed'||installStatus.state==='published_unconfirmed'?'alert':'status'}><span className="km-banner-text">{k[installStatus.state]} ({label(installStatus.kernel)} {installStatus.tag})</span></div>}
     {job.warning&&<p className="km-inline-alert" role="alert">{job.warning==='begin'?k.beginError:job.warning==='cancel'?k.cancelError:k.monitorError}</p>}
-    <section className="km-card km-installed-section" aria-labelledby="installed-title" aria-busy={inventory.pending}>
+    <section className={'km-card km-installed-section'+(emptyInventory?' km-installed-section-empty':'')} aria-labelledby="installed-title" aria-busy={inventory.pending}>
       <div className="km-card-header"><div className="km-card-title-group"><h2 id="installed-title">{t.installed}</h2>{all&&<span className="km-count-badge">{all.length}</span>}</div>
         <div className="km-segmented" role="tablist" aria-label={t.installed}>{(['all',...kernelIDs] as const).map((id,i)=><button key={id} className={'km-segment-btn'+(filter===id?' is-active':'')} role="tab" aria-selected={filter===id} disabled={!all} onClick={()=>setFilter(id)}>{i===0?t.all:label(id as Kernel)} <span>{i===0?all?.length??'—':counts[i-1]??'—'}</span></button>)}</div></div>
       {!inventoryAvailable&&<div className="km-empty-state km-empty-compact"><p>{k.inventoryUnavailable}</p></div>}
       {inventory.pending&&!all&&<p className="km-empty-state km-empty-compact">{k.inventoryLoading}</p>}
       {inventory.failed&&<p className="km-inline-alert" role="alert">{all?k.inventoryStale:k.inventoryError}</p>}
-      {visible?.length===0&&!inventory.pending&&<p className="km-empty-state km-empty-compact">{k.inventoryEmpty}</p>}
+      {emptyInventory&&<div className="km-empty-state km-inventory-empty">
+        <InventoryIcon/><p className="km-empty-title">{k.inventoryEmpty}</p>
+        <div className="km-empty-actions"><button className="km-btn km-btn-primary km-btn-sm" onClick={focusDownload}>{t.download}</button><button className="km-btn km-btn-secondary km-btn-sm" {...disabled}>{t.choose}</button></div>
+      </div>}
+      {!emptyInventory&&visible?.length===0&&!inventory.pending&&<p className="km-empty-state km-empty-compact">{k.inventoryEmpty}</p>}
       {!!visible?.length&&<ul className="km-list">{visible.map(row=><li className="km-row" key={rowKey(row)}><div className="km-row-main"><div className="km-row-info"><div className="km-row-headline"><strong className="km-row-name">{row.kernel?label(row.kernel):k.unknown} {row.tag||'—'}</strong><span className={'km-tag '+(row.state==='verified'?'km-tag-success':'km-tag-neutral')}>{k[row.state]}</span></div>{row.sha256&&<div className="km-row-path">SHA-256: {row.sha256.slice(0,12)}…</div>}</div></div></li>)}</ul>}
-      <p className="km-card-desc" style={{margin:'0 16px 12px'}}>{k.unavailableActions}</p>
+      <p className="km-card-desc km-availability-note">{k.unavailableActions}</p>
     </section>
     <div className="km-acquire-grid"><section className="km-card" aria-labelledby="download-title"><div className="km-card-header km-card-header-stack"><h2 id="download-title">{t.download}</h2><p className="km-card-desc">{t.description}</p></div>
       <div className="km-form-body"><div className="km-field-row">
