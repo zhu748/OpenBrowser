@@ -234,3 +234,15 @@ incomplete, not a waived gate or a reason to retry with reduced security.
 The separately named
 Wails-only workflow can report absolute native metrics without implying a
 comparison.
+
+### Legacy native title provenance
+
+The legacy visual screenshots are Electron-rendered **page** evidence,
+not proof of an ordinary sandboxed native X11 window or paired startup.
+[Source and artifact review](LEGACY-BASELINE-TITLE-EVIDENCE.md) records
+the exact title mismatch and the distinct startup/IPC/data boundaries.
+The paired harness validates the source and generated Workbench title and
+requires its exact settled native title, unchanged strict ownership and
+marker checks. Old D-Bus diagnostic classes cannot establish the cause
+or which bus failed. A fresh native run is still required; no comparable
+legacy measurement has been established.

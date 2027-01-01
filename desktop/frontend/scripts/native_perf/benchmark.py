@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Native idle-workbench benchmark; requires a disposable egress-isolated runner."""
 import argparse
+from html.parser import HTMLParser
 import json
 import os
 from pathlib import Path
@@ -31,6 +32,12 @@ MARKERS={
 NAV={"profiles":("窗口管理","环境管理"),"kernels":("内核管理",)}
 INITIAL={"legacy":"profiles","wails":"kernels"}
 SCHEMA="ob-native-perf-v1"
+# Pinned Browserapp/frontend/workbench/index.html is copied to roxy-ui.
+# Electron BrowserWindow's constructor title is only the initial title; the
+# loaded document title is the ordinary native window's title.
+LEGACY_DOCUMENT_TITLE="OpenBrowser 工作台"
+LEGACY_TITLE_MAX_BYTES=1<<20
+LEGACY_TITLE_ERROR="legacy Workbench native document title provenance mismatch"
 BROWSER_FLAGS=("--force-device-scale-factor=1","--force-color-profile=srgb",
                "--force-renderer-accessibility","--disable-background-networking",
                "--disable-component-update","--lang=zh-CN")
@@ -75,6 +82,82 @@ def inspect_preview_artifacts(args):
     }
 
 
+class _DocumentTitle(HTMLParser):
+    """Require one explicit title in the head; no fallback/ambiguous title."""
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.in_head=False
+        self.in_title=False
+        self.titles=[]
+        self.parts=[]
+        self.invalid=False
+
+    def handle_starttag(self,tag,attrs):
+        if self.in_title:
+            self.invalid=True
+        if tag=="head":
+            if self.in_head:
+                self.invalid=True
+            self.in_head=True
+        elif tag=="title":
+            if not self.in_head or self.in_title or attrs:
+                self.invalid=True
+            self.in_title=True
+            self.parts=[]
+
+    def handle_endtag(self,tag):
+        if tag=="title":
+            if not self.in_title:
+                self.invalid=True
+            else:
+                self.titles.append("".join(self.parts))
+            self.in_title=False
+        elif tag=="head":
+            if self.in_title or not self.in_head:
+                self.invalid=True
+            self.in_head=False
+        elif self.in_title:
+            self.invalid=True
+
+    def handle_data(self,data):
+        if self.in_title:
+            self.parts.append(data)
+
+
+def legacy_document_title(app):
+    """Check both pinned source and generated Workbench index immediately.
+
+    This validates static provenance, not an observed native window. An
+    unknown title, missing file, unconfined path or ambiguous HTML fails
+    before launch rather than broadening the X11/UIA ownership selector.
+    """
+    root=app.resolve(strict=True)
+    for relative in ("frontend/workbench/index.html","roxy-ui/index.html"):
+        path=root/relative
+        try:
+            if path.resolve(strict=True)!=path or not path.is_file():
+                raise ValueError("not an exact ordinary Workbench index")
+            with path.open("rb") as file:
+                body=file.read(LEGACY_TITLE_MAX_BYTES+1)
+            if not body or len(body)>LEGACY_TITLE_MAX_BYTES:
+                raise ValueError("invalid bounded Workbench index")
+            html=body.decode("utf-8",errors="strict")
+            # Also require the exact literal from the pinned source. This
+            # avoids accepting comments/entities that an HTMLParser could
+            # tokenize differently from an actual RCDATA title.
+            if html.count("<title>"+LEGACY_DOCUMENT_TITLE+"</title>")!=1:
+                raise ValueError("title literal changed")
+            parser=_DocumentTitle()
+            parser.feed(html)
+            parser.close()
+            if (parser.invalid or parser.in_title or parser.in_head
+                    or parser.titles!=[LEGACY_DOCUMENT_TITLE]):
+                raise ValueError("unexpected or ambiguous document title")
+        except (OSError,UnicodeError,ValueError):
+            raise RuntimeError(LEGACY_TITLE_ERROR) from None
+    return LEGACY_DOCUMENT_TITLE
+
+
 def inspect_artifacts(args):
     app=args.legacy_app.resolve()
     legacy_rev=checked_output(["git","-C",str(app),"rev-parse","HEAD"])
@@ -88,6 +171,7 @@ def inspect_artifacts(args):
         raise RuntimeError("pre-build the pinned default legacy Workbench and Electron dependencies")
     if not electron.resolve().is_relative_to(app):
         raise RuntimeError("legacy Electron path escapes isolated checkout")
+    legacy_title=legacy_document_title(app)
     legacy_version=json.loads((app/"package.json").read_text(encoding="utf-8"))["version"]
     electron_version=json.loads((app/"node_modules"/"electron"/"package.json").read_text(encoding="utf-8"))["version"]
     preview,fixture,preview_meta=inspect_preview_artifacts(args)
@@ -108,7 +192,8 @@ def inspect_artifacts(args):
                 raise RuntimeError("legacy Electron executable is not native x64 ELF")
     return app, electron, preview, fixture, {
         "legacy":{"commit":legacy_rev,"appVersion":legacy_version,"electronVersion":electron_version,
-                   "executableSha256":digest(electron),"build":"pinned default Workbench"},
+                   "executableSha256":digest(electron),"build":"pinned default Workbench",
+                   "nativeDocumentTitle":legacy_title},
         "wails":preview_meta,
     }
 
@@ -141,6 +226,12 @@ def launch_spec(args, artifacts, variant, tmp):
         subprocess.run([str(fixture),str(tmp/"config"),"light"],env=env,cwd=tmp/"work",
                        check=True,timeout=25,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         return [str(preview)],env,"OpenBrowser (migration preview)"
+    # Check the exact same known rendered title again before every legacy
+    # launch. NativeLinux and the Windows HWND adapter both retain their
+    # strict PID / unique visible window / exact title checks.
+    title=legacy_document_title(app)
+    if meta["legacy"].get("nativeDocumentTitle")!=title:
+        raise RuntimeError(LEGACY_TITLE_ERROR)
     root=tmp/"legacy-data"
     env.update(OPENBROWSER_USER_DATA=str(root),OPENBROWSER_MASTER_KEY=secrets.token_hex(32),
                OPENBROWSER_API_PORT="0",OPENBROWSER_RENDERER="workbench",OPENBROWSER_ROXY_UI="1")
@@ -152,7 +243,7 @@ def launch_spec(args, artifacts, variant, tmp):
     if sys.platform=="linux":
         flags.append("--ozone-platform=x11")
     # No --no-sandbox, --disable-setuid-sandbox, or equivalent.
-    return [str(electron),*flags,str(app)],env,"OpenBrowser v"+meta["legacy"]["appVersion"]
+    return [str(electron),*flags,str(app)],env,title
 
 
 def open_native(proc,title):

@@ -9,6 +9,7 @@ REASONS = (
     "legacy checkout is not the pinned baseline",
     "preview-only native run refuses a legacy launch",
     "legacy tracked sources modified",
+    "legacy Workbench native document title provenance mismatch",
     "pre-build the pinned default legacy Workbench and Electron dependencies",
     "legacy Electron path escapes isolated checkout",
     "preview checkout has tracked modifications (build a pinned commit)",
