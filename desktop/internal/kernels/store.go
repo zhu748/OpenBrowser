@@ -294,6 +294,9 @@ func (s *Store) CheckedExecutable(ctx context.Context, ref InstallRef) (string, 
 	if e != nil {
 		return "", e
 	}
+	if _, e = s.checkInstalledLaunchPath(ctx, m); e != nil {
+		return "", e
+	}
 	name, _ := refName(ref)
 	return filepath.Join(s.dir, "versions", name, "payload", filepath.FromSlash(m.Executable)), nil
 }

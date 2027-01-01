@@ -32,3 +32,61 @@ OPENBROWSER_LIVE_KERNEL_CATALOG=1 go test -v -count=1 -run TestLiveCatalogAndCac
 ~~~
 
 For the optional live test, set `OPENBROWSER_LIVE_KERNEL_CACHE` and `OPENBROWSER_LIVE_KERNEL_STORE` to absolute, private **disposable** directories to additionally verify/install Chromium. Set `OPENBROWSER_LIVE_KERNEL_CAMOUCAT=1` to include the large Camoucat archive explicitly. Use at least 8 GiB free space for the observed Linux pair; additional old generations require more. Do not point these at existing user profiles. These smoke checks validate download, install and architecture, not runtime compatibility, signatures, Windows permissions, visual fidelity or performance.
+
+## Windows Chromium private-assembly path gate
+
+Microsoft's ordinary Win32 MAX_PATH budget is 260 UTF-16 code units **including
+NUL**. Long-path support is API/application-specific, not a reason to assume the
+Chromium loader can resolve side-by-side (SxS) assemblies at arbitrary paths.
+For Fingerprint Chromium's verified Windows portable generation,
+Store.CheckLaunchPath(ctx, ref) inspects the actual selected executable and
+version assembly manifest in its adjacent or version-named directory; it
+checks the manifest identity and declared files (including chrome_elf.dll),
+and measures canonical executable and relevant present package paths. It also
+counts the documented language-neutral private assembly probe patterns
+(<appdir>/<version>.dll/.manifest and
+<appdir>/<version>/<version>.dll/.manifest), explicitly labeled hypothetical
+when absent. The path gate conservatively refuses actual or potential probe
+paths exceeding the legacy budget. A hypothetical probe might not be reached
+by the loader when an earlier probe succeeds; that conservative refusal is
+not proof the particular path would have failed on every Windows machine.
+Unknown package layouts and other OS/kernel families are clearly marked
+unknown/not-applicable instead of certified. Passing this gate does not prove
+activation, localized assembly probing, OS loader behavior, or runtime safety.
+
+CheckedExecutable invokes the same gate after full integrity verification.
+ErrLaunchPathTooLong is a typed launch-path suitability error and does not mark
+the generation corrupt. It reports required shortening and distinguishes actual
+package paths from hypothetical probes. No kernel directory, digest identity,
+manifest, Windows registry or WinSxS contents is changed by this diagnostic.
+
+When a shorter root is needed, the application must explicitly provide an
+application-owned shorter private per-user kernel install location before
+reinstalling/revalidating the identical official release there. Keep the old
+verified generation and any data-directory/pin references until separately
+authorized migration/cleanup. No implicit relocation or short-name alias
+creation is implemented here. Do not use shared or untrusted directories,
+disable verification, rewrite the package manifest, or rely on long-path
+registry changes.
+
+Evidence: the exact SHA-256 verified Windows Chromium 158.0.8127.107 portable
+ZIP was inspected (c075b5a28cb07cf1729bd3d85768c8839b839b4202d70e50a030ac41b367056f).
+Its selected chrome.exe, version-named assembly manifest and chrome_elf.dll
+are in the same vendor subdirectory. Deep-path native smoke reported
+SideBySide; the shorter runner-owned path subsequently passed native process
+launch. This is evidence to reduce path risk, not a proof of the exact
+Windows internal error threshold. For fresh SxS failures gather sxstrace and
+Application log on the disposable host.
+
+References:
+- [Microsoft path-length limitation](https://learn.microsoft.com/en-us/windows/win32/fileio/maximum-file-path-limitation)
+- [Microsoft assembly searching sequence](https://learn.microsoft.com/en-us/windows/win32/sbscs/assembly-searching-sequence)
+- [Chromium version assembly design](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/chrome/app/version_assembly/README)
+- [Official sxstrace diagnostic guidance](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/sxstrace)
+
+The optional static regression runs on Linux or Windows with
+OPENBROWSER_WINDOWS_ASSEMBLY_ZIP pointing at the exact official 158 ZIP
+above; it verifies the full SHA-256, uses the normal safe extractor, identifies
+the Windows PE executable and checks actual layout path budgets without running
+the browser. The native Windows-only synthetic test verifies the public
+CheckedExecutable gate independently of real browser binaries.
