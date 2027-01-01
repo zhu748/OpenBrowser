@@ -105,7 +105,7 @@ class ReceiptTests(unittest.TestCase):
             p.update(status="incomplete", failurePhase=PREP[1], failureCode=code)
             p["phases"] = p["phases"][:2]
             p["phases"][1]["passed"] = False
-        for safe in ("catalog_http_forbidden", "catalog_rate_limited", "catalog_metadata_json", "catalog_empty_release_pages", "exact_asset_sha256_mismatch"):
+        for safe in ("catalog_http_forbidden", "catalog_rate_limited", "catalog_release_changed", "catalog_metadata_json", "catalog_empty_release_pages", "exact_asset_sha256_mismatch"):
             code, report = self.run_finalizer(lambda p,r: failure(p,safe), gate_failure="PREPARATION", omit_runtime=True)
             self.assertEqual(code,0)
             self.assertEqual(report['prepare']['failureCode'],safe)

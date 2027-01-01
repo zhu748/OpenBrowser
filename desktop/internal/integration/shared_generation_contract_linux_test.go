@@ -356,6 +356,7 @@ func TestSharedGenerationReleaseSelectionFailureClassification(t *testing.T) {
 		{name: "actual empty pages", obs: kernels.CatalogObservation{Pages: 1}, want: "catalog_empty_release_pages"},
 		{name: "filtered rows", obs: kernels.CatalogObservation{Pages: 1, ReleaseRows: 5}, want: "catalog_no_eligible_versions"},
 		{name: "rate limited", err: kernels.ErrCatalogRateLimited, want: "catalog_rate_limited"},
+		{name: "conflicting official pages", err: kernels.ErrCatalogReleaseChanged, want: "catalog_release_changed"},
 		{name: "unclassified transport text", err: errors.New("catalog_rate_limited https://secret.invalid/token"), want: "catalog_unclassified"},
 		{name: "duplicate tag", rows: []kernels.Version{v, v}, want: "exact_tag_ambiguous"},
 		{name: "exact success", rows: []kernels.Version{v}, want: ""},
