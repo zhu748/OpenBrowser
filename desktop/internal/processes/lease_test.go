@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -98,5 +99,52 @@ func TestStoppedLeaseRejectsMarkerLinkSpecialAndOutsideRoot(t *testing.T) {
 	}
 	if err := guard.Close(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestStoppedLeasePinsExactRootInodeAndRechecksRecovery(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "profile")
+	if e := os.Mkdir(dir, 0700); e != nil {
+		t.Fatal(e)
+	}
+	guard, e := AcquireStoppedDataLease(root, dir)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer guard.Close()
+	if e = guard.Validate(); e != nil {
+		t.Fatal(e)
+	}
+	if e = guard.Root().WriteFile(pendingMarker, []byte("synthetic unresolved"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if e = guard.Validate(); !errors.Is(e, ErrRecoveryRequired) {
+		t.Fatal(e)
+	}
+	if e = guard.Root().Remove(pendingMarker); e != nil {
+		t.Fatal(e)
+	}
+	if e = guard.Validate(); e != nil {
+		t.Fatal(e)
+	}
+	if runtime.GOOS != "windows" {
+		if e = os.Rename(filepath.Join(dir, leaseName), filepath.Join(root, "old-lease")); e != nil {
+			t.Fatal(e)
+		}
+		other, e := AcquireStoppedDataLease(root, dir)
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer other.Close()
+		if e = guard.Validate(); !errors.Is(e, ErrLeaseChanged) {
+			t.Fatal("replacement lock was accepted", e)
+		}
+	}
+	if e = guard.Close(); e != nil {
+		t.Fatal(e)
+	}
+	if e = guard.Validate(); !errors.Is(e, ErrLeaseChanged) {
+		t.Fatal(e)
 	}
 }

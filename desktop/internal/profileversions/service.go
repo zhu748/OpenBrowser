@@ -117,7 +117,7 @@ func (s *Service) StageRollback(ctx context.Context, id string, revision uint64,
 		if !exactBackup(m, v) {
 			return ErrInvalid
 		}
-		result, e = tx.StageHistoricalRestore(backupID)
+		result, e = tx.StageHistoricalRestore(m)
 		if e == nil && result.Backup != m {
 			return ErrInvalid
 		}
@@ -176,9 +176,9 @@ func (s *Service) apply(ctx context.Context, id string, revision uint64, target 
 		}
 		var proof *profilebackup.CandidateProof
 		if older {
-			proof, e = tx.PopulateStagedRestore(candidate, stageID)
+			proof, e = tx.PopulateStagedRestore(candidate, *receipt.Stage)
 		} else {
-			proof, e = tx.PopulateSnapshot(candidate, receipt.Backup.ID)
+			proof, e = tx.PopulateSnapshot(candidate, receipt.Backup)
 		}
 		if e != nil {
 			return e
@@ -200,6 +200,12 @@ func (s *Service) apply(ctx context.Context, id string, revision uint64, target 
 		}
 		var proofErr error
 		next, e := s.db.CommitGeneration(candidate, func(dir string) error { proofErr = proof.Validate(dir); return proofErr })
+		if errors.Is(e, profiledb.ErrPublicationUnconfirmed) {
+			// A transaction may have crossed the metadata rename boundary but
+			// no authoritative visible state receipt could be established.
+			receipt.State = "publication_unconfirmed"
+			return e
+		}
 		if e != nil && !errors.Is(e, profiledb.ErrDurabilityUncertain) {
 			if proofErr != nil {
 				return errors.Join(e, proofErr)

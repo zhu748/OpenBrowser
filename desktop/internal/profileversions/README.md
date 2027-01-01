@@ -41,10 +41,15 @@ directory swap:
    the just-snapshotted current data (update) or the old staged payload
    (rollback). Source directories, sealed backup and staged restore remain
    untouched. No arbitrary destination is accepted; the profile DB owns
-   the opaque candidate capability.
+   the opaque candidate capability; verify its held exact directory before
+   writing any data. Recheck the full selected stage receipt, not just the
+   target kernel or stage ID.
 4. Reverify both installed generations; under the DB commit lock, rehash
    the candidate and still-stopped current data against their respective
-   sealed snapshots. Validate source/candidate directory identity, flush
+   sealed snapshots. Reconcile the still-visible fresh mandatory backup,
+   plus the exact selected historical backup and stage for rollback; a cached
+   manifest alone is not evidence of a usable backup. Validate source and
+   candidate directory and stopped lease identity, flush
    new data and directories, and atomically commit one record containing
    new version, exact archive digest, new data-directory ID and incremented
    revision, retiring the old data-directory ID. No directory removal or
@@ -52,8 +57,11 @@ directory swap:
 5. Return an explicit receipt. not_published means the old profile remains
    selected (a backup or unreferenced candidate may exist). published means
    the metadata pointer committed. published_unconfirmed accompanies the
-   database's post-publication durability error; reconcile authoritative
-   metadata after restart, never blindly repeat activation.
+   database's post-publication durability error when the actual visible
+   receipt remains known. publication_unconfirmed means a rename boundary
+   may have been crossed but no authoritative visible receipt was proved.
+   Reconcile authoritative metadata after restart, never blindly repeat
+   activation.
 
 Crash before publication leaves original selected directory and pin unchanged.
 An abandoned candidate may contain a complete or partial copy, but is never
@@ -80,7 +88,9 @@ From the desktop module:
 Synthetic Linux tests cover update; rollback staging with no activation; later
 explicit rollback preserving old and newer data; invalid/downgrade/family/
 unknown-prerelease controls; actual process lease; stale revision; candidate
-or current data tampering; and abrupt subprocess exit at six boundaries in
+or current data tampering; detached source and unapproved candidate; missing
+mandatory backup at commit; exact historical stage substitution; and abrupt
+subprocess exit at six boundaries in
 BOTH update and rollback: validated, backup published, candidate reserved,
 populated, immediately before pointer publication, and after publication.
 After each interruption tests reopen the actual database and check the chosen

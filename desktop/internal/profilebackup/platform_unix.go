@@ -20,6 +20,9 @@ func lock(f *os.File) error {
 func openRegular(root *os.Root, name string) (*os.File, error) {
 	return root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
 }
+func openStoreLock(root *os.Root, name string) (*os.File, error) {
+	return root.OpenFile(name, os.O_CREATE|os.O_RDWR|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0600)
+}
 func syncDir(root *os.Root, name string) error {
 	f, e := root.Open(name)
 	if e != nil {

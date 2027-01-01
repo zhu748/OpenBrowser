@@ -23,6 +23,9 @@ func lock(f *os.File) error {
 	return e
 }
 func openRegular(root *os.Root, name string) (*os.File, error) { return root.Open(name) }
+func openStoreLock(root *os.Root, name string) (*os.File, error) {
+	return root.OpenFile(name, os.O_CREATE|os.O_RDWR, 0600)
+}
 
 // Mode bits do not represent ACLs on Windows. Directory sync is not exposed
 // by portable Go; this package claims Windows file flush, not power-loss durability.

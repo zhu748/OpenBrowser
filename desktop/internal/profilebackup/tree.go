@@ -76,7 +76,7 @@ func walk(ctx context.Context, src, dst *os.Root, skipLease bool) (treeInfo, err
 		return result, e
 	}
 	var directories []string
-	err := fs.WalkDir(src.FS(), ".", func(name string, d fs.DirEntry, err error) error {
+	err := boundedWalk(ctx, src, maxEntries+2, func(name string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -197,7 +197,11 @@ func walk(ctx context.Context, src, dst *os.Root, skipLease bool) (treeInfo, err
 func usage(ctx context.Context, r *os.Root, limit int64) (int64, error) {
 	var sum int64
 	entries := 0
-	e := fs.WalkDir(r.FS(), ".", func(p string, d fs.DirEntry, e error) error {
+	base, e := r.Stat(".")
+	if e != nil {
+		return 0, e
+	}
+	e = boundedWalk(ctx, r, maxEntries*10, func(p string, d fs.DirEntry, e error) error {
 		if e != nil {
 			return e
 		}
@@ -212,7 +216,7 @@ func usage(ctx context.Context, r *os.Root, limit int64) (int64, error) {
 		if e != nil {
 			return e
 		}
-		if !fi.IsDir() && !fi.Mode().IsRegular() {
+		if !sameFilesystem(base, fi) || (!fi.IsDir() && !fi.Mode().IsRegular()) {
 			return ErrUnsafe
 		}
 		if sum > limit-allocationOverhead {

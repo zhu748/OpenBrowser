@@ -2,7 +2,7 @@ package profilebackup
 
 import (
 	"context"
-	"io/fs"
+	"errors"
 )
 
 type InventoryEntry struct {
@@ -20,7 +20,11 @@ func (s *Store) Inventory(ctx context.Context) ([]InventoryEntry, error) {
 		return nil, e
 	}
 	defer release()
-	entries, e := fs.ReadDir(r.FS(), snapshotDir)
+	collection, e := r.collection(snapshotDir)
+	if e != nil {
+		return nil, e
+	}
+	entries, e := boundedReadDir(ctx, collection, ".", maxEntries)
 	if e != nil {
 		return nil, e
 	}
@@ -33,14 +37,23 @@ func (s *Store) Inventory(ctx context.Context) ([]InventoryEntry, error) {
 			continue
 		}
 		v := InventoryEntry{ID: entry.Name()}
-		m, payload, err := snapshot(r, v.ID)
+		m, copied, err := snapshot(r, v.ID)
 		if err != nil {
-			v.Diagnostic = err.Error()
+			v.Diagnostic = "backup metadata unavailable"
+			for _, known := range []error{ErrInvalid, ErrUnsafe, ErrChanged, ErrCapacity, ErrIntegrity} {
+				if errors.Is(err, known) {
+					v.Diagnostic = known.Error()
+					break
+				}
+			}
 		} else {
-			_ = payload.Close()
+			copied.close()
 			v.Manifest = &m
 		}
 		result = append(result, v)
 	}
-	return result, nil
+	if e = r.validate(); e != nil {
+		return nil, e
+	}
+	return result, ctx.Err()
 }

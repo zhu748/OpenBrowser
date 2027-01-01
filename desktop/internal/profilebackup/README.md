@@ -14,7 +14,10 @@ launched, and tests exclusively use synthetic profiles.
   archive, data-directory ID and optimistic revision. It acquires the
   **same operating-system file lease** as browser process admission via
   `processes.AcquireStoppedDataLease`, refuses unresolved recovery markers,
-  and retains the lease through all copying and publication. The calling App
+  borrows that lease's pinned data directory, and retains the lease through
+  all copying and publication. The visible data directory and exact lock
+  inode are checked before/after copy and publication; a replacement cannot
+  be mistaken for the stopped source. The calling App
   must retain its profile-operations mutex around this call and any subsequent
   metadata update. A successful backup by itself is not authorization to change
   versions.
@@ -50,19 +53,26 @@ not arbitrary ACLs, extended attributes, mount topology or original timestamps.
 POSIX regular files and directories are flushed before publication and parent
 directories are flushed after rename. Windows regular file flushes are used;
 Windows ACL inheritance and power-loss durability need native verification.
-A post-publication sync error is reported as `ErrDurabilityUncertain` with the
-published receipt. The app should reconcile state, not pretend publication
-failed or silently retry.
+A backup operation pins the app directory, backup root, published collections,
+and exact quota-lock identity, and verifies a stage's own directory and payload
+identity and sealed receipt at publication. A post-publication sync error is
+reported as `ErrDurabilityUncertain` only when the visible published receipt
+can still be confirmed. A substituted/detached publication or damaged receipt
+after rename reports `ErrPublicationUnconfirmed` without a success receipt.
+The app should reconcile state, not pretend publication failed or silently retry.
 
-Limits: up to 100,000 entries, 8 GiB per file and 16 GiB per payload; total
+Limits: up to 100,000 entries, 8 GiB per file and 16 GiB per payload; directory
+enumeration reads bounded batches before sorting, so cancellation and entry
+limits apply even to a single unusually large directory. Total
 backup area (including staged restores and interrupted copies) up to 32 GiB
 under conservative byte/entry accounting. Preflight requires estimated new
 copy allocation plus 256 MiB free reserve. The store serializes write work and
 uses a separate OS lock for quota accounting; the operating system may still
 report disk-full while another program writes. On failure, the current operation
-never publishes a partial directory. Unexpected interruption may leave a
-private `.stage-...` directory charged against quota, but it is never exposed
-as a completed backup. There is intentionally no automatic deletion here.
+never knowingly publishes a partial directory. Failure/interruption after
+stage creation may leave a private `.stage-...` directory charged against
+quota, but it is never exposed as a completed backup. Ambiguous names and
+unrecognized contents are retained for review; there is no automatic deletion.
 
 Run from the desktop module:
 ```sh
@@ -77,5 +87,7 @@ The Linux tests cover actual lease conflict and unresolved recovery, immutable
 profile identity, stale or cross-profile restore refusal, byte verification,
 metadata and auxiliary-file corruption, private permission checks,
 non-clobbering staged copies, quota/preflight, cancellation, symlink/hardlink
-refusal and injected post-publication flush failure. Cross-compilation is not a
+refusal, detached root/collection/source/lease and swapped stage rejection,
+bounded listing, known post-rename durability vs unconfirmed publication,
+and cancellation after known publication. Cross-compilation is not a
 native runtime or crash-recovery certification.

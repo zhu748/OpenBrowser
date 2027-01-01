@@ -24,15 +24,16 @@ const (
 )
 
 var (
-	ErrInvalid             = errors.New("invalid preview backup request")
-	ErrUnsafe              = errors.New("backup source contains an unsafe entry")
-	ErrChanged             = errors.New("backup data changed during verification")
-	ErrCapacity            = errors.New("profile backup exceeds local storage limits")
-	ErrIntegrity           = errors.New("preview backup integrity verification failed")
-	ErrDurabilityUncertain = errors.New("backup copy published; disk durability could not be confirmed")
-	identifier             = regexp.MustCompile(`^[0-9a-f]{32}$`)
-	digestPattern          = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	versionPattern         = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._+-]{0,119}$`)
+	ErrInvalid                = errors.New("invalid preview backup request")
+	ErrUnsafe                 = errors.New("backup source contains an unsafe entry")
+	ErrChanged                = errors.New("backup data changed during verification")
+	ErrCapacity               = errors.New("profile backup exceeds local storage limits")
+	ErrIntegrity              = errors.New("preview backup integrity verification failed")
+	ErrDurabilityUncertain    = errors.New("backup copy published; disk durability could not be confirmed")
+	ErrPublicationUnconfirmed = errors.New("backup publication could not be confirmed; reconcile before retrying")
+	identifier                = regexp.MustCompile(`^[0-9a-f]{32}$`)
+	digestPattern             = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	versionPattern            = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._+-]{0,119}$`)
 )
 
 type Manifest struct {
