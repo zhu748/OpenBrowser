@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState,type FormEvent,type ReactNode} from 'react';
 import {issueCodes,parseMigrationSelection,reportKeys,summaryKeys,type GroupPlan,type MigrationBinding,type MigrationPlan,type ProfilePlan} from './model';
+import {MetadataSQLiteCheckPanel} from './MetadataSQLiteCheckPanel';
 import {GroupApplyPanel} from './GroupApplyPanel';
 import {ProfileApplyPanel} from './ProfileApplyPanel';
 import {eligibleSources,supportsProfileApply} from './profileApply';
@@ -47,6 +48,7 @@ export function MigrationPage({binding,locale,onBusyChange}:MigrationPageProps){
   const [selection,setResult]=useState<Result>({phase:'idle'}),[confirmed,setConfirmed]=useState(false);
   const [groupBusy,setGroupBusy]=useState(false),groupPending=useRef(false);
   const [profileBusy,setProfileBusy]=useState(false),profilePending=useRef(false);
+  const [checkBusy,setCheckBusy]=useState(false),checkPending=useRef(false);
   const [groupReview,setGroupReview]=useState(false),groupHeld=useRef(false);
   const [profileReview,setProfileReview]=useState(false),profileHeld=useRef(false);
   const pending=useRef(false),generation=useRef(0),notify=useRef(onBusyChange);notify.current=onBusyChange;
@@ -59,7 +61,7 @@ export function MigrationPage({binding,locale,onBusyChange}:MigrationPageProps){
     return ()=>{generation.current++;if(pending.current){pending.current=false;notify.current?.(false)}};
   },[binding]);
   const select=async(e:FormEvent)=>{
-    e.preventDefault();if(!available||!binding||!confirmed||pending.current||groupPending.current||profilePending.current)return;
+    e.preventDefault();if(!available||!binding||!confirmed||pending.current||groupPending.current||profilePending.current||checkPending.current)return;
     const ticket=++generation.current;
     pending.current=true;setConfirmed(false);setResult({phase:'busy'});notify.current?.(true);
     try{
@@ -71,7 +73,7 @@ export function MigrationPage({binding,locale,onBusyChange}:MigrationPageProps){
     }catch{if(generation.current===ticket)setResult({phase:'failed'})}
     finally{if(generation.current===ticket){pending.current=false;notify.current?.(false)}}
   };
-  const busy=result.phase==='busy',locked=busy||groupBusy||profileBusy;
+  const busy=result.phase==='busy',locked=busy||groupBusy||profileBusy||checkBusy;
   const nativeGroups=bindingCurrent&&supportsGroupApply(binding)?binding:undefined;
   const nativeProfiles=bindingCurrent&&supportsProfileApply(binding)?binding:undefined;
   const groupCopy=groupApplyLabels(locale),profileCopy=profileApplyLabels(locale);
@@ -79,21 +81,24 @@ export function MigrationPage({binding,locale,onBusyChange}:MigrationPageProps){
   const profileBusyChanged=(value:boolean)=>{profilePending.current=value;setProfileBusy(value);notify.current?.(pending.current||value||groupPending.current)};
   const groupReviewChanged=(value:boolean)=>{groupHeld.current=value;setGroupReview(value)};
   const profileReviewChanged=(value:boolean)=>{profileHeld.current=value;setProfileReview(value)};
-  const canStartGroup=()=>!pending.current&&!profilePending.current&&!profileHeld.current;
-  const canStartProfile=()=>!pending.current&&!groupPending.current&&!groupHeld.current;
+  const checkBusyChanged=(value:boolean)=>{checkPending.current=value;setCheckBusy(value)};
+  const canStartCheck=()=>!pending.current&&!groupPending.current&&!profilePending.current&&!groupHeld.current&&!profileHeld.current;
+  const canStartGroup=()=>!checkPending.current&&!pending.current&&!profilePending.current&&!profileHeld.current;
+  const canStartProfile=()=>!checkPending.current&&!pending.current&&!groupPending.current&&!groupHeld.current;
   return <section className="ob-migration" aria-labelledby="ob-mi-title" aria-busy={locked}>
-    <header className="ob-mi-header"><h1 id="ob-mi-title">{t.title}</h1>{result.phase!=='idle'&&!busy&&<button className="ob-mi-btn" type="button" disabled={locked} onClick={()=>{if(groupPending.current||profilePending.current||pending.current)return;setConfirmed(false);setResult({phase:'idle'})}}>{t.clear}</button>}</header>
+    <header className="ob-mi-header"><h1 id="ob-mi-title">{t.title}</h1>{result.phase!=='idle'&&!busy&&<button className="ob-mi-btn" type="button" disabled={locked} onClick={()=>{if(groupPending.current||profilePending.current||pending.current||checkPending.current)return;setConfirmed(false);setResult({phase:'idle'})}}>{t.clear}</button>}</header>
     <p className="ob-mi-muted">{nativeProfiles?profileCopy.preview+(nativeGroups?' '+groupCopy.preview:''):nativeGroups?groupCopy.preview:t.description}</p><form className="ob-mi-card ob-mi-choice" onSubmit={select}>
       <p>{t.scope}</p>
       <label htmlFor="ob-mi-confirm"><input id="ob-mi-confirm" type="checkbox" checked={bindingCurrent&&confirmed} disabled={!available||locked} onChange={e=>setConfirmed(e.target.checked)}/><span>{t.confirm}</span></label>
       <div className="ob-mi-actions"><button className="ob-mi-btn ob-mi-primary" type="submit" disabled={!available||!confirmed||locked}>{busy?t.busy:t.select}</button></div>
     </form>
+    <MetadataSQLiteCheckPanel binding={bindingCurrent?binding:undefined} locale={locale} externallyBusy={busy||groupBusy||profileBusy||groupReview||profileReview} canStart={canStartCheck} onBusyChange={checkBusyChanged}/>
     {!available&&<p role="status" className="ob-mi-notice">{t.unavailable}</p>}
     {busy&&<p role="status" className="ob-mi-notice">{t.busy}</p>}
     {result.phase==='cancelled'&&<p role="status" className="ob-mi-notice">{t.cancelled}</p>}
     {result.phase==='failed'&&<p role="alert" className="ob-mi-notice ob-mi-warning">{t.failed}</p>}
     {result.phase==='ready'&&<><PlanReview plan={result.plan} t={nativeProfiles?{...t,archiveNotice:profileCopy.planOnly,ready:groupCopy.planReady,digestNote:groupCopy.checksum}:nativeGroups?{...t,archiveNotice:groupCopy.only,ready:groupCopy.planReady,digestNote:groupCopy.checksum}:t}/>
-      {nativeGroups&&result.plan.summary.groupCandidates>0&&<GroupApplyPanel key={'groups:'+result.plan.sourceSHA256+result.plan.planSHA256} binding={nativeGroups} plan={result.plan} locale={locale} onBusyChange={groupBusyChanged} onReviewChange={groupReviewChanged} externallyBusy={profileBusy||profileReview} canStart={canStartGroup}/>}
-      {nativeProfiles&&eligibleSources(result.plan).length>0&&<ProfileApplyPanel key={'profile:'+result.plan.sourceSHA256+result.plan.planSHA256} binding={nativeProfiles} plan={result.plan} locale={locale} onBusyChange={profileBusyChanged} onReviewChange={profileReviewChanged} externallyBusy={groupBusy||groupReview} canStart={canStartProfile}/>}</>}
+      {nativeGroups&&result.plan.summary.groupCandidates>0&&<GroupApplyPanel key={'groups:'+result.plan.sourceSHA256+result.plan.planSHA256} binding={nativeGroups} plan={result.plan} locale={locale} onBusyChange={groupBusyChanged} onReviewChange={groupReviewChanged} externallyBusy={profileBusy||profileReview||checkBusy} canStart={canStartGroup}/>}
+      {nativeProfiles&&eligibleSources(result.plan).length>0&&<ProfileApplyPanel key={'profile:'+result.plan.sourceSHA256+result.plan.planSHA256} binding={nativeProfiles} plan={result.plan} locale={locale} onBusyChange={profileBusyChanged} onReviewChange={profileReviewChanged} externallyBusy={groupBusy||groupReview||checkBusy} canStart={canStartProfile}/>}</>}
   </section>;
 }

@@ -120,3 +120,21 @@ cancellation, both panel locks, exact confirmation and independent readback.
 They are **not** evidence of a native full migration or of running either
 browser. The Go boundary/store tests separately validate native transaction
 semantics; the feature remains preview-only.
+
+### 当前预览元数据的 SQLite 等价性检查（不是迁移）
+
+明确点击「检查当前预览元数据能否无损转为 SQLite」时，宿主仅在已有
+正常预览 profile store 已经打开的情况下，短暂复核原独占锁及当前固定
+metadata 文件的身份和完整摘要，保留独立描述符及有界字节；不调用打开服务
+或新建目录的路径。释放业务协调锁和 store 锁后，严格解码 schema-2 JSON，
+在内存 SQLite schema-1 候选中规范化编码，再独立检查完整性、外键、精确
+schema、完整原义及全部历史账本、编号高水位，随后重新复核同一 store 与
+原摘要/文件身份。每个应用最多一个转换，内部上下文限时；计算期间可离开
+迁移页面，不阻塞正常导航，迟到回复不显示在新页面。忙碌、来源变化、
+不可用、失败均不显示旧成功或臆造计数，从不自动重试。
+
+通过时只报告这一观察的聚合计数及结构版本，不返回名称、ID、摘要、路径、
+原始元数据、具体编号或 SQLite 数据。不检查 browser-data 内容、旧版数据、
+Cookie、凭据、浏览历史、独立标签库或其他存储，不写任何 SQLite 文件、临时
+sidecar、备份或生产元数据库。这不表示实际存储迁移、恢复演练或新库已启用。
+真实切换、可靠恢复、授权目标目录、平台持久性和运行兼容性仍需分别验证。
