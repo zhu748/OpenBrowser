@@ -5,7 +5,7 @@ Scope: isolated `refactor/wails-go-react` branch only. Existing production branc
 | User gate | Current status / evidence | Required next evidence |
 |---|---|---|
 | 1. React/TypeScript frontend | Partial: catalog/install and profile/group list slices | Translate remaining owned routes, menus, dialogs, themes, languages; test all states |
-| 2. Wails native desktop | Generated bindings and Windows PE cross-build verified; first Ubuntu native Wails build passed, Windows test gate failed | Actual Windows and Linux application startup/close and macOS where supported |
+| 2. Wails native desktop | Generated bindings and Windows PE cross-build verified; Ubuntu native Wails build and Windows real preview window startup/close passed on second CI checkpoint | Recheck newest commit; actual Linux and macOS application startup/close where supported |
 | 3. Go core backend | Partial: catalogs, installations, profile/group store, process supervision | Safe linking lifecycle, supported preferences, remaining functions |
 | 4. Existing UI & interactions | Native baseline CI captured 40 page screenshots per Windows/Ubuntu, 80 verified hashes, zero capture errors. New UI not certified | New native screenshot comparison at each viewport, UI state, language, theme; expand old baseline to modals and seeded states |
 | 5. Business feature parity | Partial only | Map legacy routes and preserve supported functionality; honest unavailable states |
@@ -24,7 +24,7 @@ Scope: isolated `refactor/wails-go-react` branch only. Existing production branc
 | 18. Full feature regression | Selected new unit/DOM and old storage test evidence | All supported feature routes, real native workflow and baseline issues separated |
 | 19. Multi-round code review | Independent audits reproduced/fixed concrete problems | Continue to no major defects across completed scope, record limitations |
 | 20. Remove redundant dependencies | Isolated new Go/React/Wails module avoids Electron runtime | After cutover only, evaluate and remove legacy runtime/dependencies against feature matrix |
-| 21. Windows installer & actual run | Preview PE cross-build; first Windows CI failed executable fixture cleanup before UI smoke | Build/install signed or explicitly labeled preview installer in clean Windows, actual launch |
+| 21. Windows installer & actual run | Preview PE cross-build; Windows actual preview window startup/close passed on second CI; installer not yet built | Build/install signed or explicitly labeled preview installer in clean Windows, actual launch |
 | 22. Other platforms | Linux actual archive verification and native Wails build; Go cross-compilation | Native builds and UI launches where environment supports them |
 | 23. Documentation | STATUS, module readmes, this matrix | Full architecture, setup and migration guidance, updated CI results |
 | 24. Performance & stability comparison | No claim yet; archive download/install timing is not old/new benchmark | Controlled identical hardware/data/workflows; separate host/browser resource use and repeated trials |
