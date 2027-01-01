@@ -42,7 +42,7 @@
   .kernel-page .km-acquire-grid > .km-card { min-block-size: 0; }
 }
 
-.km-capability-panel{border-top:1px solid var(--border-color,#dce1e8);margin:14px 16px 0;padding:12px 0;font-size:13px;line-height:1.5}
+.km-capability-panel{border-top:1px solid var(--km-border);margin:14px 16px 0;padding:12px 0;font-size:13px;line-height:1.5}
 .km-capability-panel .km-field-row{align-items:end;gap:12px}
 .km-capability-panel p{margin:8px 0;overflow-wrap:anywhere}
 .km-capability-panel ul{padding-inline-start:20px;margin:8px 0}
