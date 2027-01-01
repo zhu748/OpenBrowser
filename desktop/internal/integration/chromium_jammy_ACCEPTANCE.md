@@ -83,3 +83,16 @@ Chromium filename allowlist at the executable's directory. No raw unknown
 names, path salt, raw per-file hash, file contents, profile data or absolute
 paths are written. This is diagnosis only; the native lifecycle result
 remains failed when integrity does not match. Prior v1/v2 evidence is unchanged.
+
+Revision 4 specifically validates the ordinary Linux Chromium production
+cwd separation. Each native main process must point through its owned PID's
+cwd to a distinct, owner-only new reserved child of the synthetic profile,
+not to the kernel or the profile root. The same cwd inode and exact executable
+are checked throughout each seven-second live observation. After Stop, a
+stopped-data lease confirms that the exact scratch name is absent and no
+reserved workdir remains; the workdir name/profile pathname are not emitted.
+Both cycles must pass. A successful final receipt must independently observe
+zero changes in the original complete verified payload (root identity/mode/
+owner/mtime held, equal entry count, no content/metadata/inode changes), in
+addition to the authoritative final Store Verify. The v1/v2/v3 receipts are
+historical, separate results and are not replaced by this gate.

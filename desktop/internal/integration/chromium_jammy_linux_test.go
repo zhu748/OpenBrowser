@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -294,6 +295,26 @@ func jammyExactProcess(exe string, s processes.Status) bool {
 	return e == nil && os.SameFile(expected, observed)
 }
 
+// Observe only the exact supervised PID's cwd path/inode. Never log it.
+// The native main process must be in its unique managed child, not the
+// original verified executable directory or an existing profile directory.
+func jammyOwnedCwd(status processes.Status, profile string) (string, os.FileInfo, error) {
+	if !jammyRunning(status) {
+		return "", nil, errSharedLifecycle
+	}
+	proc := fmt.Sprintf("/proc/%d/cwd", status.PID)
+	name, e := os.Readlink(proc)
+	if e != nil || !filepath.IsAbs(name) || filepath.Dir(name) != profile || !processes.IsReservedSupervisorWorkdir(filepath.Base(name)) || !privateSharedDir(name) {
+		return "", nil, errSharedWorkspace
+	}
+	visible, e := os.Lstat(name)
+	held, h := os.Stat(proc)
+	if e != nil || h != nil || !visible.IsDir() || !os.SameFile(visible, held) {
+		return "", nil, errSharedWorkspace
+	}
+	return name, visible, nil
+}
+
 func TestLiveChromiumJammyShort(t *testing.T) {
 	if os.Getenv("OPENBROWSER_SHARED_GEN_RUNTIME") != "1" {
 		t.Skip("explicit fixed Chromium runtime")
@@ -306,7 +327,7 @@ func TestLiveChromiumJammyShort(t *testing.T) {
 	if err != nil {
 		t.Fatal("binary identity unconfirmed")
 	}
-	r, phase := jammyRecorder(t, out, "chromium-runtime.json", "ob-chromium-jammy-runtime-v3", id)
+	r, phase := jammyRecorder(t, out, "chromium-runtime.json", "ob-chromium-jammy-runtime-v4", id)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	phase("isolation_preflight", func() error { return guardSharedIsolation(ctx) })
@@ -448,8 +469,11 @@ func TestLiveChromiumJammyShort(t *testing.T) {
 	}()
 	profileID := "chromium-jammy-owned"
 	var previous processes.Status
+	var previousCwd string
 	for i := 1; i <= 2; i++ {
 		var started processes.Status
+		var workdir string
+		var workInfo os.FileInfo
 		phase(fmt.Sprintf("cycle_%d_isolation_preflight", i), func() error { return guardSharedIsolation(ctx) })
 		phase(fmt.Sprintf("cycle_%d_previous_owned_status", i), func() error {
 			current, ok := manager.Status(profileID)
@@ -496,6 +520,26 @@ func TestLiveChromiumJammyShort(t *testing.T) {
 			}
 			return nil
 		})
+		phase(fmt.Sprintf("cycle_%d_owned_private_cwd", i), func() error {
+			s, ok := manager.Status(profileID)
+			if !ok || !sharedSameInstance(started, s) {
+				return errSharedLifecycle
+			}
+			var e error
+			workdir, workInfo, e = jammyOwnedCwd(s, dir)
+			// A new unique pathname each launch, proven against the live pid.
+			// Inodes may be reused after a confirmed deletion; don't require
+			// numeric inode uniqueness beyond simultaneously held identities.
+			if e != nil || workdir == previousCwd {
+				return errSharedWorkspace
+			}
+			if previousCwd != "" {
+				if _, err := os.Lstat(previousCwd); !errors.Is(err, os.ErrNotExist) {
+					return errSharedWorkspace
+				}
+			}
+			return nil
+		})
 		phase(fmt.Sprintf("cycle_%d_observed_owned_live", i), func() error {
 			end := time.Now().Add(7 * time.Second)
 			// Observe the exact executable inode in the owned leader throughout.
@@ -506,6 +550,10 @@ func TestLiveChromiumJammyShort(t *testing.T) {
 						r.observeDiagnostics(i, s)
 					}
 					return errSharedLifecycle
+				}
+				cwd, info, e := jammyOwnedCwd(s, dir)
+				if e != nil || cwd != workdir || !os.SameFile(info, workInfo) {
+					return errSharedWorkspace
 				}
 				if !time.Now().Before(end) {
 					return guardSharedIsolation(ctx)
@@ -535,8 +583,56 @@ func TestLiveChromiumJammyShort(t *testing.T) {
 			if e != nil || len(entries) == 0 {
 				return errSharedLifecycle
 			}
+			return nil
+		})
+		phase(fmt.Sprintf("cycle_%d_owned_cwd_cleanup", i), func() error {
+			if e := identity(); e != nil {
+				return e
+			}
+			l, e := processes.AcquireStoppedDataLease(dataRoot, dir)
+			if e != nil {
+				return e
+			}
+			defer l.Close()
+			held, e := l.Root().Stat(".")
+			if e != nil || !os.SameFile(held, original) {
+				return errJammyProfileIdentity
+			}
+			if _, e = l.Root().Lstat(filepath.Base(workdir)); !errors.Is(e, os.ErrNotExist) {
+				return errSharedLifecycle
+			}
+			f, e := l.Root().Open(".")
+			if e != nil {
+				return e
+			}
+			count := 0
+			for {
+				names, re := f.Readdirnames(min(64, 257-count))
+				count += len(names)
+				if count > 256 || re != nil && !errors.Is(re, io.EOF) {
+					_ = f.Close()
+					return errSharedLifecycle
+				}
+				for _, name := range names {
+					if processes.IsReservedSupervisorWorkdir(name) {
+						_ = f.Close()
+						return errSharedLifecycle
+					}
+				}
+				if errors.Is(re, io.EOF) {
+					break
+				}
+				if len(names) == 0 {
+					_ = f.Close()
+					return errSharedLifecycle
+				}
+			}
+			if e = errors.Join(f.Close(), l.Validate(), l.Close()); e != nil {
+				return e
+			}
 			r.CyclesCompleted++
 			previous = started
+			previousCwd = workdir
 			return nil
 		})
 	}
@@ -559,6 +655,16 @@ func TestLiveChromiumJammyShort(t *testing.T) {
 	})
 	r.CleanupConfirmed = true
 	phase("isolation_postflight", func() error { return guardSharedIsolation(ctx) })
+	phase("readonly_payload_unchanged_postflight", func() error {
+		c, done := context.WithTimeout(ctx, 12*time.Second)
+		defer done()
+		diff := baseline.diff(c, payload)
+		r.PayloadDifference = &diff
+		if !jammyTreeUnchanged(diff) {
+			return errJammyTreeSnapshot
+		}
+		return nil
+	})
 	r.Status = "passed"
 }
 

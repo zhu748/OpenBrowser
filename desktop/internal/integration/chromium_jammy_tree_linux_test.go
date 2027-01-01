@@ -395,6 +395,12 @@ func (s *jammyTreeSnapshot) diff(ctx context.Context, payload string) jammyTreeD
 	return d
 }
 
+func jammyTreeUnchanged(d jammyTreeDiff) bool {
+	return d.Status == "observed" && d.RootIdentityConfirmed && !d.RootModeChanged && !d.RootOwnerChanged && !d.RootMtimeChanged &&
+		d.BeforeEntries == d.AfterEntries && d.Added == 0 && d.Removed == 0 && d.KindChanged == 0 && d.ModeChanged == 0 && d.OwnerChanged == 0 &&
+		d.SizeChanged == 0 && d.ExistingRegularBytesChanged == 0 && d.LinkTargetChanged == 0 && d.MtimeChanged == 0 && d.InodeChanged == 0 &&
+		d.DirectoryInodeChanged == 0 && d.AddedRegularContentsNotRead == 0 && len(d.Details) == 0 && !d.DetailsTruncated
+}
 func TestChromiumJammyReadonlyTreeDifference(t *testing.T) {
 	ctx := context.Background()
 	p := t.TempDir()
@@ -420,6 +426,9 @@ func TestChromiumJammyReadonlyTreeDifference(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer s.root.Close()
+	if d := s.diff(ctx, p); !jammyTreeUnchanged(d) {
+		t.Fatal("initial readonly tree not unchanged")
+	}
 	if e := os.WriteFile(filepath.Join(p, "chrome"), []byte("BBBB"), 0600); e != nil {
 		t.Fatal(e)
 	}
