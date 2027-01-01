@@ -12,6 +12,8 @@ import {activeStatus} from './processData';
 import {VersionManager} from './VersionManager';
 import {supportsVersionManagement} from './versionData';
 import {versionLabels} from './versionLabels';
+import {backupLabels} from './backupLabels';
+import {supportsManualBackup} from './manualBackup';
 import {EmptyProfileIllustration} from './EmptyProfileIllustration';
 import {canSetFavorite,knowsFavorites,sameObservedProfile} from './favorite';
 import {favoriteLabels} from './favoriteLabels';
@@ -62,7 +64,7 @@ export function ProfileGroupPage(props:ProfileGroupPageProps) {
   return active||visited?<RecordSection key={props.section} {...props} metadata={view} processes={processes} handledCreateRequest={handledCreateRequest}/>:null;
 }
 function RecordSection({binding,section,locale,onMutationBusyChange,processes,createProfileRequest,metadata,handledCreateRequest}:ProfileGroupPageProps&{processes:ProcessController;metadata:SnapshotController;handledCreateRequest:RefObject<number>}){
-  const t=labels(locale),m=mutationLabels(locale),pt=processLabels(locale),vt=versionLabels(locale),ft=favoriteLabels(locale),rt=remarkLabels(locale);
+  const t=labels(locale),m=mutationLabels(locale),pt=processLabels(locale),vt=versionLabels(locale),bt=backupLabels(locale),ft=favoriteLabels(locale),rt=remarkLabels(locale);
   const {snapshot,phase,refresh}=metadata;
   const [draft,setDraft]=useState(''), [query,setQuery]=useState('');
   const [groupSelection,setGroupSelection]=useState<string|null>(null),[favoritesOnly,setFavoritesOnly]=useState(false);
@@ -73,7 +75,10 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
   const [detail,setDetail]=useState<Group|null>(null);
   const [editor,setEditor]=useState<DraftKind|null>(null),[mutationBusy,setMutationBusy]=useState(false),[outcome,setOutcome]=useState<Outcome|null>(null);
   const [createUnavailable,setCreateUnavailable]=useState(false);
-  const [versionEditor,setVersionEditor]=useState<Profile|null>(null);
+  const [versionDraft,setVersionDraft]=useState<{binding?:ProfileBinding;row:Profile}|null>(null);
+  const versionEditor=versionDraft?.binding===binding?versionDraft?.row??null:null;
+  const setVersionEditor=(row:Profile|null)=>setVersionDraft(row?{binding,row}:null);
+  useEffect(()=>{setVersionDraft(null)},[binding]);
   const [requestedPage,setPage]=useState(1), [size,setSize]=useState<number>(10);
   const showProfiles=section==='profiles'||detail!==null;
   const byGroup=useMemo(()=>new Map(snapshot?.groups.map(g=>[g.id,g.name])??[]),[snapshot]);
@@ -187,7 +192,7 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
           <td><ProcessActionCell row={row} controller={processes} t={pt} locked={mutationBusy||!!favoriteAction.pending||!!remarkAction.pending||!!shownRemarkEditor||!!editor||!!versionEditor} profileReady={phase==='ready'} refreshProfiles={()=>void refresh()}/></td>
           <td>{typeof row.remark==='string'&&(row.remark.length>0||canSetRemark(binding,row))?<div className="ob-rec-note-cell"><button type="button" className={'ob-rec-btn ob-rec-icon-btn ob-rec-note-icon'+(row.remark?' ob-rec-note-filled':'')} aria-label={noteCanEdit(row)?(row.remark?rt.edit:rt.add):rt.view} title={noteCanView(row)?(noteCanEdit(row)?(row.remark?rt.edit:rt.add):rt.view):rt.unavailable} disabled={!noteCanView(row)} onClick={()=>openRemark(row)}><NoteIcon filled={row.remark.length>0}/></button>{showRemarks&&row.remark!==''&&<span className="ob-rec-note-preview"><bdi>{row.remark}</bdi></span>}</div>:t.notKnown}</td><td>{t.notKnown}</td>
           <td><span className="ob-rec-group-chip"><GroupIcon/>{row.groupId===''?t.unassigned:(byGroup.get(row.groupId)??t.unknownGroup)}</span></td>
-          <td>{t.notKnown}</td><td>{typeof row.favorite==='boolean'&&<button type="button" className="ob-rec-btn ob-rec-icon-btn ob-rec-bookmark" aria-label={row.favorite?ft.remove:ft.add} aria-pressed={row.favorite} title={editable&&favoritesKnown&&!editor&&canSetFavorite(binding,row)?(row.favorite?ft.remove:ft.add):ft.unavailable} disabled={!editable||!favoritesKnown||!!editor||!canSetFavorite(binding,row)} onClick={()=>toggleFavorite(row)}><BookmarkIcon selected={row.favorite}/></button>}<button className="ob-rec-btn" disabled={!editable||!supportsMutation(binding,{kind:'profile',row})} onClick={()=>openEditor({kind:'profile',row})}>{m.rename}</button>{supportsVersionManagement(binding,row)&&<button className="ob-rec-btn" disabled={!editable||!versionSafe(row)||!!editor} title={!versionSafe(row)?vt.unsafe:vt.title} onClick={()=>setVersionEditor(row)}>{vt.title}</button>}</td>
+          <td>{t.notKnown}</td><td>{typeof row.favorite==='boolean'&&<button type="button" className="ob-rec-btn ob-rec-icon-btn ob-rec-bookmark" aria-label={row.favorite?ft.remove:ft.add} aria-pressed={row.favorite} title={editable&&favoritesKnown&&!editor&&canSetFavorite(binding,row)?(row.favorite?ft.remove:ft.add):ft.unavailable} disabled={!editable||!favoritesKnown||!!editor||!canSetFavorite(binding,row)} onClick={()=>toggleFavorite(row)}><BookmarkIcon selected={row.favorite}/></button>}<button className="ob-rec-btn" disabled={!editable||!supportsMutation(binding,{kind:'profile',row})} onClick={()=>openEditor({kind:'profile',row})}>{m.rename}</button>{(supportsVersionManagement(binding,row)||supportsManualBackup(binding,row))&&<button className="ob-rec-btn" disabled={!editable||!versionSafe(row)||!!editor} title={!versionSafe(row)?(supportsVersionManagement(binding,row)?vt.unsafe:bt.unsafe):(supportsVersionManagement(binding,row)?vt.title:bt.title)} onClick={()=>setVersionEditor(row)}>{supportsVersionManagement(binding,row)?vt.title:bt.title}</button>}</td>
         </tr>):(visible as Group[]).map(row=><tr key={row.id}>
           <th scope="row"><span className="ob-rec-group-name"><GroupIcon/>{row.name}</span></th><td><button className="ob-rec-btn" disabled={viewLocked} onClick={()=>openGroup(row)}>{t.details}</button></td>
           <td>{groupCounts.get(row.id)??0}</td><td><button className="ob-rec-btn" disabled={!editable||!supportsMutation(binding,{kind:'group',row})} onClick={()=>openEditor({kind:'group',row})}>{m.renameGroup}</button></td>
@@ -217,7 +222,7 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
       <button className="ob-rec-btn" disabled={!listKnown||viewLocked||page>=pages} onClick={()=>setPage(page+1)}>{t.next}</button>
     </footer>
     {shownRemarkEditor&&<RemarkEditor key={shownRemarkEditor.row.id+':'+shownRemarkEditor.row.revision} row={shownRemarkEditor.row} t={rt} editable={shownRemarkEditor.editable} safe={remarkSafe&&(!shownRemarkEditor.editable||remarksKnown&&canSetRemark(binding,shownRemarkEditor.row))} saving={!!remarkAction.pending} onSave={submitRemark} onClose={()=>{if(!remarkAction.pending)setRemarkEditor(null)}}/>}
-    {versionEditor&&binding&&<VersionManager binding={binding} profile={versionEditor} locale={locale} safe={versionSafe(versionEditor)} onClose={()=>setVersionEditor(null)} onBusy={busyChange} onReconcile={()=>{void refresh();void processes.refresh();}}/>}
+    {versionEditor&&binding&&<VersionManager binding={binding} profile={versionEditor} locale={locale} safe={versionSafe(versionEditor)} onClose={()=>setVersionEditor(null)} onBusy={busyChange} onReconcile={()=>{void refresh();void processes.refresh();}} onBackupReconcile={async()=>{const [result]=await Promise.all([refresh(),processes.refresh(true)]);return result;}}/>}
     {editor&&<DraftEditor draft={editor} binding={binding} groups={snapshot?.groups??[]} t={t} m={m} onClose={()=>setEditor(null)} onOutcome={done} onBusy={busyChange}/>}
   </section>;
 }

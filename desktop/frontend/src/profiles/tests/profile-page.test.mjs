@@ -561,3 +561,116 @@ test('Favorite, rename, creation and version receipts cannot alter a known note 
   const binder=row=>({ListInstalledKernels:async()=>[],SetPreviewProfileRemark(){throw Error('unexpected')},CreatePreviewProfile:async()=>({profile:row,durabilityUncertain:false})});
   assert.equal(await f.saveDraft(binder(created),{kind:'profile'},newDraft),'failed');assert.equal(await f.saveDraft(binder({...created,remark:undefined}),{kind:'profile'},newDraft),'failed');assert.equal(await f.saveDraft(binder({...created,remark:''}),{kind:'profile'},newDraft),'saved');
 });
+
+const manualTab=u=>u.buttons().find(b=>b.textContent==='Local Backups');
+const createBackupButton=u=>u.buttons().find(b=>b.textContent==='Create local backup');
+const verifyBackupButton=u=>u.buttons().find(b=>b.textContent==='Verify selected backup');
+async function openManualBackup(u){
+  await until(()=>versionButton(u)&&!versionButton(u).disabled);
+  versionButton(u).click();await until(()=>manualTab(u)&&!manualTab(u).disabled);manualTab(u).click();
+  await until(()=>u.query('[role=dialog]')?.textContent.includes('Backup history (metadata only'));
+}
+test('Manual backup model projects metadata and compares complete exact receipts and observations',async t=>{
+ const u=setup(t,{section:'profiles',locale:'en'});await until(()=>u.w.backupModelFixture);
+ const f=u.w.backupModelFixture,p=f.parseProfile(vProfile({favorite:true,remark:'Local note'})),prior=vBackup(p,{id:id(710)}),created=vBackup(p,{id:id(711),createdAt:'2026-12-01T00:00:00.123456789Z',privatePath:'/private/old',dataDirId:'secret'});
+ const history=f.parseManualHistory({backups:[prior],unrecognized:0},p),receipt=f.parseManualBackupReceipt({backup:created,durabilityUncertain:false},p,history);
+ assert.equal(receipt.backup.id,created.id);assert(!('privatePath' in receipt.backup));assert(!('dataDirId' in receipt.backup));
+ for(const b of [{...created,id:prior.id},{...created,profileId:id(900)},{...created,family:'firefox'},{...created,version:'151.0.0.0'},{...created,kernelDigest:vDigest(3)},{...created,revision:p.revision+1},{...created,revision:p.revision-1},{...created,bytes:-1},{...created,createdAt:'2026-12-01 /private/secret'}])assert.throws(()=>f.parseManualBackupReceipt({backup:b,durabilityUncertain:false},p,history));
+ assert.throws(()=>f.parseManualBackupReceipt({backup:created},p,history));assert.throws(()=>f.parseManualHistory({backups:null,unrecognized:0},p));assert.throws(()=>f.parseManualHistory({backups:[prior,prior],unrecognized:0},p));
+ assert.equal(f.parseManualVerification(created,p,receipt.backup).id,created.id);
+ for(const b of [{...created,id:id(712)},{...created,profileId:id(900)},{...created,kernelDigest:vDigest(3)},{...created,revision:4},{...created,bytes:2049},{...created,createdAt:'2026-12-02T00:00:00Z'}])assert.throws(()=>f.parseManualVerification(b,p,receipt.backup));
+ assert.equal(f.canVerifyBackup(p,{...prior,revision:p.revision+1}),false);
+ const fresh=f.parseManualHistory({backups:[prior,created],unrecognized:1},p);
+ assert(f.confirmedBackupObservation(p,receipt.backup,fresh,{profiles:[p],groups:[]}));
+ assert(!f.confirmedBackupObservation(p,receipt.backup,history,{profiles:[p],groups:[]}));
+ assert(!f.confirmedBackupObservation(p,receipt.backup,fresh,{profiles:[{...p,revision:p.revision+1}],groups:[]}));
+ assert(!f.confirmedBackupObservation(p,receipt.backup,fresh,{profiles:[{...p,remark:'Changed'}],groups:[]}));
+});
+test('Manual backup and selected verification are explicit, exact, and locked through profile/history rereads without a verified installed kernel',async t=>{
+ const p=vProfile({favorite:true,remark:'Local note'}),prior=vBackup(p,{id:id(710),revision:2,version:'149.0.0.0',kernelDigest:vDigest(4)}),created=vBackup(p,{id:id(711),path:'/private/backup',payload:'SECRET_PAYLOAD'});
+ let backups=[prior],calls=[],busy=[],finishCreate,finishHistory,finishProfiles,hold=false,profileReads=0,historyReads=0;
+ const binding=versionBinding({
+   ListProfiles:async()=>{profileReads++;if(hold)return new Promise(r=>{finishProfiles=()=>r([p])});return [p]},
+   ListInstalledKernels:async()=>[],
+   ListPreviewBackups:async id=>{assert.equal(id,p.id);historyReads++;if(hold)return new Promise(r=>{finishHistory=()=>r({backups,unrecognized:1})});return {backups,unrecognized:1}},
+   CreatePreviewProfileBackup:async(...args)=>{calls.push(['create',...args]);return new Promise(r=>{finishCreate=()=>{backups=[prior,created];hold=true;r({backup:created,durabilityUncertain:false})}})},
+   VerifyPreviewProfileBackup:async(...args)=>{calls.push(['verify',...args]);return prior},
+ });
+ const u=setup(t,{section:'profiles',locale:'en',binding,onMutationBusyChange:v=>busy.push(v)});
+ await openManualBackup(u);await until(()=>u.query('#ob-manual-backup-select')?.options.length===2);
+ assert.match(u.query('[role=dialog]').textContent,/not additionally encrypted at rest/);
+ assert.match(u.query('[role=dialog]').textContent,/content not verified/);assert(createBackupButton(u).disabled);assert(verifyBackupButton(u).disabled);
+ u.query('#ob-manual-backup-consent').click();await until(()=>!createBackupButton(u).disabled);assert.equal(calls.length,0);
+ createBackupButton(u).click();await until(()=>finishCreate&&busy.at(-1)===true);
+ assert.deepEqual(calls,[['create',p.id,p.revision]]);assert(createBackupButton(u).disabled);assert(verifyBackupButton(u).disabled);assert(u.buttons().find(b=>b.textContent==='Close').disabled);assert(u.query('[role=tab][aria-selected=false]').disabled);
+ u.query('[role=dialog]').dispatchEvent(new u.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));assert(u.query('[role=dialog]'));
+ finishCreate();await until(()=>finishHistory&&finishProfiles);assert.equal(busy.at(-1),true);assert(u.buttons().find(b=>b.textContent==='Close').disabled);
+ finishHistory();await delay(30);assert.equal(busy.at(-1),true);hold=false;finishProfiles();
+ await until(()=>u.query('[role=dialog]').textContent.includes('Local backup published; refreshed history')&&busy.at(-1)===false);
+ assert.equal(u.query('#ob-manual-backup-select').options.length,3);assert.equal(u.query('#ob-manual-backup-select').value,created.id);assert(createBackupButton(u).disabled);assert.equal(calls.length,1);
+ assert.doesNotMatch(u.root.innerHTML,/private\/backup|SECRET_PAYLOAD|private\/user\/data/);
+ selectOption(u.query('#ob-manual-backup-select'),prior.id);await until(()=>!verifyBackupButton(u).disabled);assert.equal(calls.length,1);
+ verifyBackupButton(u).click();await until(()=>u.query('[role=dialog]').textContent.includes('passed integrity verification at this check')&&busy.at(-1)===false);
+ assert.deepEqual(calls,[['create',p.id,p.revision],['verify',p.id,prior.id]]);assert(profileReads>=3);assert(historyReads>=4);assert.equal(p.revision,5);
+ assert(!u.query('[role=dialog]').textContent.includes('Version change published'));assert(!u.query('[role=dialog]').textContent.includes('restored'));
+});
+test('Manual backup-only host needs no installed kernel method but requires confirmed stopped/recovery observation; old bindings stay read-only',async t=>{
+ const p=vProfile(),old=vBackup(p);let recovery=[{profileId:p.id,state:'unknown'}],calls=0,observed=[];
+ const binding=versionBinding({ListInstalledKernels:undefined,UpdatePreviewProfileKernel:undefined,StagePreviewProfileRollback:undefined,ApplyPreviewProfileRollback:undefined,
+   ListPreviewProcesses:async()=>observed,ListPreviewRecoveries:async()=>recovery,ListPreviewBackups:async()=>({backups:[old],unrecognized:0}),VerifyPreviewProfileBackup:async()=>{calls++;return old}});
+ const u=setup(t,{section:'profiles',locale:'en',binding});
+ await until(()=>u.buttons().find(b=>b.textContent==='Manage Backups')&&u.root.textContent.includes('Recovery marker state unknown'));
+ const button=u.buttons().find(b=>b.textContent==='Manage Backups');assert(button.disabled);
+ recovery=[];u.buttons().find(b=>b.textContent==='Refresh process status').click();await until(()=>!button.disabled);
+ button.click();await until(()=>u.query('#ob-manual-backup-select')?.options.length===2);
+ assert.equal(u.query('[role=tab][aria-selected=true]').textContent,'Local Backups');assert(u.buttons().find(b=>b.textContent==='Update Version').disabled);assert(createBackupButton(u).disabled);
+ selectOption(u.query('#ob-manual-backup-select'),old.id);await until(()=>!verifyBackupButton(u).disabled);
+ observed=[runStatus(p.id,'running')];u.buttons().find(b=>b.textContent==='Refresh process status').click();await until(()=>verifyBackupButton(u).disabled);assert.equal(calls,0);
+ const oldBinding=versionBinding({ListPreviewBackups:async()=>({backups:[old],unrecognized:0})});u.open({section:'profiles',locale:'en',binding:oldBinding});
+ await until(()=>!u.query('[role=dialog]')&&versionButton(u)&&!versionButton(u).disabled);
+ await openManualBackup(u);await until(()=>u.query('#ob-manual-backup-select')?.options.length===2);selectOption(u.query('#ob-manual-backup-select'),old.id);await delay(20);
+ assert(createBackupButton(u).disabled);assert(verifyBackupButton(u).disabled);assert.equal(calls,0);
+});
+test('Manual backup receipt uncertainty, stale revision, durability, and failed reread stay distinct without replay',async t=>{
+ for(const scenario of ['durability','stale','transport','wrongReceipt','missingReadback','changedProfile'])await t.test(scenario,async st=>{
+   const initial=vProfile({favorite:true,remark:'Note'}),created=vBackup(initial,{id:id(712)});let p=initial,backups=[],calls=0,reads=0,historyReads=0;
+   const b=versionBinding({ListProfiles:async()=>{reads++;return [p]},ListPreviewBackups:async()=>{historyReads++;return {backups,unrecognized:0}},
+     CreatePreviewProfileBackup:async()=>{calls++;backups=[created];if(scenario==='stale'){p={...initial,revision:initial.revision+1};throw 'preview record revision is stale'}
+       if(scenario==='transport')throw Error('/private/unconfirmed');
+       if(scenario==='wrongReceipt')return {backup:{...created,kernelDigest:vDigest(9)},durabilityUncertain:false};
+       if(scenario==='missingReadback')backups=[];
+       if(scenario==='changedProfile')p={...initial,remark:'Changed'};
+       return {backup:created,durabilityUncertain:scenario==='durability'};
+     }});
+   const u=setup(st,{section:'profiles',locale:'en',binding:b});await openManualBackup(u);
+   await until(()=>!u.query('#ob-manual-backup-consent').disabled);u.query('#ob-manual-backup-consent').click();await until(()=>!createBackupButton(u).disabled);createBackupButton(u).click();
+   const message=scenario==='durability'?'Backup published, but disk durability is unconfirmed':scenario==='stale'?'Profile revision changed':'Operation result unconfirmed';
+   await until(()=>u.query('[role=dialog]').textContent.includes(message));
+   assert.equal(calls,1);assert(reads>=2);assert(historyReads>=3);assert(createBackupButton(u).disabled);assert(verifyBackupButton(u).disabled);assert(u.buttons().find(b=>b.textContent==='Read backup history').disabled);
+   assert(u.buttons().find(b=>b.textContent==='Update Version').disabled);assert.doesNotMatch(u.root.innerHTML,/private\/unconfirmed|Local backup published; refreshed history/);
+   if(scenario==='missingReadback'||scenario==='changedProfile')assert.match(u.query('[role=dialog]').textContent,/could not fully confirm/);
+ });
+});
+test('Verification rejects another receipt and reports integrity failure without inferring verified status from metadata',async t=>{
+ for(const mode of ['mismatch','integrity','transport'])await t.test(mode,async st=>{
+   const p=vProfile(),one=vBackup(p,{id:id(713)}),two=vBackup(p,{id:id(714)});let calls=0,reads=0;
+   const b=versionBinding({ListPreviewBackups:async()=>{reads++;return {backups:[one,two],unrecognized:0}},
+     VerifyPreviewProfileBackup:async(...args)=>{calls++;assert.deepEqual(args,[p.id,one.id]);if(mode==='integrity')throw 'preview backup integrity verification failed';if(mode==='transport')throw Error('/private/verify');return two}});
+   const u=setup(st,{section:'profiles',locale:'en',binding:b});await openManualBackup(u);await until(()=>u.query('#ob-manual-backup-select')?.options.length===3);
+   selectOption(u.query('#ob-manual-backup-select'),one.id);await until(()=>!verifyBackupButton(u).disabled);verifyBackupButton(u).click();
+   await until(()=>u.query('[role=dialog]').textContent.includes(mode==='integrity'?'did not pass integrity verification':'Operation result unconfirmed'));
+   assert.equal(calls,1);assert(reads>=3);assert(verifyBackupButton(u).disabled);assert.doesNotMatch(u.root.innerHTML,/passed integrity verification at this check|private\/verify/);
+ });
+});
+test('Local backup history remains available while independent version inventory is unresolved and late result cannot replace it',async t=>{
+ const p=vProfile(),copy=vBackup(p,{id:id(715)});let inventoryRead,reads=0,verifyCalls=0;
+ const b=versionBinding({ListInstalledKernels:async()=>new Promise(r=>{inventoryRead=r}),ListPreviewBackups:async()=>{reads++;return {backups:[copy],unrecognized:0}},
+   VerifyPreviewProfileBackup:async(id,backupID)=>{verifyCalls++;assert.equal(id,p.id);assert.equal(backupID,copy.id);return copy}});
+ const u=setup(t,{section:'profiles',locale:'en',binding:b});await until(()=>versionButton(u)&&!versionButton(u).disabled);versionButton(u).click();
+ await until(()=>inventoryRead&&manualTab(u));assert(!manualTab(u).disabled);manualTab(u).click();
+ await until(()=>u.query('#ob-manual-backup-select')?.options.length===2);
+ selectOption(u.query('#ob-manual-backup-select'),copy.id);await until(()=>!verifyBackupButton(u).disabled);
+ inventoryRead([]);await delay(30);assert(!verifyBackupButton(u).disabled);assert.equal(u.query('[role=tab][aria-selected=true]').textContent,'Local Backups');
+ verifyBackupButton(u).click();await until(()=>u.query('[role=dialog]').textContent.includes('passed integrity verification at this check'));
+ assert.equal(verifyCalls,1);assert(reads>=3);
+});

@@ -14,6 +14,8 @@ export type ProfileBinding = {
   ListPreviewProcesses?():Promise<unknown>;
   ListPreviewRecoveries?():Promise<unknown>;
   ListPreviewBackups?(profileID:string):Promise<unknown>;
+  CreatePreviewProfileBackup?(profileID:string,expectedRevision:number):Promise<unknown>;
+  VerifyPreviewProfileBackup?(profileID:string,backupID:string):Promise<unknown>;
   UpdatePreviewProfileKernel?(id:string,revision:number,kernel:string,digest:string,acceptPrerelease:boolean):Promise<unknown>;
   StagePreviewProfileRollback?(id:string,revision:number,backupID:string,kernel:string,digest:string,acceptPrerelease:boolean):Promise<unknown>;
   ApplyPreviewProfileRollback?(id:string,revision:number,backupID:string,stageID:string,kernel:string,digest:string,acceptPrerelease:boolean):Promise<unknown>;

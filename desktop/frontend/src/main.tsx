@@ -3,7 +3,7 @@ import { StrictMode, useEffect, useState } from 'react';
 import css from '../../../Browserapp/frontend/src/kernels/kernels.css?inline';
 import kernelPreviewCss from './kernel-preview.css?inline';
 import type { CatalogBinding } from './catalog';
-import { ListKernelVersions, ListInstalledKernels, BeginKernelInstall, GetKernelInstallStatus, CancelKernelInstall, ListProfiles, ListGroups, CreatePreviewGroup, RenamePreviewGroup, CreatePreviewProfile, RenamePreviewProfile, SetPreviewProfileFavorite, SetPreviewProfileRemark, StartPreviewProfile, StopPreviewProfile, ListPreviewProcesses, ListPreviewRecoveries, GetPreviewSettings, UpdatePreviewSettings, ListPreviewBackups, UpdatePreviewProfileKernel, StagePreviewProfileRollback, ApplyPreviewProfileRollback, EnablePreviewLocalAPI, GetPreviewLocalAPIStatus, DisablePreviewLocalAPI, ListPreviewProxies, CreatePreviewProxy, UpdatePreviewProxy, ListPreviewExtensions, SelectPreviewExtension, CommitPreviewExtensionImport, CancelPreviewExtensionImport, SelectPreviewMigrationPlan, ListPreviewAccounts, CreatePreviewAccount, UpdatePreviewAccount, ListPreviewTemplates, GetPreviewTemplate, CreatePreviewTemplate, UpdatePreviewTemplate } from '../wailsjs/go/main/App';
+import { ListKernelVersions, ListInstalledKernels, BeginKernelInstall, GetKernelInstallStatus, CancelKernelInstall, ListProfiles, ListGroups, CreatePreviewGroup, RenamePreviewGroup, CreatePreviewProfile, RenamePreviewProfile, SetPreviewProfileFavorite, SetPreviewProfileRemark, StartPreviewProfile, StopPreviewProfile, ListPreviewProcesses, ListPreviewRecoveries, GetPreviewSettings, UpdatePreviewSettings, ListPreviewBackups, CreatePreviewProfileBackup, VerifyPreviewProfileBackup, UpdatePreviewProfileKernel, StagePreviewProfileRollback, ApplyPreviewProfileRollback, EnablePreviewLocalAPI, GetPreviewLocalAPIStatus, DisablePreviewLocalAPI, ListPreviewProxies, CreatePreviewProxy, UpdatePreviewProxy, ListPreviewExtensions, SelectPreviewExtension, CommitPreviewExtensionImport, CancelPreviewExtensionImport, SelectPreviewMigrationPlan, ListPreviewAccounts, CreatePreviewAccount, UpdatePreviewAccount, ListPreviewTemplates, GetPreviewTemplate, CreatePreviewTemplate, UpdatePreviewTemplate } from '../wailsjs/go/main/App';
 import { strings } from './strings';
 import { KernelPage } from './KernelPage';
 import { ProfileGroupPage } from './profiles/ProfileGroupPage';
@@ -69,6 +69,8 @@ const profileBinding:ProfileBinding|undefined=typeof native?.ListProfiles==='fun
   ...(typeof native.ListPreviewProcesses==='function'?{ListPreviewProcesses}:{}),
   ...(typeof native.ListPreviewRecoveries==='function'?{ListPreviewRecoveries}:{}),
   ...(typeof native.ListPreviewBackups==='function'?{ListPreviewBackups}:{}),
+  ...(typeof native.CreatePreviewProfileBackup==='function'?{CreatePreviewProfileBackup}:{}),
+  ...(typeof native.VerifyPreviewProfileBackup==='function'?{VerifyPreviewProfileBackup}:{}),
   ...(typeof native.UpdatePreviewProfileKernel==='function'?{UpdatePreviewProfileKernel}:{}),
   ...(typeof native.StagePreviewProfileRollback==='function'?{StagePreviewProfileRollback}:{}),
   ...(typeof native.ApplyPreviewProfileRollback==='function'?{ApplyPreviewProfileRollback}:{}),

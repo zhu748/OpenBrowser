@@ -127,3 +127,38 @@ A staged copy with uncertain durability is not eligible for apply. Backend
 paths, private data IDs and raw error details are neither queried nor
 rendered. Synthetic DOM tests cover these controls; real verified browser data
 and native modal visual comparison remain separate acceptance gates.
+
+## Manual private backup preview
+
+Optional CreatePreviewProfileBackup(profileID, expectedRevision) and
+VerifyPreviewProfileBackup(profileID, backupID) are exposed as the Local
+Backups tab inside version management (or a dedicated Manage Backups entry
+if the host has backup methods without version-transition methods).
+ListPreviewBackups is read independently of kernel inventory: manual
+copying/verification does not require an installed, verified kernel.
+Unavailable native methods remain disabled, not simulated.
+
+The selected profile must have exact current metadata and known stopped
+supervisor/recovery state. The user explicitly confirms a private local
+copy, which may contain sensitive ordinary browser profile data and is
+not additionally encrypted at rest by this feature. Creating a copy does
+not launch a browser, change the profile revision or pinned generation,
+delete data, or restore anything. There is no export or file-content/path
+display. History is strictly scoped metadata, not a content-verification
+claim. Explicit verification requests only the selected profile and
+backup IDs and reports an integrity check at that instant, not live data
+integrity or restore eligibility.
+
+Create receipts must describe a new opaque backup ID and the exact
+profile ID/revision/family/version/digest; verification receipts must
+match every metadata field of the selected history row. The navigation
+lock spans the native operation and forced fresh profile, process/recovery
+and backup history reads. Confirmed success requires the unchanged profile
+and exact receipt in the new history. Known publication with unconfirmed
+disk durability is distinguished from stale revision, integrity failure,
+unknown publication, or inability to reconcile. Uncertain outcomes lock
+the old dialog and require explicit review after closing; no automatic
+retry or inferred success from another newly observed backup. Existing
+version update/rollback rules and separate stage/apply confirmations remain
+unchanged. DOM/model fixtures are synthetic; native backup execution and
+native modal visual comparison are separate checks.

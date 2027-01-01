@@ -1,17 +1,21 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
-import {errorMessage,type ProfileBinding,type Profile} from './data';
+import {errorMessage,type ProfileBinding,type Profile,type Snapshot} from './data';
 import {currentVerified,parseStage,parseVersionReceipt,readVersionInventory,rollbackGeneration,updateCandidates,type VersionInventory,type VersionGeneration,type Backup,type Stage,type VersionReceipt} from './versionData';
 import {versionLabels} from './versionLabels';
-type Mode='update'|'rollback';
+import {backupLabels} from './backupLabels';
+import {supportsBackupHistory} from './manualBackup';
+import {ManualBackupPanel} from './ManualBackupPanel';
+import {supportsVersionManagement} from './versionData';
+type Mode='update'|'rollback'|'backup';
 type Outcome='published'|'durability'|'stageDurability'|'uncertain'|'stale';
-type Props={binding:ProfileBinding;profile:Profile;locale:string;safe:boolean;onClose:()=>void;onBusy:(busy:boolean)=>void;onReconcile:()=>void};
-export function VersionManager({binding,profile,locale,safe,onClose,onBusy,onReconcile}:Props){
-  const t=versionLabels(locale);
+type Props={binding:ProfileBinding;profile:Profile;locale:string;safe:boolean;onClose:()=>void;onBusy:(busy:boolean)=>void;onReconcile:()=>void;onBackupReconcile:()=>Promise<Snapshot|undefined>};
+export function VersionManager({binding,profile,locale,safe,onClose,onBusy,onReconcile,onBackupReconcile}:Props){
+  const t=versionLabels(locale),bt=backupLabels(locale),versionAvailable=supportsVersionManagement(binding,profile),backupAvailable=supportsBackupHistory(binding,profile);
   const [inventory,setInventory]=useState<VersionInventory|undefined>(),[loading,setLoading]=useState(false),[readError,setReadError]=useState(false);
-  const [mode,setMode]=useState<Mode>('update'),[selection,setSelection]=useState(''),[backupID,setBackupID]=useState('');
+  const [mode,setMode]=useState<Mode>(versionAvailable?'update':'backup'),[selection,setSelection]=useState(''),[backupID,setBackupID]=useState('');
   const [accept,setAccept]=useState(false),[acceptApply,setAcceptApply]=useState(false),[applyConsent,setApplyConsent]=useState(false);
   const [stage,setStage]=useState<Stage|undefined>(),[receipt,setReceipt]=useState<VersionReceipt|undefined>();
-  const [outcome,setOutcome]=useState<Outcome|undefined>(),[busy,setBusy]=useState(false);
+  const [outcome,setOutcome]=useState<Outcome|undefined>(),[busy,setBusy]=useState(false),[manualBlocked,setManualBlocked]=useState(false);
   const mounted=useRef(false),ticket=useRef(0),sending=useRef(false),dialog=useRef<HTMLDivElement>(null),closeButton=useRef<HTMLButtonElement>(null);
   const resetChoices=()=>{setSelection('');setBackupID('');setAccept(false);setAcceptApply(false);setApplyConsent(false)};
   const load=useCallback(async()=>{
@@ -21,21 +25,30 @@ export function VersionManager({binding,profile,locale,safe,onClose,onBusy,onRec
     catch{if(mounted.current&&serial===ticket.current)setReadError(true);}
     finally{if(mounted.current&&serial===ticket.current)setLoading(false);}
   },[binding,profile]);
-  useEffect(()=>{mounted.current=true;closeButton.current?.focus();void load();return()=>{mounted.current=false;++ticket.current;}},[load]);
+  useEffect(()=>{mounted.current=true;closeButton.current?.focus();if(versionAvailable)void load();return()=>{mounted.current=false;++ticket.current;}},[load,versionAvailable]);
   const gens=inventory?.generations??[],verified=!!inventory&&currentVerified(profile,gens);
   const updates=updateCandidates(profile,gens),chosenUpdate=updates.find(x=>x.key===selection);
   const historical=inventory?.backups??[],chosenBackup=historical.find(b=>b.id===backupID);
   const chosenRollback=chosenBackup&&rollbackGeneration(profile,chosenBackup,gens);
   const selected=mode==='update'?chosenUpdate:chosenRollback;
   const needsAcceptance=!!selected&&selected.channel!=='stable';
-  const blocked=!!outcome;
+  const blocked=!!outcome||manualBlocked;
   const canMutate=safe&&verified&&!loading&&!busy&&!blocked&&!!selected;
   const allowPrimary=canMutate&&(!needsAcceptance||accept);
   const allowApply=canMutate&&mode==='rollback'&&!!stage&&!stage.durabilityUncertain&&stage.backup.id===backupID&&stage.targetRevision===profile.revision&&applyConsent&&(!needsAcceptance||acceptApply);
   const failure=(error:unknown):Outcome=>errorMessage(error)==='preview record revision is stale'?'stale':'uncertain';
-  function changeMode(v:Mode){if(busy||stage||blocked)return;setMode(v);resetChoices();}
+  function changeMode(v:Mode){
+    if(sending.current||busy||stage||blocked||v===mode||v==='backup'&&!backupAvailable||v!=='backup'&&!versionAvailable)return;
+    const reload=mode==='backup'&&v!=='backup';
+    // The independent local backup tab is usable even if the optional
+    // installed-kernel inventory is slow/unavailable. Invalidate its old
+    // result and obtain new version/history observations only on return.
+    if(v==='backup'){++ticket.current;setInventory(undefined);setLoading(false);setReadError(false);}
+    setMode(v);resetChoices();if(reload)void load();
+  }
+  const manualBusy=(value:boolean)=>{sending.current=value;setBusy(value);onBusy(value);};
   const run=async(operation:'update'|'stage'|'apply')=>{
-    if(sending.current||!selected||!safe||!verified||blocked)return;
+    if(sending.current||mode==='backup'||!selected||!safe||!verified||blocked)return;
     if(operation==='apply'){if(!allowApply||!stage||!chosenBackup)return;}
     else if(!allowPrimary||stage||operation==='update'&&mode!=='update'||operation==='stage'&&(mode!=='rollback'||!chosenBackup))return;
     sending.current=true;setBusy(true);onBusy(true);
@@ -67,18 +80,19 @@ export function VersionManager({binding,profile,locale,safe,onClose,onBusy,onRec
         if(e.shiftKey&&e.target===first&&last){e.preventDefault();last.focus();}else if(!e.shiftKey&&e.target===last&&first){e.preventDefault();first.focus();}
       }
     }}>
-    <h2 id="ob-version-title">{t.title} · {profile.name}</h2><p className="ob-rec-draft-notice">{t.scope}</p>
+    <h2 id="ob-version-title">{versionAvailable?t.title:bt.title} · {profile.name}</h2><p className="ob-rec-draft-notice">{mode==='backup'?bt.scope:t.scope}</p>
     <div className="ob-version-summary"><strong>{t.current}</strong> {profile.version} · {profile.kernelDigest?.slice(0,12)} · {t.revision} {profile.revision}
-      <button className="ob-rec-btn" disabled={disabled} onClick={()=>void load()}>{t.refresh}</button></div>
-    {!safe&&!outcome&&<p role="alert" className="ob-rec-error">{t.unsafe}</p>}
+      {mode!=='backup'&&<button className="ob-rec-btn" disabled={disabled} onClick={()=>void load()}>{t.refresh}</button>}</div>
+    {mode!=='backup'&&<>{!safe&&!outcome&&<p role="alert" className="ob-rec-error">{t.unsafe}</p>}
     {loading&&<p role="status" className="ob-rec-notice">{t.loading}</p>}{readError&&<p role="alert" className="ob-rec-error">{t.readError}</p>}
     {inventory&&!verified&&<p role="alert" className="ob-rec-error">{t.missingCurrent}</p>}
-    {inventory&&inventory.unrecognized>0&&<p className="ob-rec-notice">{t.unrecognized}: {inventory.unrecognized}</p>}
+    {inventory&&inventory.unrecognized>0&&<p className="ob-rec-notice">{t.unrecognized}: {inventory.unrecognized}</p>}</>}
     <div className="ob-version-tabs" role="tablist" aria-label={t.title}>
-      <button type="button" className="ob-rec-btn" role="tab" aria-selected={mode==='update'} disabled={disabled} onClick={()=>changeMode('update')}>{t.update}</button>
-      <button type="button" className="ob-rec-btn" role="tab" aria-selected={mode==='rollback'} disabled={disabled} onClick={()=>changeMode('rollback')}>{t.rollback}</button>
+      <button type="button" className="ob-rec-btn" role="tab" aria-selected={mode==='update'} disabled={disabled||!versionAvailable} onClick={()=>changeMode('update')}>{t.update}</button>
+      <button type="button" className="ob-rec-btn" role="tab" aria-selected={mode==='rollback'} disabled={disabled||!versionAvailable} onClick={()=>changeMode('rollback')}>{t.rollback}</button>
+      <button type="button" className="ob-rec-btn" role="tab" aria-selected={mode==='backup'} disabled={busy||blocked||!!stage||!backupAvailable} onClick={()=>changeMode('backup')}>{bt.tab}</button>
     </div>
-    {mode==='update'?<div className="ob-version-fields">
+    {mode==='backup'?<ManualBackupPanel binding={binding} profile={profile} locale={locale} safe={safe} onBusy={manualBusy} onBlock={()=>setManualBlocked(true)} onReconcile={onBackupReconcile}/>:mode==='update'?<div className="ob-version-fields">
       <label htmlFor="ob-version-select">{t.chooseUpdate}</label><select id="ob-version-select" disabled={disabled||!updates.length} value={selection} onChange={e=>{setSelection(e.target.value);setAccept(false);}}>
         <option value="" disabled>{t.select}</option>{updates.map(g=><option key={g.key} value={g.key}>{g.tag} · {channel(g)} · {short(g)}</option>)}</select>
       {inventory&&verified&&!updates.length&&<p role="status">{t.noUpdate}</p>}
@@ -99,7 +113,7 @@ export function VersionManager({binding,profile,locale,safe,onClose,onBusy,onRec
     </div>}
     {outcome&&<div className={outcome==='published'?'ob-rec-notice':'ob-rec-error'} role={outcome==='published'?'status':'alert'}>{t[outcome]}
       {receipt&&<p>{t.result}: {receipt.after.version} · {t.backup}: {describe(receipt.backup)}</p>}</div>}
-    {busy&&<p role="status" className="ob-rec-notice">{t.busy}</p>}
+    {busy&&mode!=='backup'&&<p role="status" className="ob-rec-notice">{t.busy}</p>}
     <div className="ob-rec-draft-actions"><button type="button" ref={closeButton} className="ob-rec-btn" disabled={busy} onClick={onClose}>{t.close}</button></div>
   </div></div>;
 }

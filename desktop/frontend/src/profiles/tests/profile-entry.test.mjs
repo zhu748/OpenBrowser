@@ -110,3 +110,31 @@ test('Built native remark CAS sends only literal note and revision, keeps naviga
   waitingRead=false;finishRead();await until(()=>!q('.ob-rec-remark-dialog')&&q('.ob-rec-note-preview')?.textContent===text&&!q('[data-shell-route=kernels]').disabled);assert.match(root.textContent,/Note saved and read back/);assert.equal(q('.ob-rec-bookmark').getAttribute('aria-pressed'),'true');assert.doesNotMatch(root.innerHTML,/private\/ignored/);
   q('.ob-rec-note-eye').click();await until(()=>!q('.ob-rec-note-preview'));assert(!root.textContent.includes(text));assert.equal(calls.length,1);assert.equal(row.kernelDigest,original.kernelDigest);assert.equal(row.version,original.version);assert.equal(row.groupId,original.groupId);assert.equal(row.favorite,true);
 });
+
+test('Built Wails manual backup and verify bridge sends only scoped metadata IDs; navigation waits for exact refreshed history and profile',async t=>{
+  const dom=new JSDOM(html,{runScripts:'outside-only',pretendToBeVisual:true,url:'https://fixture.invalid'}),w=dom.window;
+  w.matchMedia=()=>({matches:false,addEventListener(){},removeEventListener(){}});Object.defineProperty(w.navigator,'language',{value:'en-US'});
+  const id='a'.repeat(32),profile={id,name:'Manual backup fixture',groupId:'',family:'chromium',version:'150.0.1.0',kernelDigest:'a'.repeat(64),revision:7,favorite:true,remark:'Local note'};
+  const copy={id:'b'.repeat(32),profileId:id,family:profile.family,version:profile.version,kernelDigest:profile.kernelDigest,revision:profile.revision,bytes:1024,createdAt:'2026-12-01T00:00:00Z',dataDirId:'/private/ignored'};
+  let history=[],calls=[],finishCreate,finishRead,finishHistory,hold=false;
+  w.go={main:{App:{ListKernelVersions:async()=>[],ListGroups:async()=>[],ListProfiles:async()=>hold?new Promise(r=>{finishRead=()=>r([profile])}):[profile],ListPreviewProcesses:async()=>[],ListPreviewRecoveries:async()=>[],
+    StartPreviewProfile(){throw Error('unexpected launch')},StopPreviewProfile(){throw Error('unexpected stop')},
+    ListPreviewBackups:async(idArg)=>{assert.equal(idArg,id);return hold?new Promise(r=>{finishHistory=()=>r({backups:history,unrecognized:0})}):{backups:history,unrecognized:0}},
+    CreatePreviewProfileBackup(id,revision){calls.push(['create',id,revision]);return new Promise(r=>{finishCreate=()=>{history=[copy];hold=true;r({backup:copy,durabilityUncertain:false})}})},
+    VerifyPreviewProfileBackup:async(id,backupID)=>{calls.push(['verify',id,backupID]);return copy},
+  }}};
+  w.eval(js);t.after(()=>dom.window.close());const root=w.document.getElementById('app').shadowRoot,q=s=>root.querySelector(s),button=label=>[...root.querySelectorAll('button')].find(b=>b.textContent.trim()===label);
+  await until(()=>q('[data-shell-route=profiles]'));q('[data-shell-route=profiles]').click();await until(()=>button('Manage Backups')&&!button('Manage Backups').disabled);
+  assert.equal(calls.length,0);button('Manage Backups').click();await until(()=>q('#ob-manual-backup-consent')&&!q('#ob-manual-backup-consent').disabled);
+  assert(button('Create local backup').disabled);assert(button('Verify selected backup').disabled);assert.match(q('[role=dialog]').textContent,/not additionally encrypted at rest/);
+  q('#ob-manual-backup-consent').click();await until(()=>!button('Create local backup').disabled);button('Create local backup').click();button('Create local backup').click();
+  await until(()=>finishCreate&&q('[data-shell-route=kernels]').disabled);assert.deepEqual(calls,[['create',id,7]]);
+  finishCreate();await until(()=>finishRead&&finishHistory);assert(q('[data-shell-route=kernels]').disabled);assert(q('.ob-shell-menu-trigger').disabled);assert(button('Close').disabled);assert(button('Verify selected backup').disabled);
+  q('[data-shell-route=kernels]').click();assert.equal(q('[data-shell-route=profiles]').getAttribute('aria-current'),'page');
+  finishHistory();await delay(30);assert(q('[data-shell-route=kernels]').disabled);hold=false;finishRead();
+  await until(()=>q('[role=dialog]').textContent.includes('Local backup published; refreshed history')&&!q('[data-shell-route=kernels]').disabled);
+  assert.equal(calls.length,1);assert(q('#ob-manual-backup-select').value===copy.id);assert(button('Create local backup').disabled);assert(!button('Verify selected backup').disabled);
+  button('Verify selected backup').click();await until(()=>q('[role=dialog]').textContent.includes('passed integrity verification at this check')&&!q('[data-shell-route=kernels]').disabled);
+  assert.deepEqual(calls,[['create',id,7],['verify',id,copy.id]]);assert.doesNotMatch(root.innerHTML,/private\/ignored/);
+  assert.equal(profile.revision,7);assert.equal(profile.version,'150.0.1.0');assert.equal(profile.favorite,true);assert.equal(profile.remark,'Local note');
+});

@@ -22,6 +22,8 @@ export function CreatePreviewGroup(arg1:string):Promise<main.GroupMutation>;
 
 export function CreatePreviewProfile(arg1:string,arg2:string,arg3:string,arg4:string,arg5:string):Promise<main.ProfileMutation>;
 
+export function CreatePreviewProfileBackup(arg1:string,arg2:number):Promise<main.PreviewBackupReceipt>;
+
 export function CreatePreviewProxy(arg1:string,arg2:string,arg3:string,arg4:number,arg5:string):Promise<main.ProxyMutation>;
 
 export function CreatePreviewTemplate(arg1:string,arg2:string,arg3:string,arg4:string,arg5:string):Promise<main.TemplateMutation>;
@@ -89,3 +91,5 @@ export function UpdatePreviewProxy(arg1:string,arg2:number,arg3:string,arg4:stri
 export function UpdatePreviewSettings(arg1:number,arg2:string,arg3:string):Promise<main.SettingsMutation>;
 
 export function UpdatePreviewTemplate(arg1:string,arg2:number,arg3:string,arg4:string,arg5:string,arg6:string,arg7:string):Promise<main.TemplateMutation>;
+
+export function VerifyPreviewProfileBackup(arg1:string,arg2:string):Promise<main.PreviewBackup>;

@@ -34,6 +34,10 @@ export function CreatePreviewProfile(arg1, arg2, arg3, arg4, arg5) {
   return window['go']['main']['App']['CreatePreviewProfile'](arg1, arg2, arg3, arg4, arg5);
 }
 
+export function CreatePreviewProfileBackup(arg1, arg2) {
+  return window['go']['main']['App']['CreatePreviewProfileBackup'](arg1, arg2);
+}
+
 export function CreatePreviewProxy(arg1, arg2, arg3, arg4, arg5) {
   return window['go']['main']['App']['CreatePreviewProxy'](arg1, arg2, arg3, arg4, arg5);
 }
@@ -168,4 +172,8 @@ export function UpdatePreviewSettings(arg1, arg2, arg3) {
 
 export function UpdatePreviewTemplate(arg1, arg2, arg3, arg4, arg5, arg6, arg7) {
   return window['go']['main']['App']['UpdatePreviewTemplate'](arg1, arg2, arg3, arg4, arg5, arg6, arg7);
+}
+
+export function VerifyPreviewProfileBackup(arg1, arg2) {
+  return window['go']['main']['App']['VerifyPreviewProfileBackup'](arg1, arg2);
 }
