@@ -51,7 +51,7 @@ jobs:
         working-directory: desktop/frontend
       - run: npm run test:ui
         working-directory: desktop/frontend
-      - run: node --test tests/*.test.mjs src/profiles/tests/*.test.mjs
+      - run: node --test tests/*.test.mjs src/profiles/tests/*.test.mjs src/shell/tests/*.test.mjs
         working-directory: desktop/frontend
       - run: node --experimental-strip-types --test src/appearance/tests/*.test.mjs
         working-directory: desktop/frontend

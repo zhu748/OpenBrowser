@@ -1,0 +1,83 @@
+name: Wails native visual comparison (preview)
+
+on:
+  push:
+    branches: ['refactor/wails-go-react']
+    paths:
+      - '.github/workflows/wails-native-visual.yml'
+      - 'desktop/frontend/scripts/native_visual/**'
+      - 'desktop/frontend/src/shell/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  capture:
+    if: github.ref_name == 'refactor/wails-go-react'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: desktop/go.mod
+          cache-dependency-path: desktop/go.sum
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: desktop/frontend/package-lock.json
+      - run: go run -ldflags "-s -w" -tags bindings .
+      - run: npm ci
+        working-directory: desktop/frontend
+      - run: npm run build
+        working-directory: desktop/frontend
+      - uses: actions/download-artifact@v4
+        with:
+          name: openbrowser-legacy-${{ matrix.os }}
+          path: ${{ runner.temp }}/legacy-verified
+          run-id: 53166393954
+          github-token: ${{ github.token }}
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev xvfb xauth dbus-x11 openbox wmctrl xdotool x11-apps imagemagick gir1.2-gtk-3.0 gir1.2-atspi-2.0 at-spi2-core libatk-adaptor python3-gi python3-pil
+          go build -tags desktop,production,webkit2_41 -o OpenBrowser-preview .
+          go build -o "$RUNNER_TEMP/visual-fixture" ./frontend/scripts/native_visual/fixture
+          dbus-run-session -- xvfb-run -a -s '-screen 0 1920x1080x24 -dpi 96' sh -eu -c '
+            openbox >/dev/null 2>&1 & wm=$!
+            trap "kill $wm 2>/dev/null || true" EXIT
+            /usr/bin/python3 frontend/scripts/native_visual/capture.py ./OpenBrowser-preview "$RUNNER_TEMP/visual-fixture" "$RUNNER_TEMP/native-preview"
+          '
+          /usr/bin/python3 frontend/scripts/native_visual/compare.py "$RUNNER_TEMP/legacy-verified" "$RUNNER_TEMP/native-preview" "$RUNNER_TEMP/native-preview/comparison.json"
+      - if: runner.os == 'Windows'
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          python -m pip install pillow pywin32 pywinauto==0.6.9
+          go build -tags desktop,production -ldflags "-s -w -H windowsgui" -o OpenBrowser-preview.exe .
+          go build -o "$env:RUNNER_TEMP/visual-fixture.exe" ./frontend/scripts/native_visual/fixture
+          python frontend/scripts/native_visual/capture.py .\OpenBrowser-preview.exe "$env:RUNNER_TEMP/visual-fixture.exe" "$env:RUNNER_TEMP/native-preview"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python frontend/scripts/native_visual/compare.py "$env:RUNNER_TEMP/legacy-verified" "$env:RUNNER_TEMP/native-preview" "$env:RUNNER_TEMP/native-preview/comparison.json"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: openbrowser-native-${{ matrix.os }}
+          path: ${{ runner.temp }}/native-preview/
+          retention-days: 14
+          if-no-files-found: warn
