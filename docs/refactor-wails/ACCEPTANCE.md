@@ -2,6 +2,8 @@
 
 Scope: isolated `refactor/wails-go-react` branch only. Existing production branch and data remain untouched. A slice passing its unit tests does not certify the entire product. Test on synthetic or explicitly exported data; never migrate a real profile by default. The new preview is not feature-complete.
 
+**Resumed checkpoint from `17114c3b`:** [current additions and separate evidence categories](RESUME-2027-01-01.zh-CN.md). Numbers and links in the historical baseline matrix below refer to their recorded commits, not to the new executable.
+
 | User gate | Current status / evidence | Required next evidence |
 |---|---|---|
 | 1. React/TypeScript frontend | Preview routes and key safe actions implemented; 203 frontend tests pass at 130-commit checkpoint | Full original page/dialog/seeded-state parity not certified |

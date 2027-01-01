@@ -25,6 +25,8 @@ The app supports multiple UI languages, currently including English and Chinese.
 
 > Read the [disclaimer](./DISCLAIMER.md) before use. OpenBrowser does not guarantee anonymity, unique fingerprints, or compatibility with any specific website.
 
+**Testing this refactor branch?** The Wails/Go/React preview lives in [desktop/](desktop/) and uses separate temporary/test data; the Electron quick start below still opens the legacy application. See the [preview guide](docs/refactor-wails/USER-GUIDE.zh-CN.md) and [current acceptance boundaries](docs/refactor-wails/RESUME-2027-01-01.zh-CN.md). Do not replace a production installation or point the preview at a live profile.
+
 ## Contents
 
 - [Screenshots](#screenshots)

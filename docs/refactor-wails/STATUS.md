@@ -1,10 +1,10 @@
 # OpenBrowser Wails/React/Go migration status
 
 - Baseline: `main` at `229d6b4c08a5bb81076f5db9eed0b0a7a3cd207d`; clean fresh clone; independent branch `refactor/wails-go-react`. Legacy entry points are unchanged; new code is under `desktop/`.
-- Current stage: 99 synchronized commits at the 17:46 UTC preview checkpoint; several independent migration slices and native UI/process/installer gates are verified, but this is not a complete replacement or release candidate. Latest results are recorded at the bottom of this log.
+- Current stage: resumed from the 133-commit native checkpoint at `17114c3b`. See [current handoff and acceptance boundaries](RESUME-2027-01-01.zh-CN.md). The dated checkpoints below are historical, not a full product parity claim.
 - Legacy default entry: `Browserapp/npm start` → `rebuild:ui` → Electron main.js → default Vue workbench. `start:source` is the alternate source renderer, not UI parity evidence. `docs/rebuild/CHANNEL-MAP.md`, `CHANNEL-INVENTORY.json`, `ADAPTER-MAP.json` and historic screenshots are inputs, not current test results.
 - Legacy storage: legacy SQLite and WAL/SHM, state storage, and encrypted dual-slot preferences; never use experimental code on the live user data directory. Explicit export import is only a first migration slice.
-- Wails is pinned to v2.17.8 (requires Go 1.26+); Node is for building React, not for the new app runtime. Go 1.27.5 toolchain installed from go.dev with published SHA-256 checked. Local cloud host still lacks native desktop packages; GitHub-hosted Windows/Ubuntu native previews, actual screenshot comparison and an earlier Windows preview installer have succeeded. Newest 99-commit native jobs are in progress. Existing `/usr/bin/go` is unrelated; use the installed Go toolchain.
+- Wails is pinned to v2.17.8 (requires Go 1.26+); Node is for building React, not for the new app runtime. Go 1.27.5 toolchain installed from go.dev with published SHA-256 checked. Local cloud host still lacks native desktop packages; GitHub-hosted Windows/Ubuntu native previews, actual screenshot comparison and an earlier Windows preview installer have succeeded. For completed baseline results and the resumed native gates, see the current handoff above. Existing `/usr/bin/go` is unrelated; use the installed Go toolchain.
 - Keep the old application and users' data intact. Do not replace `main` or release formal installers until all applicable acceptance gates are actually tested.
 
 ## Work slices
