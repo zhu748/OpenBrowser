@@ -502,14 +502,16 @@ func (s *Store) Install(ctx context.Context, v Version, notify Progress) (instal
 	if e = ctx.Err(); e != nil {
 		return Installed{}, e
 	}
-	// Both stage and destination are direct names in the pinned versions root.
-	// Keep the stage and payload handles open through rename and verify that the
-	// published name refers to the exact same stage. A successful rename alone
-	// is not sufficient evidence of publication if a directory was substituted.
-	if e = versions.Rename(stage.name, name); e != nil {
+	// Both stage and destination belong to the pinned versions root. The
+	// platform-specific boundary retains source identity through rename;
+	// Windows cannot rename a directory while its descendants are open.
+	// Neither successful rename nor uncertain visibility is a success receipt.
+	if e = stage.renamePrepared(ctx, name); e != nil {
+		if stage.renamed {
+			return Installed{}, errors.Join(ErrInstallPublicationUnconfirmed, e)
+		}
 		return Installed{}, e
 	}
-	stage.renamed = true
 	if e = stage.checkReady(name); e != nil {
 		return Installed{}, errors.Join(ErrInstallPublicationUnconfirmed, e)
 	}

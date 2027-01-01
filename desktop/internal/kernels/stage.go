@@ -165,6 +165,9 @@ func newInstallStage(s *Store, root, versions *os.Root) (*installStage, error) {
 }
 
 func (st *installStage) check(name string) error {
+	if st.dir == nil {
+		return errStageOwnership
+	}
 	if err := st.store.checkInstallRoots(st.root, st.versions); err != nil {
 		return err
 	}
@@ -316,11 +319,17 @@ func (st *installStage) close() error {
 	var err error
 	if st.payload != nil {
 		err = st.payload.Close()
+		st.payload = nil
 	}
 	if st.manifest != nil {
 		err = errors.Join(err, st.manifest.Close())
+		st.manifest = nil
 	}
-	return errors.Join(err, st.dir.Close())
+	if st.dir != nil {
+		err = errors.Join(err, st.dir.Close())
+		st.dir = nil
+	}
+	return err
 }
 
 // clearStageChildren walks an already-open, private payload directory, opening
