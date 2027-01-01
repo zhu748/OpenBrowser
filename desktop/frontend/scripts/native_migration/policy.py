@@ -1,6 +1,7 @@
 """Pure fail-closed policy for the synthetic real GTK group-import harness."""
 from dataclasses import dataclass
 import re
+import time
 
 
 SNAPSHOT_TITLE = "Select a verified offline SQLite snapshot directory"
@@ -79,6 +80,51 @@ def action_index(c, approved_names, *, allow_unnamed=False):
 def focused_location(c):
     return (c.role in {"text", "entry"} and c.showing and c.enabled and
             c.editable and c.focused)
+
+# The Open control is a GTK push-button; no other action or fallback key
+# sequence is authorized. Polling is observation only until the one accept.
+OPEN_ACTIONS = ("click", "press", "activate")
+OPEN_ROLES = frozenset(("push-button",))
+
+
+def chooser_open_ready(pair):
+    if pair is None:
+        return False
+    _, c = pair
+    require(control_matches(c, "Open", OPEN_ROLES), "chooser_open_changed_before_accept")
+    if not c.showing or not c.enabled:
+        return False
+    # A displayed/enabled control with an unrecognized or ambiguous action is
+    # not a transient rendering condition. Fail closed without invoking it.
+    action_index(c, OPEN_ACTIONS, allow_unnamed=False)
+    return True
+
+
+def accept_ready_open(observe, invoke, *, seconds=6, now=time.monotonic, pause=time.sleep):
+    """Read-only bounded polls of an independently guarded, unique Open.
+
+    Every observation must revalidate owned active modal and exact focused
+    location; a guard failure is fatal, not a condition to wait out. An
+    initially unavailable/disabled Open may become ready after GTK validates
+    the entered directory. Only one invocation, never a retry or fallback.
+    """
+    deadline = now() + seconds
+    while now() < deadline:
+        pair = observe()
+        if now() >= deadline:
+            break
+        if chooser_open_ready(pair):
+            final = observe()
+            if now() >= deadline:
+                break
+            require(chooser_open_ready(final) and final[1].actions == pair[1].actions,
+                    "chooser_open_changed_before_accept")
+            invoke(final)
+            return
+        remaining = deadline - now()
+        if remaining > 0:
+            pause(min(.2, remaining))
+    raise GateError("chooser_open_not_ready")
 
 
 @dataclass(frozen=True)

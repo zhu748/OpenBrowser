@@ -43,7 +43,7 @@ CODES={"accessibility_tree_bound","ambiguous_native_control","ambiguous_owned_ap
        "import_panel_scope_unproven","native_success_is_alert","native_success_status_unproven",
        "unsafe_synthetic_destination","chooser_not_active","chooser_location_missing",
        "chooser_focus_changed","chooser_location_rejected","chooser_location_readback_failed",
-       "chooser_location_changed_before_accept","chooser_close_unconfirmed",
+       "chooser_location_changed_before_accept","chooser_open_not_ready","chooser_open_changed_before_accept","chooser_close_unconfirmed",
        "stage_manifest_invalid","native_host_unavailable","unexpected_checkout",
        "untrusted_artifact","private_workspace_required","snapshot_cli_failed",
        "snapshot_receipt_invalid","stage_receipt_invalid","unsafe_fixture_file",

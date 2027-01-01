@@ -9,7 +9,7 @@ import time
 # The harness adds the adjacent native_visual directory to sys.path.
 from linux_native import Native, Atspi, output
 from policy import (GateError, Control, WindowEvidence, IMPORT_TITLE, CHOOSER_TITLES,
-                    action_index, canonical_role, control_matches, focused_location, parse_window_properties,
+                    OPEN_ACTIONS, OPEN_ROLES, accept_ready_open, action_index, canonical_role, control_matches, focused_location, parse_window_properties,
                     prove_owned_modal, require, unique)
 
 BUTTON_ROLES = frozenset(("push-button", "toggle-button", "menu-item"))
@@ -79,6 +79,7 @@ class MigrationNative(Native):
         self.process = process
         super().__init__(process)
         self.desktop = Atspi.get_desktop(0)
+        self.chooser_accept_trace = None
 
     def app_node(self):
         apps = [self.desktop.get_child_at_index(i) for i in range(self.desktop.get_child_count())]
@@ -107,10 +108,10 @@ class MigrationNative(Native):
         node, _ = wait(lambda:self.find_control(name, roles, root), "native_control_missing")
         return self.reveal(node)
 
-    def invoke(self, node, expected, roles, *, allow_unnamed=True):
+    def invoke(self, node, expected, roles, *, allow_unnamed=True, approved_actions=PRODUCT_ACTIONS, observed=None):
         current = describe(node)
-        require(control_matches(current, expected, roles), "native_control_changed")
-        index = action_index(current, PRODUCT_ACTIONS, allow_unnamed=allow_unnamed)
+        require(control_matches(current, expected, roles) and (observed is None or current == observed), "native_control_changed")
+        index = action_index(current, approved_actions, allow_unnamed=allow_unnamed)
         iface = node.get_action_iface()
         require(iface is not None and bool(Atspi.Action.do_action(iface, index)), "native_action_rejected")
 
@@ -153,7 +154,10 @@ class MigrationNative(Native):
                 dialogs.append({"title":title,"ownedAppSeen":app is not None,"atspiMatches":len(rows),"x11Matches":len(ids)})
             except Exception:
                 dialogs.append({"title":title,"observationUnavailable":True})
-        return {"reviewedControls":result,"reviewedDialogs":dialogs}
+        out={"reviewedControls":result,"reviewedDialogs":dialogs}
+        if self.chooser_accept_trace is not None:
+            out["chooserAcceptance"]=dict(self.chooser_accept_trace)
+        return out
 
     def check_product(self, name, root=None):
         node = self.get_control(name, CHECKBOX_ROLES, root)
@@ -257,13 +261,21 @@ class MigrationNative(Native):
     def choose_directory(self, title, destination, private_home):
         # Only the deterministic private synthetic leaves prepared by this
         # harness may ever be entered in the actual native GTK chooser.
-        require(isinstance(destination, Path) and destination.is_absolute() and
-                destination.resolve(strict=True)==destination and destination.parent==private_home and
-                destination.name in {"snapshot","stage"} and destination.is_dir() and
-                not destination.is_symlink(), "unsafe_synthetic_destination")
-        info=destination.stat()
-        require(info.st_uid==os.getuid() and stat.S_IMODE(info.st_mode)&0o077==0,
-                "unsafe_synthetic_destination")
+        def checked_destination():
+            require(isinstance(destination, Path) and destination.is_absolute() and
+                    destination.resolve(strict=True)==destination and destination.parent==private_home and
+                    destination.name in {"snapshot","stage"} and destination.is_dir() and
+                    not destination.is_symlink(), "unsafe_synthetic_destination")
+            info=destination.stat()
+            require(info.st_uid==os.getuid() and stat.S_IMODE(info.st_mode)&0o077==0,
+                    "unsafe_synthetic_destination")
+            return (info.st_dev,info.st_ino)
+        require(title in CHOOSER_TITLES,"unexpected_chooser_title")
+        directory_identity=checked_destination()
+        self.chooser_accept_trace={"title":title,"observations":0,"sameOwnedModal":False,
+                                   "activeWindowMatches":False,"exactFocusedLocation":False,
+                                   "openControlFound":False,"openShowing":False,"openEnabled":False,
+                                   "openActionCount":0,"acceptAttempted":False}
         dialog, xid = wait(lambda:self.modal(title), "chooser_owner_or_title_missing")
         output(["xdotool","windowactivate","--sync",str(xid)])
         require(int(output(["xdotool","getactivewindow"]).strip())==xid, "chooser_not_active")
@@ -278,18 +290,45 @@ class MigrationNative(Native):
         iface=entry.get_editable_text_iface()
         require(iface and Atspi.EditableText.set_text_contents(iface,str(destination)),
                 "chooser_location_rejected")
-        def entry_matches():
-            pair=self.focused_entry(dialog)
+        def entry_matches(current_dialog):
+            pair=self.focused_entry(current_dialog)
             if pair is None:
                 return False
             t=pair[0].get_text_iface()
             return bool(t and Atspi.Text.get_character_count(t)==len(str(destination)) and
                         Atspi.Text.get_text(t,0,len(str(destination)))==str(destination))
-        wait(entry_matches,"chooser_location_readback_failed",5)
-        open_button=self.get_control("Open",{"push-button"},dialog)
-        require(self.same_modal(title,xid) and int(output(["xdotool","getactivewindow"]).strip())==xid
-                and entry_matches(), "chooser_location_changed_before_accept")
-        self.invoke(open_button,"Open",{"push-button"},allow_unnamed=False)
+        wait(lambda:entry_matches(dialog),"chooser_location_readback_failed",5)
+
+        def observe_open():
+            trace=self.chooser_accept_trace
+            trace.update(observations=trace["observations"]+1,sameOwnedModal=False,
+                         activeWindowMatches=False,exactFocusedLocation=False,
+                         openControlFound=False,openShowing=False,openEnabled=False,openActionCount=0)
+            require(checked_destination()==directory_identity,"unsafe_synthetic_destination")
+            # Use the fresh accessible chooser from the exact same owned XID.
+            # modal() independently verifies PID/title/transient-owner and
+            # AT-SPI role/app for each poll, not just the initial window.
+            current=self.modal(title)
+            trace["sameOwnedModal"]=bool(current and current[1]==xid)
+            require(trace["sameOwnedModal"],"chooser_owner_unproven")
+            trace["activeWindowMatches"]=int(output(["xdotool","getactivewindow"]).strip())==xid
+            require(trace["activeWindowMatches"],"chooser_focus_changed")
+            trace["exactFocusedLocation"]=entry_matches(current[0])
+            require(trace["exactFocusedLocation"],"chooser_location_changed_before_accept")
+            pair=self.find_control("Open",OPEN_ROLES,current[0])
+            if pair is not None:
+                c=pair[1]
+                trace.update(openControlFound=True,openShowing=c.showing,
+                             openEnabled=c.enabled,openActionCount=len(c.actions))
+            return pair
+
+        def invoke_open(pair):
+            # Called at most once after a final fresh guarded observation.
+            self.chooser_accept_trace["acceptAttempted"]=True
+            self.invoke(pair[0],"Open",OPEN_ROLES,allow_unnamed=False,
+                        approved_actions=OPEN_ACTIONS,observed=pair[1])
+
+        accept_ready_open(observe_open,invoke_open,seconds=6)
         # Never blindly send a second Open/Enter. A GTK build that does not
         # accept this verified location is an unverified native gate.
         wait(lambda:self.modal_closed(title), "chooser_close_unconfirmed",15)

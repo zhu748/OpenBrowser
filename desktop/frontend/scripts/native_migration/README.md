@@ -16,7 +16,11 @@ binding, browser launch, external site, or user's files are involved.
   and actual accessible dialog / file-chooser under the same app PID.
   The native Ctrl+L location entry must be uniquely focused, editable, and
   read back exactly as the prepared private snapshot or stage directory.
-  The uniquely enabled Open button is invoked once. Both X11 and AT-SPI
+  The exact Open push-button is observed until enabled for a bounded six
+  seconds; every poll and final read repeat the same owned active modal,
+  private directory identity, unique focused entry and exact path checks.
+  Only its recognized named action is invoked once, never an Enter fallback.
+  Loss of ownership, focus or path while waiting fails closed. Both X11 and AT-SPI
   must confirm closure; a different accessibility/toolkit presentation
   remains an incomplete phase, with no blind retry or guessed mouse target.
 - Confirms both independent affirmative UI gates, the native read-only
