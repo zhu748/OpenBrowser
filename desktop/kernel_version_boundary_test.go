@@ -37,7 +37,7 @@ func TestKernelVersionBoundaryStaticErrors(t *testing.T) {
 		fallback error
 		known    []error
 	}{
-		{"catalog", kernelCatalogBoundaryError, errKernelCatalogUnavailable, nil},
+		{"catalog", kernelCatalogBoundaryError, errKernelCatalogUnavailable, []error{kernels.ErrCatalogRateLimited}},
 		{"kernel store", kernelStoreBoundaryError, errKernelStoreUnavailable, []error{kernels.ErrDurabilityUncertain, kernels.ErrIntegrity, kernels.ErrReleaseIdentityConflict, os.ErrPermission, os.ErrNotExist}},
 		{"kernel install", kernelInstallBoundaryError, errKernelInstallUnavailable, []error{kernels.ErrIntegrity, kernels.ErrDurabilityUncertain, kernels.ErrReleaseIdentityConflict, errKernelGenerationMismatch}},
 		{"profile version", previewVersionBoundaryError, errPreviewVersionUnavailable, []error{
@@ -95,6 +95,15 @@ func TestKernelTaskBoundaryRedactsCatalogTransportFailure(t *testing.T) {
 	}
 	if len(a.tasks.jobs) != 0 {
 		t.Fatal("catalog failure admitted an installation")
+	}
+	// Both catalog browsing and install-time revalidation expose the same
+	// code-owned cooldown status, not the underlying refusal or stale data.
+	a.catalog = &testCatalog{err: wrappedPrivateFailure(kernels.ErrCatalogRateLimited)}
+	if rows, got := a.ListKernelVersions(string(v.Kernel)); rows != nil || got != kernels.ErrCatalogRateLimited {
+		t.Fatal("catalog cooldown classification lost", got)
+	}
+	if job, got := a.BeginKernelInstall(string(v.Kernel), v.Tag, v.Asset.SHA256, false); got != kernels.ErrCatalogRateLimited || job.ID != "" || len(a.tasks.jobs) != 0 {
+		t.Fatal("cooldown created install job", got)
 	}
 	// A wrapped request cancellation has its standard semantic result.
 	a.catalog = &testCatalog{err: wrappedPrivateFailure(context.Canceled)}

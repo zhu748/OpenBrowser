@@ -12,8 +12,8 @@ import (
 	"regexp"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -65,10 +65,13 @@ type release struct {
 }
 
 var (
-	chromiumTag       = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$`)
-	geckoTag          = regexp.MustCompile(`^v([0-9]+(?:\.[0-9]+){1,3})(-(?:alpha|beta|rc)\.[0-9]+)?$`)
-	shaDigest         = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
-	safeChromiumAsset = regexp.MustCompile(`^ungoogled-chromium[-_]([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)-[0-9]+(?:\.[0-9]+)?([-_].+)$`)
+	// ErrCatalogRateLimited is code-owned; no remote response text crosses
+	// the desktop boundary. The catalog never retries a rate-limited request.
+	ErrCatalogRateLimited = errors.New("official kernel release catalog rate limited; wait for the cooldown before refreshing manually")
+	chromiumTag           = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$`)
+	geckoTag              = regexp.MustCompile(`^v([0-9]+(?:\.[0-9]+){1,3})(-(?:alpha|beta|rc)\.[0-9]+)?$`)
+	shaDigest             = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+	safeChromiumAsset     = regexp.MustCompile(`^ungoogled-chromium[-_]([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)-[0-9]+(?:\.[0-9]+)?([-_].+)$`)
 )
 
 func repository(id KernelID) (string, error) {
@@ -165,20 +168,80 @@ type cachedPage struct {
 // metadata is reused, and only after a conditional request (304).
 type Catalog struct {
 	client *http.Client
-	mu     sync.Mutex
-	pages  map[string]cachedPage
+	// Serialize requests to the same official GitHub API. Queued requests
+	// recheck the shared cooldown after admission, and can be cancelled.
+	gate          chan struct{}
+	pages         map[string]cachedPage
+	cooldownUntil time.Time
+	now           func() time.Time
 }
 
 func NewCatalog() *Catalog {
-	return &Catalog{client: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("unexpected catalog redirect") }}, pages: map[string]cachedPage{}}
+	return &Catalog{client: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("unexpected catalog redirect") }}, gate: make(chan struct{}, 1), pages: map[string]cachedPage{}, now: time.Now}
 }
 
 const metadataLimit = 8 << 20
 
+// Rate-limit guidance: https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api
+// A bare 403 is not necessarily quota exhaustion. Only HTTP 429 itself or
+// a future, unambiguous rate-limit signal accompanying 403 is actionable.
+// Multiple conflicting header values are not usable evidence. No remote body
+// content is interpreted as instructions or echoed to the application.
+func singleHeader(h http.Header, name string) string {
+	values := h.Values(name)
+	if len(values) != 1 {
+		return ""
+	}
+	return strings.TrimSpace(values[0])
+}
+func positiveDecimal(raw string) (int64, bool) {
+	if raw == "" || strings.IndexFunc(raw, func(r rune) bool { return r < '0' || r > '9' }) >= 0 {
+		return 0, false
+	}
+	v, err := strconv.ParseInt(raw, 10, 64)
+	return v, err == nil && v > 0
+}
+func catalogCooldown(status int, h http.Header, now time.Time) time.Time {
+	if status != http.StatusTooManyRequests && status != http.StatusForbidden {
+		return time.Time{}
+	}
+	var until time.Time
+	if retry := singleHeader(h, "Retry-After"); retry != "" {
+		if seconds, ok := positiveDecimal(retry); ok && seconds <= int64((1<<63-1)/time.Second) {
+			until = now.Add(time.Duration(seconds) * time.Second)
+		} else if date, err := http.ParseTime(retry); err == nil && date.After(now) {
+			until = date
+		}
+	}
+	if singleHeader(h, "X-RateLimit-Remaining") == "0" {
+		if seconds, ok := positiveDecimal(singleHeader(h, "X-RateLimit-Reset")); ok {
+			reset := time.Unix(seconds, 0)
+			if reset.After(now) && reset.After(until) {
+				until = reset
+			}
+		}
+	}
+	if until.IsZero() && status == http.StatusTooManyRequests {
+		// GitHub advises at least one minute when no retry/reset is usable.
+		until = now.Add(time.Minute)
+	}
+	return until
+}
+
 func (c *Catalog) page(ctx context.Context, path string) ([]release, error) {
-	c.mu.Lock()
+	select {
+	case c.gate <- struct{}{}:
+		defer func() { <-c.gate }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if c.now().Before(c.cooldownUntil) {
+		return nil, ErrCatalogRateLimited
+	}
 	cached, ok := c.pages[path]
-	c.mu.Unlock()
 	req, err := http.NewRequestWithContext(ctx, "GET", path, nil)
 	if err != nil {
 		return nil, err
@@ -197,6 +260,12 @@ func (c *Catalog) page(ctx context.Context, path string) ([]release, error) {
 		return cached.data, nil
 	}
 	if res.StatusCode != 200 {
+		if until := catalogCooldown(res.StatusCode, res.Header, c.now()); !until.IsZero() {
+			if until.After(c.cooldownUntil) {
+				c.cooldownUntil = until
+			}
+			return nil, ErrCatalogRateLimited
+		}
 		return nil, fmt.Errorf("GitHub releases: HTTP %d", res.StatusCode)
 	}
 	b, err := io.ReadAll(io.LimitReader(res.Body, metadataLimit+1))
@@ -214,9 +283,7 @@ func (c *Catalog) page(ctx context.Context, path string) ([]release, error) {
 		return nil, errors.New("invalid release page")
 	}
 	if etag := res.Header.Get("ETag"); etag != "" {
-		c.mu.Lock()
 		c.pages[path] = cachedPage{etag, page}
-		c.mu.Unlock()
 	}
 	return page, nil
 }
