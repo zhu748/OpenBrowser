@@ -24,10 +24,11 @@ const (
 )
 
 var (
-	ErrClosed           = errors.New("process supervisor is shutting down")
-	ErrBusy             = errors.New("profile or data directory already in use")
-	ErrUnknown          = errors.New("profile has no known process")
-	ErrRecoveryRequired = errors.New("previous browser cleanup was not confirmed; profile recovery required")
+	ErrClosed              = errors.New("process supervisor is shutting down")
+	ErrBusy                = errors.New("profile or data directory already in use")
+	ErrUnknown             = errors.New("profile has no known process")
+	ErrRecoveryRequired    = errors.New("previous browser cleanup was not confirmed; profile recovery required")
+	ErrElevatedBrowserHost = errors.New("Windows Firefox/Camoucat requires a non-elevated OpenBrowser host; reopen normally, not as administrator")
 )
 
 type LaunchSpec struct {
@@ -38,9 +39,10 @@ type LaunchSpec struct {
 }
 
 type launchRequest struct {
-	KernelRoot string
-	DataRoot   string
-	Spec       LaunchSpec
+	KernelRoot                string
+	DataRoot                  string
+	Spec                      LaunchSpec
+	CaptureStartupDiagnostics bool
 }
 
 type State string
@@ -65,6 +67,9 @@ type Status struct {
 	// CleanupUnconfirmed means ownership could not be safely resolved; a failed
 	// exit code alone does not set this flag. Do not present it as stopped.
 	CleanupUnconfirmed bool `json:"cleanupUnconfirmed,omitempty"`
+	// StartupDiagnostics is opt-in backend/test evidence only; it is never
+	// serialized in renderer status or exposed as arbitrary browser output.
+	StartupDiagnostics DiagnosticReport `json:"-"`
 }
 
 type Event struct {
@@ -90,17 +95,19 @@ type unresolvedRun struct {
 const recentLimit = 128
 
 type Supervisor struct {
-	admission            context.Context
-	stopAdmission        context.CancelFunc
-	mu                   sync.Mutex
-	kernelRoot, dataRoot string
-	grace                time.Duration
-	closed               bool
-	active               map[string]*run
-	unresolved           map[string]unresolvedRun
-	recent               []Status
-	subs                 map[chan Event]struct{}
-	sequence             uint64
+	admission                 context.Context
+	stopAdmission             context.CancelFunc
+	mu                        sync.Mutex
+	kernelRoot, dataRoot      string
+	grace                     time.Duration
+	captureStartupDiagnostics bool
+	checkBrowserHost          func(Family) error
+	closed                    bool
+	active                    map[string]*run
+	unresolved                map[string]unresolvedRun
+	recent                    []Status
+	subs                      map[chan Event]struct{}
+	sequence                  uint64
 }
 
 func New(kernelRoot, dataRoot string) (*Supervisor, error) {
@@ -116,7 +123,19 @@ func New(kernelRoot, dataRoot string) (*Supervisor, error) {
 		return nil, errors.New("kernel and user data roots must be disjoint")
 	}
 	admission, stopAdmission := context.WithCancel(context.Background())
-	return &Supervisor{admission: admission, stopAdmission: stopAdmission, kernelRoot: k, dataRoot: d, grace: 3 * time.Second, active: map[string]*run{}, unresolved: map[string]unresolvedRun{}, subs: map[chan Event]struct{}{}}, nil
+	return &Supervisor{admission: admission, stopAdmission: stopAdmission, kernelRoot: k, dataRoot: d, grace: 3 * time.Second, checkBrowserHost: CheckBrowserLaunchHost, active: map[string]*run{}, unresolved: map[string]unresolvedRun{}, subs: map[chan Event]struct{}{}}, nil
+}
+
+// NewWithStartupDiagnostics enables bounded, nonpersisted startup stderr
+// classification for trusted diagnostics or disposable integration tests.
+// The normal application constructor never captures browser stderr.
+func NewWithStartupDiagnostics(kernelRoot, dataRoot string) (*Supervisor, error) {
+	s, err := New(kernelRoot, dataRoot)
+	if err != nil {
+		return nil, err
+	}
+	s.captureStartupDiagnostics = true
+	return s, nil
 }
 
 func canon(path string, dir bool) (string, error) {
@@ -173,6 +192,13 @@ func (s *Supervisor) resolve(spec LaunchSpec) (string, string, []string, error) 
 		args = []string{"--user-data-dir=" + dir}
 	case Firefox:
 		args = []string{"--no-remote", "--profile", dir}
+		if runtime.GOOS == "windows" {
+			// Mozilla's Windows launcher otherwise returns after its child
+			// starts. Keep the owned launcher waiting for the actual browser.
+			// The host elevation check below is mandatory: this option can
+			// prohibit an elevated Mozilla launcher from shell de-elevation.
+			args = append(args, "-wait-for-browser")
+		}
 	default:
 		return "", "", nil, errors.New("unsupported browser family")
 	}
@@ -190,6 +216,11 @@ func (s *Supervisor) Start(ctx context.Context, spec LaunchSpec) (Status, error)
 	}
 	exe, dir, args, err := s.resolve(spec)
 	if err != nil {
+		return Status{}, err
+	}
+	// Real launch paths must use the platform admission check established by
+	// New. Only package-native synthetic tests inject a private checker.
+	if err := s.checkBrowserHost(spec.Family); err != nil {
 		return Status{}, err
 	}
 	s.mu.Lock()
@@ -227,11 +258,11 @@ func (s *Supervisor) Start(ctx context.Context, spec LaunchSpec) (Status, error)
 	spawnCtx, cancelSpawn := context.WithCancel(ctx)
 	stopCancel := context.AfterFunc(s.admission, cancelSpawn)
 	defer func() { stopCancel(); cancelSpawn() }()
-	proc, err := spawn(spawnCtx, launchRequest{KernelRoot: s.kernelRoot, DataRoot: s.dataRoot, Spec: LaunchSpec{ProfileID: spec.ProfileID, Family: spec.Family, Executable: exe, DataDir: dir}}, args, lock)
+	proc, err := spawn(spawnCtx, launchRequest{KernelRoot: s.kernelRoot, DataRoot: s.dataRoot, CaptureStartupDiagnostics: s.captureStartupDiagnostics, Spec: LaunchSpec{ProfileID: spec.ProfileID, Family: spec.Family, Executable: exe, DataDir: dir}}, args, lock)
 	if err != nil {
 		return Status{}, errors.Join(fmt.Errorf("launch browser: %w", err), lock.Close())
 	}
-	r := &run{status: Status{ProfileID: spec.ProfileID, Family: spec.Family, State: Running, PID: proc.pid(), StartedAt: time.Now().UTC()}, process: proc, lock: lock, done: make(chan struct{}), dir: dir}
+	r := &run{status: Status{ProfileID: spec.ProfileID, Family: spec.Family, State: Running, PID: proc.pid(), StartedAt: time.Now().UTC(), StartupDiagnostics: DiagnosticReport{Enabled: s.captureStartupDiagnostics, Supported: startupDiagnosticsSupported()}}, process: proc, lock: lock, done: make(chan struct{}), dir: dir}
 	for i, st := range s.recent {
 		if st.ProfileID == spec.ProfileID {
 			s.recent = append(s.recent[:i], s.recent[i+1:]...)
@@ -245,7 +276,7 @@ func (s *Supervisor) Start(ctx context.Context, spec LaunchSpec) (Status, error)
 }
 
 func (s *Supervisor) reap(r *run) {
-	code, waitErr := r.process.wait()
+	code, diagnostics, waitErr := r.process.wait()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if r.stopTimer != nil {
@@ -258,6 +289,13 @@ func (s *Supervisor) reap(r *run) {
 		r.stopErr = errors.Join(ErrRecoveryRequired, r.stopErr)
 	}
 	r.status.ExitCode = code
+	if r.status.StartupDiagnostics.Enabled {
+		if diagnostics.Enabled {
+			r.status.StartupDiagnostics = diagnostics
+		} else {
+			r.status.StartupDiagnostics.DrainIncomplete = true
+		}
+	}
 	r.status.EndedAt = time.Now().UTC()
 	expected := r.status.State == Stopping
 	r.status.State = Exited

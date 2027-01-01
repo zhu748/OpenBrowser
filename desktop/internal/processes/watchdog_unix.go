@@ -20,10 +20,11 @@ const watchdogHandshakeTimeout = 12 * time.Second
 const crashGrace = 3 * time.Second
 
 type response struct {
-	PID      int    `json:"pid,omitempty"`
-	ExitCode int    `json:"exitCode,omitempty"`
-	Error    string `json:"error,omitempty"`
-	Final    bool   `json:"final,omitempty"`
+	PID         int              `json:"pid,omitempty"`
+	ExitCode    int              `json:"exitCode,omitempty"`
+	Error       string           `json:"error,omitempty"`
+	Final       bool             `json:"final,omitempty"`
+	Diagnostics DiagnosticReport `json:"diagnostics,omitzero"`
 }
 
 func stringify(e error) string {
@@ -68,7 +69,7 @@ func (p *child) send(command byte) error {
 }
 func (p *child) requestStop() error { return p.send('S') }
 func (p *child) force() error       { return p.send('K') }
-func (p *child) wait() (int, error) {
+func (p *child) wait() (int, DiagnosticReport, error) {
 	var result response
 	protocolErr := p.decoder.Decode(&result)
 	// On an unexpected response or a final response, tell the watchdog we
@@ -80,12 +81,12 @@ func (p *child) wait() (int, error) {
 	waitErr := p.cmd.Wait()
 	_ = p.read.Close()
 	if protocolErr != nil {
-		return -1, errors.Join(fmt.Errorf("watchdog exit not confirmed: %w", protocolErr), waitErr)
+		return -1, DiagnosticReport{}, errors.Join(fmt.Errorf("watchdog exit not confirmed: %w", protocolErr), waitErr)
 	}
 	if !result.Final {
-		return -1, errors.Join(errors.New("invalid final watchdog response"), waitErr)
+		return -1, DiagnosticReport{}, errors.Join(errors.New("invalid final watchdog response"), waitErr)
 	}
-	return result.ExitCode, errors.Join(fromMessage(result.Error), waitErr)
+	return result.ExitCode, result.Diagnostics, errors.Join(fromMessage(result.Error), waitErr)
 }
 func spawn(ctx context.Context, req launchRequest, _ []string, lease *os.File) (*child, error) {
 	if err := ctx.Err(); err != nil {
@@ -260,7 +261,7 @@ func runWatchdog(control, output, lease *os.File) error {
 	if err := prepareRecovery(root); err != nil {
 		return err
 	}
-	browser, err := spawnDirect(exe, args)
+	browser, err := spawnDirect(exe, args, req.CaptureStartupDiagnostics)
 	if err != nil {
 		return errors.Join(err, confirmRecovery(root))
 	}
@@ -269,9 +270,9 @@ func runWatchdog(control, output, lease *os.File) error {
 	// known ownership of its group number. Never persist any PID for recovery.
 	finished := make(chan response, 1)
 	go func() {
-		code, err := browser.wait()
+		code, diagnostics, err := browser.wait()
 		err = errors.Join(err, confirmOwnedTreeGone(browser.pid()))
-		finished <- response{Final: true, ExitCode: code, Error: stringify(err)}
+		finished <- response{Final: true, ExitCode: code, Error: stringify(err), Diagnostics: diagnostics}
 	}()
 
 	// Lost host means EOF; malformed commands fail safe. The goroutine is

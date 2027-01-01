@@ -81,3 +81,24 @@ three outcomes distinguish a pending recovery marker, an inspection failure
 (unknown), and no observed marker. None authorizes process signalling, data
 changes, or bypassing the exclusive launch/snapshot lease. The check never
 creates a lease or modifies a profile.
+
+For a disposable native-browser smoke run, trusted Go callers may explicitly
+use NewWithStartupDiagnostics rather than New. Opt-in POSIX browser stderr
+is collected in memory only (48 KiB prefix and 16 KiB circular tail), drained
+with a strict wait bound, and classified inside the private watchdog. Only
+fixed allowlisted evidence phrases, diagnosis codes, byte count, clipping and
+numeric exit signal cross the watchdog pipe. The report is excluded from
+Status JSON, never contains arbitrary stderr text, and does not infer a root
+cause from a warning. Windows stderr capture is deliberately unsupported until
+an isolated inherited-handle implementation is verified. No launch arguments
+or sandbox settings are changed by diagnostics.
+
+Windows Firefox/Camoucat uses Mozilla's fixed launcher lifecycle option
+(-wait-for-browser), not a sandbox or automation option. Production launch
+requires a verified non-elevated host because a Mozilla elevated launcher
+without a medium token can otherwise suppress its normal de-elevation when
+waiting for its child. A blocked host must reopen the application normally,
+not as administrator. The supervisor never changes tokens, user accounts or
+host policy. Graceful Windows stop verifies each window's owner is a member
+of the owned Job Object, retains the process handle during the check, and
+posts WM_CLOSE best-effort. Job cleanup/recovery rules remain authoritative.

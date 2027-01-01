@@ -55,7 +55,11 @@ func fixture(args []string) int {
 	if len(args) == 1 && strings.HasPrefix(args[0], "--user-data-dir=") {
 		dir = strings.TrimPrefix(args[0], "--user-data-dir=")
 	}
-	if len(args) == 3 && args[0] == "--no-remote" && args[1] == "--profile" {
+	wantFirefox := 3
+	if runtime.GOOS == "windows" {
+		wantFirefox = 4
+	}
+	if len(args) == wantFirefox && args[0] == "--no-remote" && args[1] == "--profile" && (wantFirefox == 3 || args[3] == "-wait-for-browser") {
 		dir = args[2]
 	}
 	if dir == "" {
@@ -104,6 +108,11 @@ func fixture(args []string) int {
 			return 24
 		}
 	}
+	if string(mode) == "diagnostic-crash" {
+		fmt.Fprintln(os.Stderr, "FATAL: No usable sandbox! synthetic-private=/secret/profile/key token=DO_NOT_PUBLISH https://fixture.invalid/")
+		fmt.Fprintln(os.Stderr, "Failed to move to new namespace: Operation not permitted")
+		return 17
+	}
 	if string(mode) == "crash" {
 		return 17
 	}
@@ -135,6 +144,18 @@ type env struct {
 	expectRecoveryOnShutdown bool
 }
 
+// The CI test runner may be elevated on Windows. These tests run only a
+// disposable synthetic copy of this test binary, never a browser. Inject the
+// package-private checker solely in the test build; New/Start has no public
+// way to skip the real Windows elevation gate.
+func newFixtureSupervisor(k, d string) (*Supervisor, error) {
+	s, err := New(k, d)
+	if err != nil {
+		return nil, err
+	}
+	s.checkBrowserHost = func(Family) error { return nil }
+	return s, nil
+}
 func setup(t *testing.T) *env {
 	t.Helper()
 	root := t.TempDir()
@@ -174,7 +195,7 @@ func setup(t *testing.T) *env {
 	if os.SameFile(original, copied) {
 		t.Fatal("fixture unexpectedly aliases running test image")
 	}
-	s, err := New(k, d)
+	s, err := newFixtureSupervisor(k, d)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,6 +260,9 @@ func TestProfileIsolationArgumentsAndLifecycle(t *testing.T) {
 		want := []string{"--user-data-dir=" + dir}
 		if f == Firefox {
 			want = []string{"--no-remote", "--profile", dir}
+			if runtime.GOOS == "windows" {
+				want = append(want, "-wait-for-browser")
+			}
 		}
 		if !reflect.DeepEqual(argv, want) {
 			t.Fatalf("arguments: %q", argv)
@@ -297,7 +321,7 @@ func TestSingleWinnerAndCrossSupervisorLease(t *testing.T) {
 	if _, err := e.s.Start(t.Context(), alias); !errors.Is(err, ErrBusy) {
 		t.Fatalf("alias: %v", err)
 	}
-	other, err := New(e.k, e.d)
+	other, err := newFixtureSupervisor(e.k, e.d)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -474,7 +498,7 @@ func TestCancelledStopStillCleansUnresponsiveBrowser(t *testing.T) {
 
 // Fixture launched by the crash-recovery test to represent the GUI process.
 func crashHostFixture(args []string) int {
-	s, err := New(args[0], args[1])
+	s, err := newFixtureSupervisor(args[0], args[1])
 	if err != nil {
 		return 31
 	}

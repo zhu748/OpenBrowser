@@ -16,22 +16,24 @@ import (
 )
 
 var (
-	kernel32     = syscall.NewLazyDLL("kernel32.dll") // registered system DLL in package syscall
-	createJob    = kernel32.NewProc("CreateJobObjectW")
-	setJob       = kernel32.NewProc("SetInformationJobObject")
-	assignJob    = kernel32.NewProc("AssignProcessToJobObject")
-	queryJob     = kernel32.NewProc("QueryInformationJobObject")
-	terminateJob = kernel32.NewProc("TerminateJobObject")
-	resumeThread = kernel32.NewProc("ResumeThread")
-	lockFileEx   = kernel32.NewProc("LockFileEx")
-	systemDir    = kernel32.NewProc("GetSystemDirectoryW")
+	kernel32       = syscall.NewLazyDLL("kernel32.dll") // registered system DLL in package syscall
+	createJob      = kernel32.NewProc("CreateJobObjectW")
+	setJob         = kernel32.NewProc("SetInformationJobObject")
+	assignJob      = kernel32.NewProc("AssignProcessToJobObject")
+	isProcessInJob = kernel32.NewProc("IsProcessInJob")
+	queryJob       = kernel32.NewProc("QueryInformationJobObject")
+	terminateJob   = kernel32.NewProc("TerminateJobObject")
+	resumeThread   = kernel32.NewProc("ResumeThread")
+	lockFileEx     = kernel32.NewProc("LockFileEx")
+	systemDir      = kernel32.NewProc("GetSystemDirectoryW")
 )
 
 type child struct {
-	id           int
-	mu           sync.Mutex
-	proc, job    syscall.Handle
-	recoveryRoot *os.Root
+	id                 int
+	mu                 sync.Mutex
+	proc, job          syscall.Handle
+	recoveryRoot       *os.Root
+	diagnosticsEnabled bool
 }
 
 func (p *child) pid() int { return p.id }
@@ -47,6 +49,8 @@ func lockFile(f *os.File) error {
 	} // ERROR_LOCK_VIOLATION
 	return e
 }
+
+func startupDiagnosticsSupported() bool { return false }
 
 func spawn(ctx context.Context, req launchRequest, args []string, _ *os.File) (*child, error) {
 	if err := ctx.Err(); err != nil {
@@ -139,7 +143,7 @@ func spawn(ctx context.Context, req launchRequest, args []string, _ *os.File) (*
 	if err := syscall.CloseHandle(pi.Thread); err != nil {
 		return abort(err)
 	}
-	return &child{id: int(pi.ProcessId), proc: pi.Process, job: job, recoveryRoot: root}, nil
+	return &child{id: int(pi.ProcessId), proc: pi.Process, job: job, recoveryRoot: root, diagnosticsEnabled: req.CaptureStartupDiagnostics}, nil
 }
 
 // Load User32 only from the system directory. One callback is shared for all
@@ -162,26 +166,62 @@ var loadWindowAPI = sync.OnceValues(func() (*syscall.LazyProc, error) {
 	return enum, nil
 })
 var getWindowPID, postWindowMessage *syscall.LazyProc
-var closeWindowCallback = syscall.NewCallback(func(hwnd, target uintptr) uintptr {
+
+// Open a process handle rather than trusting the numeric PID. Only an
+// actual current member of our still-owned job is eligible for WM_CLOSE;
+// keep the process handle alive while inspecting/posting to its window.
+func openOwnedWindowProcess(pid uint32, job syscall.Handle) (syscall.Handle, bool) {
+	if pid == 0 || job == 0 {
+		return 0, false
+	}
+	const processQueryLimitedInformation = 0x1000
+	proc, err := syscall.OpenProcess(processQueryLimitedInformation, false, pid)
+	if err != nil {
+		return 0, false
+	}
+	var inJob uint32
+	ok, _, _ := isProcessInJob.Call(uintptr(proc), uintptr(job), uintptr(unsafe.Pointer(&inJob)))
+	if ok == 0 || inJob == 0 {
+		_ = syscall.CloseHandle(proc)
+		return 0, false
+	}
+	return proc, true
+}
+
+var closeWindowCallback = syscall.NewCallback(func(hwnd, job uintptr) uintptr {
 	var pid uint32
-	getWindowPID.Call(hwnd, uintptr(unsafe.Pointer(&pid)))
-	if uintptr(pid) == target {
+	thread, _, _ := getWindowPID.Call(hwnd, uintptr(unsafe.Pointer(&pid)))
+	if thread == 0 {
+		return 1
+	}
+	proc, ok := openOwnedWindowProcess(pid, syscall.Handle(job))
+	if !ok {
+		return 1
+	}
+	defer syscall.CloseHandle(proc)
+	// A window could have disappeared/reused while opening its owner.
+	// Verify that the window still belongs to the same process and thread
+	// while the process handle remains pinned. Window-close remains best
+	// effort; the bounded owned-job termination is the fallback.
+	var currentPID uint32
+	currentThread, _, _ := getWindowPID.Call(hwnd, uintptr(unsafe.Pointer(&currentPID)))
+	if currentThread == thread && currentPID == pid {
 		postWindowMessage.Call(hwnd, 0x10, 0, 0)
-	} // best-effort asynchronous WM_CLOSE
+	}
 	return 1
 })
 
 func (p *child) requestStop() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.proc == 0 {
+	if p.job == 0 {
 		return nil
 	}
 	enum, err := loadWindowAPI()
 	if err != nil {
 		return err
 	}
-	ok, _, e := enum.Call(closeWindowCallback, uintptr(p.id))
+	ok, _, e := enum.Call(closeWindowCallback, uintptr(p.job))
 	if ok == 0 {
 		return fmt.Errorf("enumerate browser windows: %w", e)
 	}
@@ -250,7 +290,7 @@ func terminateOwnedJob(job syscall.Handle) error {
 		time.Sleep(15 * time.Millisecond)
 	}
 }
-func (p *child) wait() (int, error) {
+func (p *child) wait() (int, DiagnosticReport, error) {
 	result, err := syscall.WaitForSingleObject(p.proc, syscall.INFINITE)
 	p.mu.Lock()
 	code := -1
@@ -279,5 +319,5 @@ func (p *child) wait() (int, error) {
 		err = confirmRecovery(p.recoveryRoot)
 	}
 	err = errors.Join(err, p.recoveryRoot.Close())
-	return code, err
+	return code, DiagnosticReport{Enabled: p.diagnosticsEnabled, Supported: false}, err
 }

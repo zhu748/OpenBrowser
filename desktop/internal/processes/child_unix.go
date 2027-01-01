@@ -10,22 +10,36 @@ import (
 	"path/filepath"
 	"sync"
 	"syscall"
+	"time"
 )
 
 type directChild struct {
 	cmd               *exec.Cmd
 	mu                sync.Mutex
 	groupSafe, reaped bool
+	capture           *stderrCapture
 }
 
-func spawnDirect(exe string, args []string) (*directChild, error) {
+func startupDiagnosticsSupported() bool { return true }
+
+func spawnDirect(exe string, args []string, captureDiagnostics bool) (*directChild, error) {
 	cmd := exec.Command(exe, args...)
 	cmd.Dir = filepath.Dir(exe)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	var capture *stderrCapture
+	if captureDiagnostics {
+		capture = &stderrCapture{}
+		cmd.Stderr = capture
+		// Diagnostics must not hold the process waiter open if an escaped
+		// descendant inherited stderr. Closing a diagnostic pipe is not
+		// evidence of failed process cleanup; the watchdog verifies the
+		// owned process group/tree separately.
+		cmd.WaitDelay = 300 * time.Millisecond
+	}
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	return &directChild{cmd: cmd, groupSafe: true}, nil
+	return &directChild{cmd: cmd, groupSafe: true, capture: capture}, nil
 }
 func (p *directChild) pid() int { return p.cmd.Process.Pid }
 func lockFile(f *os.File) error {
@@ -56,7 +70,7 @@ func (p *directChild) signal(sig syscall.Signal, group bool) error {
 func (p *directChild) requestStop() error { return p.signal(syscall.SIGTERM, false) }
 func (p *directChild) force() error       { return p.signal(syscall.SIGKILL, true) }
 
-func (p *directChild) wait() (int, error) {
+func (p *directChild) wait() (int, DiagnosticReport, error) {
 	// Observe exit without freeing the pid. Never signal a numeric process
 	// group after its leader has been reaped: its ID may have been reused.
 	observeErr := observeExit(p.pid())
@@ -78,6 +92,10 @@ func (p *directChild) wait() (int, error) {
 	p.groupSafe = false
 	p.mu.Unlock()
 	err := p.cmd.Wait()
+	drainIncomplete := errors.Is(err, exec.ErrWaitDelay)
+	if drainIncomplete {
+		err = nil
+	}
 	p.mu.Lock()
 	p.reaped = true
 	p.mu.Unlock()
@@ -89,5 +107,15 @@ func (p *directChild) wait() (int, error) {
 	if p.cmd.ProcessState != nil {
 		code = p.cmd.ProcessState.ExitCode()
 	}
-	return code, errors.Join(observeErr, cleanErr, err)
+	var report DiagnosticReport
+	if p.capture != nil {
+		signal := 0
+		if p.cmd.ProcessState != nil {
+			if st, ok := p.cmd.ProcessState.Sys().(syscall.WaitStatus); ok && st.Signaled() {
+				signal = int(st.Signal())
+			}
+		}
+		report = p.capture.finish(signal, drainIncomplete)
+	}
+	return code, report, errors.Join(observeErr, cleanErr, err)
 }

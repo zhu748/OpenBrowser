@@ -5,8 +5,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"github.com/zhu748/OpenBrowser/desktop/internal/kernels"
 	"github.com/zhu748/OpenBrowser/desktop/internal/processes"
@@ -31,7 +33,19 @@ func TestLiveInstalledBrowser(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
 	catalog := kernels.NewCatalog()
-	root := t.TempDir()
+	base := ""
+	if runtime.GOOS == "windows" && filepath.IsAbs(os.Getenv("RUNNER_TEMP")) {
+		base = os.Getenv("RUNNER_TEMP")
+	}
+	root, err := os.MkdirTemp(base, "ob-live-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if e := os.RemoveAll(root); e != nil {
+			t.Errorf("isolated native test cleanup: %v", e)
+		}
+	})
 	cache, err := kernels.NewCache(filepath.Join(root, "cache"))
 	if err != nil {
 		t.Fatal(err)
@@ -45,7 +59,7 @@ func TestLiveInstalledBrowser(t *testing.T) {
 	if err = os.Mkdir(profiles, 0700); err != nil {
 		t.Fatal(err)
 	}
-	manager, err := processes.New(filepath.Join(storeRoot, "versions"), profiles)
+	manager, err := processes.NewWithStartupDiagnostics(filepath.Join(storeRoot, "versions"), profiles)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,6 +76,9 @@ func TestLiveInstalledBrowser(t *testing.T) {
 	}{{kernels.FingerprintChromium, processes.Chromium}, {kernels.Camoucat, processes.Firefox}} {
 		target := target
 		t.Run(string(target.kernel), func(t *testing.T) {
+			if err := processes.CheckBrowserLaunchHost(target.family); err != nil {
+				t.Fatalf("native browser host prerequisites not satisfied: %v", err)
+			}
 			versions, err := catalog.List(ctx, target.kernel, kernels.HostPlatform())
 			if err != nil {
 				t.Fatal(err)
@@ -93,6 +110,9 @@ func TestLiveInstalledBrowser(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Logf("verified %s %s (%s); starting empty native profile", installed.Ref.Kernel, installed.Tag, installed.Ref.SHA256)
+			if runtime.GOOS == "windows" {
+				t.Logf("native path UTF-16 lengths: executable=%d, profile=%d", len(utf16.Encode([]rune(exe))), len(utf16.Encode([]rune(data))))
+			}
 			startCtx, startCancel := context.WithTimeout(ctx, 30*time.Second)
 			state, err := manager.Start(startCtx, processes.LaunchSpec{ProfileID: string(target.kernel), Family: target.family, Executable: exe, DataDir: data})
 			startCancel()
@@ -120,7 +140,7 @@ func TestLiveInstalledBrowser(t *testing.T) {
 				case <-ticker.C:
 					s, ok := manager.Status(state.ProfileID)
 					if !ok || s.State != processes.Running {
-						t.Fatalf("real browser did not stay running: %+v", s)
+						t.Fatalf("real browser did not stay running: %+v; startup diagnostics: %s", s, s.StartupDiagnostics.String())
 					}
 				}
 			}
