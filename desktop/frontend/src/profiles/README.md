@@ -387,3 +387,38 @@ catalog, open Project Management, focus the jump field and submit 3, check
 Project 21–27 and Page 3/3, refresh, then filter and verify Page 1. Observe
 the footer at native document size with the existing accessibility and
 window-ownership guard; no browser launch or real user records needed.
+
+### Supported single-field window search prefixes
+
+The original Vue `profile-table-options.mjs` advertises `name::`,
+`note::`, `project::` and `kernel::`. Its `AdvancedSearch.vue` chooses
+one active field, strips one leading syntax and passes the remaining value
+as a string. The separate legacy `Browserapp/ui/ui-profile-list.js`
+implements whitespace-token AND semantics with different names
+(`remark::`, `group::`). This preview follows the single-field Vue input,
+not an invented mixed grammar: outer whitespace is trimmed, matching is
+case-insensitive substring search, and internal spaces are retained as part
+of one value. For example:
+
+- `name:: Alpha 中文` matches only actual window names.
+- `note:: Local 备注` matches only confirmed non-sensitive display remarks,
+  and only when the existing remarks observation is known.
+- `project:: Project 北京` matches the names of already observed groups.
+  Unassigned or unresolved group IDs are not names and do not match,
+  including for an empty `project::` needle.
+- `kernel:: 158.0` matches only the persisted, validated version label of
+  a window with an exact known artifact digest. It does not match inferred
+  browser family, installed release availability, executable paths or
+  current runtime observations.
+
+An empty value matches any known string for its selected field. An old host
+with missing remark state or exact kernel pin reports incomplete field
+results (unknown total), not an invented zero-match result. The original
+unprefixed name/known-remark search, `tag::` and `id::` (including exact
+`id::#12` and their existing empty-value rules) are unchanged. A second
+prefix inside a value is literal text, not an AND/OR operator. Existing
+project and tab restrictions still apply. No account, proxy, device, URL or
+browser-payload field is searched, and typing does not cause additional
+backend requests, writes or browser actions. No additional controls are
+introduced. Production-entry tests use isolated synthetic DTOs; this is
+not a native WebView visual acceptance claim.

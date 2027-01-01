@@ -100,6 +100,21 @@ export async function readSnapshot(binding:ProfileBinding|undefined):Promise<Sna
   if(!uniquePreviewNumbers(profiles)||profiles.some(row=>!isActiveProfile(binding,row)||typeof binding.SetPreviewProfileOpenBlankPage==='function'&&typeof row.openBlankPage!=='boolean'))throw Error('Invalid active profile partition');
   return {profiles,groups:rows(g,parseGroup),consistency:'legacy-split'};
 }
+// The original Vue AdvancedSearch chooses one field and passes the whole
+// remainder as its value. The separate old workbench token/AND parser uses
+// different field names; do not silently implement that competing grammar.
+type ProfileField='name'|'note'|'project'|'kernel';
+export function profileFieldQuery(query:string):{field:ProfileField;needle:string}|undefined {
+  const trimmed=query.trim(),match=/^(name|note|project|kernel)::/i.exec(trimmed);
+  return match?.[1]?{field:match[1].toLowerCase() as ProfileField,needle:trimmed.slice(match[0].length).trim().toLocaleLowerCase()}:undefined;
+}
+// Old list hosts may provide a version label without a pinned generation
+// digest, or omit remark state. Those are unknown, not zero matches.
+export function profileFieldSearchUnavailable(snapshot:Snapshot,query:string,remarksKnown:boolean):boolean {
+  const field=profileFieldQuery(query)?.field;
+  return field==='note'&&!remarksKnown||field==='kernel'&&snapshot.profiles.some(row=>!row.kernelDigest||!(/^[0-9a-f]{64}$/.test(row.kernelDigest)));
+}
+
 export function searchProfiles(snapshot:Snapshot, query:string, groupId:string|null,includeRemarks=false):Profile[] {
   const tag=tagQuery(query),term=query.trim().toLocaleLowerCase();
   // Restore the original id:: field (known native ID or displayed number).
@@ -112,6 +127,18 @@ export function searchProfiles(snapshot:Snapshot, query:string, groupId:string|n
       :p.id.includes(needle)||(p.previewNumber!==undefined&&String(p.previewNumber).includes(needle))));
   }
   if(tag!==null)return snapshot.profiles.filter(p=>(groupId===null||p.groupId===groupId)&&!!snapshot.catalog?.rows.get(p.id)?.tags.some(s=>s.toLocaleLowerCase().includes(tag)));
+  const field=profileFieldQuery(query);
+  if(field){
+    if(profileFieldSearchUnavailable(snapshot,query,includeRemarks))return [];
+    const groupNames=field.field==='project'?new Map(snapshot.groups.map(g=>[g.id,g.name])):undefined;
+    return snapshot.profiles.filter(row=>{
+      if(groupId!==null&&row.groupId!==groupId)return false;
+      const value=field.field==='name'?row.name:field.field==='note'?row.remark:
+        field.field==='kernel'?row.version:groupNames?.get(row.groupId);
+      // Unknown/unassigned group IDs and absent values are not names.
+      return typeof value==='string'&&value.toLocaleLowerCase().includes(field.needle);
+    });
+  }
   return snapshot.profiles.filter(row=>(groupId===null||row.groupId===groupId) &&
     (!term||row.name.toLocaleLowerCase().includes(term)||includeRemarks&&row.remark?.toLocaleLowerCase().includes(term)));
 }

@@ -1,5 +1,5 @@
 import {useEffect,useLayoutEffect,useMemo,useRef,useState,type FormEvent,type RefObject} from 'react';
-import {countByGroup,searchGroups,searchProfiles,type ProfileBinding,type Profile,type Group} from './data';
+import {countByGroup,searchGroups,searchProfiles,profileFieldSearchUnavailable,type ProfileBinding,type Profile,type Group} from './data';
 import {labels,type Labels} from './labels';
 import {useSnapshot,type SnapshotController} from './useSnapshot';
 import {DraftEditor} from './DraftEditor';
@@ -171,7 +171,8 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
   const profiles=useMemo(()=>orderRows(filteredProfiles,order,locale,id=>openings.get(id)?.key),[filteredProfiles,order,locale,openings]);
   const groups=useMemo(()=>snapshot&&!showProfiles?searchGroups(snapshot,query):[],[snapshot,showProfiles,query]);
   const tagSearchUnavailable=!!snapshot&&showProfiles&&tagQuery(query)!==null&&!snapshot.catalog;
-  const listKnown=!!snapshot&&!tagSearchUnavailable&&(!showProfiles||(!favoritesOnly||favoritesKnown)&&(!openedOnly||openedIDs!==undefined));
+  const fieldSearchUnavailable=!!snapshot&&showProfiles&&profileFieldSearchUnavailable(snapshot,query,remarksKnown);
+  const listKnown=!!snapshot&&!tagSearchUnavailable&&!fieldSearchUnavailable&&(!showProfiles||(!favoritesOnly||favoritesKnown)&&(!openedOnly||openedIDs!==undefined));
   const total=showProfiles?profiles.length:groups.length;
   const pages=Math.max(1,Math.ceil(total/size)),page=Math.min(requestedPage,pages);
   useEffect(()=>{if(requestedPage!==page)setPage(page)},[requestedPage,page]);
@@ -359,7 +360,7 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
     {showProfiles&&processes.stale&&<p role="alert" className="ob-rec-error">{pt.stale}</p>}
     {createUnavailable&&<p className="ob-rec-error" role="alert">{m.creationUnavailable}</p>}
     {outcome&&<p className={outcome==='saved'?'ob-rec-notice':'ob-rec-error'} role={outcome==='saved'?'status':'alert'}>{m[outcome]}</p>}
-    {showProfiles&&(tagSearchUnavailable||typeof binding?.SetPreviewProfileTags==='function'&&phase==='ready'&&!!snapshot&&!snapshot.catalog)&&<p role="alert" className="ob-rec-error">{tagText.unavailable}</p>}
+    {showProfiles&&(fieldSearchUnavailable||tagSearchUnavailable||typeof binding?.SetPreviewProfileTags==='function'&&phase==='ready'&&!!snapshot&&!snapshot.catalog)&&<p role="alert" className="ob-rec-error">{fieldSearchUnavailable?t.searchFieldUnavailable:tagText.unavailable}</p>}
     {tagAction.pending&&<p className="ob-rec-notice" role="status">{tagText.saving}</p>}
     {tagAction.outcome&&<p className={tagAction.outcome==='saved'?'ob-rec-notice':'ob-rec-error'} role={tagAction.outcome==='saved'?'status':'alert'}>{tagText[tagAction.outcome]}</p>}
     {favoriteAction.pending&&<p className="ob-rec-notice" role="status">{ft.saving}</p>}
