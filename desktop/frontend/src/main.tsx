@@ -11,15 +11,18 @@ import profileCss from './profiles/profiles.css?inline';
 import appearanceCss from './appearance/appearance.css?inline';
 import { useAppearance, type AppearanceBinding } from './appearance/useAppearance';
 import { AppearanceSettings } from './appearance/AppearanceSettings';
+import shellCss from './shell/shell.css?inline';
+import { WorkbenchShell, type ShellSection, type ShellStats } from './shell/WorkbenchShell';
 
 declare global { interface Window { go?:{main?:{App?:Partial<CatalogBinding & ProfileBinding & AppearanceBinding & { ListInstalledKernels:typeof ListInstalledKernels; BeginKernelInstall:typeof BeginKernelInstall; GetKernelInstallStatus:typeof GetKernelInstallStatus; CancelKernelInstall:typeof CancelKernelInstall; }>}} } }
 const host = document.getElementById('app')!;
 const shadow = host.shadowRoot ?? host.attachShadow({mode:'open'});
 const style = document.createElement('style');
 // WebKitGTK does not implement :host-context consistently; the desktop host itself carries data-theme.
-style.textContent = css.replaceAll(':host-context([data-theme="dark"])',':host([data-theme="dark"])') + profileCss + appearanceCss + `
-.preview-root{display:flex;flex-direction:column;width:100%;height:100%;min-width:0;overflow:auto}.preview-nav{display:flex;align-items:center;gap:8px;padding:8px 16px;border-bottom:1px solid #dce6ee;background:#f5f8fa;font:13px system-ui;color:#334155}.preview-nav button{padding:6px 12px;border:1px solid #dce6ee;border-radius:6px;background:white;color:#334155;cursor:pointer}.preview-nav button[aria-pressed=true]{border-color:#11a3fd;color:#0879ba}.preview-panel{min-height:0;flex:1;overflow:auto}.preview-panel[hidden]{display:none!important}:host([data-theme=dark]) .preview-nav{background:#262b30;color:#ddd;border-color:#424950}:host([data-theme=dark]) .preview-nav button{background:#31363d;color:#ddd;border-color:#424950}:host([data-theme=dark]) .preview-nav button[aria-pressed=true]{border-color:#11a3fd}
-`; 
+style.textContent = css.replaceAll(':host-context([data-theme="dark"])',':host([data-theme="dark"])') + profileCss + appearanceCss + shellCss + `
+.preview-root{width:100%;height:100%;min-width:0;min-height:0;overflow:hidden}.preview-panel{min-height:0;flex:1;overflow:auto}.preview-panel[hidden]{display:none!important}
+`;
+
 const mount = document.createElement('div');
 mount.className = 'preview-root';
 shadow.append(style,mount);
@@ -45,22 +48,24 @@ const profileBinding:ProfileBinding|undefined=typeof native?.ListProfiles==='fun
   ...(typeof native.ListPreviewProcesses==='function'?{ListPreviewProcesses}:{}),
 }:undefined;
 const appearanceBinding:AppearanceBinding|undefined=typeof native?.GetPreviewSettings==='function'&&typeof native?.UpdatePreviewSettings==='function'?{GetPreviewSettings,UpdatePreviewSettings}:undefined;
-type Section='kernels'|'profiles'|'groups'|'appearance';
+type Section=ShellSection;
 function Preview(){
   const appearance=useAppearance(appearanceBinding);
   const [lang,t]=strings(appearance.locale);
   useEffect(()=>{host.dataset.theme=appearance.theme;document.documentElement.dataset.theme=appearance.theme;document.documentElement.classList.toggle('app-dark',appearance.theme==='dark');document.documentElement.lang=lang;},[appearance.theme,lang]);
-  const navText=lang==='en'?['Migration preview','Kernels','Profiles','Groups','Appearance']:lang==='ru'?['Предпросмотр миграции','Ядра','Профили','Группы','Оформление']:['迁移预览','内核管理','环境管理','分组管理','外观设置'];
   const [section,setSection]=useState<Section>('kernels');
   const [mutationBusy,setMutationBusy]=useState(false);
   const [lastRecordsSection,setLastRecordsSection]=useState<'profiles'|'groups'>('profiles');
-  const [visitedRecords,setVisitedRecords]=useState(false);
+  const [visitedRecords,setVisitedRecords]=useState(true);
+  const [createProfileRequest,setCreateProfileRequest]=useState(0);
+  const [stats,setStats]=useState<ShellStats>({});
   const navigate=(next:Section)=>{if(next==='profiles'||next==='groups'){setVisitedRecords(true);setLastRecordsSection(next)};setSection(next)};
-  return <><nav className="preview-nav" aria-label={navText[0]}><span>{navText[0]}</span>{(['kernels','profiles','groups','appearance'] as const).map((x,i)=><button key={x} aria-pressed={section===x} disabled={mutationBusy || appearance.phase==='saving'} onClick={()=>navigate(x)}>{navText[i+1]}</button>)}</nav>
+  const createProfile=profileBinding?.CreatePreviewProfile&&profileBinding.ListInstalledKernels?()=>{navigate('profiles');setCreateProfileRequest(n=>n+1)}:undefined;
+  return <WorkbenchShell section={section} locale={appearance.locale} theme={appearance.theme} onNavigate={navigate} navigationDisabled={mutationBusy||appearance.phase==='saving'} stats={stats} onCreateProfile={createProfile}>
     <div className="source-page-root preview-panel" hidden={section!=='kernels'}><KernelPage binding={binding} t={t}/></div>
-    {visitedRecords&&<div className="preview-panel" hidden={section!=='profiles'&&section!=='groups'}><ProfileGroupPage section={lastRecordsSection} binding={profileBinding} locale={lang} onMutationBusyChange={setMutationBusy}/></div>}
+    {visitedRecords&&<div className="preview-panel" hidden={section!=='profiles'&&section!=='groups'}><ProfileGroupPage section={lastRecordsSection} binding={profileBinding} locale={lang} onMutationBusyChange={setMutationBusy} createProfileRequest={createProfileRequest} onStats={setStats}/></div>}
     <div className="preview-panel" hidden={section!=='appearance'}><AppearanceSettings controller={appearance}/></div>
-  </>;
+  </WorkbenchShell>;
 }
 root.render(<StrictMode><Preview/></StrictMode>);
 if(import.meta.hot) import.meta.hot.dispose(()=>{root.unmount();shadow.replaceChildren();});

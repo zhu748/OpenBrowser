@@ -20,7 +20,7 @@ async function open(t,binding){
   const root=w.document.getElementById('app').shadowRoot;
   t.after(()=>dom.window.close()); // test ends only after a terminal task (no lingering polling)
   await until(()=>root.querySelector('#kernel-title'));
-  return {root,find:(q)=>root.querySelector(q),button:(name)=>[...root.querySelectorAll('button')].find(b=>b.textContent.trim()===name),
+  return {root,find:(q)=>root.querySelector(q),button:(name)=>({Groups:'groups',Kernels:'kernels',Profiles:'profiles'}[name]?root.querySelector(`[data-shell-route="${{Groups:'groups',Kernels:'kernels',Profiles:'profiles'}[name]}"]`):[...root.querySelectorAll('button')].find(b=>b.textContent.trim()===name)),
     choose:(e,value)=>{e.value=value;e.dispatchEvent(new w.Event('change',{bubbles:true}));}};
 }
 test('Inventory retains historical versions and distinguishes verified, corrupt, unverified and unknown',async t=>{

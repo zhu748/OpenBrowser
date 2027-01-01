@@ -1,0 +1,96 @@
+/* Maintained React shell: independently written geometry measured against
+   the user's actual old-workbench capture; no recovered vendor stylesheet. */
+.ob-shell {
+  --sh-bg:#f5fbff;--sh-page:#fff;--sh-line:#dce6ee;--sh-border:#c4cfd6;
+  --sh-fg:#111213;--sh-muted:#727b82;--sh-brand:#11a3fd;--sh-active:#c8ebfe;--sh-active-text:#0282d4;
+  --sh-hover:#e6f3fb;--sh-card:#f9fcff;--sh-pill:#e1f4ff;--sh-shadow:#1112130b;
+  box-sizing:border-box;display:grid;grid-template-columns:220px minmax(0,1fr);grid-template-rows:54px minmax(0,1fr);
+  width:100%;height:100%;min-width:0;min-height:0;overflow:hidden;background:var(--sh-bg);color:var(--sh-fg);
+  font:13px/1.4 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",Arial,sans-serif;
+}
+.ob-shell[data-theme="dark"]{
+  --sh-bg:#000c14;--sh-page:#05101a;--sh-line:#27333d;--sh-border:#48555b;
+  --sh-fg:#f4f5f5;--sh-muted:#989ca0;--sh-brand:#11a3fd;--sh-active:#013d65;--sh-active-text:#3fb6fd;
+  --sh-hover:#202f3b;--sh-card:#222d39;--sh-pill:#174261;--sh-shadow:#0004;color-scheme:dark;
+}
+.ob-shell-sidebar,.ob-shell-sidebar *,.ob-shell-header,.ob-shell-header *,.ob-shell-content{box-sizing:border-box}
+:is(.ob-shell-sidebar,.ob-shell-header) button{font:inherit;color:inherit}
+:is(.ob-shell-sidebar,.ob-shell-header) button:not(:disabled){cursor:pointer}
+:is(.ob-shell-sidebar,.ob-shell-header) button:focus-visible{outline:2px solid var(--sh-brand);outline-offset:2px}
+:is(.ob-shell-sidebar,.ob-shell-header) button:disabled{cursor:not-allowed}
+.ob-shell-icon{flex-shrink:0;display:block}
+.ob-shell-sidebar{
+  grid-column:1;grid-row:1/3;position:relative;display:flex;flex-direction:column;min-height:0;min-width:0;padding:10px 16px 16px;
+  background:radial-gradient(ellipse at -20% 82%,#cee2ff8c 0%,#e4dfff65 36%,transparent 65%),var(--sh-bg);
+}
+.ob-shell[data-theme="dark"] .ob-shell-sidebar{background:radial-gradient(ellipse at -30% 83%,#31406099 0%,#251b4266 34%,transparent 66%),var(--sh-bg)}
+.ob-shell-brand{height:44px;display:flex;align-items:center;gap:6px;flex:none;overflow:hidden;padding-bottom:8px}
+.ob-shell-logo{width:36px;height:36px;flex:none}
+.ob-shell-wordmark{display:block;height:20px;width:auto;max-width:136px}
+.ob-shell-collapse{position:absolute;right:2px;top:68px;z-index:3;border:1px solid var(--sh-line);border-radius:4px;background:var(--sh-page);opacity:0;padding:3px;color:var(--sh-muted)!important;transition:opacity .12s}
+.ob-shell-sidebar:hover .ob-shell-collapse,.ob-shell-collapse:focus-visible{opacity:1}
+.ob-shell-create{height:36px;display:flex;flex:none;align-items:center;justify-content:center;gap:6px;padding:0 8px;border:1px solid #0282d4;border-radius:6px;background:var(--sh-brand);color:white!important;font-size:14px!important;white-space:nowrap;box-shadow:0 1px 2px #11121312}
+.ob-shell-create:disabled{opacity:.65}
+.ob-shell-nav{min-height:0;flex:1;overflow:auto;margin:12px -10px 10px 0;padding-right:10px;scrollbar-width:thin;scrollbar-color:#a6b2bb55 transparent}
+.ob-shell-primary,.ob-shell-automation{display:grid;gap:2px}
+.ob-shell-automation[hidden]{display:none!important}
+.ob-shell-navitem{display:flex;align-items:center;width:calc(100% - 10px);height:36px;padding:0 12px;gap:12px;background:transparent;border:0;border-radius:4px;text-align:left;white-space:nowrap;font-size:14px!important}
+.ob-shell-navitem:not(:disabled):hover{background:var(--sh-hover)}
+.ob-shell-navitem:disabled:not(.is-current){color:var(--sh-muted)}
+.ob-shell-navitem.is-current{background:var(--sh-active);color:var(--sh-active-text);font-weight:600}
+.ob-shell-navlabel{overflow:hidden;text-overflow:ellipsis;min-width:0}
+.ob-shell-navitem:disabled .ob-shell-navlabel{text-decoration:none}
+.ob-shell-agent-logo{width:18px;height:18px;object-fit:contain;flex-shrink:0}
+.ob-shell-agent .ob-shell-navlabel{background:linear-gradient(95deg,#11a3fd,#ca58dd,#ff67c8);background-clip:text;-webkit-background-clip:text;color:transparent;font-weight:600}
+.ob-shell-agent-badge{font-size:10px;font-style:italic;background:linear-gradient(90deg,#11a3fd,#a271f4);border-radius:10px;padding:0 5px;color:white;line-height:15px;margin-left:-6px;overflow:hidden;text-overflow:ellipsis}
+.ob-shell-automation-title{height:32px;width:calc(100% - 10px);margin-top:8px;display:flex;align-items:center;justify-content:space-between;padding:0 2px 0 0;border:0;background:transparent;color:var(--sh-muted)!important;font-size:12px!important;font-weight:600}
+.ob-shell-automation-title span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ob-shell-footer{flex:none;display:flex;flex-direction:column;padding:10px;gap:8px;border:1px solid var(--sh-line);border-radius:10px;background:var(--sh-card);box-shadow:0 2px 8px var(--sh-shadow);min-width:0}
+.ob-shell-usage-header{display:flex;align-items:center;justify-content:space-between;gap:5px;min-width:0}
+.ob-shell-workspace{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;line-height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ob-shell-workspace-dot{width:6px;height:6px;border-radius:50%;background:#11a3fd;box-shadow:0 0 0 3px #11a3fd25;flex-shrink:0}
+.ob-shell-preview-badge{font-size:10px;font-weight:600;line-height:14px;border-radius:20px;background:var(--sh-pill);color:var(--sh-active-text);padding:2px 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:50%}
+.ob-shell-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.ob-shell-metric{min-width:0;height:52px;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;padding:6px 8px;border:1px solid var(--sh-line);border-radius:7px;background:var(--sh-page);text-align:left;gap:2px}
+.ob-shell-metric strong{font-size:16px;line-height:20px;font-weight:700;display:inline-flex;align-items:center;gap:4px;font-variant-numeric:tabular-nums}
+.ob-shell-metric span:not(.ob-shell-live-dot){font-size:11px;line-height:14px;color:var(--sh-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.ob-shell-live-dot{width:6px;height:6px;border-radius:50%;background:#9da6ac;flex-shrink:0}
+.ob-shell-live-dot.is-live{background:#1dc94d}
+.ob-shell-header{grid-row:1;grid-column:2;display:flex;align-items:center;justify-content:flex-end;min-width:0;padding-right:16px;height:54px;z-index:4}
+.ob-shell-header-items{display:flex;align-items:center;justify-content:flex-end;gap:12px;min-width:0}
+.ob-shell-location{display:flex;align-items:center;gap:4px;white-space:nowrap;min-width:0;color:var(--sh-muted);font-size:13px}
+.ob-shell-location span{overflow:hidden;text-overflow:ellipsis}
+.ob-shell-header-btn{display:grid;place-items:center;width:28px;height:28px;flex:none;border:1px solid var(--sh-border);border-radius:4px;background:var(--sh-page);box-shadow:0 1px 2px var(--sh-shadow);padding:0;color:var(--sh-muted)!important}
+.ob-shell-header-btn:disabled{opacity:.7}
+.ob-shell-divider{width:1px;height:16px;background:var(--sh-border);flex:none}
+.ob-shell-workspace-menu{position:relative;flex:none}
+.ob-shell-menu-trigger{display:flex;align-items:center;gap:6px;border:0;background:transparent;padding:2px 6px 2px 4px;border-radius:4px;font-weight:600!important;white-space:nowrap}
+.ob-shell-menu-trigger:not(:disabled):hover{background:var(--sh-hover)}
+.ob-shell-avatar{width:26px;height:26px;background:#111213;color:#fff;border-radius:6px;display:grid;place-items:center;font:700 13px/1 ui-monospace,monospace}
+.ob-shell[data-theme="dark"] .ob-shell-avatar{background:#48555b}
+.ob-shell-account-name{font-size:13px}
+.ob-shell-menu-popover{position:absolute;top:calc(100% + 5px);right:0;width:240px;max-width:80vw;background:var(--sh-page);border:1px solid var(--sh-line);box-shadow:0 6px 16px #0002;border-radius:6px;padding:6px;z-index:10}
+.ob-shell-menu-heading{font-size:14px;font-weight:500;padding:12px}
+.ob-shell-menu-popover hr{border:0;border-top:1px solid var(--sh-line);margin:4px 0}
+.ob-shell-menu-popover button{width:100%;border:0;background:transparent;padding:7px 10px;display:flex;align-items:center;gap:8px;text-align:left;border-radius:4px}
+.ob-shell-menu-popover button:not(:disabled):hover{background:var(--sh-hover)}
+.ob-shell-menu-popover button:disabled{color:var(--sh-muted)}
+.ob-shell-content{grid-column:2;grid-row:2;margin:0 16px 16px 0;min-width:0;min-height:0;display:flex;flex-direction:column;border:1px solid var(--sh-line);border-radius:4px;overflow:hidden;background:var(--sh-page)}
+.ob-shell-content>.preview-panel{flex:1;min-height:0;overflow:auto}
+.ob-shell-content>.preview-panel[hidden]{display:none!important}
+.ob-shell-content .ob-records{border:0;border-radius:0;min-height:100%}
+.ob-shell-content .ob-appearance{background:var(--sh-page)}
+.ob-shell-collapsed{grid-template-columns:68px minmax(0,1fr)}
+.ob-shell-collapsed .ob-shell-sidebar{padding-inline:10px}
+.ob-shell-collapsed :is(.ob-shell-wordmark,.ob-shell-create span,.ob-shell-navlabel,.ob-shell-agent-badge,.ob-shell-automation-title span,.ob-shell-usage-header,.ob-shell-metric span:not(.ob-shell-live-dot)){display:none}
+.ob-shell-collapsed .ob-shell-brand{justify-content:center}
+.ob-shell-collapsed .ob-shell-nav{margin-right:0;padding-right:0}
+.ob-shell-collapsed .ob-shell-navitem{width:100%;justify-content:center;padding:0}
+.ob-shell-collapsed .ob-shell-automation-title{width:100%;justify-content:center}
+.ob-shell-collapsed .ob-shell-footer{padding:5px}
+.ob-shell-collapsed .ob-shell-metrics{grid-template-columns:1fr;gap:4px}
+.ob-shell-collapsed .ob-shell-metric{align-items:center;height:32px;padding:0}
+.ob-shell-collapsed .ob-shell-metric strong{font-size:13px}
+@media(max-width:840px){.ob-shell-header-items{gap:8px}.ob-shell-location span{max-width:115px}.ob-shell-content{margin-right:10px;margin-bottom:10px}}
+@media(max-width:620px){.ob-shell{grid-template-columns:170px minmax(0,1fr)}.ob-shell-collapsed{grid-template-columns:60px minmax(0,1fr)}.ob-shell-sidebar{padding-inline:10px}.ob-shell-location span,.ob-shell-account-name{display:none}.ob-shell-header{padding-right:8px}.ob-shell-preview-badge{display:none}}
+@media(prefers-reduced-motion:reduce){.ob-shell-collapse{transition:none}}

@@ -1,4 +1,4 @@
-import {useEffect,useMemo,useState,type FormEvent} from 'react';
+import {useEffect,useMemo,useRef,useState,type FormEvent,type RefObject} from 'react';
 import {countByGroup,searchGroups,searchProfiles,type ProfileBinding,type Profile,type Group} from './data';
 import {labels,type Labels} from './labels';
 import {useSnapshot} from './useSnapshot';
@@ -8,9 +8,11 @@ import {supportsMutation,type DraftKind,type Outcome} from './mutation';
 import {usePreviewProcesses,type ProcessController} from './usePreviewProcesses';
 import {ProcessActionCell} from './ProcessActionCell';
 import {processLabels} from './processLabels';
+import {activeStatus} from './processData';
 
 export type Section = 'profiles'|'groups';
-export type ProfileGroupPageProps={binding?:ProfileBinding;section:Section;locale:string;onMutationBusyChange?:(busy:boolean)=>void};
+export type ProfileStats={profileCount?:number;runningCount?:number};
+export type ProfileGroupPageProps={binding?:ProfileBinding;section:Section;locale:string;onMutationBusyChange?:(busy:boolean)=>void;createProfileRequest?:number;onStats?:(stats:ProfileStats)=>void};
 const PAGE_SIZES=[10,20,50] as const;
 function RefreshIcon(){return <svg width="15" height="15" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.8" fill="none" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20.4 12a8.4 8.4 0 1 1-2.5-5.9M20 3v6h-6"/></svg>}
 function SearchIcon(){return <svg width="15" height="15" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.8" fill="none" strokeLinecap="round" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg>}
@@ -18,15 +20,18 @@ function GroupIcon(){return <svg width="14" height="14" viewBox="0 0 24 24" stro
 export function ProfileGroupPage(props:ProfileGroupPageProps) {
   // Force separate query/detail state when parent navigation changes section.
   const processes=usePreviewProcesses(props.binding,props.onMutationBusyChange);
-  return <RecordSection key={props.section} {...props} processes={processes}/>;
+  const handledCreateRequest=useRef(0);
+  return <RecordSection key={props.section} {...props} processes={processes} handledCreateRequest={handledCreateRequest}/>;
 }
-function RecordSection({binding,section,locale,onMutationBusyChange,processes}:ProfileGroupPageProps&{processes:ProcessController}){
+function RecordSection({binding,section,locale,onMutationBusyChange,processes,createProfileRequest,onStats,handledCreateRequest}:ProfileGroupPageProps&{processes:ProcessController;handledCreateRequest:RefObject<number>}){
   const t=labels(locale),m=mutationLabels(locale),pt=processLabels(locale);
   const {snapshot,phase,refresh}=useSnapshot(binding);
   const [draft,setDraft]=useState(''), [query,setQuery]=useState('');
   const [groupSelection,setGroupSelection]=useState<string|null>(null);
   const [detail,setDetail]=useState<Group|null>(null);
   const [editor,setEditor]=useState<DraftKind|null>(null),[mutationBusy,setMutationBusy]=useState(false),[outcome,setOutcome]=useState<Outcome|null>(null);
+  const [createUnavailable,setCreateUnavailable]=useState(false);
+  const statsCallback=useRef(onStats);statsCallback.current=onStats;
   const [requestedPage,setPage]=useState(1), [size,setSize]=useState<number>(10);
   const showProfiles=section==='profiles'||detail!==null;
   const byGroup=useMemo(()=>new Map(snapshot?.groups.map(g=>[g.id,g.name])??[]),[snapshot]);
@@ -55,10 +60,30 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes}:P
   const actionBusy=mutationBusy||!!processes.pending;
   const editable=!!snapshot&&phase==='ready'&&!actionBusy;
   const canCreate=editable&&!missingGroup&&supportsMutation(binding,createKind);
-  const openEditor=(kind:DraftKind)=>{if(editable&&supportsMutation(binding,kind)){setOutcome(null);setEditor(kind);}};
+  const openEditor=(kind:DraftKind)=>{if(editable&&supportsMutation(binding,kind)){setOutcome(null);setCreateUnavailable(false);setEditor(kind);}};
   const busyChange=(value:boolean)=>{setMutationBusy(value);onMutationBusyChange?.(value);};
   const done=(result:Outcome)=>{setEditor(null);setOutcome(result);void refresh();};
   const supportsAny=!!(binding?.CreatePreviewProfile||binding?.CreatePreviewGroup||binding?.RenamePreviewProfile||binding?.RenamePreviewGroup);
+  // The header create action is an intent to open the draft, never a write.
+  // It is consumed at most once across record sections (and the outer shell).
+  useEffect(()=>{
+    if(section!=='profiles'||typeof createProfileRequest!=='number'||!Number.isSafeInteger(createProfileRequest)||createProfileRequest<=handledCreateRequest.current)return;
+    if(phase==='loading'||phase==='idle')return;
+    handledCreateRequest.current=createProfileRequest;
+    if(editor)return; // Preserve the user's already-open draft.
+    if(canCreate){setOutcome(null);setCreateUnavailable(false);setEditor({kind:'profile',initialGroup:currentGroup??''});}
+    else setCreateUnavailable(true);
+  },[section,createProfileRequest,handledCreateRequest,phase,canCreate,editor,currentGroup]);
+
+  const stats=useMemo<ProfileStats>(()=>{
+    if(phase!=='ready'||!snapshot)return {};
+    const knownIDs=new Set(snapshot.profiles.map(row=>row.id));
+    const active=[...processes.rows.values()].filter(activeStatus);
+    const knownRunning=processes.phase==='ready'&&!processes.pending&&processes.uncertain.size===0&&![...processes.rows.values()].some(row=>row.cleanupUnconfirmed)&&active.every(row=>knownIDs.has(row.profileId));
+    return {profileCount:snapshot.profiles.length,...(knownRunning?{runningCount:active.length}:{})};
+  },[phase,snapshot,processes.phase,processes.pending,processes.rows,processes.uncertain]);
+  useEffect(()=>{statsCallback.current?.(stats);},[stats.profileCount,stats.runningCount]);
+
 
   return <section className="ob-records" aria-label={showProfiles?t.profiles:t.groups}>
     {showProfiles?<header className="ob-rec-tabs">
@@ -82,6 +107,7 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes}:P
     </div>}
     {showProfiles&&processes.phase==='error'&&<p role="alert" className="ob-rec-error">{pt.readFailed}</p>}
     {showProfiles&&processes.stale&&<p role="alert" className="ob-rec-error">{pt.stale}</p>}
+    {createUnavailable&&<p className="ob-rec-error" role="alert">{m.creationUnavailable}</p>}
     {outcome&&<p className={outcome==='saved'?'ob-rec-notice':'ob-rec-error'} role={outcome==='saved'?'status':'alert'}>{m[outcome]}</p>}
     <div className="ob-rec-table-scroll" aria-busy={busy}>
       <table className="ob-rec-table" aria-label={showProfiles?t.profiles:t.groups}>

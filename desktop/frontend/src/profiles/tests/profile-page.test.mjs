@@ -222,3 +222,27 @@ test('Stale revision prompts refresh and a later deliberate start uses the newer
   u.buttons().find(b=>b.textContent==='Open Profile').click();await until(()=>u.query('.ob-rec-process-status').textContent.includes('Observed exited'));
   assert.deepEqual(calls,[[current.id,1],[current.id,2]]);
 });
+test('Shell create request opens one draft when the initial list is ready and never writes automatically',async t=>{
+  let finishRead,creates=0;const b={ListProfiles:()=>new Promise(resolve=>{finishRead=resolve}),ListGroups:async()=>[group],ListInstalledKernels:async()=>[],CreatePreviewProfile(){creates++;throw Error('unexpected')}};
+  const u=setup(t,{section:'profiles',locale:'en',binding:b,createProfileRequest:1});
+  await until(()=>finishRead);assert.equal(u.query('[role=dialog]'),null);
+  finishRead([]);await until(()=>u.query('[role=dialog]'));
+  assert.equal(creates,0);u.buttons().find(b=>b.textContent==='Cancel').click();await until(()=>!u.query('[role=dialog]'));
+  u.open({section:'profiles',locale:'en',binding:b,createProfileRequest:1});await delay(30);assert.equal(u.query('[role=dialog]'),null);
+  u.open({section:'profiles',locale:'en',binding:b,createProfileRequest:2});await until(()=>u.query('[role=dialog]'));assert.equal(creates,0);
+});
+test('Shell create request reports unavailable instead of opening a fake draft',async t=>{
+  const u=setup(t,{section:'profiles',locale:'en',binding:{ListProfiles:async()=>[],ListGroups:async()=>[]},createProfileRequest:1});
+  await until(()=>u.query('[role=alert]')?.textContent.includes('Cannot open a profile draft'));
+  assert.equal(u.query('[role=dialog]'),null);
+});
+test('Usage stats report only complete metadata and supervisor observations; uncertain cleanup suppresses running count',async t=>{
+  const row=makeProfile(55),stats=[];let observed=[],readFails=false;
+  const b={ListProfiles:async()=>[row],ListGroups:async()=>[group],ListPreviewProcesses:async()=>{if(readFails)throw Error('fixture');return observed},StartPreviewProfile:async()=>{throw Error('unexpected')},StopPreviewProfile:async()=>{throw Error('unexpected')}};
+  const u=setup(t,{section:'profiles',locale:'en',binding:b,onStats:value=>stats.push(value)});
+  await until(()=>stats.at(-1)?.profileCount===1&&stats.at(-1)?.runningCount===0);
+  observed=[runStatus(row.id,'running')];u.buttons().find(b=>b.textContent==='Refresh process status').click();await until(()=>stats.at(-1)?.runningCount===1);
+  observed=[runStatus(row.id,'failed',{cleanupUnconfirmed:true})];u.buttons().find(b=>b.textContent==='Refresh process status').click();await until(()=>stats.at(-1)?.profileCount===1&&stats.at(-1)?.runningCount===undefined);
+  readFails=true;u.buttons().find(b=>b.textContent==='Refresh process status').click();await until(()=>u.root.textContent.includes('Process status read failed'));
+  assert.equal(stats.at(-1).runningCount,undefined);
+});

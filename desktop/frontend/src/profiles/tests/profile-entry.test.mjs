@@ -19,7 +19,7 @@ test('Built root forwards explicit create via Wails bridge and keeps draft mount
     CreatePreviewGroup(name){called.push(name);return new Promise(resolve=>{finish=()=>{rows=[{id:'f'.repeat(32),name,revision:1}];resolve({group:rows[0],durabilityUncertain:false});};});}}}};
   w.eval(js);t.after(()=>dom.window.close());
   const root=w.document.getElementById('app').shadowRoot;
-  const button=name=>[...root.querySelectorAll('button')].find(b=>b.textContent.trim()===name);
+  const button=name=>({Groups:'groups',Kernels:'kernels',Profiles:'profiles'}[name]?root.querySelector(`[data-shell-route="${{Groups:'groups',Kernels:'kernels',Profiles:'profiles'}[name]}"]`):[...root.querySelectorAll('button')].find(b=>b.textContent.trim()===name));
   await until(()=>button('Groups'));button('Groups').click();
   await until(()=>[...root.querySelectorAll('button')].find(b=>b.textContent.includes('Create Project')&&!b.disabled));
   [...root.querySelectorAll('button')].find(b=>b.textContent.includes('Create Project')).click();
@@ -45,13 +45,13 @@ test('Built entry retains an unconfirmed launch across kernel navigation and gat
     StopPreviewProfile:async id=>{calls.push(['stop',id]);observed=[{...run,state:'exited',endedAt:'2026-12-01T12:00:05Z'}]}}}};
   w.eval(js);t.after(()=>dom.window.close());
   const root=w.document.getElementById('app').shadowRoot;
-  const button=name=>[...root.querySelectorAll('button')].find(b=>b.textContent.trim()===name);
+  const button=name=>({Groups:'groups',Kernels:'kernels',Profiles:'profiles'}[name]?root.querySelector(`[data-shell-route="${{Groups:'groups',Kernels:'kernels',Profiles:'profiles'}[name]}"]`):[...root.querySelectorAll('button')].find(b=>b.textContent.trim()===name));
   await until(()=>button('Profiles'));button('Profiles').click();
   await until(()=>button('Open Profile')&&!button('Open Profile').disabled);button('Open Profile').click();
   await until(()=>rejectStart);assert(button('Kernels').disabled);rejectStart(Error('transport interrupted'));
   await until(()=>root.textContent.includes('Start not confirmed')&&!button('Kernels').disabled);
-  button('Kernels').click();await until(()=>button('Kernels').getAttribute('aria-pressed')==='true');
-  button('Profiles').click();await until(()=>button('Profiles').getAttribute('aria-pressed')==='true');
+  button('Kernels').click();await until(()=>button('Kernels').getAttribute('aria-current')==='page');
+  button('Profiles').click();await until(()=>button('Profiles').getAttribute('aria-current')==='page');
   assert(button('Open Profile').disabled);assert.deepEqual(calls,[['start',id,7]]);
   observed=[run];button('Refresh process status').click();await until(()=>button('Stop Profile')&&!button('Stop Profile').disabled);
   button('Stop Profile').click();await until(()=>root.textContent.includes('Observed exited'));
