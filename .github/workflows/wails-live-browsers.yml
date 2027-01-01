@@ -9,7 +9,13 @@ on:
     paths:
       - '.github/workflows/wails-live-browsers.yml'
       - 'desktop/internal/integration/live_browser_test.go'
+      - 'desktop/internal/integration/loopback_ua*_test.go'
   workflow_dispatch:
+    inputs:
+      repeat_cycles:
+        description: 'Also request 50 real Windows Chromium start/stop cycles'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -21,10 +27,14 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
+        channel: [fingerprint-chromium, camoucat]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 35
+    timeout-minutes: 55
     env:
+      OPENBROWSER_NATIVE_SMOKE_CHANNEL: ${{ matrix.channel }}
+      OPENBROWSER_NATIVE_SMOKE_REPEAT: ${{ matrix.os == 'windows-latest' && matrix.channel == 'fingerprint-chromium' && (inputs.repeat_cycles == true || (github.event_name == 'push' && contains(github.event.head_commit.message, '[verify-50-cycles]'))) && '1' || '0' }}
       OPENBROWSER_REAL_BROWSER_SMOKE: '1'
+      OPENBROWSER_REAL_DEFAULT_UA: '1'
       # Explicit opt-in to test a vendor beta if there is no stable build;
       # never affects application defaults or profile selection.
       OPENBROWSER_REAL_BROWSER_ALLOW_PRERELEASE: '1'
@@ -43,7 +53,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y xvfb xauth libgtk-3-0t64 libnss3 libgbm1 libasound2t64
-          xvfb-run -a --server-args='-screen 0 1920x1080x24' go test -count=1 -timeout 25m -v ./internal/integration
+          xvfb-run -a --server-args='-screen 0 1920x1080x24' go test -count=1 -timeout 45m -v -run "^TestLiveInstalledBrowser$" ./internal/integration
       - if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -53,7 +63,7 @@ jobs:
           & sxstrace.exe Trace "-logfile:$trace" -nostop
           $traceStarted=($LASTEXITCODE -eq 0)
           try {
-            go test -count=1 -timeout 25m -v ./internal/integration
+            go test -count=1 -timeout 45m -v -run "^TestLiveInstalledBrowser$" ./internal/integration
             $result=$LASTEXITCODE
           } finally {
             if ($traceStarted) {
