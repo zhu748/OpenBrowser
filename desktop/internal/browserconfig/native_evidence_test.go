@@ -1,6 +1,8 @@
 package browserconfig
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -98,5 +100,95 @@ func TestSharedGenerationReceiptSupportsBoundedDirectoryObservation(t *testing.T
 	observed := Lookup(camoucatLinux)
 	if observed.ManagedProfileDirectory.Evidence != NativeProfileLifecycle || observed.ManagedProfileDirectory.Supported || observed.UILanguage.Supported || observed.UITheme.Supported {
 		t.Fatal("historical observation became unsupported runtime permission")
+	}
+}
+
+// Pin the exact committed negative native receipt. The static registry
+// neither reads mutable runtime reports nor infers a result for another host.
+func TestJammyRestartIntegrityReceiptSupportsOnlyHistoricalWarning(t *testing.T) {
+	raw, e := os.ReadFile(filepath.Join("..", "..", "..", "docs", "refactor-wails", "evidence", "chromium-jammy-runtime-fa460d3f.json"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	sha := sha256.Sum256(raw)
+	if hex.EncodeToString(sha[:]) != "915d46517603f32434c7b830ecbfb0859465972eba7dc5932c2fae907cc60105" {
+		t.Fatal("historical runtime receipt bytes changed")
+	}
+	var r struct {
+		Schema          string           `json:"schema"`
+		Status          string           `json:"status"`
+		Identity        historicIdentity `json:"identity"`
+		Phases          []historicPhase  `json:"phases"`
+		CyclesStarted   int              `json:"cyclesStarted"`
+		CyclesCompleted int              `json:"cyclesCompleted"`
+		FailurePhase    string           `json:"failurePhase"`
+		FailureCode     string           `json:"failureCode"`
+		FailureCleanup  struct {
+			SupervisorShutdownReturnedNil bool `json:"supervisorShutdownReturnedNil"`
+			StoppedLeaseConfirmed         bool `json:"stoppedLeaseConfirmed"`
+			IsolationPostflightConfirmed  bool `json:"isolationPostflightConfirmed"`
+		} `json:"failureCleanup"`
+		PayloadDifference struct {
+			Status                      string `json:"status"`
+			BaselineDigest              string `json:"baselineDigest"`
+			RootIdentityConfirmed       bool   `json:"rootIdentityConfirmed"`
+			BeforeEntries               int    `json:"beforeEntries"`
+			AfterEntries                int    `json:"afterEntries"`
+			Added                       int    `json:"added"`
+			Removed                     int    `json:"removed"`
+			KindChanged                 int    `json:"kindChanged"`
+			ExistingRegularBytesChanged int    `json:"existingRegularBytesChanged"`
+			AddedRegularContentsNotRead int    `json:"addedRegularContentsNotRead"`
+			DetailsTruncated            bool   `json:"detailsTruncated"`
+			Details                     []struct {
+				InExecutableDirectory bool     `json:"inExecutableDirectory"`
+				AfterKind             string   `json:"afterKind"`
+				Changes               []string `json:"changes"`
+			} `json:"details"`
+		} `json:"payloadDifference"`
+	}
+	if e = json.Unmarshal(raw, &r); e != nil {
+		t.Fatal(e)
+	}
+	if r.Schema != "ob-chromium-jammy-runtime-v4" || r.Status != "incomplete" || r.Identity.Commit != "fa460d3f861b8c9711ca6cbe74ca1cd1031b22bb" || r.Identity.Binary != "75aa9cdddaef3ecbcd0352976d4252bd55c24091e1413c41f28e27cf49ab61df" || r.Identity.Target.target() != chromiumLinux || r.CyclesStarted != 1 || r.CyclesCompleted != 1 || r.FailurePhase != "cycle_2_executable_verification" || r.FailureCode != "kernel_integrity_rejected" {
+		t.Fatal("receipt does not support exact negative observation")
+	}
+	if len(r.Phases) != 21 {
+		t.Fatal("phase count changed")
+	}
+	seen := map[string]bool{}
+	for _, phase := range r.Phases {
+		if _, exists := seen[phase.Name]; exists {
+			t.Fatal("duplicate phase")
+		}
+		seen[phase.Name] = phase.Passed
+		if phase.Passed != (phase.Name != r.FailurePhase) {
+			t.Fatal("unexpected phase result", phase.Name)
+		}
+	}
+	for _, required := range []string{"exact_prepared_generation", "readonly_payload_baseline", "cycle_1_start", "cycle_1_observed_owned_live", "cycle_1_confirm_owned_stop", "cycle_2_profile_identity"} {
+		if !seen[required] {
+			t.Fatal("missing required native boundary", required)
+		}
+	}
+	if _, started := seen["cycle_2_start"]; started || !r.FailureCleanup.SupervisorShutdownReturnedNil || !r.FailureCleanup.StoppedLeaseConfirmed || !r.FailureCleanup.IsolationPostflightConfirmed {
+		t.Fatal("unexpected second start or unconfirmed failure cleanup")
+	}
+	d := r.PayloadDifference
+	if d.Status != "observed" || d.BaselineDigest != chromiumLinux.TreeSHA256 || !d.RootIdentityConfirmed || d.BeforeEntries != 675 || d.AfterEntries != 676 || d.Added != 1 || d.Removed != 0 || d.KindChanged != 0 || d.ExistingRegularBytesChanged != 0 || d.AddedRegularContentsNotRead != 0 || d.DetailsTruncated || len(d.Details) != 2 {
+		t.Fatal("receipt does not show a single additional empty directory")
+	}
+	added := 0
+	for _, detail := range d.Details {
+		if len(detail.Changes) == 1 && detail.Changes[0] == "added" && detail.InExecutableDirectory && detail.AfterKind == "dir" {
+			added++
+		}
+	}
+	if added != 1 {
+		t.Fatal("actual added directory proof absent")
+	}
+	out := Lookup(chromiumLinux)
+	if out.ManagedProfileDirectory.Evidence != NativeRestartIntegrityRejected || out.ManagedProfileDirectory.Supported || out.UILanguage.Supported || out.UITheme.Supported || out.UILanguage.Evidence == NativeRestartIntegrityRejected || out.UITheme.Evidence == NativeRestartIntegrityRejected {
+		t.Fatal("historic rejection promoted to support or displaced scope")
 	}
 }

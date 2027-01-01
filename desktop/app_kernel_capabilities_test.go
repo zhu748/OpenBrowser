@@ -66,11 +66,11 @@ func assertDisabledCapabilityReport(t *testing.T, r browserconfig.Capabilities, 
 		t.Fatal("report was not the exact static registry projection")
 	}
 	for _, f := range []browserconfig.Capability{r.ManagedProfileDirectory, r.UILanguage, r.UITheme} {
-		if f.Supported || f.Reason == "" || (f.Evidence != browserconfig.None && f.Evidence != browserconfig.Upstream && f.Evidence != browserconfig.Advertised && f.Evidence != browserconfig.NativeProfileLifecycle) {
+		if f.Supported || f.Reason == "" || (f.Evidence != browserconfig.None && f.Evidence != browserconfig.Upstream && f.Evidence != browserconfig.Advertised && f.Evidence != browserconfig.NativeProfileLifecycle && f.Evidence != browserconfig.NativeRestartIntegrityRejected) {
 			t.Fatal("report overstated verified support")
 		}
 	}
-	if r.UILanguage.Evidence == browserconfig.NativeProfileLifecycle || r.UITheme.Evidence == browserconfig.NativeProfileLifecycle {
+	if r.UILanguage.Evidence == browserconfig.NativeProfileLifecycle || r.UITheme.Evidence == browserconfig.NativeProfileLifecycle || r.UILanguage.Evidence == browserconfig.NativeRestartIntegrityRejected || r.UITheme.Evidence == browserconfig.NativeRestartIntegrityRejected {
 		t.Fatal("runtime directory observation became browser preference evidence")
 	}
 	if !r.ArtifactReviewed && r.VersionObserved != "" {
@@ -143,6 +143,9 @@ func TestGetPreviewKernelCapabilitiesExactStaticEvidence(t *testing.T) {
 			}
 			assertDisabledCapabilityReport(t, report, browserconfig.FromInstalled(installed))
 			reviewedHost := kernels.HostPlatform() == (kernels.Platform{OS: "linux", Arch: "amd64"})
+			if tt.id == kernels.FingerprintChromium && (report.ManagedProfileDirectory.Evidence == browserconfig.NativeRestartIntegrityRejected) != reviewedHost {
+				t.Fatal("historical restart risk did not match the exact host target")
+			}
 			if report.ArtifactReviewed != reviewedHost {
 				t.Fatal("exact artifact review inherited by a different platform")
 			}

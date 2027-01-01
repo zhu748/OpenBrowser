@@ -52,3 +52,26 @@ test('historic native lifecycle is limited to the exact observed isolated Camouc
   assert.throws(()=>parseKernelCapabilities({...fixture(),artifactReviewed:true,managedProfileDirectory:{...none(),evidence:'native-profile-lifecycle'}},row));
   assert.match(capabilityStrings(strings('en')[1]).observed,/Historical native lifecycle/);
 });
+
+test('historical Jammy rejection belongs solely to exact reviewed Chromium Linux amd64 directory evidence, with legacy reports still accepted',()=>{
+ const exactRow:InstalledKernel={key:'negative',kernel:'fingerprint-chromium',tag:'158.0.8127.107',sha256:'c2a1f0aae7e04b66a9e3603275399a15c56fc701658fd9a563e0e075c8050963',state:'verified'};
+ const target={kernel:exactRow.kernel,tag:exactRow.tag,archiveSha256:exactRow.sha256,treeSha256:'c296e527fd6a53647aa75ab3c13acc7d7225f883c63f7265e367e7388b2c750d',platform:{os:'linux',arch:'amd64'}};
+ const current={...fixture(),target,artifactReviewed:true,managedProfileDirectory:{...none(),evidence:'native-restart-integrity-rejected'}};
+ assert.equal(parseKernelCapabilities(current,exactRow).managedProfileDirectory,'native-restart-integrity-rejected');
+ assert.equal(parseKernelCapabilities({...current,managedProfileDirectory:{...none(),evidence:'upstream-documentation'}},exactRow).managedProfileDirectory,'upstream-documentation');
+ for(const fake of [
+  {...current,artifactReviewed:false},
+  {...current,target:{...target,treeSha256:'b'.repeat(64)}},
+  {...current,target:{...target,platform:{os:'windows',arch:'amd64'}}},
+  {...current,target:{...target,platform:{os:'linux',arch:'arm64'}}},
+  {...current,target:{...target,platform:{os:'darwin',arch:'amd64'}}},
+  {...current,uiLanguage:{...none(),evidence:'native-restart-integrity-rejected'}},
+  {...current,uiTheme:{...none(),evidence:'native-restart-integrity-rejected'}},
+  {...current,managedProfileDirectory:{supported:true,evidence:'native-restart-integrity-rejected'}},
+ ]) assert.throws(()=>parseKernelCapabilities(fake,exactRow));
+ for(const different of [{...exactRow,tag:'159.0.0.1'},{...exactRow,sha256:'a'.repeat(64)},{...exactRow,kernel:'camoucat' as const}]){
+  assert.throws(()=>parseKernelCapabilities({...current,target:{...target,tag:different.tag,archiveSha256:different.sha256,kernel:different.kernel}},different));
+ }
+ assert.throws(()=>parseKernelCapabilities(current,{...exactRow,state:'corrupt'}));
+ for(const lang of ['zh','en','ru'])assert.match(capabilityStrings(strings(lang)[1]).restartRisk,/53196704696/);
+});

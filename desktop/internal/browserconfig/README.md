@@ -39,7 +39,7 @@ unsupported engine configuration.
 
 | Exact reviewed target | Version check | Managed profile directory | Browser UI language | Browser UI theme |
 |---|---|---|---|---|
-| Fingerprint Chromium 158.0.8127.107, Linux amd64 TAR.XZ | verified exact extracted binary | **disabled**, upstream documents directory override; real launch/reuse not verified | **disabled**, upstream language/OS behavior differs | **disabled**, upstream browser appearance only |
+| Fingerprint Chromium 158.0.8127.107, Linux amd64 TAR.XZ | verified exact extracted binary | **disabled**, bounded historical restart rejection before the second start (Ubuntu 22.04 hosted test only) | **disabled**, upstream language/OS behavior differs | **disabled**, upstream browser appearance only |
 | Camoucat v159.0-beta.54, Linux amd64 ZIP | verified exact extracted binary | **historical native observation**, exact two-profile independent lifecycle, same pin/directory restart in isolated CI; does not certify all launches | **disabled**, upstream language pack support only | **disabled**, upstream theme support only |
 | All other releases/platforms/archives/payloads | unreviewed | **disabled** | **disabled** | **disabled** |
 
@@ -49,6 +49,21 @@ entry point, after full expanded-tree revalidation. It observed
 duplicate product name). Camoucat help advertises a profile argument but did not
 advertise a no-remote option. Help does not prove actual directory ownership,
 process isolation, correct preference application, or persistence. The later [exact Linux native receipt](../../../docs/refactor-wails/evidence/shared-generation-linux-130.json) (requested commit `8106b06239500c699366bc988cbd4f10a3ad428c`, run 53178093317) records 25 successful runtime phases with two disposable Camoucat profiles, independent stop/restart, distinct owned directories and unchanged pin/tree. That narrowly scoped evidence supersedes the stale help-only classification for this exact payload, not any other generation/platform. It does not validate browser content or preference settings. This package continues to expose `supported: false` on all three categories, since evidence reporting is not authorization to launch or mutate a browser. The renderer labels observed lifecycle separately from unconfirmed support.
+
+The exact Chromium [Jammy native receipt](../../../docs/refactor-wails/evidence/chromium-jammy-runtime-fa460d3f.json)
+(requested commit `fa460d3f861b8c9711ca6cbe74ca1cd1031b22bb`, workflow run
+[53196704696](https://github.com/zhu748/OpenBrowser/actions/runs/53196704696))
+records one isolated two-cycle attempt: the first native start and owned stop
+were confirmed; before the second start the installed-tree integrity check
+rejected a tree with one extra empty directory (675→676 entries; no changed
+existing regular-file bytes). This is a historical negative observation
+on an Ubuntu 22.04 hosted runner, **not** a claim about the current user's
+machine. The fixed evidence code applies only to the same Linux amd64
+Fingerprint Chromium tag, archive SHA-256 and tree SHA-256 after current
+verification. No unsupported launch/mutation is enabled. Preserve existing
+data; do not bypass integrity, delete directories or repeatedly retry.
+The renderer consumes the fixed evidence code rather than free-form
+diagnostics; an older static report does not invent the newer warning.
 
 Primary upstream references (describe **parent** browser behavior, not this
 adapter's behavior):

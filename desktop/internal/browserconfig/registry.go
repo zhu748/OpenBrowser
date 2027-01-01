@@ -60,6 +60,9 @@ const (
 	// NativeProfileLifecycle records a bounded, historical two-profile
 	// native lifecycle observation, not a guarantee of future launches.
 	NativeProfileLifecycle Evidence = "native-profile-lifecycle"
+	// NativeRestartIntegrityRejected is a bounded historical negative
+	// observation. It never describes the current host or authorizes launch.
+	NativeRestartIntegrityRejected Evidence = "native-restart-integrity-rejected"
 )
 
 type Capability struct {
@@ -105,7 +108,7 @@ func Lookup(t Target) Capabilities {
 	case chromiumLinux:
 		r.ArtifactReviewed = true
 		r.VersionObserved = "Chromium 158.0.8127.107"
-		r.ManagedProfileDirectory = disabled(Upstream, "documented by Chromium; managed-profile launch and reuse not verified")
+		r.ManagedProfileDirectory = disabled(NativeRestartIntegrityRejected, "Ubuntu 22.04 hosted run 53196704696: first owned start and stop confirmed; before second start, installed-tree verification rejected one additional empty directory. Historical observation only; preserve data and do not bypass integrity or automatically retry")
 		r.UILanguage = disabled(Upstream, "upstream browser settings and OS behavior documented; adapter UI-locale application not verified")
 		r.UITheme = disabled(Upstream, "upstream browser appearance settings documented; adapter theme application and persistence not verified")
 	case camoucatLinux:

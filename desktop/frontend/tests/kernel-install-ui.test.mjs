@@ -14,10 +14,10 @@ const row=(tag='150.0.1.0',prerelease=false)=>({kernel,tag,publishedAt:'2026-12-
 const history=(tag,state)=>({kernel,tag,state,sha256:'b'.repeat(64),error:'/private/sensitive-path'});
 const status=(v,state,received=0,id='c'.repeat(32))=>({id,kernel:v.kernel,tag:v.tag,state,received,total:v.asset.size,error:'/private/job-error'});
 async function until(fn){for(let i=0;i<400;i++){if(fn())return;await delay(10)}assert.fail('Expected state missing')}
-async function open(t,binding){
+async function open(t,binding,locale='en-US'){
   const dom=new JSDOM(html,{runScripts:'outside-only',pretendToBeVisual:true,url:'https://fixture.invalid'});
   const w=dom.window;w.matchMedia=()=>({matches:false,addEventListener(){},removeEventListener(){}});
-  Object.defineProperty(w.navigator,'language',{value:'en-US'});w.go={main:{App:binding}};evaluateBuiltEntry(w,js);
+  Object.defineProperty(w.navigator,'language',{value:locale});w.go={main:{App:binding}};evaluateBuiltEntry(w,js);
   const root=w.document.getElementById('app').shadowRoot;
   t.after(()=>dom.window.close()); // test ends only after a terminal task (no lingering polling)
   await until(()=>root.querySelector('#kernel-title'));
@@ -253,4 +253,38 @@ test('A failed or pending reread cannot offer an install from stale emptiness or
   resolveRead([{kernel,tag:v.tag,sha256:sha,state:'verified'}]);
   await until(()=>u.find('#km-version-select').selectedOptions[0]?.textContent?.includes(' · Installed'));
   assert.equal(writes,0);
+});
+
+const jammyArchive='c2a1f0aae7e04b66a9e3603275399a15c56fc701658fd9a563e0e075c8050963';
+const jammyRow={kernel,tag:'158.0.8127.107',sha256:jammyArchive,state:'verified'};
+const jammyReport={target:{kernel,tag:jammyRow.tag,archiveSha256:jammyArchive,treeSha256:'c296e527fd6a53647aa75ab3c13acc7d7225f883c63f7265e367e7388b2c750d',platform:{os:'linux',arch:'amd64'}},artifactReviewed:true,managedProfileDirectory:{supported:false,evidence:'native-restart-integrity-rejected',reason:'/private/ignored'},uiLanguage:{supported:false,evidence:'upstream-documentation'},uiTheme:{supported:false,evidence:'upstream-documentation'}};
+const riskSelector='[data-kernel-restart-risk=historical]';
+for(const [locale,review,expected] of [['en-US','View compatibility',/Historical restart risk.*before the second start/i],['zh-CN','查看兼容性',/历史重启风险.*第二轮尚未启动/],['ru-RU','Совместимость',/Исторический риск.*До второго запуска/]])test('Built entry localized historical restart warning with exact verified selection: '+locale,async t=>{
+ let calls=[];
+ const u=await open(t,{ListKernelVersions:async()=>[],ListInstalledKernels:async()=>[jammyRow],GetPreviewKernelCapabilities:async(...args)=>{calls.push(args);return jammyReport},BeginKernelInstall(){throw Error('unexpected install')}},locale);
+ await until(()=>u.find('#km-capability-generation'));
+ assert.equal(u.find(riskSelector),null);assert.deepEqual(calls,[]);
+ u.choose(u.find('#km-capability-generation'),u.find('#km-capability-generation').options[1].value);
+ await until(()=>!u.button(review).disabled);u.button(review).click();
+ await until(()=>u.find(riskSelector));assert.deepEqual(calls,[[kernel,jammyArchive]]);
+ assert.match(u.find(riskSelector).textContent,expected);assert.match(u.find(riskSelector).textContent,/53196704696/);assert.doesNotMatch(u.root.innerHTML,/private\/ignored/);
+ assert.equal(u.find(riskSelector).querySelectorAll('button').length,0);
+});
+test('Exact restart risk is hidden for older report, forged target, stale response and failed inventory refresh',async t=>{
+ let reads=0,failInvent=false,calls=0,resolveReport;
+ let next=async()=>({...jammyReport,managedProfileDirectory:{supported:false,evidence:'upstream-documentation'}});
+ const u=await open(t,{ListKernelVersions:async()=>[],ListInstalledKernels:async()=>{reads++;if(failInvent)throw Error('inventory unavailable');return [jammyRow]},GetPreviewKernelCapabilities:async()=>{calls++;return next()}});
+ await until(()=>u.find('#km-capability-generation'));
+ u.choose(u.find('#km-capability-generation'),u.find('#km-capability-generation').options[1].value);await until(()=>!u.button('View compatibility').disabled);
+ u.button('View compatibility').click();await until(()=>u.find('.km-capability-panel').textContent.includes('Static review exists'));assert.equal(u.find(riskSelector),null);
+ next=async()=>({...jammyReport,target:{...jammyReport.target,platform:{os:'windows',arch:'amd64'}}});u.button('View compatibility').click();
+ await until(()=>u.find('.km-capability-panel [role=alert]'));assert.equal(u.find(riskSelector),null);
+ next=async()=>jammyReport;u.button('View compatibility').click();await until(()=>u.find(riskSelector));
+ failInvent=true;u.button('Refresh').click();await until(()=>reads===2&&!u.button('Refresh').disabled);
+ assert.equal(u.find(riskSelector),null);assert(u.button('View compatibility')?.disabled??true);
+ failInvent=false;u.button('Refresh').click();await until(()=>reads===3&&!u.button('Refresh').disabled);
+ assert.equal(u.find(riskSelector),null);await until(()=>!u.button('View compatibility').disabled);
+ next=()=>new Promise(resolve=>resolveReport=resolve);u.button('View compatibility').click();await until(()=>resolveReport);
+ failInvent=true;u.button('Refresh').click();await until(()=>reads===4&&!u.button('Refresh').disabled);resolveReport(jammyReport);await delay(40);
+ assert.equal(u.find(riskSelector),null);assert.equal(calls,4);
 });

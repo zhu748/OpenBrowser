@@ -50,6 +50,6 @@ export function KernelCapabilitiesPanel({binding,rows,available,t}:{binding?:Ker
       <p>{refs.active}: {shown.references.active} · {refs.archived}: {shown.references.archived}</p><p>{refs.scope}</p>
     </>:<p>{refs[shown.references.status]}</p>}</div>}
     {shown?.report&&<div role="status"><strong>{shown.report.reviewed?l.reviewed:l.notReviewed}</strong><p>{shown.report.platform} · SHA-256: {shown.report.treeSHA256.slice(0,12)}…</p>
-      <ul>{([['managedProfileDirectory',l.profile],['uiLanguage',l.language],['uiTheme',l.theme]] as const).map(([key,name])=><li key={key}>{name}: {shown.report![key]==='native-profile-lifecycle'?l.observed:l.disabled} ({l[shown.report![key]]})</li>)}</ul><p>{l.note}</p></div>}
+      <ul>{([['managedProfileDirectory',l.profile],['uiLanguage',l.language],['uiTheme',l.theme]] as const).map(([key,name])=><li key={key}>{name}: {shown.report![key]==='native-profile-lifecycle'?l.observed:l.disabled} ({l[shown.report![key]]})</li>)}</ul>{shown.report.managedProfileDirectory==='native-restart-integrity-rejected'&&<p className="km-inline-alert" data-kernel-restart-risk="historical">{l.restartRisk}</p>}<p>{l.note}</p></div>}
   </div>
 }
