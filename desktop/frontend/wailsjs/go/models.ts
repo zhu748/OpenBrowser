@@ -1659,6 +1659,28 @@ export namespace main {
 		    return a;
 		}
 	}
+	export class TemplateDeletion {
+	    id: string;
+	    revision: number;
+	    name: string;
+	    deleted: boolean;
+	    conflict: boolean;
+	    durabilityUncertain: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new TemplateDeletion(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.revision = source["revision"];
+	        this.name = source["name"];
+	        this.deleted = source["deleted"];
+	        this.conflict = source["conflict"];
+	        this.durabilityUncertain = source["durabilityUncertain"];
+	    }
+	}
 	export class TemplateView {
 	    id: string;
 	    name: string;

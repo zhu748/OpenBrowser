@@ -41,6 +41,8 @@ export function CreatePreviewTemplate(arg1:string,arg2:string,arg3:string,arg4:s
 
 export function DeleteEmptyPreviewGroup(arg1:string,arg2:number):Promise<main.EmptyGroupDeletion>;
 
+export function DeletePreviewTemplate(arg1:string,arg2:number,arg3:string,arg4:boolean):Promise<main.TemplateDeletion>;
+
 export function DisablePreviewLocalAPI():Promise<void>;
 
 export function EnablePreviewLocalAPI():Promise<main.LocalAPIEnabled>;

@@ -1,0 +1,104 @@
+{
+  "workflowRunId": 53190106025,
+  "jobId": 164713257280,
+  "artifactId": 18421761554,
+  "artifactZipSha256": "db3d1996b5e8076e7744016b46cb03150baa42e5ea2675be11f07b67ef3ea1e5",
+  "originalJSONSha256": "479624a4fd6577e12d4df4f0d6c441f38b421a4e7e2f921b37e9f72f5be4bf77",
+  "report": {
+    "status": "observed_only",
+    "observation": {
+      "schema": "ob-windows-capacity-only-v1",
+      "status": "observed",
+      "platform": "windows/amd64",
+      "host": {
+        "physicalTotal": 17174360064,
+        "physicalAvailable": 13893046272,
+        "commitTotal": 3092963328,
+        "commitLimit": 20261367808,
+        "processCommitAvailable": 17168404480,
+        "commitHeadroom": 17168404480,
+        "diskAvailable": 26175557632,
+        "systemProcesses": 149,
+        "systemThreads": 1515,
+        "systemHandles": 53260,
+        "affinityCpus": 4,
+        "goUsableCpus": 4,
+        "cpuMilliCores": 4000,
+        "inJob": true,
+        "immediateJobObserved": true,
+        "immediateJobLimitFlags": 0,
+        "immediateJobActiveProcesses": 9,
+        "immediateJobProcessLimit": 0,
+        "immediateJobMemoryLimit": 0,
+        "immediateJobPeakMemory": 849137664,
+        "immediateProcessMemoryLimit": 0,
+        "immediateJobCpuRateFlags": 0,
+        "immediateJobCpuRateValue": 0
+      },
+      "activeNonLoopbackInterfaces": 2,
+      "sample1": {
+        "workingSet": 10170368,
+        "peakWorkingSet": 10219520,
+        "privateBytes": 48836608,
+        "cpuTotal100ns": 156250
+      },
+      "sample2": {
+        "workingSet": 10170368,
+        "peakWorkingSet": 10219520,
+        "privateBytes": 48836608,
+        "cpuTotal100ns": 156250
+      },
+      "selfBirthUnchanged": true,
+      "selfSampleIntervalMs": 250,
+      "tiers": [
+        {
+          "requestedProfiles": 5,
+          "required": {
+            "physical": 6174015488,
+            "commit": 7516192768,
+            "disk": 2751463424,
+            "cpuMilliCores": 2000,
+            "processReserve": 144,
+            "threadReserve": 896
+          },
+          "resourceAssessment": "job_ancestry_unverified",
+          "browserLaunchAuthorized": false
+        },
+        {
+          "requestedProfiles": 10,
+          "required": {
+            "physical": 10200547328,
+            "commit": 12884901888,
+            "disk": 4429185024,
+            "cpuMilliCores": 3000,
+            "processReserve": 224,
+            "threadReserve": 1536
+          },
+          "resourceAssessment": "job_ancestry_unverified",
+          "browserLaunchAuthorized": false
+        },
+        {
+          "requestedProfiles": 20,
+          "required": {
+            "physical": 18253611008,
+            "commit": 23622320128,
+            "disk": 7784628224,
+            "cpuMilliCores": 5000,
+            "processReserve": 384,
+            "threadReserve": 2816
+          },
+          "resourceAssessment": "physical_memory_headroom",
+          "browserLaunchAuthorized": false
+        }
+      ],
+      "browserExecuted": false,
+      "isolationVerified": false
+    },
+    "schema": "ob-windows-capacity-ci-v1",
+    "commit": "33604adcc7ca1e20aa9430dfb874e1501ef3f1f1",
+    "limitations": [
+      "Ordinary hosted runner, no verified egress isolation; no browser launched or downloaded.",
+      "Native resource measurements and own test process only; no Chromium concurrency result."
+    ]
+  }
+}

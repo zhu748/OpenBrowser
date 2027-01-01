@@ -70,6 +70,10 @@ export function DeleteEmptyPreviewGroup(arg1, arg2) {
   return window['go']['main']['App']['DeleteEmptyPreviewGroup'](arg1, arg2);
 }
 
+export function DeletePreviewTemplate(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['DeletePreviewTemplate'](arg1, arg2, arg3, arg4);
+}
+
 export function DisablePreviewLocalAPI() {
   return window['go']['main']['App']['DisablePreviewLocalAPI']();
 }
