@@ -1,0 +1,148 @@
+{
+  "baselineCommit": "229d6b4c08a5bb81076f5db9eed0b0a7a3cd207d",
+  "baselineManifestSha256": "6e6d589eb03d8168661a327a90d756dcf4c238c2cf1ee511b368f019e0a4424f",
+  "previewCommit": "533e77780d4e6d6a3dbb73b819a6e1d17a77aad7",
+  "platform": "linux",
+  "contentPixels": [
+    1448,
+    960
+  ],
+  "method": "unnormalized exact-size native content; diagnostics only",
+  "captureErrors": [],
+  "cleanupErrors": [],
+  "visualParity": "not assessed; requires human review",
+  "pages": [
+    {
+      "section": "kernels",
+      "theme": "light",
+      "status": "measured",
+      "legacyRoute": "/kernels",
+      "meanAbsoluteChannelDifference": 5.7898,
+      "fractionMaxChannelDifferenceAbove16": 0.0666
+    },
+    {
+      "section": "kernels",
+      "theme": "dark",
+      "status": "measured",
+      "legacyRoute": "/kernels",
+      "meanAbsoluteChannelDifference": 6.7806,
+      "fractionMaxChannelDifferenceAbove16": 0.10952
+    },
+    {
+      "section": "profiles",
+      "theme": "light",
+      "status": "measured",
+      "legacyRoute": "/browser/list",
+      "meanAbsoluteChannelDifference": 5.5729,
+      "fractionMaxChannelDifferenceAbove16": 0.065035
+    },
+    {
+      "section": "profiles",
+      "theme": "dark",
+      "status": "measured",
+      "legacyRoute": "/browser/list",
+      "meanAbsoluteChannelDifference": 8.5388,
+      "fractionMaxChannelDifferenceAbove16": 0.176063
+    },
+    {
+      "section": "groups",
+      "theme": "light",
+      "status": "measured",
+      "legacyRoute": "/projects/list",
+      "meanAbsoluteChannelDifference": 2.918,
+      "fractionMaxChannelDifferenceAbove16": 0.025269
+    },
+    {
+      "section": "groups",
+      "theme": "dark",
+      "status": "measured",
+      "legacyRoute": "/projects/list",
+      "meanAbsoluteChannelDifference": 5.1306,
+      "fractionMaxChannelDifferenceAbove16": 0.103893
+    },
+    {
+      "section": "appearance",
+      "theme": "light",
+      "status": "no-legacy-counterpart"
+    },
+    {
+      "section": "appearance",
+      "theme": "dark",
+      "status": "no-legacy-counterpart"
+    },
+    {
+      "section": "proxies",
+      "theme": "light",
+      "status": "measured",
+      "legacyRoute": "/agent",
+      "meanAbsoluteChannelDifference": 3.9134,
+      "fractionMaxChannelDifferenceAbove16": 0.042106
+    },
+    {
+      "section": "proxies",
+      "theme": "dark",
+      "status": "measured",
+      "legacyRoute": "/agent",
+      "meanAbsoluteChannelDifference": 5.199,
+      "fractionMaxChannelDifferenceAbove16": 0.084527
+    },
+    {
+      "section": "extensions",
+      "theme": "light",
+      "status": "measured",
+      "legacyRoute": "/extensions",
+      "meanAbsoluteChannelDifference": 2.4329,
+      "fractionMaxChannelDifferenceAbove16": 0.024212
+    },
+    {
+      "section": "extensions",
+      "theme": "dark",
+      "status": "measured",
+      "legacyRoute": "/extensions",
+      "meanAbsoluteChannelDifference": 3.435,
+      "fractionMaxChannelDifferenceAbove16": 0.050682
+    },
+    {
+      "section": "migration",
+      "theme": "light",
+      "status": "no-legacy-counterpart"
+    },
+    {
+      "section": "migration",
+      "theme": "dark",
+      "status": "no-legacy-counterpart"
+    },
+    {
+      "section": "accounts",
+      "theme": "light",
+      "status": "measured",
+      "legacyRoute": "/account/list",
+      "meanAbsoluteChannelDifference": 3.8249,
+      "fractionMaxChannelDifferenceAbove16": 0.048489
+    },
+    {
+      "section": "accounts",
+      "theme": "dark",
+      "status": "measured",
+      "legacyRoute": "/account/list",
+      "meanAbsoluteChannelDifference": 6.6156,
+      "fractionMaxChannelDifferenceAbove16": 0.094565
+    },
+    {
+      "section": "windowtemplates",
+      "theme": "light",
+      "status": "measured",
+      "legacyRoute": "/templates",
+      "meanAbsoluteChannelDifference": 2.7468,
+      "fractionMaxChannelDifferenceAbove16": 0.02473
+    },
+    {
+      "section": "windowtemplates",
+      "theme": "dark",
+      "status": "measured",
+      "legacyRoute": "/templates",
+      "meanAbsoluteChannelDifference": 3.6215,
+      "fractionMaxChannelDifferenceAbove16": 0.051181
+    }
+  ]
+}
