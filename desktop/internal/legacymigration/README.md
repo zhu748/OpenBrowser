@@ -1,0 +1,58 @@
+# 旧版 OpenBrowser 数据迁移设计、离线 SQLite 恢复点
+
+状态：独立后端里程碑。当前只实现**已经明确冻结、单独选取的 SQLite DB 文件组的只读抓取、SQLite 原生一致备份/校验和汇总**。未接入应用入口，不会发现或访问真实旧用户目录，不进行任何明文/系统密钥解密，不启用任何旧配置或任务。它不是全量无损迁移或原版 UI 验收。
+
+## 一、真实旧版数据边界
+
+以原有稳定分支 229d6b4 为审计基线。一个用户的数据并不只在一个 SQLite 文件中。
+
+| 数据域 | 现有实现/数据文件 | 迁移约束 |
+|---|---|---|
+| 环境、回收站、组、扩展元信息和关联 | `Browserapp/automation/profile-store-sqlite.js`；默认 `openbrowser-data.db`，WAL/SHM；tables: profiles, groups, extensions, extension_assignments, meta, profile_decode_failures, record_decode_failures | 必须先一致快照；保留隔离失败记录、分组绑定、已删除/回收站状态、原始 ID，不能只导出当前可读活动记录。meta 与行数据都可能有隐私。 |
+| 更旧的引擎 JSON | `engine/state-storage.js`、`engine/init.js`；`openbrowser-engine.json`、.bak、.migrated-*.bak | 判断权威源，不可将旧 JSON 自动覆盖既存 DB；无主库却有 WAL/SHM、损坏主库均停；保留恢复候选及日志。 |
+| 默认工作台元数据 | `rebuild/local-store.js`；`rebuild-local.json`，preferences-0/1.enc 双槽 | v1 与 v2 分区同时考虑，主索引中 slot/id 必须与加密偏好副文件一致；不能把独立文件拼成不一致的跨事务状态。保留分组、标签、模板、设置、活动和已读等关联。 |
+| 独立账户、代理及文件交换 | `automation/account-store.js`（platform-accounts.enc）、proxy-store.js（proxy-library.json）、transfer-store.js（window-transfers.enc） | 原始机密不进导出日志/界面；账户和环境关联事务/补偿日志需要一起核验，无法读取的记录不能悄悄删除。 |
+| 本地数据目录 | `engine.js` 默认 browser-profiles-v2，可能由设置指向用户自选绝对目录；每 profile ID 隔离 | 必须由原宿主记录可信根和家族。浏览器完全关闭后在用户指定的私有备份介质上备份；禁止跟随不可信链接或将 Chromium/Firefox 数据混用。原版目录不移动、不覆盖、不删除。 |
+| 独立设置、任务、附件等 | `automation/index.js`、`rebuild/agent-state-store.js`、`rebuild/agent-files.js` 及其索引/上一槽/records | 仅档案化。不能借迁移自动执行旧脚本、恢复外部连接、启用旧任务、认证或网络监听。索引与记录文件仍需一致性核验。 |
+| 旧版主动导出 JSON | `rebuild/routes/transfer.js`，format=openbrowser-profiles/version=1 | 已有 `desktop/internal/profiles` 的显式加密档案导入；仅含主动选择的活动环境等导出内容，不能代替全量数据库、目录、凭据及关联迁移。 |
+
+**认证和密钥边界：** `Browserapp/credential-crypto.js` 定义 OBS1（原 Electron safeStorage，受当前操作系统、原账户及系统凭据库约束）、OBE1（原 AES-GCM 封装，依赖正确已有密钥及版本兼容）、历史无头数据三类。当前代码只在 SQLite 内部按前四字节**计数**。两个头不证明能解密、数据有效或密钥已迁移。无头也不代表已知明文 JSON，可能损坏或为未知格式。不得新生密钥去尝试解锁现有资料、猜测口令、将原密钥或原记录传给前端，也不把读取失败当作删除或空数据授权。后续需要授权的原宿主/同系统账号使用既有安全解锁机制，准备最小化、持久化加密的迁移交换档，才能考虑转换。未解锁或异常的记录只留原备份、报告聚合阻塞；不执行配置。迁移介质和系统密钥备份要分开、由用户掌握。
+
+## 二、当前实现：原生 SQLite 一致恢复点
+
+后端 API：
+
+```go
+report, err := legacymigration.BackupOfflineCopy(
+    ctx, frozenArtifactDir, privateSnapshotDir, true,
+)
+```
+
+四个参数是可信迁移流程提供的**既有**明确目录和离线确认，不是任意前端绑定。离线布尔值只是确认先决条件，不能检测或证明旧程序已经关闭。选择旧程序及所有相关进程均退出后由授权备份流程创建的一次静态文件组；不要将任何实际 live root 路径传进来。源目录必须只有 `openbrowser-data.db`、可选 `-wal`、`-shm`；有 `-journal`、额外文件/目录、缺主库或非普通文件则拒绝。只支持当前普通 legacy tables；更早/其它 layout 须另行设计。源和目标不能重叠，目标为私有空闲本地目录（Unix 0700，无共享权限；Windows 须由调用方保证 per-user ACL）；不要使用网络共享盘。
+
+处理顺序：
+
+1. 限定源的路径、文件类型、布局和 8 GiB 文件组上限；只打开普通文件数据（源不使用 SQLite 连接，也不会创建、改写 WAL/SHM 或 SQLite 锁）。
+2. 在私有目标内的新临时目录中复制同一冻结主库和 WAL，SHM 只检查身份/哈希不复制（SQLite 负责重建临时 WAL 索引）。此操作只是原生恢复 API 的暂存输入，**不是把裸主库文件当备份**。每个读操作按初始大小限定并检查身份和 mtime，复制后与最终发布前重复 SHA-256 验证整个源文件组；仍须依赖独立冻结保证，无法抵御恶意改写又回滚的并发进程。验证 WAL 的基本格式和大小；暂存 WAL 若有物理帧，要求 SQLite `wal_checkpoint(PASSIVE)` 识别并完整 checkpoint 可恢复的提交帧，拒绝无法恢复任何提交帧的可疑文件。SQLite 正常忽略陈旧或未提交帧；不能证明源损坏前的所有历史提交都还存在，部分截断 WAL 保守拒绝，保留全部原件供单独修复。
+3. 通过 pure-Go SQLite 驱动真实支持的 `sql.Conn.Raw → NewBackup → Step(128) → Finish` 复制暂存 SQLite 数据库到受控临时输出。不是文件拼接、忽略 WAL 的 URI 或删除原 WAL。
+4. 仅在输出上执行 SQLite `wal_checkpoint(TRUNCATE)`、`journal_mode=DELETE`，关闭后要求没有 WAL/journal/SHM。核验实际为普通 legacy tables，必要字段存在，执行 SQLite `integrity_check(1)`，最后用固定查询读取聚合行数及加密头计数。不输出 ID、名称、字段、路径、凭据、配置、自由错误串或原始记录内容。
+5. 输出文件同步；在同一私有目录使用硬链接原子发布固定 `legacy-sqlite-snapshot.sqlite`，已有目标不覆盖。Unix 同步目录；Windows 文件句柄已同步，目录断电一致性未进行真机验证。错误只返回受控类型；发布后同步失败返回 `ErrDurability`，必须核对结果而不是盲重试。临时目录在正常返回/错误时删除；突然终止可能留下私有暂存文件，单独处置不得触及正式原件。
+
+**安全说明：** 备份是本地私有、包含原样数据库数据的恢复点，可能包含历史未加密记录、原有加密数据、数据库内未清理页及敏感元数据。它不是安全的传送文件，不应上传、分享、作为附件、进入日志或返回给前端。实际迁移前必须明确选择合适本地加密介质/经过授权的备份加密方案；当前 helper 不另行解密或重写任何记录。即使聚合报表正常，也不能宣称完成用户数据迁移。
+
+## 三、将来完整迁移步骤及停止条件
+
+1. **冻结与源选择**：用户明确执行迁移。记录旧版本/架构、平台、可信根、权威存储类型、干净关闭原应用、浏览器与监听服务。只在原应用仍可恢复的情况下制作一次独立快照。禁止从不确定的运行中根组合多文件。检测到待恢复日志、缺文件/键、源变化时中止。
+2. **多文件一致恢复点**：先 SQLite 一致恢复点和原始文件组；同一次冻结备份明确选中的相关 JSON/加密分区/附件索引/浏览器目录及其元数据。建立本地加密 manifest（文件大小、哈希、原 schema、域及跨引用，不含明文机密），独立验证恢复；原版始终可用。当前仅第一个 SQLite 恢复点已实施，完整跨文件事务尚未实现。
+3. **解锁/版本化转换**：旧版在用户授权及正当密钥库可用时显式导出必要数据；转换器按 legacy schema 版本进行映射、稳定 ID/关联表、状态修订、回收站状态及故障记录逐项对账。新内核版本与原家族的兼容性另行验证；曾保存的旧配置仅归档不执行，不能把不受支持字段假称支持。解密不可用、未知版本或冲突未解决时留旧档案、阻止新库发布。
+4. **新库 staging**：在独立新根中执行一项事务，不向已经使用的 preview metadata 写入/覆盖。新旧浏览器目录分开，按当前验证的家族和安装代绑定；版本不得默选最新；有身份关联/兼容数据无法验证时暂停并明确差异。验证数据库完整性、计数、唯一性、关系和保留档案，确认跨文件映射，不暴露记录内容。
+5. **演练与用户确认**：先用合成 fixture 验证备份、恢复、WAL、锁/崩溃/空间不足/错误密钥/旧版本/路径安全、跨平台行为。再用经用户明确授权的本地副本完成真实旧宿主重新打开、必要页面和原业务回归；机器环境允许的范围分别报告。恢复点可读不代表新架构可读。不得以删除旧配置或禁用失败检查换取通过。
+6. **切换与恢复**：在用户确认有效恢复方案后，才选择切换正式入口和新数据根。原目录、旧安装包及已验证加密备份保留；任何回滚均恢复至新独立目标，不能在未经另行确认时覆盖在用的用户目录。并发启动、任务和外部连接不随迁移自动恢复。
+
+验收分层：SQLite 单域一致备份/恢复已验证；原始密钥库、用户全量数据、跨文件恢复、Windows/macOS 真机、大数据盘/故障断电及真实 UI/浏览器迁移均尚未验收。
+
+## 四、依赖与测试
+
+固定 `modernc.org/sqlite v1.64.0`（Go 1.26，官方 GitLab tag 6a88625bbbb68b6e93f486ee2a6b04e00126e683），官方 proxy.golang.org / sum.golang.org 校验：module h1:xCoLcRc2g33gLkmaRrcsJLitr4TRMQGGb3H4HYs3mbM=、go.mod h1:Jzjh1mt4s0HuQ0KvtB1LIuHiGRmU2D5pgj8dUhW7/SE=。原生纯 Go，不需要 Node、Python、sqlite3 CLI 或第三方动态 SQLite 库。驱动 BSD-3-Clause、SQLite 公有领域、随模块所含 sqlite-vec 为 MIT，原 license 见 licenses/；正式发行时须将所有二进制依赖适用声明汇编入发布材料。间接依赖只升级此驱动强制要求的 golang.org/x/sys 与 github.com/mattn/go-isatty，未广泛更新其它项目依赖。
+
+`go test -race -count=3 ./internal/legacymigration`、`CGO_ENABLED=0 go test ./internal/legacymigration`。schema fixture 摘自旧项目实际 _createSchema，不含用户资料。WAL fixture 主库明确只有一条记录；真实 SQLite 提交其余两条及关联表数据到 WAL，再模拟离线文件组。备份后通过真实 SQLite NewRestore/Step/Finish 恢复到独立测试库，聚合对账和合成 opaque BLOB 字节相等；验证源文件不变、输出无需 sidecar、无 SHM 仍可恢复、拒绝源变化/异常 WAL/rollback journal/未知数据库/非私有目标。不同平台交叉编译成功不代替真实运行。
