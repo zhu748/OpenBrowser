@@ -3,6 +3,7 @@ import { initial, kernelIDs, readCatalog, reducer, type Kernel, type Version } f
 import { isActive, isVerified, rowKey, type KernelBinding } from './kernelInstall';
 import { useKernelInstall } from './useKernelInstall';
 import { installStrings } from './installStrings';
+import { KernelCapabilitiesPanel } from './KernelCapabilitiesPanel';
 import type { Strings } from './strings';
 
 const label=(k:Kernel)=>k==='fingerprint-chromium'?'Fingerprint Chromium':'Camoucat';
@@ -78,6 +79,7 @@ export function KernelPage({binding,t}:{binding?:KernelBinding;t:Strings}) {
       </div>}
       {!emptyInventory&&visible?.length===0&&!inventory.pending&&<p className="km-empty-state km-empty-compact">{k.inventoryEmpty}</p>}
       {!!visible?.length&&<ul className="km-list">{visible.map(row=><li className="km-row" key={rowKey(row)}><div className="km-row-main"><div className="km-row-info"><div className="km-row-headline"><strong className="km-row-name">{row.kernel?label(row.kernel):k.unknown} {row.tag||'—'}</strong><span className={'km-tag '+(row.state==='verified'?'km-tag-success':'km-tag-neutral')}>{k[row.state]}</span></div>{row.sha256&&<div className="km-row-path">SHA-256: {row.sha256.slice(0,12)}…</div>}</div></div></li>)}</ul>}
+      {all&&<KernelCapabilitiesPanel binding={binding} rows={all} available={!inventory.pending&&!inventory.failed&&!occupied} t={t}/>}
       <p className="km-card-desc km-availability-note">{k.unavailableActions}</p>
     </section>
     <div className="km-acquire-grid"><section className="km-card" aria-labelledby="download-title"><div className="km-card-header km-card-header-stack"><h2 id="download-title">{t.download}</h2><p className="km-card-desc">{t.description}</p></div>

@@ -125,3 +125,30 @@ test('Unconfirmed publication is distinct and cannot be repeated after selecting
   await until(()=>u.button('Installed'));assert(u.button('Installed').disabled);
   assert.equal(starts.length,2);assert.doesNotMatch(u.root.innerHTML,/private\/job-error/);
 });
+
+test('Compatibility looks up exact selected verified generation only on explicit request; refresh invalidates evidence',async t=>{
+  const tag='150.0.1.0',calls=[];let resolveReport,reads=0;
+  const staticReport={target:{kernel,tag,archiveSha256:sha,treeSha256:'d'.repeat(64),platform:{os:'linux',arch:'amd64'}},artifactReviewed:true,versionObserved:'/private/raw-version',managedProfileDirectory:{supported:false,evidence:'artifact-help',reason:'/private/raw-reason'},uiLanguage:{supported:false,evidence:'upstream-documentation'},uiTheme:{supported:false,evidence:'unreviewed'}};
+  const u=await open(t,{ListKernelVersions:async()=>[],ListInstalledKernels:async()=>{reads++;return [{kernel,tag,sha256:sha,state:'verified'},history('150.0.2.0','corrupt')]},BeginKernelInstall(){throw Error('Unexpected')},GetKernelInstallStatus(){throw Error('Unexpected')},CancelKernelInstall(){throw Error('Unexpected')},GetPreviewKernelCapabilities:(...args)=>{calls.push(args);return new Promise(resolve=>resolveReport=resolve)}});
+  await until(()=>u.find('#km-capability-generation'));
+  assert.equal(calls.length,0);
+  assert.equal(u.find('#km-capability-generation').options.length,2);
+  assert(u.button('View compatibility').disabled);
+  u.choose(u.find('#km-capability-generation'),u.find('#km-capability-generation').options[1].value);
+  await until(()=>!u.button('View compatibility').disabled);
+  u.button('View compatibility').click();
+  await until(()=>resolveReport);assert.deepEqual(calls,[[kernel,sha]]);
+  assert(u.button('View compatibility').disabled);
+  resolveReport(staticReport);
+  await until(()=>u.find('.km-capability-panel').textContent.includes('Static review exists'));
+  assert.match(u.find('.km-capability-panel').textContent,/Not confirmed as supported/);
+  assert.doesNotMatch(u.root.innerHTML,/private\/raw-/);
+  u.button('Refresh').click();await until(()=>reads===2&&!u.button('Refresh').disabled);
+  assert.doesNotMatch(u.find('.km-capability-panel').textContent,/Static review exists/);
+  assert.equal(calls.length,1);
+  u.button('View compatibility').click();await until(()=>calls.length===2);
+  u.button('Refresh').click();await until(()=>reads===3&&!u.button('Refresh').disabled);
+  resolveReport(staticReport);await until(()=>!u.button('View compatibility').disabled);
+  assert.doesNotMatch(u.find('.km-capability-panel').textContent,/Static review exists/);
+  assert.equal(calls.length,2);
+});

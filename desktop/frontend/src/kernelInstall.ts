@@ -5,7 +5,7 @@ export type InstallBinding = {
   GetKernelInstallStatus(id:string):Promise<unknown>;
   CancelKernelInstall(id:string):Promise<unknown>;
 };
-export type KernelBinding=CatalogBinding&Partial<InstallBinding>;
+export type KernelBinding=CatalogBinding&Partial<InstallBinding>&{GetPreviewKernelCapabilities?(kernel:Kernel,digest:string):Promise<unknown>};
 export type InstallState='downloading'|'installing'|'cancelling'|'installed'|'cancelled'|'failed'|'published_unconfirmed'|'publication_unconfirmed';
 export type InstallStatus={id:string;kernel:Kernel;tag:string;state:InstallState;received:number;total:number};
 export type Integrity='verified'|'corrupt'|'unverified'|'unknown';
