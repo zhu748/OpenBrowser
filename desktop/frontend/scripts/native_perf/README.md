@@ -208,3 +208,10 @@ viewport, cleanup uncertainty, legacy invocation, and a mock-only namespace
 wrapper argument test. They do not constitute native measurement evidence.
 Actual independent native results are established only by a validated CI
 manifest.
+
+The paired Linux workflow is now manual dispatch only after the actual hosted
+runner attempt demonstrated a legacy Electron sandbox prerequisite failure.
+This is a deliberate failed/blocked gate, not a waived requirement; run it
+again only in an eligible normally sandboxed disposable test environment.
+The separately named Wails-only workflow can report absolute native metrics
+without launching legacy Electron or implying a comparison.

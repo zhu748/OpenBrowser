@@ -3,36 +3,12 @@ name: Wails paired native performance (Linux preview)
 # Compare the pinned empty local Workbench and this preview on one ephemeral
 # native x64 runner. Dependencies are prepared while connected; desktop apps
 # run only inside the fail-closed namespace wrapper. No release or publish.
+# The first isolated hosted attempt demonstrated that the pinned legacy
+# Electron sandbox helper is not provisioned on this runner. Keep the
+# comparison as an explicit gate when an eligible normally sandboxed
+# environment is available, instead of rerunning the known blocked attempt
+# on every unrelated preview change. The separate Wails-only gate remains.
 on:
-  push:
-    branches: ['refactor/wails-go-react']
-    paths:
-      - '.github/workflows/wails-native-performance.yml'
-      - 'desktop/frontend/scripts/native_perf/**'
-      - 'desktop/frontend/scripts/native_visual/capture.py'
-      - 'desktop/frontend/scripts/native_visual/evidence.py'
-      - 'desktop/frontend/scripts/native_visual/linux_native.py'
-      - 'desktop/frontend/scripts/native_visual/fixture/**'
-      - 'desktop/main.go'
-      - 'desktop/assets_desktop.go'
-      - 'desktop/wails.json'
-      - 'desktop/go.mod'
-      - 'desktop/go.sum'
-      - 'desktop/frontend/index.html'
-      - 'desktop/frontend/package.json'
-      - 'desktop/frontend/package-lock.json'
-      - 'desktop/frontend/src/main.tsx'
-      - 'desktop/frontend/src/KernelPage.tsx'
-      - 'desktop/frontend/src/catalog.ts'
-      - 'desktop/frontend/src/kernel-preview.css'
-      - 'desktop/frontend/src/appearance/useAppearance.ts'
-      - 'desktop/frontend/src/profiles/useSnapshot.ts'
-      - 'desktop/frontend/src/profiles/ProfileGroupPage.tsx'
-      - 'desktop/frontend/src/profiles/data.ts'
-      - 'desktop/frontend/src/profiles/profiles.css'
-      - 'desktop/frontend/src/shell/WorkbenchShell.tsx'
-      - 'desktop/frontend/src/shell/shell.css'
-      - 'Browserapp/frontend/src/kernels/kernels.css'
   workflow_dispatch:
 
 permissions:
