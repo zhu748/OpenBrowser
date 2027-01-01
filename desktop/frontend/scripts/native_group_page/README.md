@@ -34,3 +34,17 @@ not a Windows interaction, original/new visual comparison or migration test.
 Local fixture tests: from desktop, `go test -race ./frontend/scripts/native_group_page/fixture`.
 The workflow installs native prerequisites before entering the actual isolated
 scenario. Do not claim native success before the real job completes.
+
+### Optional read-only SQLite equivalence observation
+
+Add `[verify-metadata-sqlite]` to the **same** opt-in commit message (alongside
+`[verify-group-page]`), or select the dispatch input. Only after all three
+pagination observations are established, use the same window's exact
+English Local workspace menu → Migration dry run. Invoke only the unique
+button in its named SQLite check card. Require the actual verified marker,
+source/candidate schema 2 / 1, 27 groups, 0 active and archived profiles, and
+all other receipt counts zero, with the same final normal close and original
+metadata byte-hash proof. Each phase is recorded separately; if SQLite fails
+after paging, the three observed paging receipts remain, but the combined
+workflow is not marked passed. No SQLite store is activated or written. No
+second native workspace, build, task or dispatch is required.

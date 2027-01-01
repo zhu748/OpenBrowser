@@ -6,6 +6,11 @@ on:
   push:
     branches: ['refactor/wails-go-react']
   workflow_dispatch:
+    inputs:
+      check_sqlite:
+        description: Also check in-memory SQLite metadata equivalence after pagination
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -65,12 +70,14 @@ jobs:
         timeout-minutes: 5
         env:
           REPORT_DIR: ${{ runner.temp }}/native-group-page-${{ github.run_id }}-${{ github.run_attempt }}
+          CHECK_SQLITE: ${{ contains(github.event.head_commit.message, '[verify-metadata-sqlite]') || inputs.check_sqlite == true }}
         run: |
           set -euo pipefail
           dbus-run-session -- xvfb-run -a -s '-screen 0 1920x1080x24 -dpi 96' sh -eu -c '
             openbox >/dev/null 2>&1 & wm=$!
             trap "kill $wm 2>/dev/null || true" EXIT
-            /usr/bin/python3 frontend/scripts/native_group_page/acceptance.py "$RUNNER_TEMP/group-page-preview" "$RUNNER_TEMP/group-page-fixture" "$REPORT_DIR"
+            if [ "$CHECK_SQLITE" = true ]; then set -- --check-sqlite; else set --; fi
+            /usr/bin/python3 frontend/scripts/native_group_page/acceptance.py "$RUNNER_TEMP/group-page-preview" "$RUNNER_TEMP/group-page-fixture" "$REPORT_DIR" "$@"
           '
       - name: Upload synthetic page screenshot and receipt evidence only
         if: always()
