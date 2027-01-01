@@ -24,6 +24,7 @@ test('Legacy workbench structure, order and safe unavailable entries; absent obs
  assert(u.button('平台账号').disabled);u.button('平台账号').click();assert.deepEqual(calls,[]);
  assert(!u.route('proxies').disabled);u.route('proxies').click();assert.deepEqual(calls,['proxies']);
  assert(!u.route('localapi').disabled);u.route('localapi').click();assert.deepEqual(calls,['proxies','localapi']);
+ assert(!u.route('extensions').disabled);u.route('extensions').click();assert.deepEqual(calls,['proxies','localapi','extensions']);
  assert(u.root.querySelector('.ob-shell-create').disabled);
  assert(u.root.querySelector('[data-stat=profiles] strong').textContent==='—');
  assert(u.root.querySelector('[data-stat=running] strong').textContent==='—');
@@ -62,8 +63,9 @@ test('Workspace settings menu uses original access path, supports keyboard and h
  u.route('appearance-language').click();await until(()=>!u.root.querySelector('[role=menu]'));
  assert.deepEqual(calls,['appearance']);
  u.root.querySelector('.ob-shell-create').click();u.root.querySelector('[aria-label="Refresh Interface"]').click();assert.equal(creates,1);assert.equal(refreshes,1);
+ trigger.click();await until(()=>u.route('migration'));u.route('migration').click();await until(()=>!u.root.querySelector('[role=menu]'));assert.deepEqual(calls,['appearance','migration']);
  trigger.click();await until(()=>u.root.querySelector('[role=menu]'));u.w.document.dispatchEvent(new u.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await until(()=>!u.root.querySelector('[role=menu]'));
  u.render({...props,navigationDisabled:true});await until(()=>u.route('groups').disabled);
  u.route('groups').click();u.root.querySelector('.ob-shell-create').click();u.root.querySelector('[aria-label="Refresh Interface"]').click();trigger.click();
- assert.equal(creates,1);assert.equal(refreshes,1);assert.deepEqual(calls,['appearance']);assert(!u.root.querySelector('[role=menu]'));
+ assert.equal(creates,1);assert.equal(refreshes,1);assert.deepEqual(calls,['appearance','migration']);assert(!u.root.querySelector('[role=menu]'));
 });

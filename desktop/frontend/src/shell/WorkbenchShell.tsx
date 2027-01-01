@@ -4,7 +4,7 @@ import wordmarkLight from '../../../../Browserapp/frontend/workbench/images/open
 import wordmarkDark from '../../../../Browserapp/frontend/workbench/images/openbrowser-wordmark-dark.svg';
 import {shellLabels,type ShellLocale} from './labels';
 import {ShellIcon,type IconName} from './icons';
-export type ShellSection='kernels'|'profiles'|'groups'|'appearance'|'localapi'|'proxies';
+export type ShellSection='kernels'|'profiles'|'groups'|'appearance'|'localapi'|'proxies'|'extensions'|'migration';
 export type ShellStats={profileCount?:number;runningCount?:number};
 export type WorkbenchShellProps={
   section:ShellSection;
@@ -35,7 +35,7 @@ export function WorkbenchShell({section,locale,theme,onNavigate,navigationDisabl
   const navigate=(next:ShellSection)=>{if(navigationDisabled)return;setMenuOpen(false);onNavigate(next);};
   const primary:Item[]=[
     {title:t.profiles,icon:'profile',route:'profiles'},{title:t.groups,icon:'groups',route:'groups'},
-    {title:t.proxies,icon:'proxy',route:'proxies'},{title:t.accounts,icon:'accounts'},{title:t.extensions,icon:'extensions'},{title:t.kernels,icon:'kernel',route:'kernels'}
+    {title:t.proxies,icon:'proxy',route:'proxies'},{title:t.accounts,icon:'accounts'},{title:t.extensions,icon:'extensions',route:'extensions'},{title:t.kernels,icon:'kernel',route:'kernels'}
   ];
   const automation:Item[]=[
     {title:t.sync,icon:'sync'},{title:'AI Agent',icon:'profile',agent:true},{title:t.templates,icon:'templates'},
@@ -77,7 +77,7 @@ export function WorkbenchShell({section,locale,theme,onNavigate,navigationDisabl
         <button className="ob-shell-header-btn" type="button" disabled={navigationDisabled||!onRefresh} title={t.refresh} aria-label={t.refresh} onClick={onRefresh}><ShellIcon name="refresh" size={16}/></button>
         <span className="ob-shell-divider" aria-hidden="true"/>
         <div className="ob-shell-workspace-menu" ref={menu}>
-          <button ref={trigger} type="button" className="ob-shell-menu-trigger" aria-label={t.menu} aria-current={section==='appearance'?'page':undefined} aria-expanded={menuOpen} aria-haspopup="menu" disabled={navigationDisabled}
+          <button ref={trigger} type="button" className="ob-shell-menu-trigger" aria-label={t.menu} aria-current={(section==='appearance'||section==='migration')?'page':undefined} aria-expanded={menuOpen} aria-haspopup="menu" disabled={navigationDisabled}
             onClick={()=>setMenuOpen(x=>!x)}><span className="ob-shell-avatar" aria-hidden="true">OP</span><span className="ob-shell-account-name">OpenBrowser</span><ShellIcon name="down" size={12}/></button>
           {menuOpen&&<div className="ob-shell-menu-popover" role="menu" aria-label={t.workspace} onKeyDown={e=>{
             const choices=Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
@@ -91,6 +91,7 @@ export function WorkbenchShell({section,locale,theme,onNavigate,navigationDisabl
             {settingsEntry('appearance',t.settings,'settings')}
             <button type="button" role="menuitem" data-shell-route="localapi-menu" disabled={navigationDisabled} onClick={()=>navigate('localapi')}><ShellIcon name="api" size={16}/><span>API & AI MCP</span></button>
             <hr/>{settingsEntry('appearance-language',t.language,'language')}{settingsEntry('appearance-theme',t.theme,'theme')}
+            <button type="button" role="menuitem" data-shell-route="migration" disabled={navigationDisabled} onClick={()=>navigate('migration')}><ShellIcon name="settings" size={16}/><span>{t.migration}</span></button>
           </div>}
         </div>
       </div>

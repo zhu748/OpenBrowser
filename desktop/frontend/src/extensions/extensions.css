@@ -1,0 +1,89 @@
+/* Owned React styles based on the actual legacy light/dark extension list
+   screenshot: 45px tab, 40px toolbar, 32px header, 60px rows, pinned footer. */
+.ob-ext{
+  --ex-bg:#fff;--ex-head:#f1f5f8;--ex-line:#e2e9ee;--ex-border:#c4cfd6;
+  --ex-fg:#111213;--ex-muted:#626b71;--ex-blue:#11a3fd;--ex-blue-border:#0282d4;
+  --ex-hover:#f3f7fa;--ex-block:#e1e8ed;--ex-dialog:#fff;--ex-alert:#b42318;
+  height:100%;min-height:0;min-width:0;box-sizing:border-box;background:var(--ex-bg);color:var(--ex-fg);
+  font:13px/1.4 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",Arial,sans-serif;
+  display:flex;flex-direction:column;overflow:hidden;
+}
+:host([data-theme="dark"]) .ob-ext,.ob-shell[data-theme="dark"] .ob-ext{
+  --ex-bg:#05101a;--ex-head:#293038;--ex-line:#293038;--ex-border:#48555b;
+  --ex-fg:#f4f5f5;--ex-muted:#a0a8ae;--ex-hover:#202f3b;--ex-block:#293038;--ex-dialog:#141e27;--ex-alert:#ff8580;color-scheme:dark;
+}
+.ob-ext *{box-sizing:border-box}
+.ob-ext button,.ob-ext input,.ob-ext select{font:inherit;color:inherit}
+.ob-ext button:not(:disabled),.ob-ext select:not(:disabled){cursor:pointer}
+.ob-ext :is(button,input,select):focus-visible{outline:2px solid var(--ex-blue);outline-offset:2px}
+.ob-ext button:disabled,.ob-ext select:disabled,.ob-ext input:disabled{cursor:not-allowed;opacity:.55}
+.ob-ext-tabs{display:flex;align-items:center;gap:8px;min-height:45px;padding:0 24px;border-bottom:1px solid var(--ex-line);flex:none}
+.ob-ext-tabs h1{margin:0;padding:10px 8px 8px;align-self:stretch;display:flex;align-items:center;font-size:14px;line-height:16px;font-weight:700;border-bottom:2px solid var(--ex-blue)}
+.ob-ext-scope{margin-inline-start:auto;text-align:end;color:var(--ex-muted);font-size:12px}
+.ob-ext-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-height:40px;padding:7px 24px;flex:none}
+.ob-ext-btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:24px;padding:2px 6px;white-space:nowrap;background:var(--ex-bg);border:1px solid var(--ex-border);border-radius:4px;box-shadow:0 1px 2px #11121312}
+.ob-ext-btn svg{flex:none}
+.ob-ext-btn:not(:disabled):hover,.ob-ext-icon-btn:not(:disabled):hover,.ob-ext-page-arrow:not(:disabled):hover{background:var(--ex-hover)}
+.ob-ext-store,.ob-ext-primary{background:var(--ex-blue);color:#fff!important;border-color:var(--ex-blue-border)}
+.ob-ext-primary:not(:disabled):hover{background:#028bdf}
+.ob-ext-right{margin-inline-start:auto}
+.ob-ext-notice,.ob-ext-alert{flex:none;margin:0;padding:5px 24px;border-top:1px solid var(--ex-line);overflow-wrap:anywhere;font-size:12px;color:var(--ex-muted)}
+.ob-ext-alert{color:var(--ex-alert)}
+.ob-ext-table-scroll{flex:1;min-height:0;position:relative;overflow:auto;display:flex;flex-direction:column}
+.ob-ext-table{width:100%;min-width:690px;table-layout:fixed;border-collapse:collapse;text-align:left}
+.ob-ext-col-check{width:48px}
+.ob-ext-col-info{width:48%}
+.ob-ext-col-source{width:11%}
+.ob-ext-col-project{width:16%}
+.ob-ext-col-update{width:11%}
+.ob-ext-col-action{width:112px}
+.ob-ext-table thead th{position:sticky;top:0;z-index:1;height:32px;padding:6px 8px;font-size:12px;background:var(--ex-head);font-weight:700;text-align:left;white-space:normal;overflow-wrap:anywhere}
+.ob-ext-table :is(th,td){border-bottom:1px solid var(--ex-line);vertical-align:middle;padding:8px;text-align:left}
+.ob-ext-table :is(th,td):first-child{padding-inline-start:24px;padding-inline-end:0}
+.ob-ext-table :is(th,td):last-child{padding-inline-end:12px}
+.ob-ext-table tbody tr{height:60px}
+.ob-ext-table tbody th{font-weight:400}
+.ob-ext-table input[type="checkbox"]{width:16px;height:16px;margin:0;vertical-align:middle}
+.ob-ext-info{display:flex;align-items:center;gap:12px;min-width:0}
+.ob-ext-icon-box{width:34px;height:34px;background:var(--ex-head);color:#058fff;border:1px solid var(--ex-border);border-radius:5px;display:grid;place-items:center;flex:none}
+.ob-ext-names{min-width:0;display:flex;flex-direction:column;gap:2px}
+.ob-ext-name{font-size:13px;overflow-wrap:anywhere}
+.ob-ext-version{font:12px/1.4 ui-monospace,"Segoe UI",monospace;color:var(--ex-muted);overflow-wrap:anywhere}
+.ob-ext-format{display:block;font-size:11px;color:var(--ex-muted);overflow-wrap:anywhere}
+.ob-ext-project{display:inline-flex;max-width:100%;gap:6px;align-items:center;color:var(--ex-muted);overflow-wrap:anywhere}
+.ob-ext-layer-box{width:28px;height:28px;display:grid;place-items:center;border:1px solid var(--ex-border);border-radius:4px;background:var(--ex-block);flex:none}
+.ob-ext-table td.ob-ext-actions{border-left:1px solid var(--ex-line);white-space:nowrap;padding-inline-start:9px;padding-inline-end:8px}
+.ob-ext-icon-btn{height:24px;width:22px;display:inline-grid;place-items:center;border:0;border-radius:4px;background:transparent;color:var(--ex-muted)!important;padding:0;vertical-align:middle}
+.ob-ext-empty{flex:auto;display:grid;place-items:center;min-height:160px;margin:0;padding:20px;text-align:center;color:var(--ex-muted)}
+.ob-ext-footer{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:none;min-height:42px;padding:8px 16px;color:var(--ex-muted);font-size:12px}
+.ob-ext-footer select,.ob-ext-pagination input{min-height:26px;padding:2px 6px;border:1px solid var(--ex-border);border-radius:4px;background:var(--ex-bg);color:var(--ex-fg)}
+.ob-ext-pagination{display:flex;align-items:center;gap:8px;margin-inline-start:auto;flex-wrap:wrap}
+.ob-ext-pagination label{display:inline-flex;align-items:center;gap:5px}
+.ob-ext-pagination input{width:43px;min-width:0}
+.ob-ext-page-arrow{width:20px;height:24px;padding:0;border:0;background:transparent;color:var(--ex-muted)!important;font-size:19px!important;line-height:1;border-radius:4px}
+.ob-ext-page-current{display:grid;place-items:center;min-width:24px;min-height:24px;padding:2px 5px;border:1px solid var(--ex-blue);border-radius:4px;color:var(--ex-blue)}
+.ob-ext-backdrop{position:fixed;inset:0;z-index:1000;background:#0006;display:grid;place-items:center;padding:16px}
+.ob-ext-dialog{background:var(--ex-dialog);color:var(--ex-fg);border:1px solid var(--ex-line);border-radius:8px;box-shadow:0 8px 24px #0003;width:min(630px,100%);max-height:90vh;display:flex;flex-direction:column;min-height:0;overflow:auto;padding:16px 24px}
+.ob-ext-dialog-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex:none;margin:0 0 10px}
+.ob-ext-dialog-head h2{font-size:16px;line-height:1.4;margin:0;font-weight:600}
+.ob-ext-dialog-head h2:focus{outline:none}
+.ob-ext-dialog-close{height:27px;width:27px;flex:none;display:grid;place-items:center;border:0;background:transparent;font-size:20px!important;border-radius:4px;line-height:1}
+.ob-ext-dialog-close:not(:disabled):hover{background:var(--ex-hover)}
+.ob-ext-dialog-caption{color:var(--ex-muted);margin:0 0 14px;overflow-wrap:anywhere}
+.ob-ext-selection-buttons{display:flex;gap:8px;flex-wrap:wrap;padding:12px 0;flex:none}
+.ob-ext-selection-buttons .ob-ext-btn{min-height:38px;padding:6px 14px}
+.ob-ext-review-warning{color:var(--ex-muted);font-size:12px;padding:8px 10px;background:var(--ex-head);border:1px solid var(--ex-line);border-radius:4px;margin:0 0 12px;overflow-wrap:anywhere}
+.ob-ext-metadata{overflow:auto;min-height:0;padding-inline-end:6px;flex:1}
+.ob-ext-metadata dl{display:grid;grid-template-columns:minmax(105px,28%) minmax(0,1fr);gap:6px 10px;margin:0 0 14px;padding-bottom:12px;border-bottom:1px solid var(--ex-line)}
+.ob-ext-metadata dt{color:var(--ex-muted);font-size:12px;overflow-wrap:anywhere}
+.ob-ext-metadata dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.ob-ext-hash{font:11px/1.4 ui-monospace,monospace;color:var(--ex-muted)}
+.ob-ext-metadata h3{font-size:14px;font-weight:600;margin:0 0 8px}
+.ob-ext-permission{padding:6px 0;border-bottom:1px solid var(--ex-line)}
+.ob-ext-permission h4{font-size:12px;margin:0 0 4px}
+.ob-ext-permission p{color:var(--ex-muted);font-size:12px;margin:0}
+.ob-ext-permission ul{margin:0;padding-inline-start:18px}
+.ob-ext-permission li{font:12px/1.5 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+.ob-ext-dialog-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:14px;flex:none}
+.ob-ext-dialog-actions .ob-ext-btn{min-height:32px;padding:4px 12px}
+@media(max-width:760px){.ob-ext-tabs,.ob-ext-toolbar{padding-inline:12px}.ob-ext-footer{padding-inline:8px}.ob-ext-scope{max-width:45%}.ob-ext-backdrop{padding:8px}.ob-ext-dialog{padding:12px 16px}.ob-ext-pagination{margin-inline-start:0}}

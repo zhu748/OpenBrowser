@@ -1,0 +1,77 @@
+const en={
+  title:'Local Extension Inventory',scope:'Inventory only · not installed in browsers',google:'Add Google Extension',upload:'Local Upload',refresh:'Refresh',
+  info:'Extension Info',source:'Source',installedProjects:'Installed Projects',updateInfo:'Update Info',actions:'Actions',
+  notInstalled:'Not installed',local:'Local upload',directory:'Unpacked directory',zip:'ZIP package',xpi:'XPI package',
+  unavailable:'Unavailable in the preview',hostUnavailable:'Native extension inventory is unavailable.',loading:'Loading local inventory…',readFailed:'Could not read the local inventory.',readStale:'Could not refresh the inventory. Previously observed rows are shown.',
+  empty:'No local extensions imported.',unknown:'—',total:'Total',perPage:' / page',jump:'Jump to page',previous:'Previous page',next:'Next page',page:'Page',
+  selectTitle:'Local extension upload',selectDesc:'Choose an unpacked extension folder or a local ZIP/XPI package using the native file picker. CRX and online store downloads are not supported.',
+  chooseFile:'Choose ZIP / XPI file',chooseFolder:'Choose extension folder',cancel:'Cancel',close:'Close',
+  selecting:'Selecting and staging…',reviewTitle:'Review local extension',reviewNotice:'Import adds an inert copy to the local inventory only. The extension will not be installed, executed, enabled, or assigned to browser profiles. Declared permissions are not granted. Signatures and browser compatibility are not verified.',
+  confirm:'Import to inventory',committing:'Importing…',cancelling:'Cancelling…',
+  details:'Extension details',version:'Version',manifest:'Manifest version',description:'Description',displayVersion:'Display version',size:'Package size',files:'Files',sha:'Content SHA-256',importedAt:'Imported at',
+  localization:'Some manifest localization could not be resolved. Original labels are shown.',
+  declared:'Declared permissions (display only)',permissions:'Requested permissions',optionalPermissions:'Optional permissions',hostPermissions:'Host permissions',optionalHostPermissions:'Optional host permissions',contentScriptMatches:'Content script match patterns',none:'None declared',
+  pins:'Pin to toolbar (unavailable)',assignment:'Assign to profiles (unavailable)',update:'Check for updates (unavailable)',selection:'Batch selection unavailable',
+  selectionInvalid:'The native selection response could not be verified. The candidate was discarded; no import was confirmed.',
+  selectUnknown:'The selection result could not be verified. No import was authorized. Restart the app before another import; the previous staged selection may still exist.',
+  importUnknown:'The import result is unknown. The attempt will not be repeated. Review the refreshed inventory and restart the app before another import.',
+  cancelUnknown:'The cancellation result is unknown. It will not be repeated. Restart the app before another import.',
+  imported:'Imported into the local inventory. Not installed in any browser.',
+  duplicate:'This exact content already exists in the local inventory. No duplicate was created.',
+  durability:'The inventory was published, but disk durability is unconfirmed. Review the inventory; do not repeat the import.',
+  canceled:'The staged selection was cancelled.',reviewUnavailable:'Local import requires all native selection and confirmation services.',
+  newImportBlocked:'Import disabled until restart after an uncertain native result.'
+};
+export type Labels=typeof en;
+const zh:Labels={
+  title:'本地扩展库存',scope:'仅库存 · 未安装到浏览器',google:'添加 Google 扩展',upload:'本地上传',refresh:'刷新',
+  info:'扩展信息',source:'来源',installedProjects:'已安装项目',updateInfo:'更新信息',actions:'操作',
+  notInstalled:'尚未安装',local:'本地上传',directory:'解压目录',zip:'ZIP 文件',xpi:'XPI 文件',
+  unavailable:'预览版暂不支持',hostUnavailable:'本地扩展库存服务不可用。',loading:'正在读取本地库存…',readFailed:'无法读取本地扩展库存。',readStale:'库存刷新失败，当前显示上次已读取的记录。',
+  empty:'尚未导入本地扩展。',unknown:'—',total:'总计',perPage:' 条/页',jump:'跳转页数至',previous:'上一页',next:'下一页',page:'第',
+  selectTitle:'本地扩展上传',selectDesc:'通过系统文件选择器选择解压后的扩展目录或本地 ZIP/XPI 文件。不支持 CRX 及在线商店下载。',
+  chooseFile:'选择 ZIP / XPI 文件',chooseFolder:'选择扩展目录',cancel:'取消',close:'关闭',
+  selecting:'正在选择并暂存…',reviewTitle:'检查本地扩展',reviewNotice:'导入仅将副本保存到本地库存，不会安装、执行、启用扩展或分配到浏览器环境。所声明的权限不会被授予，签名和浏览器兼容性未验证。',
+  confirm:'导入到库存',committing:'正在导入…',cancelling:'正在取消…',
+  details:'扩展详情',version:'版本',manifest:'清单版本',description:'描述',displayVersion:'显示版本',size:'大小',files:'文件数',sha:'内容 SHA-256',importedAt:'导入时间',
+  localization:'部分清单本地化未解析，显示原始占位文本。',
+  declared:'声明的权限（仅展示）',permissions:'请求的权限',optionalPermissions:'可选权限',hostPermissions:'站点权限',optionalHostPermissions:'可选站点权限',contentScriptMatches:'内容脚本匹配规则',none:'未声明',
+  pins:'固定到工具栏（暂不可用）',assignment:'分配到窗口（暂不可用）',update:'检查更新（暂不可用）',selection:'暂不支持批量选择',
+  selectionInvalid:'无法验证系统选择结果，已取消暂存，未确认导入。',
+  selectUnknown:'无法确认选择结果，未授权导入。暂存可能仍存在，请重启应用后再进行下一次导入。',
+  importUnknown:'无法确认导入结果，不会重试。请查看已刷新的库存，并重启应用后再导入。',
+  cancelUnknown:'无法确认取消结果，不会重试。请重启应用后再导入。',
+  imported:'已导入本地库存，未安装到任何浏览器。',
+  duplicate:'相同内容已存在于本地库存，未重复导入。',
+  durability:'库存记录已提交，但磁盘持久化状态未确认。请核对库存，不要重复导入。',
+  canceled:'已取消此次暂存。',reviewUnavailable:'本地导入需要完整的系统选择与确认接口。',
+  newImportBlocked:'上次系统操作结果未确认，重启应用前暂停导入。'
+};
+const ru:Labels={
+  title:'Локальный каталог расширений',scope:'Только каталог · не установлено в браузеры',google:'Добавить Google-расширение',upload:'Локальная загрузка',refresh:'Обновить',
+  info:'Информация о расширении',source:'Источник',installedProjects:'Установлено в проектах',updateInfo:'Обновления',actions:'Действия',
+  notInstalled:'Не установлено',local:'Локальная загрузка',directory:'Распакованная папка',zip:'ZIP-пакет',xpi:'XPI-пакет',
+  unavailable:'Недоступно в предварительной версии',hostUnavailable:'Локальный каталог расширений недоступен.',loading:'Загрузка локального каталога…',readFailed:'Не удалось прочитать локальный каталог.',readStale:'Не удалось обновить каталог. Показаны ранее полученные записи.',
+  empty:'Локальные расширения ещё не импортированы.',unknown:'—',total:'Всего',perPage:' / стр.',jump:'Перейти к странице',previous:'Предыдущая страница',next:'Следующая страница',page:'Страница',
+  selectTitle:'Локальная загрузка расширения',selectDesc:'Выберите распакованную папку расширения или локальный ZIP/XPI через системный диалог. CRX и загрузка из онлайн-магазина не поддерживаются.',
+  chooseFile:'Выбрать ZIP / XPI',chooseFolder:'Выбрать папку расширения',cancel:'Отмена',close:'Закрыть',
+  selecting:'Выбор и подготовка…',reviewTitle:'Проверить локальное расширение',reviewNotice:'Импорт сохраняет только неактивную копию в локальном каталоге. Расширение не будет установлено, запущено, включено или назначено профилям браузера. Заявленные разрешения не предоставляются. Подписи и совместимость с браузером не проверены.',
+  confirm:'Импортировать в каталог',committing:'Импортирование…',cancelling:'Отмена…',
+  details:'Сведения о расширении',version:'Версия',manifest:'Версия манифеста',description:'Описание',displayVersion:'Отображаемая версия',size:'Размер пакета',files:'Файлы',sha:'SHA-256 содержимого',importedAt:'Время импорта',
+  localization:'Часть локализации манифеста не найдена. Показаны исходные метки.',
+  declared:'Заявленные разрешения (только просмотр)',permissions:'Запрашиваемые разрешения',optionalPermissions:'Необязательные разрешения',hostPermissions:'Разрешения для сайтов',optionalHostPermissions:'Необязательные разрешения для сайтов',contentScriptMatches:'Шаблоны URL контент-скриптов',none:'Не заявлено',
+  pins:'Закрепить на панели (недоступно)',assignment:'Назначить профилям (недоступно)',update:'Проверить обновления (недоступно)',selection:'Групповой выбор недоступен',
+  selectionInvalid:'Результат системного выбора не подтверждён. Подготовленная копия отменена; импорт не подтверждён.',
+  selectUnknown:'Результат выбора неизвестен. Импорт не был разрешён. Перезапустите приложение перед следующим импортом: подготовленная копия может оставаться.',
+  importUnknown:'Результат импорта неизвестен. Повторной попытки не будет. Проверьте обновлённый каталог и перезапустите приложение перед следующим импортом.',
+  cancelUnknown:'Результат отмены неизвестен. Повторной попытки не будет. Перезапустите приложение перед следующим импортом.',
+  imported:'Добавлено в локальный каталог. Не установлено ни в один браузер.',
+  duplicate:'Такое содержимое уже есть в локальном каталоге. Дубликат не создан.',
+  durability:'Запись опубликована, но сохранность на диске не подтверждена. Проверьте каталог; не повторяйте импорт.',
+  canceled:'Подготовленная копия отменена.',reviewUnavailable:'Для локального импорта нужны все системные сервисы выбора и подтверждения.',
+  newImportBlocked:'После неопределённого результата импорт отключён до перезапуска.'
+};
+export function extensionLabels(locale:string):Labels{
+  const l=locale.toLowerCase();return l.startsWith('zh')?zh:l.startsWith('ru')?ru:en;
+}
+export function numberLocale(locale:string):string{return locale.toLowerCase().startsWith('zh')?'zh-CN':locale.toLowerCase().startsWith('ru')?'ru-RU':'en-US';}
