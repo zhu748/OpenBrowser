@@ -1026,6 +1026,7 @@ export namespace main {
 	    planSHA256: string;
 	    sourceRow: string;
 	    targetProfileId: string;
+	    previewNumber?: number;
 	    status: string;
 	    previouslyImported: boolean;
 	    exactSource: boolean;
@@ -1041,6 +1042,7 @@ export namespace main {
 	        this.planSHA256 = source["planSHA256"];
 	        this.sourceRow = source["sourceRow"];
 	        this.targetProfileId = source["targetProfileId"];
+	        this.previewNumber = source["previewNumber"];
 	        this.status = source["status"];
 	        this.previouslyImported = source["previouslyImported"];
 	        this.exactSource = source["exactSource"];
@@ -1404,6 +1406,7 @@ export namespace main {
 	    version: string;
 	    kernelDigest: string;
 	    revision: number;
+	    previewNumber?: number;
 	    favorite: boolean;
 	    remark: string;
 	    archived: boolean;
@@ -1422,6 +1425,7 @@ export namespace main {
 	        this.version = source["version"];
 	        this.kernelDigest = source["kernelDigest"];
 	        this.revision = source["revision"];
+	        this.previewNumber = source["previewNumber"];
 	        this.favorite = source["favorite"];
 	        this.remark = source["remark"];
 	        this.archived = source["archived"];

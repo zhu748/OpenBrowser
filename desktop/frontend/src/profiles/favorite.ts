@@ -10,7 +10,7 @@ export function canSetFavorite(binding:ProfileBinding|undefined,row:Profile):boo
   return isActiveProfile(binding,row)&&typeof binding?.SetPreviewProfileFavorite==='function'&&typeof row.favorite==='boolean'&&(typeof binding?.SetPreviewProfileRemark!=='function'||typeof row.remark==='string')&&typeof row.kernelDigest==='string'&&/^[0-9a-f]{64}$/.test(row.kernelDigest)&&Number.isSafeInteger(row.revision)&&row.revision>0&&row.revision<Number.MAX_SAFE_INTEGER;
 }
 function sameIdentity(a:Profile,b:Profile):boolean{
-  return a.id===b.id&&a.name===b.name&&a.groupId===b.groupId&&a.family===b.family&&a.version===b.version&&a.kernelDigest===b.kernelDigest;
+  return a.id===b.id&&a.previewNumber===b.previewNumber&&a.name===b.name&&a.groupId===b.groupId&&a.family===b.family&&a.version===b.version&&a.kernelDigest===b.kernelDigest;
 }
 export function sameObservedProfile(a:Profile,b:Profile):boolean{return sameIdentity(a,b)&&a.revision===b.revision&&a.favorite===b.favorite&&a.remark===b.remark&&a.archived===b.archived&&a.openBlankPage===b.openBlankPage}
 export function parseFavoriteResult(raw:unknown,prior:Profile,wanted:boolean):FavoriteReceipt{

@@ -73,3 +73,17 @@ test('Partial legacy bridge never advertises the write workflow',()=>{
   const b=Object.fromEntries(names.map(k=>[k,async()=>{}]));assert.equal(supportsProfileApply(b),true);
   for(const name of names)assert.equal(supportsProfileApply({...b,[name]:undefined}),false);
 });
+
+test('Fresh and historical preview numbers must reconcile with the independent target and must not be reused after deletion',()=>{
+ const v=readProfileReview({review:reviewWire()},plan,source,target,group,gen).review;
+ const checked=(extra={})=>readReceipt(receipt({previewNumber:14,...extra}),plan,source);
+ const numbered=profile({previewNumber:14});
+ assert.doesNotThrow(()=>verifyCreated([numbered],checked(),v));assert.throws(()=>verifyCreated([profile()],checked(),v));
+ for(const n of [0,null,-1,'14',1.5,Number.MAX_SAFE_INTEGER+1])assert.throws(()=>checked({previewNumber:n}));
+ const prev=(status)=>checked({previouslyImported:true,status});
+ assert.doesNotThrow(()=>verifyPrevious([numbered],[],prev('present_unchanged')));
+ assert.doesNotThrow(()=>verifyPrevious([],[{...numbered,archived:true}],prev('archived')));
+ assert.throws(()=>verifyPrevious([],[{...numbered,previewNumber:15,archived:true}],prev('archived')));
+ assert.doesNotThrow(()=>verifyPrevious([],[],prev('missing')));
+ assert.throws(()=>verifyPrevious([{...numbered,id:'e'.repeat(32)}],[],prev('missing')));
+});

@@ -31,7 +31,7 @@ function fixture(overrides={},remove=[]){
   ]));
   return {binding,only:name=>calls.filter(row=>row[0]===name).map(row=>JSON.parse(JSON.stringify(row.slice(1))))};
 }
-async function open(t,binding,configure=()=>{}){
+async function open(t,binding,configure=()=>{},expectedRows=2){
   const errors=[],console=new VirtualConsole();console.on('jsdomError',e=>errors.push(e));
   const dom=new JSDOM(html,{url:'https://fixture.invalid/',runScripts:'outside-only',pretendToBeVisual:true,virtualConsole:console}),w=dom.window;
   configure(w);
@@ -54,7 +54,7 @@ async function open(t,binding,configure=()=>{}){
     assert(q('#ob-tag-text').disabled);assert(button(tcopy.cancel).disabled);
   };
   await until(()=>q('[data-shell-route=profiles]'));q('[data-shell-route=profiles]').click();
-  await until(()=>q('.ob-rec-table tbody')&&names().length===2);
+  await until(()=>q('.ob-rec-table tbody')&&names().length===expectedRows);
   return {w,root,q,button,row,names,labels,edit,setTags,search,chooseProject,lock};
 }
 
@@ -187,4 +187,21 @@ test('Built legacy table sort cycles on existing headers; unknown history stays 
   assert.equal(reopened.q(H).textContent,'Last opened');assert.equal(reopened.q(H).getAttribute('aria-sort'),'descending');
   const offline=await open(t,f.binding,w=>Object.defineProperty(w,'localStorage',{get(){throw Error('Storage unavailable')}}));
   await click(offline,'name','ascending',['Alpha','Beta']);assert.equal(f.only('StartPreviewProfile').length+f.only('SetPreviewProfileTags').length,0);
+});
+
+test('The existing number column shows only exact preview numbers, sorts numerically and keeps unnumbered older rows last without changing profile data',async t=>{
+ const gamma={...profile('d','Gamma'),previewNumber:12},numbered={...alpha,previewNumber:2};
+ const records=[gamma,{...beta,number:622},numbered];
+ const f=fixture({GetPreviewProfileSnapshot:async()=>snapshot(undefined,records)});
+ const u=await open(t,f.binding,()=>{},3);
+ assert.equal(u.row('Gamma').children[0].textContent.trim(),'#12');assert.equal(u.row('Alpha').children[0].textContent.trim(),'#2');
+ assert.equal(u.row('Beta').children[0].textContent.trim(),'—');assert(u.row('Alpha').children[0].querySelector('[title*="not the legacy"]'));
+ const sort=u.q('[data-sort=previewNumber]');assert(sort);
+ sort.click();await until(()=>u.names().join()==='Alpha,Gamma,Beta');
+ assert.equal(sort.closest('th').getAttribute('aria-sort'),'ascending');
+ sort.click();await until(()=>u.names().join()==='Gamma,Alpha,Beta');
+ assert.equal(u.w.localStorage.getItem('openbrowser.preview.profile-table.order.v1'),'previewNumber:descending');
+ sort.click();await until(()=>u.names().join()==='Gamma,Beta,Alpha');
+ assert.equal(sort.closest('th').hasAttribute('aria-sort'),false);
+ assert.deepEqual(f.only('StartPreviewProfile'),[]);assert.deepEqual(f.only('SetPreviewProfileTags'),[]);
 });

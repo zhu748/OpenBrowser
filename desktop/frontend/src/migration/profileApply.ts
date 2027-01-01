@@ -1,7 +1,7 @@
 // Native review is authoritative; the renderer compares all displayed fields
 // against its exact source and user-picked target before allowing one apply.
 import type {MigrationPlan,ProfilePlan} from './model';
-import {errorMessage,parseGroup,parseProfile,rows,validName,type Group} from '../profiles/data';
+import {errorMessage,parseGroup,parseProfile,uniquePreviewNumbers,rows,validName,type Group} from '../profiles/data';
 import {parseVersionGenerations,familyKernel,type VersionGeneration} from '../profiles/versionData';
 type Family='chromium'|'firefox';
 export type TargetSelection={name:string;groupId:string;groupRevision:number;kernel:string;tag:string;sha256:string;acceptPrerelease:boolean};
@@ -29,7 +29,7 @@ export const eligibleSources=(p:MigrationPlan)=>p.profiles.filter((r):r is Eligi
   !!r.name&&!!r.legacyId&&!!r.familyHint&&(r.groupLink==='none'||r.groupLink==='linked')&&exactCandidateIssues(r));
 export type ProfileReview={ticket:string;reviewSHA256:string;sourceSHA256:string;planSHA256:string;source:EligibleSource;
   target:TargetSelection&{groupName:string;family:Family;treeSHA256:string;prereleaseKnown:boolean;prerelease:boolean}};
-export type ProfileReceipt={sourceSHA256:string;planSHA256:string;sourceRow:string;targetProfileId:string;status:'created'|'present_unchanged'|'modified'|'archived'|'missing';previouslyImported:boolean;exactSource:boolean;durabilityUncertain:boolean};
+export type ProfileReceipt={sourceSHA256:string;planSHA256:string;sourceRow:string;targetProfileId:string;previewNumber?:number;status:'created'|'present_unchanged'|'modified'|'archived'|'missing';previouslyImported:boolean;exactSource:boolean;durabilityUncertain:boolean};
 export type ProfileReviewResult={review:ProfileReview;previous?:never}|{previous:ProfileReceipt;review?:never};
 const fail=():never=>{throw Error('Unverified one-profile empty mapping')};
 const object=(x:unknown):Record<string,unknown>=>x!==null&&typeof x==='object'&&!Array.isArray(x)?x as Record<string,unknown>:fail();
@@ -50,10 +50,10 @@ export function makeTarget(source:EligibleSource,name:string,group:Group|null|un
 const sameSource=(r:ProfileReceipt,plan:MigrationPlan,source:EligibleSource)=>r.sourceSHA256===plan.sourceSHA256&&r.planSHA256===plan.planSHA256&&r.sourceRow===source.sourceRow;
 export function readReceipt(raw:unknown,plan:MigrationPlan,source:EligibleSource):ProfileReceipt {
   const r=object(raw);
-  if(!digest(r.sourceSHA256)||!digest(r.planSHA256)||!sourceRow(r.sourceRow)||!id(r.targetProfileId)||
+  if(!digest(r.sourceSHA256)||!digest(r.planSHA256)||!sourceRow(r.sourceRow)||!id(r.targetProfileId)||(r.previewNumber!==undefined&&(typeof r.previewNumber!=='number'||!Number.isSafeInteger(r.previewNumber)||r.previewNumber<=0))||
     (typeof r.status!=='string'||!['created','present_unchanged','modified','archived','missing'].includes(r.status))||typeof r.previouslyImported!=='boolean'||typeof r.exactSource!=='boolean'||typeof r.durabilityUncertain!=='boolean'||
     (r.status==='created')===r.previouslyImported||r.previouslyImported&&r.durabilityUncertain)return fail();
-  const parsed={sourceSHA256:r.sourceSHA256,planSHA256:r.planSHA256,sourceRow:r.sourceRow,targetProfileId:r.targetProfileId,status:r.status as ProfileReceipt['status'],previouslyImported:r.previouslyImported,exactSource:r.exactSource,durabilityUncertain:r.durabilityUncertain};
+  const parsed={sourceSHA256:r.sourceSHA256,planSHA256:r.planSHA256,sourceRow:r.sourceRow,targetProfileId:r.targetProfileId,...(typeof r.previewNumber==='number'?{previewNumber:r.previewNumber}:{}),status:r.status as ProfileReceipt['status'],previouslyImported:r.previouslyImported,exactSource:r.exactSource,durabilityUncertain:r.durabilityUncertain};
   if(parsed.exactSource!==sameSource(parsed,plan,source)||!parsed.previouslyImported&&!parsed.exactSource)return fail();
   return parsed;
 }
@@ -67,7 +67,7 @@ export function readProfileInspection(raw:unknown,plan:MigrationPlan,source:Elig
 }
 export function verifyActiveInventory(raw:unknown){
   const profiles=rows(dense(raw),parseProfile);
-  if(profiles.some(p=>p.archived!==false))return fail();
+  if(!uniquePreviewNumbers(profiles)||profiles.some(p=>p.archived!==false))return fail();
   return new Set(profiles.map(p=>p.id));
 }
 export function readProfileReview(raw:unknown,plan:MigrationPlan,source:EligibleSource,target:TargetSelection,group:Group|null,generation:VersionGeneration):ProfileReviewResult {
@@ -92,7 +92,7 @@ export function readProfileReview(raw:unknown,plan:MigrationPlan,source:Eligible
 export function verifyCreated(raw:unknown,r:ProfileReceipt,review:ProfileReview){
   if(r.status!=='created'||r.previouslyImported||!r.exactSource)return fail();
   const profiles=rows(dense(raw),parseProfile),p=profiles.find(row=>row.id===r.targetProfileId),t=review.target;
-  if(profiles.some(row=>row.archived!==false)||!p||p.name!==t.name||p.groupId!==t.groupId||p.family!==t.family||p.version!==t.tag||p.kernelDigest!==t.sha256||p.revision!==1||
+  if(!uniquePreviewNumbers(profiles)||profiles.some(row=>row.archived!==false)||!p||p.previewNumber!==r.previewNumber||p.name!==t.name||p.groupId!==t.groupId||p.family!==t.family||p.version!==t.tag||p.kernelDigest!==t.sha256||p.revision!==1||
      p.archived!==false||p.favorite!==false||p.remark!==''||p.openBlankPage!==false)return fail();
 }
 
@@ -102,10 +102,12 @@ export function verifyCreated(raw:unknown,r:ProfileReceipt,review:ProfileReview)
 export function verifyPrevious(active:unknown,archived:unknown,r:ProfileReceipt){
   if(!r.previouslyImported||r.status==='created')return fail();
   const a=rows(dense(active),parseProfile),b=rows(dense(archived),parseProfile);
-  if(a.some(p=>p.archived!==false)||b.some(p=>p.archived!==true))return fail();
+  if(!uniquePreviewNumbers([...a,...b])||a.some(p=>p.archived!==false)||b.some(p=>p.archived!==true))return fail();
   const activeIDs=new Set(a.map(p=>p.id));if(b.some(p=>activeIDs.has(p.id)))return fail();
   const present=a.find(p=>p.id===r.targetProfileId),foundA=!!present,foundB=b.some(p=>p.id===r.targetProfileId);
   if(r.status==='missing'?(foundA||foundB):r.status==='archived'?!foundB:!foundA)return fail();
+  const observed=present??b.find(p=>p.id===r.targetProfileId);
+  if(observed&&observed.previewNumber!==r.previewNumber||r.previewNumber!==undefined&&[...a,...b].some(p=>p.id!==r.targetProfileId&&p.previewNumber===r.previewNumber))return fail();
   if(r.status==='present_unchanged'&&present&&(present.revision!==1||present.favorite!==false||present.remark!==''||present.openBlankPage!==false))return fail();
   if(r.status==='modified'&&present&&present.revision===1)return fail();
 }

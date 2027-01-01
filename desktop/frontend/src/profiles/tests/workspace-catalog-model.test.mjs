@@ -104,3 +104,18 @@ test('Table sort honors Unicode/collation, actual UTC nanoseconds and stable tie
   order=nextOrder(order,'lastOpened');assert.equal(ids(orderRows(src,order,'en',get)),'acbd');assert.equal(ids(orderRows(src,nextOrder(order,'lastOpened'),'en',get)),'bacd');
   assert.equal(ids(src),'abcd');
 });
+
+test('Preview numbers are optional server-assigned positive safe integers, unique within each inventory and never guessed from legacy metadata',async()=>{
+ const {parseProfile}=await load('data'),{parseArchivedProfiles,coherentArchive}=await load('archive'),{sameObservedProfile,parseFavoriteResult}=await load('favorite');
+ for(const invalid of [null,0,-1,1.5,'12',true,Number.MAX_SAFE_INTEGER+1])assert.throws(()=>parseProfile({...a,previewNumber:invalid}));
+ assert.equal(parseProfile({...a,number:42}).previewNumber,undefined);
+ const numbered={...a,previewNumber:Number.MAX_SAFE_INTEGER};assert.equal(parseProfile(numbered).previewNumber,Number.MAX_SAFE_INTEGER);
+ const duplicate={...b,previewNumber:numbered.previewNumber},other={...b,previewNumber:2};
+ assert.throws(()=>parseAtomicSnapshot({...rawSnapshot(),profiles:[numbered,duplicate]}));
+ assert.equal(parseAtomicSnapshot({...rawSnapshot(),profiles:[a,other]}).profiles[0].previewNumber,undefined);
+ await assert.rejects(()=>readSnapshot({ListProfiles:async()=>[numbered,duplicate],ListGroups:async()=>[group]}));
+ assert.throws(()=>parseArchivedProfiles([{...numbered,archived:true},{...duplicate,archived:true}]));
+ assert.equal(coherentArchive({profiles:[numbered],groups:[]},[{...duplicate,archived:true}]),false);
+ assert(!sameObservedProfile(numbered,{...numbered,previewNumber:17}));
+ assert.throws(()=>parseFavoriteResult({profile:{...numbered,previewNumber:33,favorite:true,revision:8},durabilityUncertain:false},numbered,true));
+});

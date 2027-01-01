@@ -1,4 +1,4 @@
-import {errorMessage,parseProfile,rows,type Profile,type ProfileBinding,type Snapshot} from './data';
+import {errorMessage,parseProfile,rows,uniquePreviewNumbers,type Profile,type ProfileBinding,type Snapshot} from './data';
 import {sameObservedProfile} from './favorite';
 export type ArchiveOutcome='archived'|'restored'|'stale'|'durability'|'uncertain';
 export type ArchiveReceipt={profile:Profile;outcome:'archived'|'restored'|'durability'};
@@ -13,7 +13,7 @@ export function supportsArchiveAction(binding:ProfileBinding|undefined,p:Profile
 export function parseArchivedProfiles(raw:unknown):Profile[]{
   if(!Array.isArray(raw))throw Error('Invalid archive list');
   const records=rows(raw,parseProfile);
-  if(records.some(row=>row.archived!==true))throw Error('Invalid archive partition');
+  if(!uniquePreviewNumbers(records)||records.some(row=>row.archived!==true))throw Error('Invalid archive partition');
   return records;
 }
 export async function readArchivedProfiles(binding:ProfileBinding|undefined):Promise<Profile[]>{
@@ -23,7 +23,7 @@ export async function readArchivedProfiles(binding:ProfileBinding|undefined):Pro
 export function coherentArchive(active:Snapshot|undefined,archived:Profile[]|undefined):boolean{
   if(!active||!archived||active.profiles.some(p=>p.archived!==false)||archived.some(p=>p.archived!==true))return false;
   const ids=new Set(active.profiles.map(p=>p.id));
-  return ids.size===active.profiles.length&&new Set(archived.map(p=>p.id)).size===archived.length&&archived.every(p=>!ids.has(p.id));
+  return uniquePreviewNumbers([...active.profiles,...archived])&&ids.size===active.profiles.length&&new Set(archived.map(p=>p.id)).size===archived.length&&archived.every(p=>!ids.has(p.id));
 }
 export function exactArchiveSource(source:Profile,active:Snapshot|undefined,archived:Profile[]|undefined):boolean{
   if(!coherentArchive(active,archived)||typeof source.archived!=='boolean')return false;

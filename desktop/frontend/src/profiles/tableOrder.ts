@@ -1,12 +1,12 @@
 import {processTime} from './processData';
-export type SortField='name'|'lastOpened';
+export type SortField='previewNumber'|'name'|'lastOpened';
 export type TableOrder={field:SortField;direction:'ascending'|'descending'};
 const key='openbrowser.preview.profile-table.order.v1';
 export function readTableOrder():TableOrder|null{
   try{
     const text=window.localStorage.getItem(key);
     if(!text||text.length>32)return null;
-    const match=/^(name|lastOpened):(ascending|descending)$/.exec(text);
+    const match=/^(name|lastOpened|previewNumber):(ascending|descending)$/.exec(text);
     return match&&match[0]===text?{field:match[1] as SortField,direction:match[2] as TableOrder['direction']}:null;
   }catch{return null}
 }
@@ -23,9 +23,13 @@ export function knownOpening(recorded:string|undefined,observed:string|undefined
   if(s&&recorded&&(!o||s.key>=o.key))return {source:'recorded' as const,time:recorded,...s};
   if(o&&observed)return {source:'observed' as const,time:observed,...o};
 }
-export function orderRows<T extends {id:string;name:string}>(rows:readonly T[],order:TableOrder|null,locale:string,opening:(id:string)=>string|undefined):readonly T[]{
+export function orderRows<T extends {id:string;name:string;previewNumber?:number}>(rows:readonly T[],order:TableOrder|null,locale:string,opening:(id:string)=>string|undefined):readonly T[]{
   if(!order)return rows;
   const dir=order.direction==='ascending'?1:-1;
+  if(order.field==='previewNumber')return [...rows].sort((a,b)=>{
+    const n=a.previewNumber,m=b.previewNumber;
+    return n===m?0:n===undefined?1:m===undefined?-1:dir*(n<m?-1:1);
+  });
   if(order.field==='name'){
     const compare=new Intl.Collator(locale,{usage:'sort',numeric:true,sensitivity:'base'}).compare;
     return [...rows].sort((a,b)=>dir*compare(a.name,b.name));

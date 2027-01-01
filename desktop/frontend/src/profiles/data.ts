@@ -29,7 +29,7 @@ export type ProfileBinding = {
   ApplyPreviewProfileRollback?(id:string,revision:number,backupID:string,stageID:string,kernel:string,digest:string,acceptPrerelease:boolean):Promise<unknown>;
 };
 export type Group = {id:string; name:string; revision:number};
-export type Profile = {id:string; name:string; groupId:string; family:'chromium'|'firefox'; version:string; kernelDigest?:string; revision:number; favorite?:boolean; remark?:string; archived?:boolean; openBlankPage?:boolean};
+export type Profile = {id:string; name:string; groupId:string; family:'chromium'|'firefox'; version:string; kernelDigest?:string; revision:number; favorite?:boolean; remark?:string; archived?:boolean; openBlankPage?:boolean; previewNumber?:number};
 export type Snapshot = {profiles:Profile[]; groups:Group[]; consistency?:'atomic'|'legacy-split';catalog?:WorkspaceCatalog};
 export const maxRows = 10000;
 const idPattern = /^[0-9a-f]{32}$/;
@@ -44,10 +44,10 @@ export function parseGroup(x:unknown):Group {
 }
 export function parseProfile(x:unknown):Profile {
   if (!rec(x)||!validID(x.id)||!validName(x.name)||!validRevision(x.revision)
-      ||!(x.groupId===''||validID(x.groupId))||(x.family!=='chromium'&&x.family!=='firefox')
+      ||!(x.groupId===''||validID(x.groupId))||(x.previewNumber!==undefined&&!validRevision(x.previewNumber))||(x.family!=='chromium'&&x.family!=='firefox')
       ||typeof x.version!=='string'||!versionPattern.test(x.version)||!/[0-9]/.test(x.version)||x.version.includes('..')||(x.openBlankPage!==undefined&&typeof x.openBlankPage!=='boolean')||(x.archived!==undefined&&typeof x.archived!=='boolean')||(x.favorite!==undefined&&typeof x.favorite!=='boolean')||(x.remark!==undefined&&!validRemarkText(x.remark))||(x.kernelDigest!==undefined&&(typeof x.kernelDigest!=='string'||!(/^[0-9a-f]{64}$/).test(x.kernelDigest)))) throw new Error('Invalid profile list');
   // Deliberately project the DTO: never retain dataDirId, path or any other backend-only metadata.
-  return {id:x.id,name:x.name,revision:x.revision,groupId:x.groupId,family:x.family,version:x.version,...(typeof x.kernelDigest==='string'?{kernelDigest:x.kernelDigest}:{}),...(typeof x.favorite==='boolean'?{favorite:x.favorite}:{}),...(typeof x.remark==='string'?{remark:x.remark}:{}),...(typeof x.archived==='boolean'?{archived:x.archived}:{}),...(typeof x.openBlankPage==='boolean'?{openBlankPage:x.openBlankPage}:{})};
+  return {id:x.id,name:x.name,revision:x.revision,...(typeof x.previewNumber==='number'?{previewNumber:x.previewNumber}:{}),groupId:x.groupId,family:x.family,version:x.version,...(typeof x.kernelDigest==='string'?{kernelDigest:x.kernelDigest}:{}),...(typeof x.favorite==='boolean'?{favorite:x.favorite}:{}),...(typeof x.remark==='string'?{remark:x.remark}:{}),...(typeof x.archived==='boolean'?{archived:x.archived}:{}),...(typeof x.openBlankPage==='boolean'?{openBlankPage:x.openBlankPage}:{})};
 }
 export function rows<T extends {id:string}>(raw:unknown,parse:(x:unknown)=>T):T[] {
   if (raw===null) return [];
@@ -55,6 +55,11 @@ export function rows<T extends {id:string}>(raw:unknown,parse:(x:unknown)=>T):T[
   const result = Array.from({length:raw.length},(_,i)=>parse(raw[i]));
   if (new Set(result.map(row=>row.id)).size!==result.length) throw new Error('Duplicate desktop list entries');
   return result;
+}
+export function uniquePreviewNumbers(profiles:readonly Profile[]):boolean{
+  const seen=new Set<number>();
+  for(const {previewNumber:n} of profiles){if(n===undefined)continue;if(seen.has(n))return false;seen.add(n)}
+  return true;
 }
 export function hasProfileBinding(binding:ProfileBinding|undefined):binding is ProfileBinding {
   return typeof binding?.GetPreviewProfileSnapshot==='function'||typeof binding?.ListProfiles==='function'&&typeof binding?.ListGroups==='function';
@@ -69,7 +74,7 @@ export function parseAtomicSnapshot(raw:unknown):Snapshot {
   // publish any part of an invalid observation.
   const profiles=rows(raw.profiles,parseProfile),groups=rows(raw.groups,parseGroup);
   const groupIDs=new Set(groups.map(group=>group.id));
-  if(profiles.some(row=>row.archived!==false||typeof row.favorite!=='boolean'||typeof row.remark!=='string'||typeof row.kernelDigest!=='string'||row.groupId!==''&&!groupIDs.has(row.groupId)))throw Error('Invalid atomic profile snapshot');
+  if(!uniquePreviewNumbers(profiles)||profiles.some(row=>row.archived!==false||typeof row.favorite!=='boolean'||typeof row.remark!=='string'||typeof row.kernelDigest!=='string'||row.groupId!==''&&!groupIDs.has(row.groupId)))throw Error('Invalid atomic profile snapshot');
   let catalog:WorkspaceCatalog|undefined;
   if(raw.catalog!==undefined){try{catalog=readCatalog(raw.catalog,profiles.map(p=>p.id))}catch{/* independently unavailable; do not use malformed rows */}}
   return {profiles,groups,consistency:'atomic',...(catalog?{catalog}:{})};
@@ -92,7 +97,7 @@ export async function readSnapshot(binding:ProfileBinding|undefined):Promise<Sna
   if((typeof binding.SetPreviewProfileFavorite==='function'||typeof binding.SetPreviewProfileRemark==='function'||typeof binding.SetPreviewProfileOpenBlankPage==='function'||archiveAware(binding))&&(p===null||g===null))throw Error('Invalid desktop list');
   // A failed or malformed response must not publish a misleading partial inventory.
   const profiles=rows(p,parseProfile);
-  if(profiles.some(row=>!isActiveProfile(binding,row)||typeof binding.SetPreviewProfileOpenBlankPage==='function'&&typeof row.openBlankPage!=='boolean'))throw Error('Invalid active profile partition');
+  if(!uniquePreviewNumbers(profiles)||profiles.some(row=>!isActiveProfile(binding,row)||typeof binding.SetPreviewProfileOpenBlankPage==='function'&&typeof row.openBlankPage!=='boolean'))throw Error('Invalid active profile partition');
   return {profiles,groups:rows(g,parseGroup),consistency:'legacy-split'};
 }
 export function searchProfiles(snapshot:Snapshot, query:string, groupId:string|null,includeRemarks=false):Profile[] {

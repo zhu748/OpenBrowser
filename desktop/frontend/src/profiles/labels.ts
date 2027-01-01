@@ -1,7 +1,7 @@
 const zh = {
   profiles:'窗口管理',groups:'项目管理',allProfiles:'全部窗口',favorite:'收藏',opened:'已打开',transfer:'转移中',trash:'回收站',
   quick:'快速创建',newGroup:'创建项目',search:'搜索名称',filter:'筛选',allGroups:'所有项目',unassigned:'未分组',
-  sort:'排序：升序、降序、还原',refresh:'刷新',number:'编号',profileName:'窗口名称',operation:'操作',remark:'备注',tags:'标签',project:'项目',lastOpened:'最后打开',other:'其他',
+  sort:'排序：升序、降序、还原',refresh:'刷新',number:'编号',numberSource:'由本预览在新建时分配；不是旧版窗口编号',numberUnknown:'未记录预览编号',profileName:'窗口名称',operation:'操作',remark:'备注',tags:'标签',project:'项目',lastOpened:'最后打开',other:'其他',
   open:'打开窗口',groupInfo:'项目信息',groupCount:'窗口数量',details:'查看详情',back:'返回项目管理',
   emptyProfiles:'暂无窗口',emptyGroups:'暂无项目',noMatch:'暂无查询结果',loading:'正在读取…',readFailed:'无法读取本地列表。请重试。',
   readStale:'刷新失败，仍显示上次成功读取的列表。',host:'当前宿主未连接本地列表服务。请在桌面应用中打开。',
@@ -13,7 +13,7 @@ export type Labels=typeof zh;
 const en:Labels={
   profiles:'Profile Management',groups:'Project Management',allProfiles:'All Profiles',favorite:'Favorites',opened:'Opened',transfer:'Transferring',trash:'Recycle Bin',
   quick:'Quick Create',newGroup:'Create Project',search:'Search by name',filter:'Filter',allGroups:'All projects',unassigned:'Ungrouped',
-  sort:'Sort ascending, descending, then reset',refresh:'Refresh',number:'No.',profileName:'Profile Name',operation:'Actions',remark:'Notes',tags:'Tags',project:'Project',lastOpened:'Last opened',other:'Other',
+  sort:'Sort ascending, descending, then reset',refresh:'Refresh',number:'No.',numberSource:'Assigned when created in this preview; not the legacy window number',numberUnknown:'No preview number recorded',profileName:'Profile Name',operation:'Actions',remark:'Notes',tags:'Tags',project:'Project',lastOpened:'Last opened',other:'Other',
   open:'Open Profile',groupInfo:'Project Info',groupCount:'Profiles',details:'View details',back:'Back to projects',
   emptyProfiles:'No profiles',emptyGroups:'No projects',noMatch:'No matching results',loading:'Loading…',readFailed:'Could not read local lists. Try again.',
   readStale:'Refresh failed. Showing the last successfully loaded list.',host:'The local list service is unavailable. Open the desktop application.',
@@ -24,7 +24,7 @@ const en:Labels={
 const ru:Labels={
   profiles:'Управление окнами',groups:'Управление проектами',allProfiles:'Все окна',favorite:'Избранное',opened:'Открытые',transfer:'Перемещение',trash:'Корзина',
   quick:'Быстрое создание',newGroup:'Создать проект',search:'Поиск по имени',filter:'Фильтр',allGroups:'Все проекты',unassigned:'Без группы',
-  sort:'По возрастанию, убыванию, затем сброс',refresh:'Обновить',number:'№',profileName:'Имя окна',operation:'Действия',remark:'Заметки',tags:'Метки',project:'Проект',lastOpened:'Последнее открытие',other:'Прочее',
+  sort:'По возрастанию, убыванию, затем сброс',refresh:'Обновить',number:'№',numberSource:'Назначен при создании в предпросмотре; это не номер из старой версии',numberUnknown:'Номер предпросмотра не записан',profileName:'Имя окна',operation:'Действия',remark:'Заметки',tags:'Метки',project:'Проект',lastOpened:'Последнее открытие',other:'Прочее',
   open:'Открыть окно',groupInfo:'Информация о проекте',groupCount:'Количество окон',details:'Подробнее',back:'К проектам',
   emptyProfiles:'Нет окон',emptyGroups:'Нет проектов',noMatch:'Нет результатов',loading:'Загрузка…',readFailed:'Не удалось прочитать списки. Повторите попытку.',
   readStale:'Обновление не удалось. Показан последний успешно загруженный список.',host:'Служба списков недоступна. Откройте настольное приложение.',

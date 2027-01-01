@@ -136,6 +136,7 @@ export function ProfileApplyPanel({binding,plan,locale,onBusyChange,onReviewChan
     {view.phase==='done'&&<div className="ob-mi-notice" role={view.receipt.durabilityUncertain?'alert':'status'}>
       <strong>{view.receipt.previouslyImported?t.already:t.created}</strong>
       <p>{t.target}: <bdi>{view.receipt.targetProfileId}</bdi></p>
+      {view.receipt.previewNumber!==undefined&&<p>{t.previewNumber}: <bdi>#{view.receipt.previewNumber}</bdi></p>}
       {view.receipt.previouslyImported&&<><p>{view.receipt.status==='archived'?t.archived:view.receipt.status==='missing'?t.missing:t.active}</p>
         {!view.receipt.exactSource&&<p>{t.differentSource}</p>}</>}
       {view.receipt.durabilityUncertain&&<p className="ob-mi-warning">{t.durability}</p>}
