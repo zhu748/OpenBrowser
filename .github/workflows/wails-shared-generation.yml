@@ -9,7 +9,15 @@ on:
     paths:
       - '.github/workflows/wails-shared-generation.yml'
       - 'desktop/internal/integration/shared_generation_*'
+      - 'desktop/internal/integration/runtime_stability_*'
+      - 'desktop/internal/integration/runtime_soak_*'
   workflow_dispatch:
+    inputs:
+      repeat_cycles:
+        description: 'Also attempt 50 exact Camoucat lifecycle cycles (10 solo, 40 with a peer)'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -22,7 +30,7 @@ jobs:
   isolated-linux:
     if: github.ref == 'refs/heads/refactor/wails-go-react'
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 100
     defaults:
       run:
         shell: bash
@@ -87,6 +95,7 @@ jobs:
           go vet ./internal/integration
           bash -n internal/integration/shared_generation_namespace.sh
           /usr/bin/python3 internal/integration/shared_generation_report_test.py
+          /usr/bin/python3 internal/integration/runtime_stability_report.py --self-test
           [[ -z $(git status --porcelain) ]]
           go test -c -buildvcs=true -o "$RUN_ROOT/bin/shared-generation.test" ./internal/integration
           [[ -z $(git status --porcelain) ]]
@@ -127,6 +136,17 @@ jobs:
           # runtime test verifies actual namespace state before any launch.
           timeout --kill-after=15s 6m bash preview/desktop/internal/integration/shared_generation_namespace.sh \
             "$RUN_ROOT" "$GITHUB_SHA"
+
+      - name: Repeated same-profile native lifecycle (explicit opt-in only)
+        if: ((github.event_name == 'workflow_dispatch' && inputs.repeat_cycles) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[verify-50-cycles]')))
+        id: repeated_runtime
+        timeout-minutes: 50
+        run: |
+          set -euo pipefail
+          # Same exact installed generation, a new private runtime/PID/net/mount
+          # namespace, fixed repeat selector only. No connected fallback.
+          timeout --kill-after=15s 48m bash preview/desktop/internal/integration/shared_generation_namespace.sh \
+            "$RUN_ROOT" "$GITHUB_SHA" repeat
 
       - name: Finalize sanitized shared-generation receipt even if a gate failed
         if: always() && runner.environment == 'github-hosted'
@@ -267,5 +287,21 @@ jobs:
         with:
           name: openbrowser-isolated-shared-generation-camoucat-linux-x64
           path: ${{ env.RUN_ROOT }}/upload/shared-generation.json
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Finalize independent repeated-runtime receipt
+        if: always() && ((github.event_name == 'workflow_dispatch' && inputs.repeat_cycles) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[verify-50-cycles]'))) && runner.environment == 'github-hosted'
+        env:
+          ORDINARY_RUNTIME: ${{ steps.runtime.outcome }}
+          REPEATED_RUNTIME: ${{ steps.repeated_runtime.outcome }}
+        run: /usr/bin/python3 preview/desktop/internal/integration/runtime_stability_report.py
+
+      - name: Upload only sanitized repeated runtime receipt
+        if: always() && ((github.event_name == 'workflow_dispatch' && inputs.repeat_cycles) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[verify-50-cycles]'))) && runner.environment == 'github-hosted'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: openbrowser-isolated-repeated-camoucat-linux-x64
+          path: ${{ env.RUN_ROOT }}/repeat-upload/repeated-runtime.json
           retention-days: 14
           if-no-files-found: error

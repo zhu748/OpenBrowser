@@ -140,3 +140,131 @@ They exercise isolation observation rejection, exact target gates, independent
 lifecycle state transitions, duplicate/peer failure and cleanup validation,
 managed directory identity and bounded entry evidence, ready-receipt and CI
 receipt validation. They do **not** constitute real browser execution evidence.
+
+## Explicit opt-in repeated native Camoucat acceptance
+
+The normal short isolated workflow and its original 25-phase receipt are
+unchanged. An additional fixed repeated-lifecycle selector runs only when
+explicitly requested via the workflow's boolean dispatch input
+`repeat_cycles=true` or, on the isolated migration branch, a relevant push
+whose head commit message includes `[verify-50-cycles]`. Usual pushes do not
+run the repeated selector. The short isolated runtime must first succeed.
+The repeat run creates a separate private runtime namespace and fresh
+synthetic profile database, reuses the exact previously verified official
+Camoucat Linux amd64 test-only generation, and downloads nothing at runtime.
+
+The new selector attempts fifty start/stop cycles of one persisted profile:
+the first ten solo, then forty while one independently managed peer is
+present. Each cycle requires:
+
+- Actual new owned process start receipt, strictly later than the preceding
+  start of the same profile (dead PIDs may be reused).
+- Distinct simultaneous profile/PID when the peer is present.
+- Both expected process instances remain Running throughout the seven-second
+  local liveness observation (including endpoint); the peer must remain
+  unchanged through the separate two-second post-stop observation. This is
+  sampled liveness, not an assurance of continuous page responsiveness.
+- Browser-generated directory entry, exact profile pin/revision/data-dir
+  checks, active stopped-data lease refusal, normal bounded owned stop,
+  Exited state, recovery marker cleared, and exact stopped-data lease.
+- Actual namespace/IPC/route/capability guards before, during, and after
+  the cycle. A 512 MiB private scratch free-space floor applies before
+  every native start, in addition to the normal 2 GiB preflight.
+
+After the final cycle, stop the peer and independently verify the persisted
+profiles and immutable exact generation tree. Always invoke the bounded
+owned shutdown and isolation postflight, including on cancellation or a
+failed cycle. The test stops at the first failure; it never retries or
+counts a failed cycle as successful. The run is bounded to 45 minutes
+plus cleanup, with an outer workflow timeout. Its separate
+`repeated-runtime.json` sanitized artifact contains attempted cycle numbers,
+successful counts, bounded local durations, failure stage, exact commit and
+test binary hash, and no process IDs, file paths, browser data, or credentials.
+
+On a properly provisioned disposable runner, use the existing exact connected
+preparation and ordinary isolation runner, then invoke:
+
+```sh
+timeout --kill-after=15s 48m bash desktop/internal/integration/shared_generation_namespace.sh \
+  "$RUN_ROOT" "$EXACT_COMMIT" repeat
+```
+
+The binary must be the original exact precompiled test binary with the
+corresponding ready receipt; no alternative target or connected fallback.
+The ordinary and repeated runtime receipts are independent. A failure or
+timeout cannot establish fifty completed cycles. Offline contract checks:
+
+```sh
+cd desktop
+go test -race -count=1 -run '^TestSharedGeneration' ./internal/integration
+go vet ./internal/integration
+bash -n internal/integration/shared_generation_namespace.sh
+python3 internal/integration/shared_generation_report_test.py
+python3 internal/integration/runtime_stability_report.py --self-test
+```
+
+Neither the synthetic tests nor the fifty-cycle native gate establishes
+actual browser identity/UA, cookie isolation, content responsiveness, five
+or more simultaneous profiles, other platform/kernel compatibility, or an
+eight-hour soak. A true eight-hour run requires an eligible dedicated
+disposable host that supports the ordinary browser sandbox and isolated
+runtime; the standard hosted workflow job limit cannot establish it.
+
+## Dedicated disposable native 8-hour / optional 24-hour soak
+
+The fixed `soak8` and `soak24` shell modes are intended **only for a
+separately provisioned private disposable Linux amd64 native runner**, not
+the hosted GitHub workflow. The existing exact Camoucat test-only package
+identity, binary digest, private namespaces, ordinary native browser sandbox,
+nonroot launch and no-external-network guards are unchanged. Do not use a
+regular user workstation or a connected runner. A true soak needs a host
+with at least the following observed prerequisites:
+
+- At least two usable CPUs, 2 GiB host MemAvailable, cgroup v2 memory
+  controller evidence with at least 1 GiB verified remaining headroom under
+  every finite process ancestor limit, and a private 512 MiB scratch-space
+  floor throughout (in addition to 2 GiB runtime and 16 GiB preparation).
+- Non-root ordinary browser sandbox compatibility and the existing exact
+  private namespace prerequisites: sudo on this disposable host,
+  unshare/setpriv, ip, D-Bus, Xvfb/xvfb-run, xauth, native GTK/NSS/audio
+  dependencies, and fixed system getconf for clock-tick units.
+- Exact clean source commit/precompiled test digest and prepared receipt.
+  All connected package preparation must finish before launching the
+  separate private namespace. No user data, accounts, external target, or
+  alternate test binary may be introduced.
+
+After the ordinary preflight and successful short isolated runtime, use
+the same exact dedicated prepared root and commit, with an outer timeout:
+
+```sh
+timeout --kill-after=15s 486m bash desktop/internal/integration/shared_generation_namespace.sh \
+  "$RUN_ROOT" "$EXACT_COMMIT" soak8
+# Optional independent fresh namespace, after the earlier run has finished:
+timeout --kill-after=15s 1446m bash desktop/internal/integration/shared_generation_namespace.sh \
+  "$RUN_ROOT" "$EXACT_COMMIT" soak24
+```
+
+One actual owned browser instance must remain in the Running state with
+the same profile, PID/start receipt and observed process birth identity
+from the first successful sample until the full 8 or 24-hour endpoint.
+The test checks actual isolation, capacity and process liveness every
+five seconds; any failed read, exit/replacement, clock/time jump, or
+observation gap exceeding twenty seconds fails the gate. A monotonic
+elapsed duration and wall-clock elapsed duration must both meet the full
+target, never a sum of separate short runs. The exact kernel generation
+tree and profile pins are verified, and owned stop, stopped-data lease,
+shutdown and isolation postflight must succeed. Partial reports never
+certify a completed soak.
+
+Sanitized mode-0700 reports (`soak-8h-runtime.json` or
+`soak-24h-runtime.json`) include elapsed times, maximum observation gap,
+sample counts, peak/first/latest RSS and cumulative CPU tick aggregates
+for the exact browser **leader** and the test harness itself, fixed clock
+ticks per second, exact test source/artifact identity, and cleanup
+phase results. They are refreshed at bounded intervals without saving
+raw process records. This is **not** full browser-tree/Wails application
+resource accounting, page responsiveness, cookie/UA/identity or full
+feature proof. The short synthetic-clock contract includes an early
+exit, replacement, CPU counter regression, long clock jump/stalled sampler,
+and receipt checkpoint failure; synthetic success is not a native soak.
+The hosted CI path never automatically executes either soak mode.

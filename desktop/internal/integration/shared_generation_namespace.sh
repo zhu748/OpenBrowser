@@ -26,8 +26,9 @@ check_root(){
 
 if [[ ${1:-} == --inside ]]; then
   shift
-  [[ $# == 9 && $(id -u) == 0 ]] || die 'isolated shared-generation setup requires root and fixed arguments'
-  host_net=$1; host_pid=$2; host_mnt=$3; uid=$4; gid=$5; username=$6; root=$7; commit=$8; binary_sha=$9
+  [[ $# == 10 && $(id -u) == 0 ]] || die 'isolated shared-generation setup requires root and fixed arguments'
+  host_net=$1; host_pid=$2; host_mnt=$3; uid=$4; gid=$5; username=$6; root=$7; commit=$8; binary_sha=$9; mode=${10}
+  [[ "$mode" == ordinary || "$mode" == repeat || "$mode" == soak8 || "$mode" == soak24 ]] || die 'invalid fixed test mode'
   [[ "$uid" =~ ^[1-9][0-9]*$ && "$gid" =~ ^[0-9]+$ && "$binary_sha" =~ ^[0-9a-f]{64}$ ]] ||
     die 'invalid non-root runner identity or binary digest'
   check_root "$root" "$commit"
@@ -62,15 +63,16 @@ if [[ ${1:-} == --inside ]]; then
     env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin USER="$username" LOGNAME="$username" LANG=C.UTF-8 LC_ALL=C.UTF-8 \
       OB_SHARED_HOST_NETNS="$host_net" OB_SHARED_HOST_PIDNS="$host_pid" OB_SHARED_HOST_MNTNS="$host_mnt" \
       OB_SHARED_ISOLATED_NETNS="$own_net" OB_SHARED_ISOLATED_PIDNS="$own_pid" OB_SHARED_ISOLATED_MNTNS="$own_mnt" \
-      /bin/bash "$SELF" --as-user "$root" "$commit" "$binary_sha"
+      /bin/bash "$SELF" --as-user "$root" "$commit" "$binary_sha" "$mode"
 fi
 
 if [[ ${1:-} == --as-user ]]; then
   shift
-  [[ $# == 3 && $(id -u) != 0 && ${OB_SHARED_HOST_NETNS:-} != "${OB_SHARED_ISOLATED_NETNS:-}" &&
+  [[ $# == 4 && $(id -u) != 0 && ${OB_SHARED_HOST_NETNS:-} != "${OB_SHARED_ISOLATED_NETNS:-}" &&
      $(readlink /proc/self/ns/net) == "${OB_SHARED_ISOLATED_NETNS:-}" ]] ||
     die 'shared-generation non-root namespace setup failed'
-  root=$1; commit=$2; binary_sha=$3
+  root=$1; commit=$2; binary_sha=$3; mode=$4
+  [[ "$mode" == ordinary || "$mode" == repeat || "$mode" == soak8 || "$mode" == soak24 ]] || die 'invalid fixed test mode'
   check_root "$root" "$commit"
   [[ $(stat -c %u -- "$root") == "$(id -u)" && $(sha256sum -- "$root/bin/shared-generation.test" | cut -d ' ' -f1) == "$binary_sha" ]] ||
     die 'prepared test ownership or exact binary digest changed'
@@ -84,15 +86,24 @@ if [[ ${1:-} == --as-user ]]; then
   # Fixed test binary and test selector; no user-supplied command, URL,
   # browser argument, headless mode or desktop automation. The test checks
   # the actual namespace/route/IPC/capability state again before every phase.
+  # Every optional mode has a fixed selector and bounded deadline; the
+  # ordinary selector/deadline remain identical. Soak is dedicated-host only.
+  selector='^TestLiveSharedGeneration$'
+  deadline=5m
+  case "$mode" in
+    repeat) selector='^TestLiveSharedGenerationRepeated$'; deadline=47m ;;
+    soak8) selector='^TestLiveSharedGenerationSoak8Hours$'; deadline=8h5m ;;
+    soak24) selector='^TestLiveSharedGenerationSoak24Hours$'; deadline=24h5m ;;
+  esac
   exec dbus-run-session -- xvfb-run -a -s '-screen 0 1920x1080x24 -dpi 96 -nolisten tcp' \
-    "$root/bin/shared-generation.test" -test.run '^TestLiveSharedGeneration$' -test.count=1 -test.timeout=5m -test.v
+    "$root/bin/shared-generation.test" -test.run "$selector" -test.count=1 -test.timeout="$deadline" -test.v
 fi
 
 # Public entrypoint accepts one dedicated runner root and the exact commit,
 # not an arbitrary program or a path to an installed/user profile.
-[[ $(id -u) != 0 && $(uname -m) == x86_64 && $# == 2 ]] ||
-  die 'usage: non-root Linux x64 shared_generation_namespace.sh <dedicated prepared runner root> <preview commit>'
-root=$1; commit=$2
+[[ $(id -u) != 0 && $(uname -m) == x86_64 && ( $# == 2 || ( $# == 3 && ( ${3:-} == repeat || ${3:-} == soak8 || ${3:-} == soak24 ) ) ) ]] ||
+  die 'usage: non-root Linux x64 shared_generation_namespace.sh <dedicated prepared runner root> <preview commit> [repeat|soak8|soak24]'
+root=$1; commit=$2; mode=${3:-ordinary}
 check_root "$root" "$commit"
 [[ $(stat -c %u -- "$root") == "$(id -u)" ]] || die 'disposable workspace not owned by runner'
 for command in sudo unshare setpriv ip dbus-run-session xvfb-run Xvfb sha256sum; do
@@ -106,4 +117,4 @@ host_mnt=$(readlink /proc/self/ns/mnt)
 # Namespace init teardown is bounded by CI and the fixed Go test timeout.
 # Only the test's private PID namespace dies; no other runner processes.
 sudo -n unshare --net --mount --pid --fork --kill-child=KILL --mount-proc --propagation private \
-  /bin/bash "$SELF" --inside "$host_net" "$host_pid" "$host_mnt" "$(id -u)" "$(id -g)" "$(id -un)" "$root" "$commit" "$binary_sha"
+  /bin/bash "$SELF" --inside "$host_net" "$host_pid" "$host_mnt" "$(id -u)" "$(id -g)" "$(id -un)" "$root" "$commit" "$binary_sha" "$mode"

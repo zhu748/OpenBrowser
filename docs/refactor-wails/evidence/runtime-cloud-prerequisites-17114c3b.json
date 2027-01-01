@@ -1,0 +1,56 @@
+{
+  "schema": "ob-local-runtime-prerequisite-attempt-v1",
+  "sourceCommit": "17114c3b35538e0cb2cda9ec36576f86e61af574",
+  "platform": {
+    "os": "linux",
+    "arch": "amd64"
+  },
+  "nativeHostObservations": {
+    "ordinaryNonRoot": true,
+    "sudoAvailable": false,
+    "xvfbRunAvailable": false,
+    "XvfbAvailable": false,
+    "unshareAvailable": true,
+    "setprivAvailable": true,
+    "ipAvailable": true,
+    "dbusRunSessionAvailable": true,
+    "displayPresent": false,
+    "noNewPrivs": true,
+    "seccompMode": 2,
+    "ambientEffectivePermittedInheritedAndBoundingCapabilitiesZero": true,
+    "cgroupV2FilesystemVisible": false
+  },
+  "nativeLaunch": {
+    "status": "not-run",
+    "reason": "Required dedicated isolation helpers unavailable; existing fail-closed guard preserved.",
+    "fingerprintChromiumStarts": 0,
+    "camoucatStarts": 0,
+    "actualCycles": 0,
+    "actualSoakSeconds": 0
+  },
+  "officialPackageAttempt": {
+    "test": "TestLiveCatalogAndCache",
+    "status": "failed",
+    "elapsedSeconds": 2.35,
+    "firstKernel": "fingerprint-chromium",
+    "failure": "GitHub releases HTTP 403",
+    "downloadsCompleted": 0,
+    "installsCompleted": 0,
+    "reasonCamoucatNotAttempted": "Test stops at first official catalog failure; no bypass or alternate asset."
+  },
+  "offlineValidation": {
+    "scope": "Archived base plus new repeated-lifecycle and dedicated soak tests; synthetic fake instance state and simulated clock only, not native execution.",
+    "goRace": {
+      "status": "passed",
+      "selector": "^TestSharedGeneration",
+      "elapsedSeconds": 1.51
+    },
+    "goVet": "passed",
+    "namespaceShellSyntax": "passed",
+    "priorReceiptTestsPassed": 3,
+    "newReceiptTestsPassed": 1,
+    "newGoTestSHA256": "913e4f6c0a6835ee5d82b5e5b72b1a4a4fb0f1c849ba6785dedcdf858f392276",
+    "newSoakGoTestSHA256": "a1ef64a77bae57168991b420c1034a6a309e84b20e32a5077b8e7879721bb6e4"
+  },
+  "limitations": "Previous exact official installation and isolated Camoucat runtime receipts remain distinct historical evidence; no new browser execution, download completion, UA readback, 5/10/20 concurrent browser or 8h native soak claimed here."
+}
