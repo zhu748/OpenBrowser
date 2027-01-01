@@ -35,6 +35,9 @@ func (a *App) SelectPreviewMigrationPlan(confirmedSnapshot bool) (MigrationSelec
 	if !confirmedSnapshot {
 		return MigrationSelection{}, legacymigration.ErrSnapshotRequired
 	}
+	if e := a.ctx.Err(); e != nil {
+		return MigrationSelection{}, migrationBoundaryError(e)
+	}
 	s := a.migration
 	s.mu.Lock()
 	if s.busy || s.pick == nil {
@@ -47,7 +50,7 @@ func (a *App) SelectPreviewMigrationPlan(confirmedSnapshot bool) (MigrationSelec
 	defer func() { s.mu.Lock(); s.busy = false; s.mu.Unlock() }()
 	dir, e := pick()
 	if e != nil {
-		return MigrationSelection{}, e
+		return MigrationSelection{}, migrationBoundaryError(e)
 	}
 	if dir == "" {
 		return MigrationSelection{Cancelled: true}, nil
@@ -56,7 +59,7 @@ func (a *App) SelectPreviewMigrationPlan(confirmedSnapshot bool) (MigrationSelec
 	defer cancel()
 	plan, e := legacymigration.PlanFromSnapshot(ctx, dir, true)
 	if e != nil {
-		return MigrationSelection{}, e
+		return MigrationSelection{}, migrationBoundaryError(e)
 	}
 	if plan.ApplyAllowed || !plan.VerifyDigest() {
 		return MigrationSelection{}, errors.New("invalid read-only migration plan")

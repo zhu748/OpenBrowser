@@ -58,7 +58,7 @@ func templateResult(r templates.Record, err error) (TemplateMutation, error) {
 	case errors.Is(err, templates.ErrDurability):
 		return TemplateMutation{Template: templateView(r), DurabilityUncertain: true}, nil
 	default:
-		return TemplateMutation{}, err
+		return TemplateMutation{}, templateBoundaryError(err)
 	}
 }
 
@@ -67,7 +67,7 @@ func (a *App) templateStore() (*templates.Store, error) {
 	state.mu.Lock()
 	defer state.mu.Unlock()
 	if err := a.ctx.Err(); err != nil {
-		return nil, err
+		return nil, templateBoundaryError(err)
 	}
 	if state.store != nil {
 		return state.store, nil
@@ -77,17 +77,17 @@ func (a *App) templateStore() (*templates.Store, error) {
 		return nil, templates.ErrIO
 	}
 	state.store, err = templates.Open(filepath.Join(root, "templates"))
-	return state.store, err
+	return state.store, templateBoundaryError(err)
 }
 
 func (a *App) ListPreviewTemplates() ([]TemplateView, error) {
 	s, err := a.templateStore()
 	if err != nil {
-		return nil, err
+		return nil, templateBoundaryError(err)
 	}
 	records, err := s.List()
 	if err != nil {
-		return nil, err
+		return nil, templateBoundaryError(err)
 	}
 	out := make([]TemplateView, 0, len(records))
 	for _, r := range records {
@@ -98,11 +98,11 @@ func (a *App) ListPreviewTemplates() ([]TemplateView, error) {
 func (a *App) GetPreviewTemplate(id string) (TemplateView, error) {
 	s, err := a.templateStore()
 	if err != nil {
-		return TemplateView{}, err
+		return TemplateView{}, templateBoundaryError(err)
 	}
 	r, err := s.Get(id)
 	if err != nil {
-		return TemplateView{}, err
+		return TemplateView{}, templateBoundaryError(err)
 	}
 	return templateView(r), nil
 }
@@ -160,7 +160,7 @@ func (a *App) verifyTemplateGeneration(ctx context.Context, d templates.Draft) e
 func (a *App) CreatePreviewTemplate(name, remark, family, version, digest string) (TemplateMutation, error) {
 	d, err := templateDraft(name, remark, family, version, digest)
 	if err != nil {
-		return TemplateMutation{}, err
+		return TemplateMutation{}, templateBoundaryError(err)
 	}
 	p := a.templates
 	p.operations.Lock()
@@ -168,14 +168,14 @@ func (a *App) CreatePreviewTemplate(name, remark, family, version, digest string
 	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Minute)
 	defer cancel()
 	if err = a.verifyTemplateGeneration(ctx, d); err != nil {
-		return TemplateMutation{}, err
+		return TemplateMutation{}, templateBoundaryError(err)
 	}
 	s, err := a.templateStore()
 	if err != nil {
-		return TemplateMutation{}, err
+		return TemplateMutation{}, templateBoundaryError(err)
 	}
 	if err = ctx.Err(); err != nil {
-		return TemplateMutation{}, err
+		return TemplateMutation{}, templateBoundaryError(err)
 	}
 	return templateResult(s.Create(d))
 }
@@ -193,18 +193,18 @@ func (a *App) UpdatePreviewTemplate(id string, revision uint64, name, remark, fa
 	defer p.operations.Unlock()
 	s, err := a.templateStore()
 	if err != nil {
-		return TemplateMutation{}, err
+		return TemplateMutation{}, templateBoundaryError(err)
 	}
 	current, err := s.Get(id)
 	if err != nil {
-		return TemplateMutation{}, err
+		return TemplateMutation{}, templateBoundaryError(err)
 	}
 	if current.Revision != revision {
 		return templateResult(current, templates.ErrStale)
 	}
 	d, err := templateDraft(name, remark, family, version, digest)
 	if err != nil {
-		return TemplateMutation{}, err
+		return TemplateMutation{}, templateBoundaryError(err)
 	}
 	if d.Family != current.Family {
 		return TemplateMutation{}, templates.ErrFamilyChange
@@ -213,11 +213,11 @@ func (a *App) UpdatePreviewTemplate(id string, revision uint64, name, remark, fa
 	defer cancel()
 	if d.Version != current.Version || d.KernelDigest != current.KernelDigest {
 		if err = a.verifyTemplateGeneration(ctx, d); err != nil {
-			return TemplateMutation{}, err
+			return TemplateMutation{}, templateBoundaryError(err)
 		}
 	}
 	if err = ctx.Err(); err != nil {
-		return TemplateMutation{}, err
+		return TemplateMutation{}, templateBoundaryError(err)
 	}
 	return templateResult(s.Update(id, revision, d))
 }

@@ -55,28 +55,28 @@ func (a *App) extensionStore() (*extensions.Store, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := a.ctx.Err(); err != nil {
-		return nil, err
+		return nil, extensionBoundaryError(err)
 	}
 	if s.store != nil {
 		return s.store, nil
 	}
 	root, err := previewDataRoot()
 	if err != nil {
-		return nil, err
+		return nil, extensionBoundaryError(err)
 	}
 	s.store, err = extensions.New(filepath.Join(root, "extensions"))
-	return s.store, err
+	return s.store, extensionBoundaryError(err)
 }
 func (a *App) ListPreviewExtensions() ([]ExtensionView, error) {
 	s, err := a.extensionStore()
 	if err != nil {
-		return nil, err
+		return nil, extensionBoundaryError(err)
 	}
 	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Second)
 	defer cancel()
 	rows, err := s.List(ctx)
 	if err != nil {
-		return nil, err
+		return nil, extensionBoundaryError(err)
 	}
 	out := make([]ExtensionView, 0, len(rows))
 	for _, r := range rows {
@@ -90,6 +90,9 @@ func (a *App) ListPreviewExtensions() ([]ExtensionView, error) {
 func (a *App) SelectPreviewExtension(kind string) (ExtensionSelection, error) {
 	if kind != "file" && kind != "directory" {
 		return ExtensionSelection{}, errors.New("unsupported local selection type")
+	}
+	if err := a.ctx.Err(); err != nil {
+		return ExtensionSelection{}, extensionBoundaryError(err)
 	}
 	state := a.extensions
 	state.mu.Lock()
@@ -107,28 +110,28 @@ func (a *App) SelectPreviewExtension(kind string) (ExtensionSelection, error) {
 	defer func() { state.mu.Lock(); state.busy = false; state.mu.Unlock() }()
 	selected, err := p(kind)
 	if err != nil {
-		return ExtensionSelection{}, err
+		return ExtensionSelection{}, extensionBoundaryError(err)
 	}
 	if selected == "" {
 		return ExtensionSelection{Cancelled: true}, nil
 	}
 	if err = a.ctx.Err(); err != nil {
-		return ExtensionSelection{}, err
+		return ExtensionSelection{}, extensionBoundaryError(err)
 	}
 	store, err := a.extensionStore()
 	if err != nil {
-		return ExtensionSelection{}, err
+		return ExtensionSelection{}, extensionBoundaryError(err)
 	}
 	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Minute)
 	defer cancel()
 	candidate, err := store.PrepareImport(ctx, selected)
 	if err != nil {
-		return ExtensionSelection{}, err
+		return ExtensionSelection{}, extensionBoundaryError(err)
 	}
 	var random [16]byte
 	if _, err = rand.Read(random[:]); err != nil {
 		_ = store.CancelImport(candidate)
-		return ExtensionSelection{}, err
+		return ExtensionSelection{}, extensionBoundaryError(err)
 	}
 	token := hex.EncodeToString(random[:])
 	v := extensionView(candidate.Record())
@@ -136,7 +139,7 @@ func (a *App) SelectPreviewExtension(kind string) (ExtensionSelection, error) {
 	defer state.mu.Unlock()
 	if a.ctx.Err() != nil {
 		_ = store.CancelImport(candidate)
-		return ExtensionSelection{}, a.ctx.Err()
+		return ExtensionSelection{}, extensionBoundaryError(a.ctx.Err())
 	}
 	state.candidate = candidate
 	state.token = token
@@ -159,24 +162,24 @@ func (a *App) endExtensionOperation() { s := a.extensions; s.mu.Lock(); s.busy =
 func (a *App) CommitPreviewExtensionImport(token string) (ExtensionImportResult, error) {
 	s, c, err := a.takeExtensionCandidate(token)
 	if err != nil {
-		return ExtensionImportResult{}, err
+		return ExtensionImportResult{}, extensionBoundaryError(err)
 	}
 	defer a.endExtensionOperation()
 	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Minute)
 	defer cancel()
 	r, err := s.CommitImport(ctx, c)
 	if err != nil && !errors.Is(err, extensions.ErrCommitDurability) {
-		return ExtensionImportResult{}, err
+		return ExtensionImportResult{}, extensionBoundaryError(err)
 	}
 	return ExtensionImportResult{extensionView(r.Record), r.Duplicate, err != nil}, nil
 }
 func (a *App) CancelPreviewExtensionImport(token string) error {
 	s, c, err := a.takeExtensionCandidate(token)
 	if err != nil {
-		return err
+		return extensionBoundaryError(err)
 	}
 	defer a.endExtensionOperation()
-	return s.CancelImport(c)
+	return extensionBoundaryError(s.CancelImport(c))
 }
 func (a *App) closeExtensions() {
 	s := a.extensions

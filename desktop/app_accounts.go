@@ -26,17 +26,17 @@ func (a *App) accountStore() (*accounts.Store, error) {
 	state.mu.Lock()
 	defer state.mu.Unlock()
 	if e := a.ctx.Err(); e != nil {
-		return nil, e
+		return nil, accountBoundaryError(e)
 	}
 	if state.store != nil {
 		return state.store, nil
 	}
 	root, e := previewDataRoot()
 	if e != nil {
-		return nil, e
+		return nil, accountBoundaryError(e)
 	}
 	state.store, e = accounts.Open(filepath.Join(root, "accounts"))
-	return state.store, e
+	return state.store, accountBoundaryError(e)
 }
 
 // The only account preview operations are read and explicit local display
@@ -45,16 +45,24 @@ func (a *App) accountStore() (*accounts.Store, error) {
 func (a *App) ListPreviewAccounts() ([]accounts.Account, error) {
 	s, e := a.accountStore()
 	if e != nil {
-		return nil, e
+		return nil, accountBoundaryError(e)
 	}
-	return s.List()
+	rows, e := s.List()
+	if e != nil {
+		return nil, accountBoundaryError(e)
+	}
+	return rows, nil
 }
 func (a *App) GetPreviewAccount(id string) (accounts.Account, error) {
 	s, e := a.accountStore()
 	if e != nil {
-		return accounts.Account{}, e
+		return accounts.Account{}, accountBoundaryError(e)
 	}
-	return s.Get(id)
+	r, e := s.Get(id)
+	if e != nil {
+		return accounts.Account{}, accountBoundaryError(e)
+	}
+	return r, nil
 }
 func accountResult(v accounts.Account, e error) (AccountMutation, error) {
 	switch {
@@ -65,26 +73,26 @@ func accountResult(v accounts.Account, e error) (AccountMutation, error) {
 	case errors.Is(e, accounts.ErrDurabilityUncertain):
 		return AccountMutation{Account: v, DurabilityUncertain: true}, nil
 	default:
-		return AccountMutation{}, e
+		return AccountMutation{}, accountBoundaryError(e)
 	}
 }
 func (a *App) CreatePreviewAccount(label, platform, remark string) (AccountMutation, error) {
 	s, e := a.accountStore()
 	if e != nil {
-		return AccountMutation{}, e
+		return AccountMutation{}, accountBoundaryError(e)
 	}
 	if e = a.ctx.Err(); e != nil {
-		return AccountMutation{}, e
+		return AccountMutation{}, accountBoundaryError(e)
 	}
 	return accountResult(s.Create(accounts.AccountDraft{Label: label, Platform: platform, Remark: remark}))
 }
 func (a *App) UpdatePreviewAccount(id string, revision uint64, label, platform, remark string) (AccountMutation, error) {
 	s, e := a.accountStore()
 	if e != nil {
-		return AccountMutation{}, e
+		return AccountMutation{}, accountBoundaryError(e)
 	}
 	if e = a.ctx.Err(); e != nil {
-		return AccountMutation{}, e
+		return AccountMutation{}, accountBoundaryError(e)
 	}
 	return accountResult(s.Update(id, revision, accounts.AccountDraft{Label: label, Platform: platform, Remark: remark}))
 }
