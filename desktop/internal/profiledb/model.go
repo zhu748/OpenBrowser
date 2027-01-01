@@ -91,6 +91,10 @@ type snapshot struct {
 	Groups          map[string]Group   `json:"groups"`
 	Profiles        map[string]Profile `json:"profiles"`
 	RetiredDataDirs map[string]bool    `json:"retiredDataDirs"`
+	// Optional additive schema-2 receipt ledger; absent old snapshots remain
+	// byte-compatible. Older previews refuse the new field rather than
+	// dropping proof. It contains no raw names or credentials.
+	GroupImports groupImportLedger `json:"groupImports,omitempty"`
 }
 
 func emptySnapshot() snapshot {
@@ -107,6 +111,7 @@ func (s snapshot) copy() snapshot {
 	for id, v := range s.RetiredDataDirs {
 		n.RetiredDataDirs[id] = v
 	}
+	n.GroupImports = copyGroupImports(s.GroupImports)
 	return n
 }
 func validName(name string) bool {
@@ -173,5 +178,5 @@ func (s snapshot) validate() bool {
 		}
 		dirs[p.DataDirID] = true
 	}
-	return true
+	return s.validateGroupImports()
 }

@@ -283,7 +283,7 @@ func (s *Store) newID() (string, error) {
 		if _, ok := s.state.Profiles[id]; ok {
 			continue
 		}
-		if s.state.RetiredDataDirs[id] {
+		if s.state.RetiredDataDirs[id] || s.state.previouslyImportedGroupID(id) {
 			continue
 		}
 		exists := false

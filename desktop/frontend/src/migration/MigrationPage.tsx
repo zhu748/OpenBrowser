@@ -1,5 +1,8 @@
 import {useEffect,useRef,useState,type FormEvent,type ReactNode} from 'react';
 import {issueCodes,parseMigrationSelection,reportKeys,summaryKeys,type GroupPlan,type MigrationBinding,type MigrationPlan,type ProfilePlan} from './model';
+import {GroupApplyPanel} from './GroupApplyPanel';
+import {supportsGroupApply} from './groupApply';
+import {groupApplyLabels} from './groupApplyLabels';
 import {migrationLabels,type MigrationLabels} from './labels';
 export type MigrationPageProps={binding?:MigrationBinding;locale:string;onBusyChange?:(busy:boolean)=>void};
 type Result={phase:'idle'|'busy'|'cancelled'|'failed'}|{phase:'ready';plan:MigrationPlan};
@@ -39,6 +42,7 @@ function PlanReview({plan,t}:{plan:MigrationPlan;t:MigrationLabels}){
 export function MigrationPage({binding,locale,onBusyChange}:MigrationPageProps){
   const t=migrationLabels(locale),owner=useRef(binding);
   const [selection,setResult]=useState<Result>({phase:'idle'}),[confirmed,setConfirmed]=useState(false);
+  const [groupBusy,setGroupBusy]=useState(false),groupPending=useRef(false);
   const pending=useRef(false),generation=useRef(0),notify=useRef(onBusyChange);notify.current=onBusyChange;
   const bindingCurrent=owner.current===binding,available=bindingCurrent&&typeof binding?.SelectPreviewMigrationPlan==='function';
   const result:Result=bindingCurrent?selection:{phase:'idle'};
@@ -49,7 +53,7 @@ export function MigrationPage({binding,locale,onBusyChange}:MigrationPageProps){
     return ()=>{generation.current++;if(pending.current){pending.current=false;notify.current?.(false)}};
   },[binding]);
   const select=async(e:FormEvent)=>{
-    e.preventDefault();if(!available||!binding||!confirmed||pending.current)return;
+    e.preventDefault();if(!available||!binding||!confirmed||pending.current||groupPending.current)return;
     const ticket=++generation.current;
     pending.current=true;setConfirmed(false);setResult({phase:'busy'});notify.current?.(true);
     try{
@@ -61,18 +65,22 @@ export function MigrationPage({binding,locale,onBusyChange}:MigrationPageProps){
     }catch{if(generation.current===ticket)setResult({phase:'failed'})}
     finally{if(generation.current===ticket){pending.current=false;notify.current?.(false)}}
   };
-  const busy=result.phase==='busy';
-  return <section className="ob-migration" aria-labelledby="ob-mi-title" aria-busy={busy}>
-    <header className="ob-mi-header"><h1 id="ob-mi-title">{t.title}</h1>{result.phase!=='idle'&&!busy&&<button className="ob-mi-btn" type="button" onClick={()=>{setConfirmed(false);setResult({phase:'idle'})}}>{t.clear}</button>}</header>
-    <p className="ob-mi-muted">{t.description}</p><form className="ob-mi-card ob-mi-choice" onSubmit={select}>
+  const busy=result.phase==='busy',locked=busy||groupBusy;
+  const nativeGroups=bindingCurrent&&supportsGroupApply(binding)?binding:undefined;
+  const groupCopy=groupApplyLabels(locale);
+  const groupBusyChanged=(value:boolean)=>{groupPending.current=value;setGroupBusy(value);notify.current?.(pending.current||value)};
+  return <section className="ob-migration" aria-labelledby="ob-mi-title" aria-busy={locked}>
+    <header className="ob-mi-header"><h1 id="ob-mi-title">{t.title}</h1>{result.phase!=='idle'&&!busy&&<button className="ob-mi-btn" type="button" disabled={locked} onClick={()=>{if(groupPending.current||pending.current)return;setConfirmed(false);setResult({phase:'idle'})}}>{t.clear}</button>}</header>
+    <p className="ob-mi-muted">{nativeGroups?groupCopy.preview:t.description}</p><form className="ob-mi-card ob-mi-choice" onSubmit={select}>
       <p>{t.scope}</p>
-      <label htmlFor="ob-mi-confirm"><input id="ob-mi-confirm" type="checkbox" checked={bindingCurrent&&confirmed} disabled={!available||busy} onChange={e=>setConfirmed(e.target.checked)}/><span>{t.confirm}</span></label>
-      <div className="ob-mi-actions"><button className="ob-mi-btn ob-mi-primary" type="submit" disabled={!available||!confirmed||busy}>{busy?t.busy:t.select}</button></div>
+      <label htmlFor="ob-mi-confirm"><input id="ob-mi-confirm" type="checkbox" checked={bindingCurrent&&confirmed} disabled={!available||locked} onChange={e=>setConfirmed(e.target.checked)}/><span>{t.confirm}</span></label>
+      <div className="ob-mi-actions"><button className="ob-mi-btn ob-mi-primary" type="submit" disabled={!available||!confirmed||locked}>{busy?t.busy:t.select}</button></div>
     </form>
     {!available&&<p role="status" className="ob-mi-notice">{t.unavailable}</p>}
     {busy&&<p role="status" className="ob-mi-notice">{t.busy}</p>}
     {result.phase==='cancelled'&&<p role="status" className="ob-mi-notice">{t.cancelled}</p>}
     {result.phase==='failed'&&<p role="alert" className="ob-mi-notice ob-mi-warning">{t.failed}</p>}
-    {result.phase==='ready'&&<PlanReview plan={result.plan} t={t}/>}
+    {result.phase==='ready'&&<><PlanReview plan={result.plan} t={nativeGroups?{...t,archiveNotice:groupCopy.only,ready:groupCopy.planReady,digestNote:groupCopy.checksum}:t}/>
+      {nativeGroups&&result.plan.summary.groupCandidates>0&&<GroupApplyPanel key={result.plan.sourceSHA256+result.plan.planSHA256} binding={nativeGroups} plan={result.plan} locale={locale} onBusyChange={groupBusyChanged}/>}</>}
   </section>;
 }

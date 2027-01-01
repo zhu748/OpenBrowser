@@ -830,6 +830,141 @@ export namespace main {
 		}
 	}
 	
+	export class MigrationGroupStageApplyResult {
+	    sourceSHA256: string;
+	    planSHA256: string;
+	    manifestSHA256: string;
+	    groupCount: number;
+	    created: number;
+	    previouslyApplied: boolean;
+	    durabilityUncertain: boolean;
+	    groups: profiledb.GroupImportRowResult[];
+	
+	    static createFrom(source: any = {}) {
+	        return new MigrationGroupStageApplyResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.sourceSHA256 = source["sourceSHA256"];
+	        this.planSHA256 = source["planSHA256"];
+	        this.manifestSHA256 = source["manifestSHA256"];
+	        this.groupCount = source["groupCount"];
+	        this.created = source["created"];
+	        this.previouslyApplied = source["previouslyApplied"];
+	        this.durabilityUncertain = source["durabilityUncertain"];
+	        this.groups = this.convertValues(source["groups"], profiledb.GroupImportRowResult);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class MigrationGroupStageReviewedRow {
+	    id: string;
+	    sourceRow: string;
+	    legacyId: string;
+	    name: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new MigrationGroupStageReviewedRow(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.sourceRow = source["sourceRow"];
+	        this.legacyId = source["legacyId"];
+	        this.name = source["name"];
+	    }
+	}
+	export class MigrationGroupStageReview {
+	    ticket: string;
+	    sourceSHA256: string;
+	    planSHA256: string;
+	    manifestSHA256: string;
+	    groupCount: number;
+	    groups: MigrationGroupStageReviewedRow[];
+	
+	    static createFrom(source: any = {}) {
+	        return new MigrationGroupStageReview(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.ticket = source["ticket"];
+	        this.sourceSHA256 = source["sourceSHA256"];
+	        this.planSHA256 = source["planSHA256"];
+	        this.manifestSHA256 = source["manifestSHA256"];
+	        this.groupCount = source["groupCount"];
+	        this.groups = this.convertValues(source["groups"], MigrationGroupStageReviewedRow);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
+	export class MigrationGroupStageSelection {
+	    cancelled: boolean;
+	    review?: MigrationGroupStageReview;
+	
+	    static createFrom(source: any = {}) {
+	        return new MigrationGroupStageSelection(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.cancelled = source["cancelled"];
+	        this.review = this.convertValues(source["review"], MigrationGroupStageReview);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class MigrationSelection {
 	    cancelled: boolean;
 	    plan?: legacymigration.MigrationPlan;
@@ -1334,6 +1469,20 @@ export namespace profiledb {
 	        this.id = source["id"];
 	        this.name = source["name"];
 	        this.revision = source["revision"];
+	    }
+	}
+	export class GroupImportRowResult {
+	    id: string;
+	    status: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new GroupImportRowResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.status = source["status"];
 	    }
 	}
 

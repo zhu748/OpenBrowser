@@ -11,9 +11,12 @@ import (
 
 type migrationPicker func() (string, error)
 type migrationState struct {
-	mu   sync.Mutex
-	pick migrationPicker
-	busy bool
+	mu          sync.Mutex
+	pick        migrationPicker
+	stagePick   migrationPicker
+	busy        bool
+	source      *migrationPlanSource
+	groupTicket *migrationGroupTicket
 }
 type MigrationSelection struct {
 	Cancelled bool                           `json:"cancelled"`
@@ -24,6 +27,7 @@ func (a *App) setMigrationPicker(p migrationPicker) {
 	s := a.migration
 	s.mu.Lock()
 	s.pick = p
+	s.source, s.groupTicket = nil, nil
 	s.mu.Unlock()
 }
 
@@ -45,6 +49,7 @@ func (a *App) SelectPreviewMigrationPlan(confirmedSnapshot bool) (MigrationSelec
 		return MigrationSelection{}, errors.New("native snapshot selection unavailable or busy")
 	}
 	pick := s.pick
+	s.source, s.groupTicket = nil, nil
 	s.busy = true
 	s.mu.Unlock()
 	defer func() { s.mu.Lock(); s.busy = false; s.mu.Unlock() }()
@@ -64,5 +69,11 @@ func (a *App) SelectPreviewMigrationPlan(confirmedSnapshot bool) (MigrationSelec
 	if plan.ApplyAllowed || !plan.VerifyDigest() {
 		return MigrationSelection{}, errors.New("invalid read-only migration plan")
 	}
+	if e := ctx.Err(); e != nil {
+		return MigrationSelection{}, migrationBoundaryError(e)
+	}
+	s.mu.Lock()
+	s.source = &migrationPlanSource{directory: dir, sourceSHA256: plan.SourceSHA256, planSHA256: plan.PlanSHA256, expires: time.Now().Add(migrationPlanLifetime)}
+	s.mu.Unlock()
 	return MigrationSelection{Plan: &plan}, nil
 }

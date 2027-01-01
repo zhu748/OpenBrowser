@@ -28,6 +28,9 @@ func main() {
 			app.setMigrationPicker(func() (string, error) {
 				return wailsruntime.OpenDirectoryDialog(ctx, wailsruntime.OpenDialogOptions{Title: "Select a verified offline SQLite snapshot directory"})
 			})
+			app.setMigrationGroupStagePicker(func() (string, error) {
+				return wailsruntime.OpenDirectoryDialog(ctx, wailsruntime.OpenDialogOptions{Title: "Select a private reviewed group metadata staging directory"})
+			})
 			app.setExtensionPicker(func(kind string) (string, error) {
 				if kind == "directory" {
 					return wailsruntime.OpenDirectoryDialog(ctx, wailsruntime.OpenDialogOptions{Title: "Select an unpacked local extension"})
