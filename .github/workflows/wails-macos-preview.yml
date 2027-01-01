@@ -11,10 +11,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: wails-macos-preview-${{ github.ref }}
-  cancel-in-progress: false
-
 jobs:
   select:
     if: github.repository == 'zhu748/OpenBrowser' && github.ref == 'refs/heads/refactor/wails-go-react' && github.event.repository.private == false && github.event.repository.visibility == 'public'
@@ -69,6 +65,11 @@ jobs:
   preview:
     needs: select
     if: github.repository == 'zhu748/OpenBrowser' && github.ref == 'refs/heads/refactor/wails-go-react' && github.event.repository.private == false && github.event.repository.visibility == 'public' && needs.select.outputs.requested == 'true'
+    # Only a genuinely selected native job can enter this queue. Ordinary
+    # selector-only pushes cannot replace a pending native acceptance.
+    concurrency:
+      group: wails-macos-preview-native-${{ github.ref }}
+      cancel-in-progress: false
     runs-on: macos-15
     timeout-minutes: 30
     defaults:
