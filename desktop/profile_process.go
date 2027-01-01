@@ -47,7 +47,7 @@ func processView(s processes.Status) ProfileProcessView {
 	if !s.EndedAt.IsZero() {
 		ended = s.EndedAt.UTC().Format(time.RFC3339Nano)
 	}
-	return ProfileProcessView{ProfileID: s.ProfileID, State: string(s.State), PID: s.PID, ExitCode: s.ExitCode, StartedAt: s.StartedAt.UTC().Format(time.RFC3339Nano), EndedAt: ended, Detail: s.Detail, CleanupUnconfirmed: s.CleanupUnconfirmed}
+	return ProfileProcessView{ProfileID: s.ProfileID, State: string(s.State), PID: s.PID, ExitCode: s.ExitCode, StartedAt: s.StartedAt.UTC().Format(time.RFC3339Nano), EndedAt: ended, Detail: publicProcessDetail(s), CleanupUnconfirmed: s.CleanupUnconfirmed}
 }
 func (a *App) processManager(s *profiledb.Store) (processService, error) {
 	p := a.processes
@@ -77,11 +77,11 @@ func (a *App) processManager(s *profiledb.Store) (processService, error) {
 func (a *App) StartPreviewProfile(id string, revision uint64) (ProfileProcessView, error) {
 	s, err := a.profileStore()
 	if err != nil {
-		return ProfileProcessView{}, err
+		return ProfileProcessView{}, publicPreviewProcessError(err, errPreviewLaunchUnavailable)
 	}
 	installs, err := a.installStore()
 	if err != nil {
-		return ProfileProcessView{}, err
+		return ProfileProcessView{}, publicPreviewProcessError(err, errPreviewLaunchUnavailable)
 	}
 	verifier, ok := installs.(executableStore)
 	if !ok {
@@ -92,23 +92,23 @@ func (a *App) StartPreviewProfile(id string, revision uint64) (ProfileProcessVie
 	a.profiles.operations.Lock()
 	defer a.profiles.operations.Unlock()
 	if err = ctx.Err(); err != nil {
-		return ProfileProcessView{}, err
+		return ProfileProcessView{}, publicPreviewProcessError(err, errPreviewLaunchUnavailable)
 	}
 	p, err := s.GetProfile(id)
 	if err != nil {
-		return ProfileProcessView{}, err
+		return ProfileProcessView{}, publicPreviewProcessError(err, errPreviewLaunchUnavailable)
 	}
 	if p.Revision != revision {
 		return ProfileProcessView{}, profiledb.ErrStale
 	}
 	kernel, err := familyKernel(string(p.Family))
 	if err != nil {
-		return ProfileProcessView{}, err
+		return ProfileProcessView{}, publicPreviewProcessError(err, errPreviewLaunchUnavailable)
 	}
 	ref := kernels.InstallRef{Kernel: kernel, SHA256: p.KernelDigest}
 	installed, err := verifier.Inspect(ref)
 	if err != nil {
-		return ProfileProcessView{}, err
+		return ProfileProcessView{}, publicPreviewProcessError(err, errPreviewLaunchUnavailable)
 	}
 	if installed.Ref != ref || installed.Tag != p.Version {
 		return ProfileProcessView{}, errors.New("locked release generation no longer matches profile")
@@ -119,15 +119,15 @@ func (a *App) StartPreviewProfile(id string, revision uint64) (ProfileProcessVie
 	}
 	dir, err := s.PrepareDataDir(id, revision)
 	if err != nil {
-		return ProfileProcessView{}, err
+		return ProfileProcessView{}, publicPreviewProcessError(err, errPreviewLaunchUnavailable)
 	}
 	manager, err := a.processManager(s)
 	if err != nil {
-		return ProfileProcessView{}, err
+		return ProfileProcessView{}, publicPreviewProcessError(err, errPreviewLaunchUnavailable)
 	}
 	state, err := manager.Start(ctx, processes.LaunchSpec{ProfileID: id, Family: processes.Family(p.Family), Executable: exe, DataDir: dir})
 	if err != nil {
-		return ProfileProcessView{}, err
+		return ProfileProcessView{}, publicPreviewProcessError(err, errPreviewLaunchUnavailable)
 	}
 	return processView(state), nil
 }
@@ -140,7 +140,7 @@ func (a *App) StopPreviewProfile(id string) error {
 	}
 	ctx, cancel := context.WithTimeout(a.ctx, 15*time.Second)
 	defer cancel()
-	return m.Stop(ctx, id)
+	return publicPreviewProcessError(m.Stop(ctx, id), errPreviewStopUnavailable)
 }
 func (a *App) ListPreviewProcesses() []ProfileProcessView {
 	a.processes.mu.Lock()
@@ -180,11 +180,11 @@ type ProfileRecoveryView struct {
 func (a *App) ListPreviewRecoveries() ([]ProfileRecoveryView, error) {
 	s, err := a.profileStore()
 	if err != nil {
-		return nil, err
+		return nil, publicPreviewProcessError(err, errPreviewRecoveryUnavailable)
 	}
 	rows, err := s.ListProfiles()
 	if err != nil {
-		return nil, err
+		return nil, publicPreviewProcessError(err, errPreviewRecoveryUnavailable)
 	}
 	a.processes.mu.Lock()
 	manager := a.processes.manager
@@ -195,10 +195,17 @@ func (a *App) ListPreviewRecoveries() ([]ProfileRecoveryView, error) {
 			known[v.ProfileID] = v
 		}
 	}
+	if err = a.ctx.Err(); err != nil {
+		return nil, publicPreviewProcessError(err, errPreviewRecoveryUnavailable)
+	}
+	dirs, err := s.PrepareDataDirs(rows)
+	if err != nil {
+		return nil, publicPreviewProcessError(err, errPreviewRecoveryUnavailable)
+	}
 	out := make([]ProfileRecoveryView, 0)
 	for _, p := range rows {
 		if err = a.ctx.Err(); err != nil {
-			return nil, err
+			return nil, publicPreviewProcessError(err, errPreviewRecoveryUnavailable)
 		}
 		if v, ok := known[p.ID]; ok {
 			if v.CleanupUnconfirmed {
@@ -209,12 +216,12 @@ func (a *App) ListPreviewRecoveries() ([]ProfileRecoveryView, error) {
 				continue
 			}
 		}
-		dir, e := s.PrepareDataDir(p.ID, p.Revision)
-		if e != nil {
+		dir, ok := dirs[p.ID]
+		if !ok {
 			out = append(out, ProfileRecoveryView{p.ID, "unknown"})
 			continue
 		}
-		e = processes.CheckManagedProfileRecovery(s.DataRoot(), dir)
+		e := processes.CheckManagedProfileRecovery(s.DataRoot(), dir)
 		if errors.Is(e, processes.ErrRecoveryRequired) {
 			out = append(out, ProfileRecoveryView{p.ID, "required"})
 		} else if e != nil {

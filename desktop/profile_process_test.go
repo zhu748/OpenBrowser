@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -45,14 +46,19 @@ type processFixture struct {
 	stopped  string
 	closed   bool
 	statuses []processes.Status
+	startErr error
+	stopErr  error
 }
 
 func (s *processFixture) Start(ctx context.Context, spec processes.LaunchSpec) (processes.Status, error) {
 	s.calls++
 	s.spec = spec
+	if s.startErr != nil {
+		return processes.Status{}, s.startErr
+	}
 	return processes.Status{ProfileID: spec.ProfileID, Family: spec.Family, State: processes.Running, PID: 123, StartedAt: time.Now()}, nil
 }
-func (s *processFixture) Stop(_ context.Context, id string) error { s.stopped = id; return nil }
+func (s *processFixture) Stop(_ context.Context, id string) error { s.stopped = id; return s.stopErr }
 func (s *processFixture) Shutdown(context.Context) error          { s.closed = true; return nil }
 func (s *processFixture) List() []processes.Status                { return s.statuses }
 func TestPreviewLaunchUsesOnlyPinnedVerifiedPaths(t *testing.T) {
@@ -181,10 +187,117 @@ func TestPreviewLaunchPathRefusalIsPublicAndNeverAdmitsProcess(t *testing.T) {
 }
 func TestPreviewLaunchErrorMappingMatchesOnlyTypedKernelRejection(t *testing.T) {
 	unrelated := errors.New("preview_launch_path_too_long was mentioned in an unrelated diagnostic")
-	if got := publicPreviewLaunchError(unrelated); got != unrelated {
+	if got := publicPreviewLaunchError(unrelated); got != errPreviewLaunchUnavailable {
 		t.Fatal(got)
 	}
 	if got := publicPreviewLaunchError(fmt.Errorf("nested: %w", kernels.ErrLaunchPathTooLong)); got != errPreviewLaunchPathTooLong {
 		t.Fatal(got)
+	}
+}
+
+func TestProcessBindingProjectsOnlyStaticErrorsAndNeverInventsObservation(t *testing.T) {
+	store, e := profiledb.Open(t.TempDir())
+	if e != nil {
+		t.Fatal(e)
+	}
+	a := NewApp(catalogFixture{})
+	a.profiles.store = store
+	defer a.shutdown(context.Background())
+	digest := strings.Repeat("a", 64)
+	p, e := store.CreateProfile(profiledb.ProfileDraft{Name: "Synthetic", Family: profiledb.Chromium, Version: "158.0.0.1", KernelDigest: digest})
+	if e != nil {
+		t.Fatal(e)
+	}
+	f := &executableFixture{
+		profileInstallFixture: profileInstallFixture{installed: kernels.Installed{Ref: kernels.InstallRef{Kernel: kernels.FingerprintChromium, SHA256: digest}, Tag: p.Version}},
+		exe:                   filepath.Join(t.TempDir(), "fixture"),
+	}
+	a.tasks.store = f
+	manager := &processFixture{}
+	a.processes.manager = manager
+	// Distinguish an unknown inspection failure from a known, wrapped
+	// preflight refusal. Neither can enter the process manager.
+	f.err = privatePathFailure()
+	if got, err := a.StartPreviewProfile(p.ID, p.Revision); got != (ProfileProcessView{}) || err != errPreviewLaunchUnavailable || manager.calls != 0 {
+		t.Fatal(got, err, manager.calls)
+	}
+	f.err = nil
+	for _, tt := range []struct{ input, want error }{
+		{privatePathFailure(), errPreviewLaunchUnavailable},
+		{wrappedPrivateFailure(context.Canceled), context.Canceled},
+		{wrappedPrivateFailure(context.DeadlineExceeded), context.DeadlineExceeded},
+		{wrappedPrivateFailure(kernels.ErrIntegrity), kernels.ErrIntegrity},
+		{wrappedPrivateFailure(kernels.ErrLaunchPathTooLong), errPreviewLaunchPathTooLong},
+	} {
+		f.checkedErr = tt.input
+		if got, err := a.StartPreviewProfile(p.ID, p.Revision); got != (ProfileProcessView{}) || err != tt.want || manager.calls != 0 {
+			t.Fatal(got, err, manager.calls)
+		}
+	}
+	f.checkedErr = nil
+	for i, tt := range []struct{ input, want error }{
+		{privatePathFailure(), errPreviewLaunchUnavailable},
+		{wrappedPrivateFailure(processes.ErrBusy), processes.ErrBusy},
+		{wrappedPrivateFailure(processes.ErrLeaseChanged), processes.ErrLeaseChanged},
+		{wrappedPrivateFailure(processes.ErrElevatedBrowserHost), processes.ErrElevatedBrowserHost},
+		{wrappedPrivateFailure(processes.ErrRecoveryRequired), processes.ErrRecoveryRequired},
+		{wrappedPrivateFailure(context.Canceled), context.Canceled},
+		{wrappedPrivateFailure(kernels.ErrLaunchPathTooLong), errPreviewLaunchUnavailable},
+	} {
+		manager.startErr = tt.input
+		if got, err := a.StartPreviewProfile(p.ID, p.Revision); got != (ProfileProcessView{}) || err != tt.want || manager.calls != i+1 {
+			t.Fatal(got, err, manager.calls)
+		}
+	}
+	for _, tt := range []struct{ input, want error }{
+		{privatePathFailure(), errPreviewStopUnavailable},
+		{wrappedPrivateFailure(processes.ErrRecoveryRequired), processes.ErrRecoveryRequired},
+		{wrappedPrivateFailure(context.Canceled), context.Canceled},
+		{wrappedPrivateFailure(context.DeadlineExceeded), context.DeadlineExceeded},
+		{nil, nil},
+	} {
+		manager.stopErr = tt.input
+		if err := a.StopPreviewProfile(p.ID); err != tt.want || manager.stopped != p.ID {
+			t.Fatal(err, manager.stopped)
+		}
+	}
+	// Shutdown cancellation is still exact and admits no additional start.
+	calls := manager.calls
+	a.cancel()
+	if _, err := a.StartPreviewProfile(p.ID, p.Revision); err != context.Canceled || manager.calls != calls {
+		t.Fatal(err, manager.calls)
+	}
+	if rows, err := a.ListPreviewRecoveries(); rows != nil || err != context.Canceled {
+		t.Fatal(rows, err)
+	}
+}
+
+func TestProcessViewPreservesObservedCleanupStatusWithoutRawDetail(t *testing.T) {
+	a := NewApp(catalogFixture{})
+	defer a.shutdown(context.Background())
+	now := time.Now().UTC()
+	status := processes.Status{
+		ProfileID: strings.Repeat("a", 32), State: processes.Failed, PID: 12345, ExitCode: 9,
+		StartedAt: now.Add(-time.Second), EndedAt: now, CleanupUnconfirmed: true,
+		Detail: privatePathFailure().Error(),
+	}
+	manager := &processFixture{statuses: []processes.Status{status}}
+	a.processes.manager = manager
+	rows := a.ListPreviewProcesses()
+	if len(rows) != 1 {
+		t.Fatal(rows)
+	}
+	got := rows[0]
+	if !got.CleanupUnconfirmed || got.State != "failed" || got.PID != status.PID || got.ProfileID != status.ProfileID || got.ExitCode != status.ExitCode || got.StartedAt != status.StartedAt.Format(time.RFC3339Nano) || got.EndedAt != status.EndedAt.Format(time.RFC3339Nano) || got.Detail != processes.ErrRecoveryRequired.Error() {
+		t.Fatal(got)
+	}
+	manager.statuses[0].CleanupUnconfirmed = false
+	ordinary := a.ListPreviewProcesses()
+	if len(ordinary) != 1 || ordinary[0].CleanupUnconfirmed || ordinary[0].State != "failed" || ordinary[0].Detail == "" {
+		t.Fatal(ordinary)
+	}
+	raw, _ := json.Marshal(append(rows, ordinary...))
+	if strings.Contains(string(raw), kernelPrivateFixture) || strings.Contains(string(raw), "/private/") {
+		t.Fatal("private diagnostic escaped process projection")
 	}
 }
