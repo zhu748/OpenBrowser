@@ -1,0 +1,271 @@
+name: Shared verified Camoucat generation (isolated Linux preview)
+
+# Exact one Linux amd64 archive, connected preparation only; runtime is
+# loopback-only in a disposable nonroot namespace. No other browser/OS,
+# user data, account, identity configuration, navigation, or release.
+on:
+  push:
+    branches: ['refactor/wails-go-react']
+    paths:
+      - '.github/workflows/wails-shared-generation.yml'
+      - 'desktop/internal/integration/shared_generation_*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wails-shared-generation-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  isolated-linux:
+    if: github.ref == 'refs/heads/refactor/wails-go-react'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      RUN_ROOT: ${{ github.workspace }}/ob-shared-generation-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - name: Require disposable GitHub-hosted Linux amd64 worker
+        id: runner_guard
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_KIND" == github-hosted && "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 ]]
+          [[ $(id -u) != 0 && $(uname -m) == x86_64 ]]
+          sudo -n true
+          root=$(realpath -m -- "$RUN_ROOT")
+          [[ "$root" == "$RUN_ROOT" ]]
+          case "$root" in /tmp|/tmp/*|/run|/run/*|/var/run|/var/run/*) exit 2;; esac
+          mkdir -m 700 -- "$RUN_ROOT"
+          mkdir -m 700 -- "$RUN_ROOT/bin" "$RUN_ROOT/reports"
+
+      - name: Checkout exact clean preview
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: preview
+          persist-credentials: false
+
+      - name: Verify exact revision and no stored Git authentication
+        id: revisions
+        run: |
+          set -euo pipefail
+          [[ $(git -C preview rev-parse HEAD) == "$GITHUB_SHA" ]]
+          [[ -z $(git -C preview status --porcelain) ]]
+          if git -C preview config --local --get-regexp '^(http\..*\.extraheader|credential\..*)$' >/dev/null; then
+            echo 'Unexpected checkout authentication config; stop' >&2
+            exit 2
+          fi
+
+      - name: Prepare Go toolchain
+        id: go_setup
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: preview/desktop/go.mod
+          cache: false
+
+      - name: Prepare native runtime and private namespace prerequisites while connected
+        id: prerequisites
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth dbus-x11 libgtk-3-0t64 libnss3 libgbm1 libasound2t64 iproute2 util-linux
+          for cmd in unshare setpriv ip dbus-run-session xvfb-run Xvfb; do command -v "$cmd" >/dev/null; done
+
+      - name: Run synthetic contract tests and precompile exact clean test binary
+        id: test_build
+        working-directory: preview/desktop
+        run: |
+          set -euo pipefail
+          go test -race -count=1 -run '^TestSharedGeneration' ./internal/integration
+          go vet ./internal/integration
+          bash -n internal/integration/shared_generation_namespace.sh
+          /usr/bin/python3 internal/integration/shared_generation_report_test.py
+          [[ -z $(git status --porcelain) ]]
+          go test -c -buildvcs=true -o "$RUN_ROOT/bin/shared-generation.test" ./internal/integration
+          [[ -z $(git status --porcelain) ]]
+
+      - name: Conservative disposable preparation free-space gate
+        id: disk_gate
+        run: |
+          set -euo pipefail
+          available=$(df -Pk -- "$RUN_ROOT" | awk 'END {print $4}')
+          [[ "$available" =~ ^[0-9]+$ && "$available" -ge $((16*1024*1024)) ]] || {
+            echo 'Insufficient disposable free space for verified archive + private scratch + expanded exact tree.' >&2
+            exit 2
+          }
+
+      - name: Connected preparation only, verify one exact official test-only beta archive
+        id: preparation
+        timeout-minutes: 25
+        env:
+          OPENBROWSER_SHARED_GEN_PREPARE: '1'
+          OPENBROWSER_SHARED_GEN_ALLOW_PINNED_BETA: '1'
+          OPENBROWSER_SHARED_GEN_ROOT: ${{ env.RUN_ROOT }}/prepared
+          OPENBROWSER_SHARED_GEN_REPORT: ${{ env.RUN_ROOT }}/reports
+          OPENBROWSER_SHARED_GEN_COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          # This test may download only the exact pinned release through the
+          # official catalog/cache/installer. It cannot start a browser.
+          "$RUN_ROOT/bin/shared-generation.test" -test.run '^TestPrepareSharedGeneration$' \
+            -test.count=1 -test.timeout=22m -test.v
+
+      - name: Launch only two synthetic managed profiles under isolated runtime guard
+        id: runtime
+        timeout-minutes: 7
+        run: |
+          set -euo pipefail
+          # No inherited app/credential environment, no Go compiler or
+          # downloads inside isolation, no connected fallback. The fixed
+          # runtime test verifies actual namespace state before any launch.
+          timeout --kill-after=15s 6m bash preview/desktop/internal/integration/shared_generation_namespace.sh \
+            "$RUN_ROOT" "$GITHUB_SHA"
+
+      - name: Finalize sanitized shared-generation receipt even if a gate failed
+        if: always() && runner.environment == 'github-hosted'
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+          RUNNER_GATE: ${{ steps.runner_guard.outcome }}
+          CHECKOUT: ${{ steps.checkout.outcome }}
+          REVISIONS: ${{ steps.revisions.outcome }}
+          GO_SETUP: ${{ steps.go_setup.outcome }}
+          PREREQUISITES: ${{ steps.prerequisites.outcome }}
+          TEST_BUILD: ${{ steps.test_build.outcome }}
+          DISK_GATE: ${{ steps.disk_gate.outcome }}
+          PREPARATION: ${{ steps.preparation.outcome }}
+          RUNTIME: ${{ steps.runtime.outcome }}
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 - <<'PY'
+          import hashlib, json, os, re
+          from pathlib import Path
+
+          root = Path(os.environ['RUN_ROOT'])
+          workspace = Path(os.environ['GITHUB_WORKSPACE']).resolve()
+          if (root.is_symlink() or not root.resolve().is_relative_to(workspace)
+                  or root.parent.resolve() != workspace or not root.name.startswith('ob-shared-generation-')):
+              raise SystemExit('refusing unexpected report workspace')
+          gates = {k.lower(): os.environ.get(k, 'skipped') for k in (
+              'RUNNER_GATE','CHECKOUT','REVISIONS','GO_SETUP','PREREQUISITES','TEST_BUILD',
+              'DISK_GATE','PREPARATION','RUNTIME')}
+          target = {'kernel':'camoucat', 'tag':'v159.0-beta.54', 'os':'linux', 'arch':'amd64',
+                    'assetName':'camoucat-159.0-beta.54-lin.x86_64.zip', 'assetBytes':1736981392,
+                    'archiveSha256':'120c0be0073fb6918fd4af8b0c643cc43454146e39546c59b9b2ae41881e4336',
+                    'treeSha256':'714a52225b64f06c3728dca4e7ca0ce5fcfe737cb531b58f3f4852d1f2b2ef22',
+                    'testOnlyPrerelease':True}
+          prep_steps = ['disposable_storage_and_capacity','exact_official_release_selected',
+                        'verified_immutable_install','exact_tree_reverified','prepared_receipt_written']
+          runtime_steps = [
+              'isolation_preflight','artifact_and_profiles_verified','start_a','start_b',
+              'initial_distinct_owned_processes','initial_both_live','initial_browser_directory_entries',
+              'initial_active_leases','stop_a','a_stopped_lease_verified','b_unaffected_by_a_stop',
+              'restart_a_same_pin_and_directory','restart_distinct_owned_processes','restart_both_live',
+              'restart_browser_directory_entries','restart_active_leases','stop_b','b_stopped_lease_verified',
+              'a_unaffected_by_b_stop','stop_a_final','both_stopped_leases_verified',
+              'kernel_tree_and_profile_pins_unchanged','owned_shutdown','isolation_postflight','profile_store_closed']
+          allowed_diagnostic = {
+              'sandbox_unavailable','sandbox_helper_misconfigured','namespace_restricted',
+              'root_execution_rejected','display_unavailable','runtime_dependency_missing',
+              'profile_in_use','disk_full','memory_exhausted','permission_restricted','fatal_check'}
+          commit = os.environ['GITHUB_SHA']
+          binary_sha = None
+          binary = root / 'bin' / 'shared-generation.test'
+          if not binary.parent.is_symlink() and not binary.is_symlink() and binary.is_file():
+              try:
+                  if 0 < binary.stat().st_size <= 256 * 1024**2:
+                      with binary.open('rb') as f:
+                          binary_sha = hashlib.file_digest(f,'sha256').hexdigest()
+              except OSError:
+                  pass
+
+          def read_report(name, schema, phases, success, runtime=False):
+              # Accept only the fixed public evidence model. Unknown fields,
+              # raw errors/paths/PIDs, or malformed data are never exported.
+              path = root / 'reports' / name
+              common = {'schema','status','identity','phases','failurePhase'}
+              extra = {'profilesMaximum','runtimeNetworkIsolated','diagnostics'} if runtime else set()
+              try:
+                  if path.parent.is_symlink() or path.is_symlink() or not path.is_file() or path.stat().st_size > 128*1024:
+                      return None
+                  with path.open(encoding='utf-8') as file:
+                      r = json.load(file, parse_constant=lambda _: (_ for _ in ()).throw(ValueError()))
+                  if not isinstance(r,dict) or set(r)-common-extra or r.get('schema')!=schema or r.get('status') not in ('incomplete',success):
+                      return None
+                  identity = r['identity']
+                  if identity != {'commit':commit,'testBinarySha256':binary_sha,'target':target} or not isinstance(binary_sha,str) or not re.fullmatch(r'[a-f0-9]{64}',binary_sha):
+                      return None
+                  rows=r['phases']
+                  if not isinstance(rows,list) or len(rows)>len(phases) or len({p['name'] for p in rows})!=len(rows):
+                      return None
+                  for p in rows:
+                      if set(p)!={'name','passed','durationMs'} or p['name'] not in phases or type(p['passed']) is not bool or type(p['durationMs']) is not int or not 0<=p['durationMs']<=26*60*1000:
+                          return None
+                  if 'failurePhase' in r and r['failurePhase'] not in phases:
+                      return None
+                  if runtime:
+                      if type(r.get('profilesMaximum')) is not int or r['profilesMaximum']!=2 or type(r.get('runtimeNetworkIsolated',False)) is not bool:
+                          return None
+                      diagnostics=r.get('diagnostics',[])
+                      if not isinstance(diagnostics,list) or len(diagnostics)>2:
+                          return None
+                      labels=set()
+                      for d in diagnostics:
+                          if set(d)!={'profile','codes','stderrBytes','signal','truncated','drainIncomplete'} or d['profile'] not in ('A','B') or d['profile'] in labels:
+                              return None
+                          labels.add(d['profile'])
+                          if (d['codes'] is not None and (not isinstance(d['codes'],list) or len(d['codes'])>len(allowed_diagnostic) or any(c not in allowed_diagnostic for c in d['codes']))) or type(d['stderrBytes']) is not int or not 0<=d['stderrBytes']<2**64 or type(d['signal']) is not int or not 0<=d['signal']<=128 or type(d['truncated']) is not bool or type(d['drainIncomplete']) is not bool:
+                              return None
+                  if r['status']==success:
+                      if ([p['name'] for p in rows]!=phases or any(not p['passed'] for p in rows)
+                              or 'failurePhase' in r or (runtime and r.get('runtimeNetworkIsolated') is not True)):
+                          return None
+                      if runtime:
+                          durations={p['name']:p['durationMs'] for p in rows}
+                          if any(durations[name]<minimum for name,minimum in (
+                              ('initial_both_live',7000),('restart_both_live',7000),
+                              ('b_unaffected_by_a_stop',2000),('a_unaffected_by_b_stop',2000))):
+                              return None
+                  return r
+              except (OSError, UnicodeError, TypeError, ValueError, KeyError, AttributeError):
+                  return None
+
+          prep = read_report('shared-prep.json','ob-shared-generation-prep-v1',prep_steps,'verified')
+          runtime = read_report('shared-runtime.json','ob-shared-generation-runtime-v1',runtime_steps,'succeeded',True)
+          all_gates = all(v=='success' for v in gates.values())
+          success = (all_gates and prep is not None and prep['status']=='verified'
+                     and runtime is not None and runtime['status']=='succeeded')
+          result = {'schema':'ob-shared-generation-ci-v1', 'status':'succeeded' if success else 'incomplete',
+                    'target':target, 'previewRequestedCommit':commit, 'testBinarySha256':binary_sha,
+                    'gates':gates, 'prepare':prep, 'runtime':runtime,
+                    'runner':os.environ['RUNNER_KIND'], 'runnerImage':os.environ.get('ImageOS',''),
+                    'runnerImageVersion':os.environ.get('ImageVersion',''),
+                    'limitations':['Local process/data-directory ownership and immutable generation only; no browser content, identity/session/cookie behavior, fingerprint, performance, UI parity or long-run guarantee.',
+                                   'Ordinary native sandbox preserved; no other engine/OS, no connected runtime fallback.',
+                                   'Normal bounded Stop API and confirmed owned cleanup; does not assert signal-only graceful exit.']}
+          if not success:
+              result['error']='No complete isolated shared-generation lifecycle receipt; inspect preparation/runtime gates and safe phase observations.'
+          root.mkdir(mode=0o700,exist_ok=True)
+          dest=root/'upload'
+          dest.mkdir(mode=0o700)
+          with (dest/'shared-generation.json').open('x',encoding='utf-8') as f:
+              json.dump(result,f,ensure_ascii=False,indent=2,allow_nan=False)
+              f.write('\n')
+          if all_gates and not success:
+              raise SystemExit('shared-generation workflow did not produce a complete validated receipt')
+          PY
+
+      - name: Upload only sanitized shared-generation receipt
+        if: always() && runner.environment == 'github-hosted'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: openbrowser-isolated-shared-generation-camoucat-linux-x64
+          path: ${{ env.RUN_ROOT }}/upload/shared-generation.json
+          retention-days: 14
+          if-no-files-found: error
