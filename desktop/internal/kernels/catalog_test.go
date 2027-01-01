@@ -131,3 +131,21 @@ func TestCatalogErrorsAreNotEmptySuccess(t *testing.T) {
 		t.Fatal("unknown source accepted")
 	}
 }
+
+func TestCatalogDoesNotOfferUndownloadableOversizeAsset(t *testing.T) {
+	id := FingerprintChromium
+	repo, _ := repository(id)
+	tag := "158.0.8127.107"
+	r := sample(id, tag, "ungoogled-chromium-"+tag+"-1-x86_64_linux.tar.xz", 1)
+	r.Assets[0].Size = maxAssetBytes + 1
+	if _, ok := selectVersion(id, repo, Platform{"linux", "amd64"}, r); ok {
+		t.Fatal("oversized archive offered")
+	}
+	fallback := sample(id, tag, "ungoogled-chromium-"+tag+"-1-x86_64.AppImage", 2).Assets[0]
+	fallback.Size = maxAssetBytes
+	r.Assets = append(r.Assets, fallback)
+	v, ok := selectVersion(id, repo, Platform{"linux", "amd64"}, r)
+	if !ok || v.Asset.ID != fallback.ID || v.Asset.Size != maxAssetBytes {
+		t.Fatal("oversized preferred archive shadowed valid alternative")
+	}
+}

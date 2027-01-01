@@ -140,7 +140,7 @@ func selectVersion(id KernelID, repo string, p Platform, r release) (Version, bo
 	ambiguous := false
 	for _, a := range r.Assets {
 		f := formatFor(id, r.Tag, a.Name, p)
-		if f == "" || a.State != "uploaded" || a.ID <= 0 || a.Size <= 0 || !shaDigest.MatchString(a.Digest) || a.URL != expectedURL(repo, r.Tag, a.Name) {
+		if f == "" || a.State != "uploaded" || a.ID <= 0 || a.Size <= 0 || a.Size > maxAssetBytes || !shaDigest.MatchString(a.Digest) || a.URL != expectedURL(repo, r.Tag, a.Name) {
 			continue
 		}
 		if rankedFormat(f) > rankedFormat(best.Format) {
