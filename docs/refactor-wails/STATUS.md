@@ -1,28 +1,28 @@
 # OpenBrowser Wails/React/Go migration status
 
 - Baseline: `main` at `229d6b4c08a5bb81076f5db9eed0b0a7a3cd207d`; clean fresh clone; independent branch `refactor/wails-go-react`. Legacy entry points are unchanged; new code is under `desktop/`.
-- Current stage: baseline audit and independent, testable migration slices; not a completed replacement or a release candidate.
+- Current stage: 99 synchronized commits at the 17:46 UTC preview checkpoint; several independent migration slices and native UI/process/installer gates are verified, but this is not a complete replacement or release candidate. Latest results are recorded at the bottom of this log.
 - Legacy default entry: `Browserapp/npm start` → `rebuild:ui` → Electron main.js → default Vue workbench. `start:source` is the alternate source renderer, not UI parity evidence. `docs/rebuild/CHANNEL-MAP.md`, `CHANNEL-INVENTORY.json`, `ADAPTER-MAP.json` and historic screenshots are inputs, not current test results.
 - Legacy storage: legacy SQLite and WAL/SHM, state storage, and encrypted dual-slot preferences; never use experimental code on the live user data directory. Explicit export import is only a first migration slice.
-- Wails is pinned to v2.17.8 (requires Go 1.26+); Node is for building React, not for the new app runtime. Go 1.27.5 toolchain installed from go.dev with published SHA-256 checked. Native Linux host presently lacks GTK3/WebKitGTK development packages; Windows execution has not been verified. Existing `/usr/bin/go` is unrelated; use the installed Go toolchain.
+- Wails is pinned to v2.17.8 (requires Go 1.26+); Node is for building React, not for the new app runtime. Go 1.27.5 toolchain installed from go.dev with published SHA-256 checked. Local cloud host still lacks native desktop packages; GitHub-hosted Windows/Ubuntu native previews, actual screenshot comparison and an earlier Windows preview installer have succeeded. Newest 99-commit native jobs are in progress. Existing `/usr/bin/go` is unrelated; use the installed Go toolchain.
 - Keep the old application and users' data intact. Do not replace `main` or release formal installers until all applicable acceptance gates are actually tested.
 
 ## Work slices
 
 | Slice | State |
 | --- | --- |
-| Audit old backend, routes, data, automation, packaging | In progress |
-| Reproduce old workbench and screenshot baseline | In progress |
-| Wails scaffold / host-bound catalog binding | In progress |
-| Official, platform-filtered release catalog with verified digests | In progress |
-| React vertical migration (kernel list only) | In progress |
-| Explicit encrypted legacy-export migration with tests | In progress |
-| Local browser process supervision with tests | In progress |
-| Full legacy UI/features, installation transactions, migrations, performance/long-run comparison, Windows installer actual run | Pending |
+| Audit old backend, routes, data, automation, packaging | Core audit established; ongoing concrete safe integrity fixes |
+| Reproduce old workbench and screenshot baseline | 80 exact old screenshots; 36/36 latest native comparison passed |
+| Wails scaffold / host-bound catalog binding | Implemented and tested, further safe features in progress |
+| Official, platform-filtered release catalog with verified digests | Implemented; actual official archive extraction/verification, bounded parser review continues |
+| React vertical migration (9 native screenshot-tested routes, 10th disabled local API capture planned) | Implemented partial preview, 136 React tests at 99 checkpoint |
+| Explicit encrypted legacy-export migration and offline SQLite dry-run | Tested synthetic first slice; no full user data import/application |
+| Local browser process supervision with tests | Real smoke on eligible platform/kernel pairs; further isolated lifecycle tests pending |
+| Full supported safe UI/features, migration, performance/long-run comparison | Partial; earlier native Windows installer passed, paired perf blocked on legacy sandbox, no overall parity claim |
 
 The experimental application contains no unverified success simulations. Unsupported or unfinished operations must be explicitly unavailable, and no runtime launch may accept arbitrary renderer-controlled executable paths or browser flags. No anti-abuse circumvention or third-party authentication bypass is a migration goal.
 
-## Checkpoint 2027-01-01
+## Historical first checkpoint 2027-01-01 (not current status)
 
 - Legacy Electron dependencies and default Workbench build succeeded in isolated checkout. Actual launch blocked before first window by ProcessSingleton socket permission; zero new screenshots. See `desktop/frontend/evidence/legacy-baseline.md`; 41/41 legacy storage/transaction regression checks passed using synthetic data.
 - React kernel catalog slice: production Vite build and type check, four catalog unit tests, two built-HTML DOM interaction tests passed. Native Wails binding generation ran successfully; preview now imports generated JS/types. It explicitly disables unimplemented actions and cannot represent complete UI parity.
