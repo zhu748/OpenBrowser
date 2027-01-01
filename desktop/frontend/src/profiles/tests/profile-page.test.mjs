@@ -420,3 +420,18 @@ test('A path refusal belongs to its exact selected kernel generation and is hidd
   await until(()=>u.root.textContent.includes('158.0.8127.107')&&u.buttons().some(b=>b.textContent==='Open Profile'));
   assert.doesNotMatch(u.query('.ob-rec-process-status').textContent,/Launch blocked/);assert.equal(calls,1);
 });
+
+test('Project search stays in compact header, persistent preview notices remain below data and process errors stay above it',async t=>{
+  const other={id:id(502),name:'Another local group',revision:1};let markerFails=false,reads=0;
+  const binding={ListProfiles:async()=>[makeProfile(1)],ListGroups:async()=>{reads++;return [group,other]},ListPreviewProcesses:async()=>[],ListPreviewRecoveries:async()=>{if(markerFails)throw Error('/private/marker');return []},StartPreviewProfile:async()=>{throw Error('unexpected')},StopPreviewProfile:async()=>{throw Error('unexpected')},CreatePreviewGroup:async()=>{throw Error('unexpected')}};
+  const u=setup(t,{section:'groups',locale:'en',binding});await until(()=>u.query('tbody')?.children.length===2);
+  assert(u.query('.ob-rec-group-header .ob-rec-group-search input'));assert.equal(u.query('.ob-rec-toolbar'),null);
+  const scrolling=u.query('.ob-rec-table-scroll'),advisories=u.query('.ob-rec-advisories'),footer=u.query('.ob-rec-footer');
+  assert.equal(scrolling.nextElementSibling,advisories);assert.equal(advisories.nextElementSibling,footer);assert(advisories.querySelector('[role=note]'));
+  setInput(u.query('.ob-rec-group-search input'),'Another local');await until(()=>u.query('tbody')?.children.length===1);assert.match(u.query('tbody').textContent,/Another local group/);assert.equal(reads,1);
+  u.open({section:'profiles',locale:'en',binding});await until(()=>u.query('.ob-rec-toolbar')&&u.query('.ob-rec-advisories .ob-rec-process-notice'));
+  assert.equal(u.query('.ob-rec-table-scroll').nextElementSibling,u.query('.ob-rec-advisories'));assert.equal(u.query('.ob-rec-advisories').nextElementSibling,u.query('.ob-rec-footer'));
+  assert.match(u.query('.ob-rec-advisories [role=note]').textContent,/preview/i);assert(u.buttons().find(b=>b.textContent==='Refresh process status'));
+  markerFails=true;u.buttons().find(b=>b.textContent==='Refresh process status').click();await until(()=>u.query('[role=alert]'));
+  assert(u.query('[role=alert]').compareDocumentPosition(u.query('.ob-rec-table-scroll'))&4,'recovery alert precedes scrollable data');assert.doesNotMatch(u.root.innerHTML,/private\/marker/);
+});

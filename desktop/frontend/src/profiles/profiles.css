@@ -31,7 +31,10 @@
 .ob-rec-tabs h1,.ob-rec-group-header h1{font-size:14px;line-height:16px;font-weight:700;margin:0}
 .ob-rec-tabs h1{align-self:stretch;display:flex;align-items:center;border-bottom:2px solid var(--ob-blue);padding:10px 8px}
 .ob-rec-tab{background:transparent;border:none;padding:14px 8px;font-size:12px!important}
-.ob-rec-group-header h1{margin-right:auto;padding:12px 0}
+.ob-rec-group-header h1{margin-inline-end:auto;padding:12px 0}
+.ob-rec-group-search{margin:0;display:flex;align-items:center;min-width:0;max-width:100%}
+.ob-rec-group-search .ob-rec-search{max-width:100%}
+.ob-rec-group-search .ob-rec-search input{max-width:40vw}
 .ob-rec-toolbar{margin:0;min-height:51px;padding:10px 24px;border-bottom:1px solid var(--ob-line);display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .ob-rec-btn,.ob-rec-footer select,.ob-rec-filter select,.ob-rec-search{border:1px solid var(--ob-border);border-radius:4px;background:var(--ob-panel);min-height:26px;display:inline-flex;align-items:center;justify-content:center;gap:4px;padding:3px 8px;white-space:nowrap}
 .ob-rec-btn:not(:disabled):hover{background:var(--ob-hover)}
@@ -42,8 +45,13 @@
 .ob-rec-search input{border:0;background:transparent;min-width:0;width:144px;padding:0}
 .ob-rec-filter{display:flex;gap:8px;align-items:center;color:var(--ob-muted);border-left:1px solid var(--ob-line);padding-left:8px}
 .ob-rec-filter select{color:var(--ob-fg);max-width:220px}
+/* Explicit control heights prevent a system WebView native select from
+   stretching the legacy 51px toolbar or 42px pager at normal viewport. */
+.ob-rec-toolbar :is(.ob-rec-btn,.ob-rec-search,select),.ob-rec-group-header :is(.ob-rec-btn,.ob-rec-search),.ob-rec-footer :is(.ob-rec-btn,select){height:26px;min-height:26px}
 .ob-rec-right{margin-inline-start:auto}
 .ob-rec-notice{color:var(--ob-muted);font-size:12px;margin:0;padding:3px 24px;border-bottom:1px solid var(--ob-line)}
+.ob-rec-advisories{flex:none;border-top:1px solid var(--ob-line)}
+.ob-rec-advisories .ob-rec-notice:last-child{border-bottom:0}
 .ob-rec-table-scroll{flex:1;min-height:230px;position:relative;overflow:auto;display:flex;flex-direction:column}
 .ob-rec-table{width:100%;border-collapse:collapse;text-align:left;table-layout:auto}
 .ob-rec-table thead{background:var(--ob-header)}

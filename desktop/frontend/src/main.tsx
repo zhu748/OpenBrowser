@@ -88,16 +88,17 @@ function Preview(){
   const [mutationBusy,setMutationBusy]=useState(false);
   const [proxyBusy,setProxyBusy]=useState(false),[extensionBusy,setExtensionBusy]=useState(false),[migrationBusy,setMigrationBusy]=useState(false),[accountBusy,setAccountBusy]=useState(false),[templateBusy,setTemplateBusy]=useState(false);
   const [lastRecordsSection,setLastRecordsSection]=useState<'profiles'|'groups'>('profiles');
-  const [visitedRecords,setVisitedRecords]=useState(true);
+  const [visitedAppearance,setVisitedAppearance]=useState(false);
   const [createProfileRequest,setCreateProfileRequest]=useState(0);
   const [stats,setStats]=useState<ShellStats>({});
-  const navigate=(next:Section)=>{if(next==='profiles'||next==='groups'){setVisitedRecords(true);setLastRecordsSection(next)};setSection(next)};
+  const recordsActive=section==='profiles'||section==='groups';
+  const navigate=(next:Section)=>{if(next==='profiles'||next==='groups')setLastRecordsSection(next);if(next==='appearance')setVisitedAppearance(true);setSection(next)};
   const createProfile=profileBinding?.CreatePreviewProfile&&profileBinding.ListInstalledKernels?()=>{navigate('profiles');setCreateProfileRequest(n=>n+1)}:undefined;
   return <WorkbenchShell section={section} locale={appearance.locale} theme={appearance.theme} onNavigate={navigate} navigationDisabled={mutationBusy||proxyBusy||extensionBusy||migrationBusy||accountBusy||templateBusy||appearance.phase==='saving'||api.busy} stats={stats} onCreateProfile={createProfile}>
     <div className="source-page-root preview-panel" hidden={section!=='kernels'}><KernelPage binding={binding} t={t}/></div>
-    {visitedRecords&&<div className="preview-panel" hidden={section!=='profiles'&&section!=='groups'}><ProfileGroupPage section={lastRecordsSection} binding={profileBinding} locale={lang} onMutationBusyChange={setMutationBusy} createProfileRequest={createProfileRequest} onStats={setStats}/></div>}
-    <div className="preview-panel" hidden={section!=='appearance'}><AppearanceSettings controller={appearance}/></div>
-    <div className="preview-panel" hidden={section!=='localapi'}><LocalAPISettings controller={api} locale={appearance.locale}/></div>
+    <div className="preview-panel" hidden={!recordsActive}><ProfileGroupPage active={recordsActive} section={lastRecordsSection} binding={profileBinding} locale={lang} onMutationBusyChange={setMutationBusy} createProfileRequest={createProfileRequest} onStats={setStats}/></div>
+    {visitedAppearance&&<div className="preview-panel" hidden={section!=='appearance'}><AppearanceSettings controller={appearance}/></div>}
+    {section==='localapi'&&<div className="preview-panel"><LocalAPISettings controller={api} locale={appearance.locale}/></div>}
     {section==='proxies'&&<div className="preview-panel"><ProxyPage binding={proxyBinding} locale={lang} onMutationBusyChange={setProxyBusy}/></div>}
     {section==='extensions'&&<div className="preview-panel"><ExtensionPage binding={extensionBinding} locale={lang} onMutationBusyChange={setExtensionBusy}/></div>}
     {section==='migration'&&<div className="preview-panel"><MigrationPage binding={migrationBinding} locale={lang} onBusyChange={setMigrationBusy}/></div>}
