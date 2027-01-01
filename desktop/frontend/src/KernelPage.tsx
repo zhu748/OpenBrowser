@@ -3,6 +3,8 @@ import { initial, kernelIDs, readCatalog, reducer, type Kernel, type Version } f
 import { isActive, isVerified, rowKey, type KernelBinding } from './kernelInstall';
 import { useKernelInstall } from './useKernelInstall';
 import { installStrings } from './installStrings';
+import { checkKernelUpdate } from './kernelUpdates';
+import { kernelUpdateStrings } from './kernelUpdateStrings';
 import { KernelCapabilitiesPanel } from './KernelCapabilitiesPanel';
 import type { Strings } from './strings';
 
@@ -39,6 +41,8 @@ export function KernelPage({binding,t}:{binding?:KernelBinding;t:Strings}) {
   const confirm=()=>{if(!canInstall||!selected||confirmation!==selected)return;setConfirmation(null);void inst.begin(selected,true);};
   const installLabel=selectedInstalled?k.installedMatch:uncertain?k.unknown:sameJob&&job.status?.state==='cancelled'?k.resume:sameJob&&job.status?.state==='failed'?k.retry:t.install;
   const all=inventory.rows,counts=kernelIDs.map(id=>all?.filter(r=>r.kernel===id).length);
+  const update=m.state==='ready'&&all&&!inventory.pending&&!inventory.failed?checkKernelUpdate(m.family,m.rows,all):null;
+  const updateText=kernelUpdateStrings(t);
   const verifiedCounts=kernelIDs.map(id=>all?.filter(r=>r.kernel===id&&r.state==='verified').length);
   const installStatus=job.status;
   const active=isActive(installStatus);
@@ -92,6 +96,10 @@ export function KernelPage({binding,t}:{binding?:KernelBinding;t:Strings}) {
         <div className="km-field-action-align"><button className="km-btn km-btn-primary" disabled={!canInstall} onClick={begin}>{installLabel}</button></div></div>
         {confirmation&&<div className="km-confirm-bar" role="group" aria-label={k.preConfirm}><span className="km-confirm-text">{k.preConfirm} ({confirmation.tag})</span><button className="km-btn km-btn-secondary km-btn-sm" onClick={()=>setConfirmation(null)}>{k.cancelConfirmation}</button><button className="km-btn km-btn-primary km-btn-sm" disabled={!canInstall} onClick={confirm}>{k.confirm}</button></div>}
         {m.state==='ready'&&<p className="km-meta-hint" role="status">{m.rows.length ? t.count+': '+m.rows.length : t.none}</p>}
+        {update&&<div className="km-meta-hint" role="status" data-kernel-update={update.kind}>
+          {updateText[update.kind]} {update.tag}
+          {update.kind==='available'&&update.tag!==m.selected&&<button className="km-btn km-btn-secondary km-btn-sm" onClick={()=>{setConfirmation(null);dispatch({type:'select',tag:update.tag});}}>{updateText.select}</button>}
+        </div>}
         {noHost&&<p className="km-inline-alert" role="status">{t.host}</p>}{m.state==='error'&&<p className="km-inline-alert" role="alert">{t.failed}: {m.error}</p>}
       </div></section>
       <section className="km-card" aria-labelledby="local-title"><div className="km-card-header km-card-header-stack"><h2 id="local-title">{t.local}</h2><p className="km-card-desc">{t.localDesc}</p></div><div className="km-form-body"><div className="km-field"><label className="km-field-label" htmlFor="km-custom-path">{t.path}</label><input id="km-custom-path" className="km-input" placeholder={t.placeholder} {...disabled}/></div><div className="km-local-actions"><button className="km-btn km-btn-secondary" {...disabled}>{t.choose}</button><button className="km-btn km-btn-primary" {...disabled}>{t.use}</button></div></div></section>

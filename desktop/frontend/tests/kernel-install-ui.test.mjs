@@ -152,3 +152,24 @@ test('Compatibility looks up exact selected verified generation only on explicit
   assert.doesNotMatch(u.find('.km-capability-panel').textContent,/Static review exists/);
   assert.equal(calls.length,2);
 });
+
+test('manual update indicator chooses stable over newer-published backport; checking or selecting never installs',async t=>{
+  const older=row('149.0.5.0'), newer={...row('151.0.0.0'),asset:{...row().asset,sha256:'e'.repeat(64)}};
+  let starts=0,failInventory=false;
+  const u=await open(t,{ListKernelVersions:async()=>[older,newer],ListInstalledKernels:async()=>{
+    if(failInventory)throw new Error('fixture inventory offline');
+    return [history('150.0.0.0','verified')];
+  },BeginKernelInstall:async()=>{starts++;throw Error('Unexpected')},GetKernelInstallStatus(){throw Error('Unexpected')},CancelKernelInstall(){throw Error('Unexpected')}});
+  await until(()=>u.root.querySelectorAll('.km-row').length===1);
+  assert.equal(u.find('[data-kernel-update]'),null);
+  u.button('Get available versions').click();
+  await until(()=>u.find('[data-kernel-update="available"]'));
+  assert.match(u.find('[data-kernel-update]').textContent,/151\.0\.0\.0/);
+  assert.equal(u.find('#km-version-select').value,older.tag);
+  u.button('Select update').click();
+  await until(()=>u.find('#km-version-select').value===newer.tag);
+  assert.equal(starts,0);
+  failInventory=true;u.button('Refresh').click();
+  await until(()=>u.find('.km-inline-alert')&&u.find('[data-kernel-update]')===null);
+  assert.equal(starts,0);
+});
