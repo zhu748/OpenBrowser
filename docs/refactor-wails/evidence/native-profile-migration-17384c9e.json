@@ -1,0 +1,101 @@
+{
+  "schema": "ob-native-profile-migration-v1",
+  "commit": "17384c9eeea7c8b6ef01caeef1a6d757fefed018",
+  "status": "incomplete",
+  "nativeOutcome": "failure",
+  "phases": [
+    {
+      "name": "native_prerequisites",
+      "passed": true,
+      "durationMs": 107
+    },
+    {
+      "name": "synthetic_snapshot_and_stage",
+      "passed": true,
+      "durationMs": 60
+    },
+    {
+      "name": "exact_official_installed_generation",
+      "passed": true,
+      "durationMs": 21387
+    },
+    {
+      "name": "initial_empty_preview",
+      "passed": true,
+      "durationMs": 2095
+    },
+    {
+      "name": "native_snapshot_readonly_review",
+      "passed": true,
+      "durationMs": 3703
+    },
+    {
+      "name": "first_exact_mapping_and_cancel_no_write",
+      "passed": false,
+      "durationMs": 1662
+    }
+  ],
+  "scope": "one reviewed synthetic metadata row -> unique empty profile only",
+  "limits": [
+    "Exact official Linux x64 stable Chromium 158.0.8127.107 installed/verified, never intentionally launched.",
+    "No legacy browser content, credentials, identity, full migration or other OS proof.",
+    "Private X11/DBus/HOME; no external navigation; network namespace not asserted."
+  ],
+  "appSha256": "4440779f8249983f2f235370b90cf0eb327ccd8f4ef9f2c98e4b4bc84fb0c4ee",
+  "settingsFixtureSHA256": "c1ecbbb335d60fa202385cfcd53bda05995bfa3a9eb31bb79180cea6e054527b",
+  "cliSHA256": "a70b3e87987b76749e2967b1b0af25bd85a7bdf6b04ca48ace5c3216007a7f44",
+  "kernelFixtureSHA256": "98a4fe4b5995b2207a90d0e798700b210b54bc8cb3d5a282f5a5e6fc5ea7fb12",
+  "sourceSHA256": "c518dcfc63eb068759a6b3cdfd310bc43fc7e35aea76a83e3512fa2b16e3abad",
+  "planSHA256": "6d8abcba19f9e2da432afc65b883e537689171dc781def371f820f7e9c78724f",
+  "syntheticSourceFileCount": 3,
+  "kernelInstall": {
+    "schema": "ob-native-profile-kernel-fixture-v1",
+    "status": "verified",
+    "mode": "install",
+    "kernel": "fingerprint-chromium",
+    "tag": "158.0.8127.107",
+    "archiveSHA256": "c2a1f0aae7e04b66a9e3603275399a15c56fc701658fd9a563e0e075c8050963",
+    "treeSHA256": "c296e527fd6a53647aa75ab3c13acc7d7225f883c63f7265e367e7388b2c750d",
+    "assetBytes": 167293320,
+    "verifiedInventoryCount": 1,
+    "browserLaunch": false
+  },
+  "chooserSelectionProofs": [
+    {
+      "sameOwnedModal": true,
+      "activeWindowMatches": true,
+      "homeSelected": true,
+      "filesTableFound": true,
+      "nameColumnFound": true,
+      "parentMarkerFound": true,
+      "snapshotRowFound": true,
+      "stageRowFound": true,
+      "sourceRowFound": true,
+      "targetRowProven": true,
+      "exactSelectionReadback": true,
+      "exactNativeEntryReadback": true,
+      "entryBoundBeforeSelection": true,
+      "sameEntryReadback": true,
+      "showLocationFound": true,
+      "showLocationAttempted": true,
+      "selectionAttempted": true,
+      "acceptAttempted": true,
+      "openControlFound": true,
+      "openShowing": true,
+      "openEnabled": true,
+      "modalClosed": true,
+      "sourceUnchangedAtClosure": true,
+      "title": "Select a verified offline SQLite snapshot directory",
+      "entryMode": "target_slash",
+      "entryFocusedReadback": true,
+      "selectionAttempts": 1,
+      "acceptAttempts": 1,
+      "selectedCount": 1,
+      "openActionCount": 1,
+      "observations": 5
+    }
+  ],
+  "failurePhase": "first_exact_mapping_and_cancel_no_write",
+  "failureCode": "control_not_operable",
+  "failureStep": "inspect_previous_mapping"
+}

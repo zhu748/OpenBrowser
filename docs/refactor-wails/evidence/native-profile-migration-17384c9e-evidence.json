@@ -1,0 +1,106 @@
+{
+  "schema": "ob-native-profile-migration-evidence-v1",
+  "commit": "17384c9eeea7c8b6ef01caeef1a6d757fefed018",
+  "runId": 53197276183,
+  "jobId": 164736071173,
+  "artifactId": 18424776715,
+  "runURL": "https://github.com/zhu748/OpenBrowser/actions/runs/53197276183",
+  "jobURL": "https://github.com/zhu748/OpenBrowser/actions/runs/53197276183/job/164736071173",
+  "artifactURL": "https://github.com/zhu748/OpenBrowser/actions/runs/53197276183/artifacts/18424776715",
+  "artifactZipBytes": 1612,
+  "artifactZipSHA256": "347e4f91fdfe3fc198884ae0066d2e76dde6577de902f23a36f57da3867ac6ad",
+  "receiptMember": "sanitized-profile-receipt.json",
+  "receiptFile": "native-profile-migration-17384c9e.json",
+  "receiptSHA256": "46ed7f8055e0a0940b231ce47c097a90070af04e2d51563979e5f47c2e00dd7a",
+  "receiptBytes": 3443,
+  "status": "incomplete",
+  "passedPhases": [
+    {
+      "name": "native_prerequisites",
+      "passed": true,
+      "durationMs": 107
+    },
+    {
+      "name": "synthetic_snapshot_and_stage",
+      "passed": true,
+      "durationMs": 60
+    },
+    {
+      "name": "exact_official_installed_generation",
+      "passed": true,
+      "durationMs": 21387
+    },
+    {
+      "name": "initial_empty_preview",
+      "passed": true,
+      "durationMs": 2095
+    },
+    {
+      "name": "native_snapshot_readonly_review",
+      "passed": true,
+      "durationMs": 3703
+    }
+  ],
+  "failurePhase": "first_exact_mapping_and_cancel_no_write",
+  "failureStep": "inspect_previous_mapping",
+  "failureCode": "control_not_operable",
+  "kernelInstall": {
+    "schema": "ob-native-profile-kernel-fixture-v1",
+    "status": "verified",
+    "mode": "install",
+    "kernel": "fingerprint-chromium",
+    "tag": "158.0.8127.107",
+    "archiveSHA256": "c2a1f0aae7e04b66a9e3603275399a15c56fc701658fd9a563e0e075c8050963",
+    "treeSHA256": "c296e527fd6a53647aa75ab3c13acc7d7225f883c63f7265e367e7388b2c750d",
+    "assetBytes": 167293320,
+    "verifiedInventoryCount": 1,
+    "browserLaunch": false
+  },
+  "snapshotChooser": {
+    "sameOwnedModal": true,
+    "activeWindowMatches": true,
+    "homeSelected": true,
+    "filesTableFound": true,
+    "nameColumnFound": true,
+    "parentMarkerFound": true,
+    "snapshotRowFound": true,
+    "stageRowFound": true,
+    "sourceRowFound": true,
+    "targetRowProven": true,
+    "exactSelectionReadback": true,
+    "exactNativeEntryReadback": true,
+    "entryBoundBeforeSelection": true,
+    "sameEntryReadback": true,
+    "showLocationFound": true,
+    "showLocationAttempted": true,
+    "selectionAttempted": true,
+    "acceptAttempted": true,
+    "openControlFound": true,
+    "openShowing": true,
+    "openEnabled": true,
+    "modalClosed": true,
+    "sourceUnchangedAtClosure": true,
+    "title": "Select a verified offline SQLite snapshot directory",
+    "entryMode": "target_slash",
+    "entryFocusedReadback": true,
+    "selectionAttempts": 1,
+    "acceptAttempts": 1,
+    "selectedCount": 1,
+    "openActionCount": 1,
+    "observations": 5
+  },
+  "interpretation": "The first real single-profile acceptance installed and production-verified the exact official stable kernel, initialized an empty preview, and completed one native GTK snapshot selection and read-only review with source unchanged at closure. The first source choice action returned to the next step, but the exact Check source row and previous mapping button could not be operated. This does not establish React state, the cause of disabled/unready control, ticket issuance, cancel, or storage behavior. Do not rerun blindly.",
+  "notExecutedOrUnconfirmed": [
+    "native source-row inspection success",
+    "first exact review or cancellation/no-write receipt",
+    "explicit confirmation and creation of a single new empty profile",
+    "independent new ledger/profile/data directory readback",
+    "normal exit and same-configuration reopen",
+    "source history mapping replay and final kernel/source proof"
+  ],
+  "limits": [
+    "Exact official Linux x64 stable Chromium 158.0.8127.107 installed/verified, never intentionally launched.",
+    "No legacy browser content, credentials, identity, full migration or other OS proof.",
+    "Private X11/DBus/HOME; no external navigation; network namespace not asserted."
+  ]
+}
