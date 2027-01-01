@@ -1,0 +1,187 @@
+{
+  "schema": "ob-native-group-page-v1",
+  "commit": "84c8676783f6fc0e5f371fc7200ae742f6dccf8a",
+  "data": "27 synthetic group metadata records; zero profiles; fresh private preview",
+  "locale": "en",
+  "theme": "light",
+  "viewport": [
+    1448,
+    960
+  ],
+  "network": "No browser downloads, catalog requests, external navigation or backend mocks; OS-level egress not audited.",
+  "steps": {
+    "seed": {
+      "groups": 27,
+      "profiles": 0,
+      "orderedNames": [
+        "Synthetic Project 02",
+        "Synthetic Project 07",
+        "Synthetic Project 08",
+        "Synthetic Project 14",
+        "Synthetic Project 17",
+        "Synthetic Project 24",
+        "Synthetic Project 21",
+        "Synthetic Project 10",
+        "Synthetic Project 12",
+        "Synthetic Project 19",
+        "Synthetic Project 15",
+        "Synthetic Project 03",
+        "Synthetic Project 22",
+        "Synthetic Project 09",
+        "Synthetic Project 05",
+        "Synthetic Project 06",
+        "Synthetic Project 20",
+        "Synthetic Project 04",
+        "Synthetic Project 18",
+        "Synthetic Project 25",
+        "Synthetic Project 27",
+        "Synthetic Project 13",
+        "Synthetic Project 16",
+        "Synthetic Project 26",
+        "Synthetic Project 11",
+        "Synthetic Project 01",
+        "Synthetic Project 23"
+      ],
+      "metadataProof": {
+        "preview-profiles-v1.lock": {
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "preview-profiles-v1.json": {
+          "size": 3298,
+          "sha256": "21edbb65dbd398d830227899d3bca8e7f8531624da3385f65421e7bcbbf4e4b1"
+        },
+        "browser-data": "empty-directory"
+      }
+    },
+    "default": {
+      "page": 1,
+      "visibleNames": [
+        "Synthetic Project 02",
+        "Synthetic Project 07",
+        "Synthetic Project 08",
+        "Synthetic Project 14",
+        "Synthetic Project 17",
+        "Synthetic Project 24",
+        "Synthetic Project 21",
+        "Synthetic Project 10",
+        "Synthetic Project 12",
+        "Synthetic Project 19"
+      ],
+      "visibleCount": 10,
+      "total": 27,
+      "pages": 3,
+      "file": "page-1.png",
+      "sha256": "5eb3896af6dc0eee76ea1584eea1b4dbf0655ea1ba98dd440f2f6e002fe3c153",
+      "geometry": {
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "gdkScale": 1,
+        "boundsSource": "AT-SPI Document / X11 client drawable"
+      },
+      "pageInput": "1",
+      "pageSize": 10
+    },
+    "enterLast": {
+      "page": 3,
+      "visibleNames": [
+        "Synthetic Project 27",
+        "Synthetic Project 13",
+        "Synthetic Project 16",
+        "Synthetic Project 26",
+        "Synthetic Project 11",
+        "Synthetic Project 01",
+        "Synthetic Project 23"
+      ],
+      "visibleCount": 7,
+      "total": 27,
+      "pages": 3,
+      "file": "page-3.png",
+      "sha256": "5a0fbedb9a4f3110bdcf4a904b0736e1a76b9fd4a6b3b270cd25dc09d8caa54c",
+      "geometry": {
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "gdkScale": 1,
+        "boundsSource": "AT-SPI Document / X11 client drawable"
+      },
+      "pageInput": "3",
+      "action": "native key Return"
+    },
+    "previous": {
+      "page": 2,
+      "visibleNames": [
+        "Synthetic Project 15",
+        "Synthetic Project 03",
+        "Synthetic Project 22",
+        "Synthetic Project 09",
+        "Synthetic Project 05",
+        "Synthetic Project 06",
+        "Synthetic Project 20",
+        "Synthetic Project 04",
+        "Synthetic Project 18",
+        "Synthetic Project 25"
+      ],
+      "visibleCount": 10,
+      "total": 27,
+      "pages": 3,
+      "file": "page-2.png",
+      "sha256": "f6ac4159d89ca9313ed2de0084905c3a95971e3235844f1e4d10dbb85d56b9fa",
+      "geometry": {
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "gdkScale": 1,
+        "boundsSource": "AT-SPI Document / X11 client drawable"
+      },
+      "pageInput": "2",
+      "action": "owned native Previous button"
+    },
+    "close": {
+      "exitCode": 0,
+      "normalWindowClose": true
+    },
+    "metadataAfter": {
+      "exactByteHashesUnchanged": true,
+      "browserDataEmpty": true
+    },
+    "workspaceRemoved": true
+  },
+  "errors": [
+    {
+      "type": "RuntimeError",
+      "stage": "sqliteCheck",
+      "reason": "SQLite check card not observed",
+      "partialObservation": true
+    }
+  ],
+  "cleanupErrors": [],
+  "paginationObserved": true,
+  "sqliteCheck": "failed",
+  "appSha256": "3955b41d7861764f5f64e58b1f778044eb2775ee0628376d6f521c3e65968b90",
+  "fixtureSha256": "552b5bd2a8ce6ddfc41c87d1cd3005a35bb3ab85dc91a7e8288b15701599a423",
+  "sourceTree": "076b2a34b74ced350b1ac5f6cb3d5e7346308cac",
+  "passed": false
+}

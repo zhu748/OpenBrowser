@@ -48,3 +48,24 @@ metadata byte-hash proof. Each phase is recorded separately; if SQLite fails
 after paging, the three observed paging receipts remain, but the combined
 workflow is not marked passed. No SQLite store is activated or written. No
 second native workspace, build, task or dispatch is required.
+
+### Actual 84c86767 native run
+
+[Run 53196031046](https://github.com/zhu748/OpenBrowser/actions/runs/53196031046)
+produced the [original receipt](../../../../docs/refactor-wails/evidence/native-group-page-84c86767.json)
+and three native screenshots. The [independent artifact audit](../../../../docs/refactor-wails/evidence/native-group-page-84c86767-artifact.json)
+records their exact SHA-256 values and ZIP provenance; no image bytes are
+committed here. Real Ubuntu native page 1 displayed the exact first ten
+fixture names, Return jumped to page 3 with the exact final seven names, and
+Previous displayed page 2 with the exact middle ten. All three had Total 27
+and matching page input/footers. Normal window close exited 0, original
+fixture metadata byte hashes were unchanged, browser-data remained empty,
+and the disposable workspace was removed without cleanup errors.
+
+The combined job is **failure**, independently of those pagination
+observations: the subsequent migration page navigation reached its heading,
+but the unique check button inside its named SQLite card was not observed.
+No check button was clicked or schema/counts verified, so native SQLite UI
+acceptance remains unproven. This receipt does not isolate whether the
+button itself or its accessible ancestor was absent; it is not evidence of
+product conversion failure.

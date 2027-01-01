@@ -1,0 +1,50 @@
+{
+  "schema": "ob-verified-native-group-page-artifact-receipt-v1",
+  "runId": 53196031046,
+  "jobId": 164732106347,
+  "artifactId": 18423389196,
+  "artifactURL": "https://github.com/zhu748/OpenBrowser/actions/runs/53196031046/artifacts/18423389196",
+  "expiresAt": "2027-01-15T20:37:18Z",
+  "sourceCommit": "84c8676783f6fc0e5f371fc7200ae742f6dccf8a",
+  "sourceTree": "076b2a34b74ced350b1ac5f6cb3d5e7346308cac",
+  "zipBytes": 529820,
+  "zipSha256": "f8f490ffde46f55a8c9e278e51e1583430400e7e42aa5beb5ce52281d9af74e9",
+  "originalReceiptSha256": "debc0ccc5fee98966a46ce6b4bede46f8cd540fbc44b5fd3704ed5be11613027",
+  "verifiedPNG": [
+    {
+      "file": "page-1.png",
+      "sha256": "5eb3896af6dc0eee76ea1584eea1b4dbf0655ea1ba98dd440f2f6e002fe3c153",
+      "dimensions": [
+        1448,
+        960
+      ]
+    },
+    {
+      "file": "page-3.png",
+      "sha256": "5a0fbedb9a4f3110bdcf4a904b0736e1a76b9fd4a6b3b270cd25dc09d8caa54c",
+      "dimensions": [
+        1448,
+        960
+      ]
+    },
+    {
+      "file": "page-2.png",
+      "sha256": "f6ac4159d89ca9313ed2de0084905c3a95971e3235844f1e4d10dbb85d56b9fa",
+      "dimensions": [
+        1448,
+        960
+      ]
+    }
+  ],
+  "independentVerification": {
+    "archiveSizeAndSHA256MatchedGitHub": true,
+    "exactReceiptCommitAndTree": true,
+    "allThreePNGDigestsAndDecodedIntegrityVerified": true,
+    "exactSyntheticNamesInEachPageRangeMatchedSeedOrder": true
+  },
+  "paginationObserved": true,
+  "normalCloseAndMetadataPreservation": true,
+  "sqliteCheck": "failed before scoped button identification; no click or verified schema/counts observed",
+  "combinedWorkflowConclusion": "failure",
+  "scope": "True Ubuntu native pagination only; no Windows pagination, SQLite button execution, whole migration or full user data claim."
+}
