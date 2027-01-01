@@ -1,0 +1,121 @@
+{
+  "schema": "ob-native-chromium-jammy-v4-evidence-v1",
+  "sourceCommit": "fa460d3f861b8c9711ca6cbe74ca1cd1031b22bb",
+  "workflowRunId": 53196704696,
+  "jobId": 164734270787,
+  "artifactId": 18424506283,
+  "workflowURL": "https://github.com/zhu748/OpenBrowser/actions/runs/53196704696/job/164734270787",
+  "artifactURL": "https://github.com/zhu748/OpenBrowser/actions/runs/53196704696/artifacts/18424506283",
+  "expiresAt": "2027-01-08T20:44:01Z",
+  "jobConclusion": "failure",
+  "host": "standard GitHub-hosted Ubuntu 22.04 amd64",
+  "zipSha256": "2878e99ab097543b807b52290230cd45a514d07f9f51238be05fa044cfdc08d8",
+  "zipBytes": 2029,
+  "receipts": [
+    {
+      "archiveMember": "chromium-prep.json",
+      "file": "chromium-jammy-prepare-fa460d3f.json",
+      "sha256": "62f0ed1c6676b1b4fd443fa3a0b0a87a667d3c0faee62d398063992d68539a75",
+      "bytes": 985
+    },
+    {
+      "archiveMember": "chromium-runtime.json",
+      "file": "chromium-jammy-runtime-fa460d3f.json",
+      "sha256": "915d46517603f32434c7b830ecbfb0859465972eba7dc5932c2fae907cc60105",
+      "bytes": 3284
+    }
+  ],
+  "independentVerification": {
+    "zipSHA256MatchedGitHub": true,
+    "ZIPCRCVerified": true,
+    "exactMembers": true,
+    "matchingCommitAndTestBinaryAndTarget": true
+  },
+  "actualResult": {
+    "prepPhasesPassed": 5,
+    "cyclesStarted": 1,
+    "cyclesCompleted": 1,
+    "firstCycleNativeStartMs": 5,
+    "firstCycleExactOwnedExeAndCwdLiveMs": 7017,
+    "firstCycleConfirmedStopAndLeaseMs": 55,
+    "firstCyclePrivateCwdRemovedAndNoResidue": true,
+    "secondCycleStartCalled": false,
+    "firstFailurePhase": "cycle_2_executable_verification",
+    "failureCode": "kernel_integrity_rejected",
+    "wholeGateCleanupConfirmed": false,
+    "independentFailureCleanup": {
+      "supervisorShutdownReturnedNil": true,
+      "stoppedLeaseConfirmed": true,
+      "isolationPostflightConfirmed": true
+    },
+    "payloadDifference": {
+      "status": "observed",
+      "rootIdentityConfirmed": true,
+      "rootModeChanged": false,
+      "rootOwnerChanged": false,
+      "rootMtimeChanged": false,
+      "baselineDigest": "c296e527fd6a53647aa75ab3c13acc7d7225f883c63f7265e367e7388b2c750d",
+      "beforeEntries": 675,
+      "afterEntries": 676,
+      "added": 1,
+      "removed": 0,
+      "kindChanged": 0,
+      "modeChanged": 0,
+      "ownerChanged": 0,
+      "sizeChanged": 0,
+      "existingRegularBytesChanged": 0,
+      "linkTargetChanged": 0,
+      "mtimeChanged": 1,
+      "inodeChanged": 0,
+      "directoryInodeChanged": 0,
+      "addedRegularContentsNotRead": 0,
+      "details": [
+        {
+          "anonymousPathSha256": "5f2436a829c26e3bdf02150ff05913cc075513874af9c23e88abc52fb119eb10",
+          "inExecutableDirectory": false,
+          "beforeKind": "dir",
+          "afterKind": "dir",
+          "changes": [
+            "mtime"
+          ]
+        },
+        {
+          "anonymousPathSha256": "c4ac678ef83e10a79925655c33b06a7f82f4748ba8d0654e9fc66ac118a0a554",
+          "inExecutableDirectory": true,
+          "afterKind": "dir",
+          "changes": [
+            "added"
+          ]
+        }
+      ],
+      "detailsTruncated": false
+    }
+  },
+  "scope": "Exact official stable Linux Chromium tar archive and synthetic local-only native lifecycle; v4 confirms private scratch cwd and cleanup but cannot prevent an adjacent empty directory addition under the verified executable directory. The same class of change occurs despite confirmed separate cwd, so cwd alone is not the established root cause; the creating application code and exact added directory name are not identified. Existing package bytes are unchanged, but entire installation tree is correctly rejected. Second launch was never called. No UA/JS, external website, concurrent environment, long-run, or release claim.",
+  "nextArchitectureDecisionNotImplemented": {
+    "assessment": "A fresh separately verified read-only application deployment or newly offered package format is a new generation/installation compatibility decision, not a patch to the existing mutable tar or a change to integrity rules. Retain all old generations and explicit pins, do not silently update/rewrite/remove or bypass a failed verification, and require explicit new-generation migration plus normal sandbox/permission/ownership compatibility evidence before adoption. No additional tests or architecture changes this round.",
+    "references": [
+      {
+        "description": "Upstream Chromium Linux static application install directory",
+        "url": "https://chromium.googlesource.com/chromium/src/+/main/chrome/installer/linux/common/chromium-browser.info"
+      },
+      {
+        "description": "Upstream release user-data paths vs binary resources",
+        "url": "https://chromium.googlesource.com/chromium/src/+/main/chrome/common/chrome_paths.cc"
+      },
+      {
+        "description": "FHS separation of static /opt and variable /var/opt",
+        "url": "https://refspecs.linuxfoundation.org/FHS_3.0/fhs/ch05s12.html"
+      },
+      {
+        "description": "Publisher asset metadata for the same tag (separate AppImage exists; no runtime test)",
+        "url": "https://github.com/adryfish/fingerprint-chromium/releases/expanded_assets/158.0.8127.107"
+      },
+      {
+        "description": "Normal AppImage read-only filesystem architecture and ordinary FUSE dependency",
+        "url": "https://docs.appimage.org/reference/architecture.html"
+      }
+    ],
+    "limits": "Current catalog recognizes but does not prioritize the published alternative package; normal host runtime support and verified lifecycle have not been demonstrated. No privilege, sandbox, FUSE policy changes, writable fallback or format change is authorized or performed."
+  }
+}
