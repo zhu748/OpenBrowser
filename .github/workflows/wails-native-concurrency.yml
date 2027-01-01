@@ -1,0 +1,111 @@
+name: OpenBrowser isolated native Camoucat concurrency
+
+# A single ordinary hosted runner, only explicit migration-branch opt-in.
+# Runtime never contacts an external service or touches real user data.
+on:
+  push:
+    branches: ['refactor/wails-go-react']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wails-native-concurrency-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  isolated-concurrency:
+    if: github.ref == 'refs/heads/refactor/wails-go-react' && contains(github.event.head_commit.message, '[verify-concurrency]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    env:
+      RUN_ROOT: ${{ github.workspace }}/ob-shared-generation-${{ github.run_id }}-${{ github.run_attempt }}
+      PYTHONDONTWRITEBYTECODE: '1'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Require standard disposable GitHub-hosted Linux amd64 worker
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_KIND" == github-hosted && "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 ]]
+          [[ $(id -u) != 0 && $(uname -m) == x86_64 ]]
+          sudo -n true
+          [[ $(realpath -m -- "$RUN_ROOT") == "$RUN_ROOT" ]]
+          case "$RUN_ROOT" in /tmp|/tmp/*|/run|/run/*|/var/run|/var/run/*) exit 2;; esac
+          mkdir -m 700 -- "$RUN_ROOT"
+          mkdir -m 700 -- "$RUN_ROOT/bin" "$RUN_ROOT/reports"
+      - name: Checkout exact clean preview
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: preview
+          persist-credentials: false
+      - name: Verify exact revision and no stored Git authentication
+        run: |
+          set -euo pipefail
+          [[ $(git -C preview rev-parse HEAD) == "$GITHUB_SHA" ]]
+          [[ -z $(git -C preview status --porcelain) ]]
+          if git -C preview config --local --get-regexp '^(http\..*\.extraheader|credential\..*)$' >/dev/null; then
+            exit 2
+          fi
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: preview/desktop/go.mod
+          cache: false
+      - name: Prepare native and namespace prerequisites while connected
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth dbus-x11 libgtk-3-0t64 libnss3 libgbm1 libasound2t64 iproute2 util-linux
+          for cmd in unshare setpriv ip dbus-run-session xvfb-run Xvfb getconf; do
+            command -v "$cmd" >/dev/null
+          done
+      - name: Run synthetic capacity/distinct instance contracts and compile exact test
+        working-directory: preview/desktop
+        run: |
+          set -euo pipefail
+          go test -race -count=1 -run '^TestSharedGenerationConcurrency' ./internal/integration
+          go vet ./internal/integration
+          bash -n internal/integration/runtime_concurrency_namespace.sh
+          /usr/bin/python3 internal/integration/runtime_concurrency_report.py --self-test
+          [[ -z $(git status --porcelain) ]]
+          go test -c -buildvcs=true -o "$RUN_ROOT/bin/shared-generation.test" ./internal/integration
+          [[ -z $(git status --porcelain) ]]
+      - name: Conservative disposable connected preparation capacity
+        run: |
+          set -euo pipefail
+          available=$(df -Pk -- "$RUN_ROOT" | awk 'END {print $4}')
+          [[ "$available" =~ ^[0-9]+$ && "$available" -ge $((16*1024*1024)) ]] || {
+            echo 'Insufficient disposable disk for exact official archive and verified tree.'
+            exit 2
+          }
+      - name: Connected preparation only; download exact official test-only Camoucat beta
+        timeout-minutes: 25
+        env:
+          OPENBROWSER_SHARED_GEN_PREPARE: '1'
+          OPENBROWSER_SHARED_GEN_ALLOW_PINNED_BETA: '1'
+          OPENBROWSER_SHARED_GEN_ROOT: ${{ env.RUN_ROOT }}/prepared
+          OPENBROWSER_SHARED_GEN_REPORT: ${{ env.RUN_ROOT }}/reports
+          OPENBROWSER_SHARED_GEN_COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          "$RUN_ROOT/bin/shared-generation.test" -test.run '^TestPrepareSharedGeneration$' -test.count=1 -test.timeout=22m -test.v
+      - name: Isolate fixed 5, 10, 20 tiers separately; stop or block before overload
+        id: concurrency_runtime
+        timeout-minutes: 30
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 preview/desktop/internal/integration/runtime_concurrency_report.py
+      - name: Upload only sanitized concurrency/capacity receipt
+        if: always() && runner.environment == 'github-hosted'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: openbrowser-isolated-camoucat-concurrency-linux-x64
+          path: ${{ env.RUN_ROOT }}/concurrency-upload/concurrency.json
+          retention-days: 14
+          if-no-files-found: warn
