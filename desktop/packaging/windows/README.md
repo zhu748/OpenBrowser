@@ -124,3 +124,14 @@ must be generated only alongside the corrected handle-relative no-replace
 publication implementation and native kernel test results. A successful
 Setup.exe test is not by itself a working Windows kernel installation
 or a formal release.
+
+The corrected 111-commit checkpoint passed the separate native Windows Go
+kernel regression and both native preview CI jobs, along with the actual
+Windows installer lifecycle/preservation gate
+([run 53176481603](https://github.com/zhu748/OpenBrowser/actions/runs/53176481603)).
+For the follow-up checkpoint containing reversible archive, atomic active
+inventory, empty-project metadata review and read-only compatibility evidence,
+regenerate the independent unsigned installer and repeat the same native
+install/startup/settings/close/uninstall/preservation gate. No package is an
+official Release, and a fresh package is not accepted until the corresponding
+native Windows preview suite also passes.
