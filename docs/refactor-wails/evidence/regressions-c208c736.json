@@ -1,0 +1,47 @@
+{
+  "schema": "openbrowser-native-regression-checkpoint-v1",
+  "sourceCommit": "c208c736bfb87970ce8039a3bcb75037427acb83",
+  "generalRun": "https://github.com/zhu748/OpenBrowser/actions/runs/53192167972",
+  "generalUbuntu": {
+    "result": "success"
+  },
+  "generalWindows": {
+    "jobId": 164719808160,
+    "result": "failure",
+    "failedStep": "Run go test ./...",
+    "test": "TestWorkspaceStreamingReadRefusesLiveStateAndLayoutChanges/root-identity",
+    "failure": "The synthetic fixture could not rename the open workspace: Access is denied. Actual replacement and subsequent read were not exercised by this test on this run."
+  },
+  "localCleanBuild": {
+    "sourceTree": "58d562443d4b9603213fa2a18612b539f0097725",
+    "goRacePackagesPassed": 19,
+    "goVetPassed": true,
+    "wailsGeneratedBindingsUnchanged": true,
+    "typescriptTests": {
+      "passed": 15,
+      "failed": 0
+    },
+    "builtEntryAndModelTests": {
+      "passed": 316,
+      "failed": 1,
+      "test": "cache statistics are read-only and opt-in; stale, malformed or failed scans never become zero",
+      "observation": "At first click after the inventory became available, the pending state disappeared."
+    }
+  },
+  "targetedCacheComparison": {
+    "baselineNewRegression": {
+      "attempts": 3,
+      "failed": 3
+    },
+    "postFixTwoScenarios": {
+      "runs": 5,
+      "passes": 10,
+      "failures": 0
+    },
+    "checks": "A click immediately after the real built DOM inventory commit, repeated click coalescing, retained pending state, exact result, and rejection of stale/invalid results. Synthetic native bindings, not an operating-system GUI interaction."
+  },
+  "limits": [
+    "Installer lifecycle and short native visual success are separate, same-source gates; neither invalidates the two failures above.",
+    "The Windows synthetic fixture change admits only the exact native rename-denied result after independently checking unchanged identities/bytes and original readback, or tests changed identity when native rename really works. No production permission or lock was relaxed. Its subsequent native result must be checked separately."
+  ]
+}
