@@ -3,7 +3,7 @@ import tempfile
 from pathlib import Path
 from dataclasses import replace
 from policy import (Control, GateError, WindowEvidence, FolderRow, FolderListEvidence, SNAPSHOT_TITLE, STAGE_TITLE,
-                    accept_ready_open, action_index, canonical_role, capture_private_home, focused_location, parse_window_properties,
+                    accept_ready_open, action_index, canonical_role, capture_private_home, focused_location, bound_location, parse_window_properties,
                     prove_owned_modal, proven_folder_row, select_proven_folder, unique, control_matches, verify_review_manifest)
 
 
@@ -146,6 +146,27 @@ class PolicyTests(unittest.TestCase):
                     replace(location, enabled=False)):
             self.assertFalse(focused_location(bad))
 
+    def test_location_bound_object_readback_accepts_only_same_control_after_focus_change(self):
+        node=object()
+        initial=Control("Location", "entry", True, True, True, editable=True, focused=True)
+        binding=(node,initial)
+        self.assertEqual(bound_location([binding],binding,after_selection=False),binding)
+        later=(node,replace(initial,focused=False))
+        self.assertIsNone(bound_location([later],binding,after_selection=False))
+        self.assertEqual(bound_location([later],binding,after_selection=True),later)
+        # A different accessible object with identical display metadata, a
+        # replacement role/name, or a non-operable object cannot qualify.
+        for pair in ((object(),later[1]),(node,replace(later[1],name="Other")),
+                     (node,replace(later[1],role="text")),(node,replace(later[1],visible=False)),
+                     (node,replace(later[1],showing=False)),(node,replace(later[1],enabled=False)),
+                     (node,replace(later[1],editable=False))):
+            self.assertIsNone(bound_location([pair],binding,after_selection=True))
+        self.assertIsNone(bound_location([],binding,after_selection=True))
+        with self.assertRaisesRegex(GateError,"ambiguous_chooser_location"):
+            bound_location([later,(object(),later[1])],binding,after_selection=True)
+        with self.assertRaisesRegex(GateError,"chooser_location_readback_failed"):
+            bound_location([later],later,after_selection=True)  # cannot bind after focus loss
+
     def fixture_folder_evidence(self):
         rows=tuple(FolderRow(k,i,True,True,True) for i,k in enumerate(("source","snapshot","stage","marker")))
         return FolderListEvidence(True,4,4,0,rows,(),(),"empty")
@@ -228,6 +249,8 @@ class PolicyTests(unittest.TestCase):
                       replace(before,selected_rows=(0,1),selected_row_flags=(0,1),entry_mode="target"),
                       replace(before,selected_rows=(1,),selected_row_flags=(),entry_mode="target"),
                       replace(before,selected_rows=(1,),selected_row_flags=(1,),entry_mode="other"),
+                      replace(before,selected_rows=(1,),selected_row_flags=(1,),entry_mode="empty"),
+                      replace(before,selected_rows=(1,),selected_row_flags=(1,),entry_mode="unavailable"),
                       replace(before,home_selected=False,selected_rows=(1,),selected_row_flags=(1,),entry_mode="target")):
             selected=[];observed=iter(((table,before),(table,before),(table,after)))
             with self.assertRaises(GateError):

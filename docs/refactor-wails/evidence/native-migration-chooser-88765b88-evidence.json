@@ -1,0 +1,57 @@
+{
+  "schema": "ob-native-group-migration-evidence-v1",
+  "commit": "88765b887558f90c3dcea4146b7f1e8d41863e99",
+  "runId": 53193898351,
+  "jobId": 164725321389,
+  "artifactId": 18423685645,
+  "runURL": "https://github.com/zhu748/OpenBrowser/actions/runs/53193898351",
+  "jobURL": "https://github.com/zhu748/OpenBrowser/actions/runs/53193898351/job/164725321389",
+  "artifactURL": "https://github.com/zhu748/OpenBrowser/actions/runs/53193898351/artifacts/18423685645",
+  "artifactZipBytes": 1778,
+  "artifactZipSHA256": "62453972c7e50e94a47eaeb5929a9ac91af32446e2645d49629e8dac4181c412",
+  "receiptMember": "report.json",
+  "receiptFile": "native-migration-chooser-88765b88.json",
+  "receiptSHA256": "c20260247a4963abeba6f3784bbbf0d66fb48ba770a21fb00feec03fc2ae755c",
+  "receiptBytes": 4577,
+  "status": "incomplete",
+  "runnerGTKPackage": "libgtk-3-dev 3.24.52-0ubuntu1 (actual package installation in job log)",
+  "passedPhases": [
+    "native_prerequisites",
+    "synthetic_snapshot_and_stage",
+    "initial_empty_preview"
+  ],
+  "failurePhase": "native_snapshot_chooser_and_review",
+  "failureStep": "owned_snapshot_chooser",
+  "failureCode": "chooser_selection_readback_failed",
+  "observations": {
+    "exactOwnedActiveModal": true,
+    "targetFolderRowProven": true,
+    "selectionAttempts": 1,
+    "selectedCount": 1,
+    "exactSelectionReadback": true,
+    "exactNativeEntryReadback": false,
+    "acceptAttempts": 0,
+    "openControlChecked": false,
+    "modalClosed": false,
+    "sourceUnchangedAtClosureConfirmed": false
+  },
+  "officialGTKSource": [
+    "https://github.com/GNOME/gtk/blob/3.24.52/gtk/gtkfilechooserwidget.c#L5381-L5448",
+    "https://github.com/GNOME/gtk/blob/3.24.52/gtk/gtkfilechooserwidget.c#L7992-L8008",
+    "https://docs.gtk.org/atspi2/method.Table.add_row_selection.html"
+  ],
+  "interpretation": "Actual single AT-SPI Table.add_row_selection selected the independently proved exact target row. Existing harness read only a still-focused location control; the false text-readback bit does not establish whether GTK left the field empty, its focus changed, or the text differed. Exact GTK source updates the existing location entry on SELECT_FOLDER selection without a focus prerequisite. Narrow correction reobserves the exact bound object without requiring focus after selecting; still requires the exact basename and all ownership/selection/Open gates. No source data or production picker changes, no new native acceptance result.",
+  "notExecuted": [
+    "native snapshot read-only review",
+    "stage directory selection and review",
+    "explicit two-name import",
+    "independent store readback",
+    "normal shutdown and same-config reopen",
+    "source unchanged at closure and final byte proof"
+  ],
+  "limits": [
+    "Two synthetic group names, one Ubuntu Linux x64 runtime, zh-CN light theme.",
+    "No original user data, full legacy migration, credentials, browser launch, other OS or power-loss claims.",
+    "Private X11/DBus/HOME; no external navigation. Network namespace not asserted."
+  ]
+}

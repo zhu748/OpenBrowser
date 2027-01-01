@@ -6,7 +6,7 @@ import time
 # The harness adds the adjacent native_visual directory to sys.path.
 from linux_native import Native, Atspi, output
 from policy import (GateError, Control, WindowEvidence, FolderRow, FolderListEvidence, IMPORT_TITLE, CHOOSER_TITLES, SNAPSHOT_TITLE, STAGE_TITLE,
-                    OPEN_ACTIONS, OPEN_ROLES, accept_ready_open, action_index, canonical_role, control_matches, focused_location, parse_window_properties,
+                    OPEN_ACTIONS, OPEN_ROLES, accept_ready_open, action_index, canonical_role, control_matches, focused_location, bound_location, parse_window_properties,
                     prove_owned_modal, proven_folder_row, select_proven_folder, require, unique)
 
 BUTTON_ROLES = frozenset(("push-button", "toggle-button", "menu-item"))
@@ -247,13 +247,14 @@ class MigrationNative(Native):
         app,rows,ids=self.modal_observations(title)
         return app is not None and not rows and not ids and self.process.poll() is None
 
-    def focused_entry(self, dialog):
+    def location_entries(self, dialog):
         dialog.clear_cache()
         rows = []
         for n in walk(dialog, 1000):
-            if role(n) in {"text","entry"} and state(n,"FOCUSED"):
+            if (role(n) in {"text","entry"} and state(n,"SHOWING") and state(n,"ENABLED")
+                    and state(n,"EDITABLE") and n.get_process_id()==self.process.pid):
                 rows.append((n,describe(n,actions=False)))
-        return unique(rows,focused_location,"ambiguous_chooser_location")
+        return rows
 
     def choose_directory(self, title, destination, home_proof, verify_sources):
         # The GTK3 SELECT_FOLDER text-change callback deliberately does not
@@ -270,6 +271,7 @@ class MigrationNative(Native):
                "nameColumnFound":False,"parentMarkerFound":False,"snapshotRowFound":False,
                "stageRowFound":False,"sourceRowFound":False,"targetRowProven":False,
                "selectedCount":0,"exactSelectionReadback":False,"exactNativeEntryReadback":False,
+               "entryBoundBeforeSelection":False,"sameEntryReadback":False,"entryFocusedReadback":False,"entryMode":"unavailable",
                "showLocationFound":False,"showLocationAttempted":False,
                "selectionAttempted":False,"acceptAttempted":False,"selectionAttempts":0,"acceptAttempts":0,
                "modalClosed":False,"sourceUnchangedAtClosure":False,
@@ -328,19 +330,43 @@ class MigrationNative(Native):
             return (len(homes)==1 and len(selected)==1 and state(homes[0],"SELECTED")
                     and state(homes[0],"ENABLED"))
 
+        bound_entry=None
+
         def entry_mode(current):
-            pair=self.focused_entry(current)
+            nonlocal bound_entry
+            rows=self.location_entries(current)
+            binding=bound_entry
+            if binding is None:
+                # Before selection discover the unique focused, operable
+                # location object. Bind it only after empty-text readback.
+                # Never bind another object after the row action.
+                require(not trace["selectionAttempted"],"chooser_location_readback_failed")
+                binding=unique(rows,focused_location,"ambiguous_chooser_location")
+                if binding is None:
+                    return "unavailable"
+            # Fresh tree traversal in the same PID/XID active owned modal
+            # must expose the exact same accessible object/name/role once.
+            # A GTK list selection may change focus; it does not authorize
+            # another location field, any focus action or editing.
+            pair=bound_location(rows,binding,after_selection=trace["selectionAttempted"])
+            trace["sameEntryReadback"]=pair is not None
+            trace["entryFocusedReadback"]=bool(pair and pair[1].focused)
             if pair is None:
                 return "unavailable"
-            # Never read arbitrary location values. The GTK widget starts
-            # empty; its OWN list_selection_changed callback writes the
-            # selected basename. No renderer/driver edits that text.
+            # Never read arbitrary location values. GTK's own 3.24.52
+            # list_selection_changed -> update_chooser_entry writes the
+            # selected basename; the driver only checks the bound field.
             t=pair[0].get_text_iface()
             if t is None:
                 return "unavailable"
             count=Atspi.Text.get_character_count(t)
             if count==0:
+                if bound_entry is None:
+                    bound_entry=binding
+                    trace["entryBoundBeforeSelection"]=True
                 return "empty"
+            if bound_entry is None:
+                return "other"
             if count==len(destination.name) and Atspi.Text.get_text(t,0,count)==destination.name:
                 return "target"
             return "other"
@@ -364,7 +390,8 @@ class MigrationNative(Native):
             trace.update(observations=trace["observations"]+1,homeSelected=False,
                          filesTableFound=False,nameColumnFound=False,parentMarkerFound=False,
                          snapshotRowFound=False,stageRowFound=False,sourceRowFound=False,targetRowProven=False,
-                         selectedCount=0,exactSelectionReadback=False,exactNativeEntryReadback=False)
+                         selectedCount=0,exactSelectionReadback=False,exactNativeEntryReadback=False,
+                         sameEntryReadback=False,entryFocusedReadback=False,entryMode="unavailable")
             trace["homeSelected"]=home_selected(current)
             if not trace["homeSelected"]:
                 return None
@@ -415,7 +442,7 @@ class MigrationNative(Native):
                          snapshotRowFound=any(r.key=="snapshot" for r in rows),
                          stageRowFound=any(r.key=="stage" for r in rows),
                          sourceRowFound=any(r.key=="source" for r in rows),
-                         selectedCount=count,exactNativeEntryReadback=mode=="target")
+                         selectedCount=count,exactNativeEntryReadback=mode=="target",entryMode=mode)
             evidence=FolderListEvidence(True,n,m,column,tuple(rows),selected,flags,mode)
             # Files are proved directories independently by the fixture
             # lstat/inode/mode/nonce checks plus GtkFileChooser SELECT_FOLDER

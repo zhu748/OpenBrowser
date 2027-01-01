@@ -82,9 +82,29 @@ def action_index(c, approved_names, *, allow_unnamed=False):
     raise GateError("unexpected_native_action")
 
 
+def location_control(c):
+    return (c.role in {"text", "entry"} and c.visible and c.showing and
+            c.enabled and c.editable)
+
+
 def focused_location(c):
-    return (c.role in {"text", "entry"} and c.showing and c.enabled and
-            c.editable and c.focused)
+    return location_control(c) and c.focused
+
+
+def bound_location(rows, bound, *, after_selection):
+    """One exact preselected accessible object, not a replacement or focus guess.
+
+    GTK writes the selected basename to its existing location entry regardless
+    of focus. Only that same freshly reobserved accessible object is eligible;
+    the name/role, visibility, sensitivity and editability still must match.
+    """
+    original, control = bound
+    require(focused_location(control), "chooser_location_readback_failed")
+    pair = unique(rows, lambda c: location_control(c) and c.name == control.name and c.role == control.role,
+                  "ambiguous_chooser_location")
+    if pair is None or pair[0] != original or (not after_selection and not pair[1].focused):
+        return None
+    return pair
 
 # The Open control is a GTK push-button; no other action or fallback key
 # sequence is authorized. Polling is observation only until the one accept.

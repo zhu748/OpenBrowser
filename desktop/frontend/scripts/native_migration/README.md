@@ -29,15 +29,21 @@ binding, browser launch, external site, or user's files are involved.
   An exact AT-SPI Table row selection happens once; no cell activation,
   navigation into a selected directory, raw keys, path entry editing, focus
   manipulation of individual cells, scrolling or guessed coordinates. Read
-  back the one selected row and the GTK-populated focused basename, with the
-  same parent/marker/file proofs, then wait at most six seconds for the unique
+  back the one selected row and GTK-populated basename of the same native
+  location object bound when it was uniquely focused, visible, enabled,
+  editable and empty before selecting. Re-observe that exact object, name,
+  role and process in the same active owned modal; it may lose focus after
+  row selection, but no other entry or changed content is accepted. No action
+  sets focus or edits an entry. With the same parent/marker/file proofs wait
+  at most six seconds for the unique
   Open push-button. Each poll and final observation reverify same owned active
   modal, directory identities, parent/row, exact selection, and source hashes.
   Invoke only the recognized named Open action once. Require both X11 and
   AT-SPI closure. The final receipt records both sanitized selection traces;
   an inaccessible/ambiguous widget or unsupported action remains incomplete.
   Upstream behavior: [GtkFileChooserDialog selection sensitivity](https://github.com/GNOME/gtk/blob/gtk-3-24/gtk/gtkfilechooserdialog.c#L362-L378),
-  [SELECT_FOLDER list/entry selection](https://github.com/GNOME/gtk/blob/gtk-3-24/gtk/gtkfilechooserwidget.c#L7374-L7417),
+  [GTK 3.24.52 chooser entry update](https://github.com/GNOME/gtk/blob/3.24.52/gtk/gtkfilechooserwidget.c#L5381-L5448),
+  [GTK 3.24.52 list selection callback](https://github.com/GNOME/gtk/blob/3.24.52/gtk/gtkfilechooserwidget.c#L7992-L8008),
   [GTK file chooser accessibility action](https://github.com/GNOME/gtk/blob/gtk-3-24/gtk/a11y/gtkfilechooserwidgetaccessible.c#L51-L87)
   and [AT-SPI row selection](https://docs.gtk.org/atspi2/method.Table.add_row_selection.html).
 - Confirms both independent affirmative UI gates, the native read-only
