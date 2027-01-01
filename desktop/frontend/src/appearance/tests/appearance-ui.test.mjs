@@ -52,10 +52,10 @@ test('Conflict reloads authoritative settings, then a new deliberate save is req
  let p=initial,calls=[];
  const u=setup(t,{GetPreviewSettings:async()=>p,UpdatePreviewSettings:async(revision,theme,locale)=>{calls.push([revision,theme,locale]);if(calls.length===1){p={theme:'dark',locale:'en',revision:3};return {preferences:p,conflict:true,durabilityUncertain:false};}p={theme,locale,revision:revision+1};return {preferences:p,conflict:false,durabilityUncertain:true}}});
  await until(()=>u.root.querySelector('#ob-ap-theme')?.value==='system');u.select('#ob-ap-theme','light');await until(()=>!u.button('Save').disabled);u.button('Save').click();
- await until(()=>u.root.querySelector('[role=alert]')?.textContent.includes('changed elsewhere'));
+ await until(()=>u.root.querySelector('[role=alert]')?.textContent.includes('changed elsewhere')&&u.host.dataset.theme==='dark'&&u.root.querySelector('#ob-ap-theme').value==='dark'&&u.button('Save').disabled);
  assert.equal(u.host.dataset.theme,'dark');assert.equal(u.root.querySelector('#ob-ap-theme').value,'dark');assert(u.button('Save').disabled);assert.equal(calls.length,1);
  u.select('#ob-ap-theme','light');await until(()=>!u.button('Save').disabled);u.button('Save').click();
- await until(()=>u.root.querySelector('[role=alert]')?.textContent.includes('disk durability is unconfirmed'));
+ await until(()=>u.root.querySelector('[role=alert]')?.textContent.includes('disk durability is unconfirmed')&&u.host.dataset.theme==='light');
  assert.deepEqual(calls,[[1,'light','system'],[3,'light','en']]);assert.equal(u.host.dataset.theme,'light');
  u.button('Read again').click();await until(()=>!u.root.querySelector('#ob-ap-theme').disabled);
  assert.match(u.root.querySelector('[role=alert]').textContent,/durability/);assert.equal(calls.length,2);
