@@ -33,8 +33,10 @@
 .ob-proxy-table-scroll{flex:1;min-height:240px;position:relative;display:flex;flex-direction:column;overflow:auto}
 .ob-proxy-table{width:100%;border-collapse:collapse;table-layout:auto;text-align:left}
 .ob-proxy-table :is(td,th){border-bottom:1px solid var(--px-line);text-align:left}
-.ob-proxy-table thead th{padding:8px;font-size:12px;position:sticky;top:0;z-index:1;background:var(--px-header);white-space:nowrap}
+/* Match legacy 16px header content + 8px block padding; avoid the native checkbox inline baseline enlarging the row. */
+.ob-proxy-table thead th{padding:8px;font-size:12px;line-height:16px;position:sticky;top:0;z-index:1;background:var(--px-header);white-space:nowrap}
 .ob-proxy-table thead th:first-child{width:54px;padding-left:24px}
+.ob-proxy-table thead th:first-child input[type=checkbox]{display:block;width:16px;height:16px;margin:0}
 .ob-proxy-table tbody tr{height:60px}
 .ob-proxy-table tbody :is(td,th){padding:8px;vertical-align:middle}
 .ob-proxy-table tbody td:first-child{padding-left:24px}

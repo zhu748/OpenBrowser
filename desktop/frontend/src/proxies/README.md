@@ -54,3 +54,36 @@ From frontend root: npm run typecheck, then
 node --experimental-strip-types --test src/proxies/tests/*.test.mjs.
 The Vite-built component tests use only synthetic data and a DOM host; no
 native Wails connection or actual network request is performed.
+
+### Measured header density
+
+In the clean, matching 1448×960 zh-CN native captures (legacy
+`229d6b4c`, preview `2ca06b58`, native comparison run 53187017130),
+both themes show the following solid table-header background bounds
+(exclusive of the border):
+
+| Platform | Legacy | Before preview fix |
+| --- | --- | --- |
+| Ubuntu | y106–137, 32px | y105–139, 35px |
+| Windows | y106–137, 32px | y105–140, 36px |
+
+The legacy browser table stylesheet (`shared/tables/browser-data-table.css`)
+defines a 16px header title line height, 8px block padding and a 16px checkbox
+box. Restore those dimensions for the preview header only; explicitly make
+its native checkbox a block with no default margin so its inline baseline
+does not inflate the row. This targets density without adjusting typefaces,
+themes, illustration content, or any functionality. The intended band is
+32px, excluding border rounding. Local DOM tests do not measure native
+layout; the post-fix native measurement is pending fresh Windows and Linux
+captures. For either historical or new captures, reproduce the measurement:
+
+```sh
+python scripts/native_visual/proxy_header_geometry.py LEGACY.zip PREVIEW.zip
+```
+
+Run from the frontend root with Pillow installed. The script checks the
+screenshot SHA against its manifest, rejects mismatched platform, dimensions,
+locale and dirty/error preview results, then reports only the table header
+solid band. It does not measure or reproduce third-party artwork. Verified
+archive digests and baseline provenance for the before measurements are in
+`docs/refactor-wails/evidence/native-visual-2ca06b58.json`.
