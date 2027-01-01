@@ -1,0 +1,115 @@
+name: Chromium Ubuntu 22.04 isolated short lifecycle (no release)
+
+# Exactly one explicit head-commit marker; no generic smoke matrix, long test,
+# alternate runner, or fallback after a denied ordinary native sandbox.
+on:
+  push:
+    branches: ['refactor/wails-go-react']
+
+permissions:
+  contents: read
+
+jobs:
+  isolated-linux-chromium:
+    if: github.repository == 'zhu748/OpenBrowser' && github.ref == 'refs/heads/refactor/wails-go-react' && github.event.repository.private == false && github.event.repository.visibility == 'public' && contains(github.event.head_commit.message, '[verify-jammy-chromium]')
+    runs-on: ubuntu-22.04
+    timeout-minutes: 32
+    env:
+      RUN_ROOT: ${{ github.workspace }}/ob-shared-generation-chromium-${{ github.run_id }}-${{ github.run_attempt }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Require exact disposable hosted Jammy amd64 worker
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_KIND" == github-hosted && "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 ]]
+          [[ $(id -u) != 0 && $(uname -m) == x86_64 ]]
+          [[ $(. /etc/os-release; printf '%s %s' "$ID" "$VERSION_ID") == "ubuntu 22.04" ]]
+          sudo -n true
+          [[ $(realpath -m -- "$RUN_ROOT") == "$RUN_ROOT" ]]
+          case "$RUN_ROOT" in /tmp|/tmp/*|/run|/run/*|/var/run|/var/run/*) exit 2;; esac
+          mkdir -m 700 -- "$RUN_ROOT"
+          mkdir -m 700 -- "$RUN_ROOT/bin" "$RUN_ROOT/reports"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: preview
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: preview/desktop/go.mod
+          cache: false
+      - name: Verify exact source and prepare ordinary native dependencies
+        run: |
+          set -euo pipefail
+          [[ $(git -C preview rev-parse HEAD) == "$GITHUB_SHA" ]]
+          [[ -z $(git -C preview status --porcelain) ]]
+          if git -C preview config --local --get-regexp '^(http\..*\.extraheader|credential\..*)$' >/dev/null; then
+            echo 'Unexpected checkout authentication config; stop' >&2
+            exit 2
+          fi
+          # No special sandbox-helper package, permissions, AppArmor, sysctl,
+          # firewall or browser flags. Only standard libraries/display tooling.
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth dbus-x11 libgtk-3-0 libnss3 libgbm1 libasound2 libatk-bridge2.0-0 libx11-xcb1 libxss1 libxcomposite1 libxdamage1 libxrandr2 iproute2 util-linux
+      - name: Test exact selection and existing isolation guard offline
+        working-directory: preview/desktop
+        run: |
+          set -euo pipefail
+          go test -race -count=1 -run '^(TestChromiumJammy|TestSharedGenerationIsolation)' ./internal/integration
+          go vet ./internal/integration
+          bash -n internal/integration/chromium_jammy_namespace.sh
+          [[ -z $(git status --porcelain) ]]
+          go test -c -buildvcs=true -o "$RUN_ROOT/bin/shared-generation.test" ./internal/integration
+          [[ -z $(git status --porcelain) ]]
+      - name: Connected preparation only; no browser process
+        timeout-minutes: 17
+        env:
+          OPENBROWSER_CHROMIUM_JAMMY_PREPARE: '1'
+          OPENBROWSER_SHARED_GEN_ROOT: ${{ env.RUN_ROOT }}/prepared
+          OPENBROWSER_SHARED_GEN_REPORT: ${{ env.RUN_ROOT }}/reports
+          OPENBROWSER_SHARED_GEN_COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          "$RUN_ROOT/bin/shared-generation.test" -test.run '^TestPrepareChromiumJammyShort$' -test.count=1 -test.timeout=16m -test.v
+      - name: Two short ordinary starts and confirmed cleanup only under proved isolation
+        timeout-minutes: 6
+        run: |
+          set -euo pipefail
+          timeout --kill-after=15s 5m bash preview/desktop/internal/integration/chromium_jammy_namespace.sh "$RUN_ROOT" "$GITHUB_SHA"
+      - name: Require exact successful phase and cleanup receipts
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib,json,os,pathlib
+          root=pathlib.Path(os.environ['RUN_ROOT'])
+          target={'kernel':'fingerprint-chromium','tag':'158.0.8127.107','os':'linux','arch':'amd64','assetName':'ungoogled-chromium-158.0.8127.107-1-x86_64_linux.tar.xz','assetBytes':167293320,'archiveSha256':'c2a1f0aae7e04b66a9e3603275399a15c56fc701658fd9a563e0e075c8050963','treeSha256':'c296e527fd6a53647aa75ab3c13acc7d7225f883c63f7265e367e7388b2c750d','testOnlyPrerelease':False}
+          sha=hashlib.sha256((root/'bin/shared-generation.test').read_bytes()).hexdigest()
+          expect={'commit':os.environ['GITHUB_SHA'],'testBinarySha256':sha,'target':target}
+          prep=json.loads((root/'reports/chromium-prep.json').read_text())
+          runtime=json.loads((root/'reports/chromium-runtime.json').read_text())
+          assert prep['schema']=='ob-chromium-jammy-prep-v1' and prep['status']=='verified' and prep['cyclesStarted']==prep['cyclesCompleted']==0
+          assert runtime['schema']=='ob-chromium-jammy-runtime-v1' and runtime['status']=='passed' and runtime['cyclesStarted']==runtime['cyclesCompleted']==2 and runtime['cleanupConfirmed'] is True
+          prep_names=['fresh_disposable_storage','exact_official_release','install_verified_archive','reverify_exact_tree','seal_prepared_receipt']
+          runtime_names=['isolation_preflight','native_nested_namespace_preflight','exact_prepared_generation','native_loader_dependencies','fresh_owned_profile','owned_supervisor']
+          for i in (1,2):
+            runtime_names += [f'cycle_{i}_{suffix}' for suffix in ('start','observed_owned_live','confirm_owned_stop')]
+          runtime_names+=['exact_tree_reverified','owned_shutdown','isolation_postflight']
+          for receipt,names in ((prep,prep_names),(runtime,runtime_names)):
+            assert receipt['identity']==expect and not receipt.get('failurePhase')
+            assert [p['name'] for p in receipt['phases']]==names and all(p['passed'] is True and p['durationMs']>=0 for p in receipt['phases'])
+          assert all(p['durationMs']>=7000 for p in runtime['phases'] if p['name'].endswith('_observed_owned_live'))
+          PY
+      - name: Upload sanitized lifecycle phase receipts only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: chromium-jammy-isolated-short-lifecycle
+          path: |
+            ${{ env.RUN_ROOT }}/reports/chromium-prep.json
+            ${{ env.RUN_ROOT }}/reports/chromium-runtime.json
+          if-no-files-found: warn
+          retention-days: 7
