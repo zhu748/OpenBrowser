@@ -221,7 +221,16 @@ This uses an ordinary nonroot user-namespace capability probe, then the
 same pinned unmodified Electron, WebKitGTK 4.1, private namespace wrapper,
 three alternating pairs, route/viewport/ownership/counter/cleanup evidence.
 No packaged or privileged sandbox helper is replaced, moved, installed
-or altered. Failed probe or native sandbox launch is incomplete, not a waived
-gate or a reason to retry with reduced security. The separately named
+or altered. The first Jammy attempt
+([53189112304](https://github.com/zhu748/OpenBrowser/actions/runs/53189112304))
+passed ordinary userns, both builds and private loopback preflight, but
+recorded zero launches: shared evidence hashing used Python 3.11's
+hashlib.file_digest on native Python 3.10. Bounded streaming SHA-256 now
+replaces that incompatible API; identical known hashes including a multi-
+chunk binary are tested on the native interpreter before the one justified
+retry. That failure does not establish legacy sandbox success/failure or
+any performance comparison. Failed probe or native sandbox launch is
+incomplete, not a waived gate or a reason to retry with reduced security.
+The separately named
 Wails-only workflow can report absolute native metrics without implying a
 comparison.

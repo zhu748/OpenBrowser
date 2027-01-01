@@ -51,8 +51,13 @@ BASE_MANIFEST_SHA256 = {
 
 
 def digest(path):
+    # Python 3.10 (Ubuntu 22.04's native interpreter) lacks file_digest.
+    # Stream the same standard SHA-256 in bounded chunks on every platform.
+    h = hashlib.sha256()
     with Path(path).open("rb") as f:
-        return hashlib.file_digest(f, "sha256").hexdigest()
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def write_report(path, report):

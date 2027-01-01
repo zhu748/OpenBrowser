@@ -143,6 +143,7 @@ jobs:
         run: |
           set -euo pipefail
           /usr/bin/python3 -m unittest discover -s desktop/frontend/scripts/native_perf -p 'test_*.py'
+          PYTHONPATH=desktop/frontend/scripts/native_visual /usr/bin/python3 -m unittest test_evidence.DigestGate
           /usr/bin/python3 -m py_compile desktop/frontend/scripts/native_perf/{benchmark,metrics,ownership,offline,linux_adapter,diagnostics}.py
           bash -n desktop/frontend/scripts/native_perf/linux_namespace.sh
           node --check desktop/frontend/scripts/native_perf/seed_legacy.cjs

@@ -1,9 +1,32 @@
 """Offline invariants. Synthetic images are test inputs only, never new UI evidence."""
 from pathlib import Path
 import tempfile
+import hashlib
 import unittest
+from unittest import mock
 from PIL import Image, ImageDraw
 from evidence import capture_pages, OPTIONAL_PAGES, parse_viewport, BASE_COMMIT, PAGES, SCHEMA, SIZE, THEMES, check_image, compare, digest, write_report
+
+
+class DigestGate(unittest.TestCase):
+    def test_known_empty_short_and_multichunk_binary_sha256(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "fixture.bin"
+            fixtures = (
+                (b"", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
+                (b"abc", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"),
+                (bytes(range(256)) * 8193 + b"chunk-end\x00\xff",
+                 "11e6dbef2663e885e22736a447050f4285e3632769e6b9ea00bff8726d815dd6"),
+            )
+            # Simulate the absent Python 3.11 hashlib.file_digest API even
+            # if these offline tests run on a newer interpreter.
+            with mock.patch.object(hashlib, "file_digest", create=True, side_effect=AttributeError("unavailable")):
+                for content, expected in fixtures:
+                    with self.subTest(size=len(content)):
+                        path.write_bytes(content)
+                        self.assertEqual(digest(path), expected)
+                with self.assertRaises(FileNotFoundError):
+                    digest(path.with_name("not-created"))
 
 
 class Gate(unittest.TestCase):
