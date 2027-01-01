@@ -5,9 +5,9 @@
 ## 一、Windows x64 预览安装包
 
 已验证的阶段性安装包来自 Windows 原生 CI：
-[Windows preview installer · run 53194792842](https://github.com/zhu748/OpenBrowser/actions/runs/53194792842)（[安装包下载](https://github.com/zhu748/OpenBrowser/actions/runs/53194792842/artifacts/18423613555)、[独立校验与原生测试证据](evidence/windows-installer-artifact-76f4842d.json)）。
+[Windows preview installer · run 53195513647](https://github.com/zhu748/OpenBrowser/actions/runs/53195513647)（[安装包下载](https://github.com/zhu748/OpenBrowser/actions/runs/53195513647/artifacts/18423039671)、[独立校验与原生测试证据](evidence/windows-installer-artifact-f78f5b8e.json)）。
 
-它包含可选分组名称和单条旧记录→全新空窗口迁移、SQLite 标签/真实启动历史、窗口排序和新窗口编号、模板打开新建草稿、单条静态模板删除，以及已校验安装内容大小和手动查看下载缓存的只读统计。它还包含代理表头高度修正，其源样式已在 c208c736 的两个平台和两个主题实测为原版的 32px，但位置仍提前 1px；不是整页视觉一致。确切对应 `76f4842d97620a08c2589cfe3b63d64cbc07129b`，源码树为 `8d5127fb1c4943883fc0622d2976149f433a745e`；未来提交的修复不会自动进入此包。此包已含项目分页直达、内核清单过期状态修复及手动查询确切安装代引用数；尚不含下文的新 SQLite 兼容性检查。安装器验收本身不是实际点击引用数或缓存按钮的证明。该 GitHub 工件保留至 2027-01-15 20:27:41 UTC；更新的预览包应以更新的通过原生测试的工作流及随包 JSON 清单为准。原始 ZIP 共 6,354,072 字节，SHA-256 为 `03a043a71027de88a9406154f87ece3e85bc7ef276ce424347bd7e94a28696ea`。
+它包含可选分组名称和单条旧记录→全新空窗口迁移、SQLite 标签/真实启动历史、窗口排序和新窗口编号、模板打开新建草稿、单条静态模板删除，以及已校验安装内容大小和手动查看下载缓存的只读统计。它还包含代理表头高度修正，其源样式已在 c208c736 的两个平台和两个主题实测为原版的 32px，但位置仍提前 1px；不是整页视觉一致。确切对应 `f78f5b8e6c9c5d0b702e5e99a22478499179816c`，源码树为 `1bc05d2c25acf1297a75a775b80c37576511679c`；未来提交的修复不会自动进入此包。此包已含项目分页直达、内核清单过期状态修复及手动查询确切安装代引用数，并包含下文的只读 SQLite 兼容性检查。安装器验收本身不是实际点击引用数或缓存按钮的证明。该 GitHub 工件保留至 2027-01-15 20:33:41 UTC；更新的预览包应以更新的通过原生测试的工作流及随包 JSON 清单为准。原始 ZIP 共 6,372,795 字节，SHA-256 为 `5b83894f5062f827ad50f759e1b9ddd932bc2e1c1a539da3e8b59f6d44a8324a`。
 
 下载 ZIP 后解压，使用 PowerShell 验证安装程序的 SHA-256：
 
@@ -16,7 +16,7 @@ Get-FileHash -Algorithm SHA256 -LiteralPath .\OpenBrowser-Migration-Preview-x64-
 ```
 
 本次包的 Setup.exe SHA-256：
-`61d5f3c308794faefef9c839cd34d3096777678e09b1e80cba08271a706d13ab`。
+`8c24e6945d83ba9978ca5e038979ba81a55047ac96bad66bb2215fc8217836a8`。
 
 - 安装包未签名，校验值不是 Authenticode 签名。只在可信、隔离的测试环境中运行，不要关闭系统安全验证或使用管理员身份强行运行内核。
 - 依赖现有兼容 WebView2 Runtime；预览不私自下载运行时或请求管理员权限。

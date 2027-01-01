@@ -1,0 +1,242 @@
+{
+  "schema": "ob-windows-linux-general-ci-receipt-v1",
+  "workflowRunId": 53195513632,
+  "workflowURL": "https://github.com/zhu748/OpenBrowser/actions/runs/53195513632",
+  "sourceCommit": "f78f5b8e6c9c5d0b702e5e99a22478499179816c",
+  "sourceTree": "1bc05d2c25acf1297a75a775b80c37576511679c",
+  "branch": "refactor/wails-go-react",
+  "jobs": [
+    {
+      "jobId": 164730488942,
+      "name": "preview (windows-latest)",
+      "conclusion": "success",
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/setup-go@v6",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run go test ./...",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run go vet ./...",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run go test -race ./...",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "Generate native Wails bindings",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run git diff --exit-code -- frontend/wailsjs/go",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run npm ci",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run npm test",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run npm run test:ui",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run node --test tests/*.test.mjs src/profiles/tests/*.test.mjs src/shell/tests/*.test.mjs",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run node --experimental-strip-types --test src/appearance/tests/*.test.mjs src/localapi/tests/*.test.mjs src/proxies/tests/*.test.mjs src/extensions/tests/*.test.mjs src/migration/tests/*.test.mjs src/accounts/tests/*.test.mjs src/templates/tests/*.test.mjs",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run go test -tags legacyinterop ./internal/profiles",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run go build -tags desktop,production -ldflags \"-s -w -H windowsgui\" -o OpenBrowser-preview.exe .",
+          "conclusion": "success"
+        },
+        {
+          "name": "Launch native preview window and close gracefully",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run sudo apt-get update",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "Post Run actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/setup-go@v6",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "jobId": 164730489333,
+      "name": "preview (ubuntu-latest)",
+      "conclusion": "success",
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/setup-go@v6",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run go test ./...",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run go vet ./...",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run go test -race ./...",
+          "conclusion": "success"
+        },
+        {
+          "name": "Generate native Wails bindings",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run git diff --exit-code -- frontend/wailsjs/go",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run npm ci",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run npm test",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run npm run test:ui",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run node --test tests/*.test.mjs src/profiles/tests/*.test.mjs src/shell/tests/*.test.mjs",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run node --experimental-strip-types --test src/appearance/tests/*.test.mjs src/localapi/tests/*.test.mjs src/proxies/tests/*.test.mjs src/extensions/tests/*.test.mjs src/migration/tests/*.test.mjs src/accounts/tests/*.test.mjs src/templates/tests/*.test.mjs",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run go test -tags legacyinterop ./internal/profiles",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run go build -tags desktop,production -ldflags \"-s -w -H windowsgui\" -o OpenBrowser-preview.exe .",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "Launch native preview window and close gracefully",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "Run sudo apt-get update",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/setup-go@v6",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success"
+        }
+      ]
+    }
+  ],
+  "workflowLogEvidence": [
+    {
+      "jobId": 164730488942,
+      "lines": [
+        "2027-01-01T20:32:15.2528975Z ##[group]Run go test ./...",
+        "2027-01-01T20:33:28.8738937Z ok  \tgithub.com/zhu748/OpenBrowser/desktop\t28.162s",
+        "2027-01-01T20:34:12.3022436Z ok  \tgithub.com/zhu748/OpenBrowser/desktop/internal/profiledb\t30.037s",
+        "2027-01-01T20:34:12.5827044Z ##[group]Run go vet ./...",
+        "2027-01-01T20:34:32.3590338Z ℹ pass 15",
+        "2027-01-01T20:34:32.3590620Z ℹ fail 0",
+        "2027-01-01T20:34:42.0644232Z ℹ pass 2",
+        "2027-01-01T20:34:42.0644495Z ℹ fail 0",
+        "2027-01-01T20:34:58.7435175Z ℹ pass 204",
+        "2027-01-01T20:34:58.7435370Z ℹ fail 0",
+        "2027-01-01T20:35:12.8943921Z ℹ pass 126",
+        "2027-01-01T20:35:12.8944238Z ℹ fail 0",
+        "2027-01-01T20:35:13.0155454Z ##[group]Run go test -tags legacyinterop ./internal/profiles"
+      ]
+    },
+    {
+      "jobId": 164730489333,
+      "lines": [
+        "2027-01-01T20:31:47.2252784Z ##[group]Run go test ./...",
+        "2027-01-01T20:31:54.6490328Z ok  \tgithub.com/zhu748/OpenBrowser/desktop\t2.328s",
+        "2027-01-01T20:32:02.3631022Z ok  \tgithub.com/zhu748/OpenBrowser/desktop/internal/profiledb\t2.654s",
+        "2027-01-01T20:32:02.4940748Z ##[group]Run go vet ./...",
+        "2027-01-01T20:32:03.6768571Z ##[group]Run go test -race ./...",
+        "2027-01-01T20:32:16.4043185Z ok  \tgithub.com/zhu748/OpenBrowser/desktop\t5.891s",
+        "2027-01-01T20:32:46.6346523Z ok  \tgithub.com/zhu748/OpenBrowser/desktop/internal/profiledb\t7.659s",
+        "2027-01-01T20:32:49.8141003Z ℹ pass 15",
+        "2027-01-01T20:32:49.8141226Z ℹ fail 0",
+        "2027-01-01T20:32:56.4451035Z ℹ pass 2",
+        "2027-01-01T20:32:56.4451466Z ℹ fail 0",
+        "2027-01-01T20:33:08.6055520Z ℹ pass 204",
+        "2027-01-01T20:33:08.6055779Z ℹ fail 0",
+        "2027-01-01T20:33:18.8505797Z ℹ pass 126",
+        "2027-01-01T20:33:18.8506002Z ℹ fail 0",
+        "2027-01-01T20:33:18.8600135Z ##[group]Run go test -tags legacyinterop ./internal/profiles"
+      ]
+    }
+  ],
+  "scope": "Actual Windows and Ubuntu CI app/profiledb Go tests and vet, binding generation and consistency, frontend suite and legacyinterop; Ubuntu race passed, Windows race explicitly skipped by workflow. Native Windows launch/close passed (Linux general workflow skips that step). No claim of native SQLite read-only button click, formal release, or full browser/storage migration."
+}
