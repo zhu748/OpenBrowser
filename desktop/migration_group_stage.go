@@ -112,7 +112,7 @@ func (a *App) SelectPreviewMigrationGroupStage(expectedSourceSHA256, expectedPla
 		s.mu.Unlock()
 		return MigrationGroupStageSelection{}, errMigrationGroupTicket
 	}
-	s.groupTicket = nil // a new native selection supersedes any old ticket
+	s.groupTicket, s.profileTicket = nil, nil // a new native selection supersedes any old ticket
 	if s.stagePick == nil || s.source == nil || !time.Now().Before(s.source.expires) ||
 		s.source.sourceSHA256 != expectedSourceSHA256 || s.source.planSHA256 != expectedPlanSHA256 {
 		s.mu.Unlock()

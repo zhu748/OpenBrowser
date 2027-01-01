@@ -11,12 +11,13 @@ import (
 
 type migrationPicker func() (string, error)
 type migrationState struct {
-	mu          sync.Mutex
-	pick        migrationPicker
-	stagePick   migrationPicker
-	busy        bool
-	source      *migrationPlanSource
-	groupTicket *migrationGroupTicket
+	mu            sync.Mutex
+	pick          migrationPicker
+	stagePick     migrationPicker
+	busy          bool
+	source        *migrationPlanSource
+	groupTicket   *migrationGroupTicket
+	profileTicket *migrationProfileTicket
 }
 type MigrationSelection struct {
 	Cancelled bool                           `json:"cancelled"`
@@ -27,7 +28,7 @@ func (a *App) setMigrationPicker(p migrationPicker) {
 	s := a.migration
 	s.mu.Lock()
 	s.pick = p
-	s.source, s.groupTicket = nil, nil
+	s.source, s.groupTicket, s.profileTicket = nil, nil, nil
 	s.mu.Unlock()
 }
 
@@ -49,7 +50,7 @@ func (a *App) SelectPreviewMigrationPlan(confirmedSnapshot bool) (MigrationSelec
 		return MigrationSelection{}, errors.New("native snapshot selection unavailable or busy")
 	}
 	pick := s.pick
-	s.source, s.groupTicket = nil, nil
+	s.source, s.groupTicket, s.profileTicket = nil, nil, nil
 	s.busy = true
 	s.mu.Unlock()
 	defer func() { s.mu.Lock(); s.busy = false; s.mu.Unlock() }()
