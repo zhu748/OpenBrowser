@@ -9,7 +9,7 @@ export type KernelBinding=CatalogBinding&Partial<InstallBinding>&{GetPreviewKern
 export type InstallState='downloading'|'installing'|'cancelling'|'installed'|'cancelled'|'failed'|'published_unconfirmed'|'publication_unconfirmed';
 export type InstallStatus={id:string;kernel:Kernel;tag:string;state:InstallState;received:number;total:number};
 export type Integrity='verified'|'corrupt'|'unverified'|'unknown';
-export type InstalledKernel={key:string;kernel:Kernel|null;tag:string;sha256:string;state:Integrity};
+export type InstalledKernel={key:string;kernel:Kernel|null;tag:string;sha256:string;state:Integrity;payloadBytes?:number};
 const isRecord=(x:unknown):x is Record<string,unknown> => typeof x==='object'&&x!==null;
 const validKernel=(x:unknown):x is Kernel=>kernelIDs.some(k=>k===x);
 const digest=(x:unknown):x is string=>typeof x==='string'&&/^[0-9a-f]{64}$/.test(x);
@@ -33,7 +33,7 @@ export function parseInventory(raw:unknown):InstalledKernel[]{
     // remaining verified inventory, or render unknown fields as success.
     const reported=integrity(x.state);
     const state=complete?reported:reported==='corrupt'||reported==='unverified'?reported:'unknown';
-    return {key:complete?kernel+':'+tag+':'+sha256:'diagnostic:'+index,kernel,tag,sha256,state};
+    return {key:complete?kernel+':'+tag+':'+sha256:'diagnostic:'+index,kernel,tag,sha256,state,...(state==='verified'&&int(x.payloadBytes)?{payloadBytes:x.payloadBytes}:{})};
   });
   if(new Set(rows.map(rowKey)).size!==rows.length)throw new Error('Duplicate installed kernel entries');
   return rows;

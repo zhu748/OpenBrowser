@@ -22,6 +22,7 @@ type installStore interface {
 }
 
 type InstalledKernel struct {
+	PayloadBytes    *int64 `json:"payloadBytes,omitempty"`
 	Kernel          string `json:"kernel"`
 	Tag             string `json:"tag"`
 	SHA256          string `json:"sha256"`
@@ -131,7 +132,7 @@ func (a *App) ListInstalledKernels() ([]InstalledKernel, error) {
 	if err == nil {
 		run.rows = make([]InstalledKernel, 0, len(versions))
 		for _, v := range versions {
-			run.rows = append(run.rows, InstalledKernel{Kernel: string(v.Ref.Kernel), Tag: v.Tag, SHA256: v.Ref.SHA256, State: v.Integrity, Error: kernelInventoryDiagnostic(v), PrereleaseKnown: v.PrereleaseKnown, Prerelease: v.Prerelease})
+			run.rows = append(run.rows, InstalledKernel{PayloadBytes: v.VerifiedPayloadBytes, Kernel: string(v.Ref.Kernel), Tag: v.Tag, SHA256: v.Ref.SHA256, State: v.Integrity, Error: kernelInventoryDiagnostic(v), PrereleaseKnown: v.PrereleaseKnown, Prerelease: v.Prerelease})
 		}
 	}
 	run.err = kernelStoreBoundaryError(err)

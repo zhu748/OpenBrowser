@@ -255,6 +255,12 @@ func TestStoreInstallPinRollbackIsolation(t *testing.T) {
 	statuses := map[InstallRef]string{}
 	for _, item := range inventory {
 		statuses[item.Ref] = item.Integrity
+		if item.Ref == a1.Ref && (item.VerifiedPayloadBytes == nil || *item.VerifiedPayloadBytes != int64(len(binary)+1)) {
+			t.Fatalf("verified logical payload size %v; want %d", item.VerifiedPayloadBytes, len(binary)+1)
+		}
+		if item.Ref == b1.Ref && item.VerifiedPayloadBytes != nil {
+			t.Fatal("corrupt data exposed a verified byte count")
+		}
 		if item.Integrity == "corrupt" && item.Diagnostic == "" {
 			t.Fatal(item)
 		}

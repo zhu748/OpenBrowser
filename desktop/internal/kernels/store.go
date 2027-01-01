@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,17 +25,19 @@ type InstallRef struct {
 	SHA256 string   `json:"sha256"`
 }
 type Installed struct {
-	PrereleaseKnown bool       `json:"prereleaseKnown"`
-	Prerelease      bool       `json:"prerelease"`
-	Integrity       string     `json:"integrity,omitempty"`
-	Diagnostic      string     `json:"diagnostic,omitempty"`
-	TreeSHA256      string     `json:"treeSHA256"`
-	Ref             InstallRef `json:"ref"`
-	Tag             string     `json:"tag"`
-	Platform        Platform   `json:"platform"`
-	Executable      string     `json:"executable"`
-	AssetName       string     `json:"assetName"`
-	CreatedAt       time.Time  `json:"createdAt"`
+	// VerifiedPayloadBytes is an observation from inventory, never trusted from a manifest.
+	VerifiedPayloadBytes *int64     `json:"-"`
+	PrereleaseKnown      bool       `json:"prereleaseKnown"`
+	Prerelease           bool       `json:"prerelease"`
+	Integrity            string     `json:"integrity,omitempty"`
+	Diagnostic           string     `json:"diagnostic,omitempty"`
+	TreeSHA256           string     `json:"treeSHA256"`
+	Ref                  InstallRef `json:"ref"`
+	Tag                  string     `json:"tag"`
+	Platform             Platform   `json:"platform"`
+	Executable           string     `json:"executable"`
+	AssetName            string     `json:"assetName"`
+	CreatedAt            time.Time  `json:"createdAt"`
 }
 type Pin struct {
 	Current  InstallRef  `json:"current"`
@@ -665,7 +666,7 @@ func (s *Store) InstalledVersionsContext(ctx context.Context) ([]Installed, erro
 		return nil, e
 	}
 	defer r.Close()
-	entries, e := fs.ReadDir(r.FS(), "versions")
+	entries, e := boundedKernelDir(ctx, r, "versions", 10_000)
 	if e != nil {
 		return nil, e
 	}
@@ -696,7 +697,11 @@ func (s *Store) InstalledVersionsContext(ctx context.Context) ([]Installed, erro
 		if err != nil {
 			m = Installed{Ref: ref}
 		} else {
-			err = verify(ctx, r, m)
+			var size int64
+			size, err = verifiedPayloadBytes(ctx, r, m)
+			if err == nil {
+				m.VerifiedPayloadBytes = &size
+			}
 		}
 		if err == nil {
 			m.Integrity = "verified"

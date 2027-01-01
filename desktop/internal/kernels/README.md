@@ -156,3 +156,19 @@ above; it verifies the full SHA-256, uses the normal safe extractor, identifies
 the Windows PE executable and checks actual layout path budgets without running
 the browser. The native Windows-only synthetic test verifies the public
 CheckedExecutable gate independently of real browser binaries.
+
+### Manual updates and installed size
+
+Request the available versions from the Kernel Management page to compare the
+current platform catalog with the verified local inventory. The comparison is
+limited to returned releases, never silently downgrades to a backport, does not
+automatically choose a beta and does not change any profile pin. Indeterminate
+versions, an unverified inventory, or a same-tag digest conflict cannot be
+presented as a newer verified update. “Installed” denotes exact bytes present,
+not an active kernel. A separate installation remains an explicit action.
+
+Each verified installation can show its **logical extracted regular-file
+bytes**, measured during the same complete tree-digest verification. This
+excludes the shared compressed archive, temporary downloads, symlinks,
+filesystem allocation overhead and user profile data. It is not a physical
+free-space estimate. A failed/corrupt entry has no verified size.

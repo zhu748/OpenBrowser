@@ -23,6 +23,13 @@ type treeEntry struct {
 // permissions and links. The expected tree digest records what a verified
 // official archive expanded to; it is not an independent publisher signature.
 func treeHash(ctx context.Context, root *os.Root) (string, error) {
+	digest, _, err := measuredTreeHash(ctx, root)
+	return digest, err
+}
+
+// Compute logical regular-file bytes during the existing authenticated walk.
+// No second directory scan and no dependence on optional historical manifest fields.
+func measuredTreeHash(ctx context.Context, root *os.Root) (string, int64, error) {
 	h := sha256.New()
 	enc := json.NewEncoder(h)
 	var total int64
@@ -82,32 +89,36 @@ func treeHash(ctx context.Context, root *os.Root) (string, error) {
 		return enc.Encode(rec)
 	})
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
-	return hex.EncodeToString(h.Sum(nil)), nil
+	return hex.EncodeToString(h.Sum(nil)), total, nil
 }
 
 func sameTreeEntry(a, b os.FileInfo) bool {
 	return a != nil && b != nil && os.SameFile(a, b) && a.Mode() == b.Mode() && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
 }
 func verify(ctx context.Context, root *os.Root, m Installed) error {
+	_, err := verifiedPayloadBytes(ctx, root, m)
+	return err
+}
+func verifiedPayloadBytes(ctx context.Context, root *os.Root, m Installed) (int64, error) {
 	name, e := refName(m.Ref)
 	if e != nil {
-		return e
+		return 0, e
 	}
 	payload, e := root.OpenRoot(filepath.Join("versions", name, "payload"))
 	if e != nil {
-		return e
+		return 0, e
 	}
 	defer payload.Close()
-	digest, e := treeHash(ctx, payload)
+	digest, bytes, e := measuredTreeHash(ctx, payload)
 	if e != nil {
-		return e
+		return 0, e
 	}
 	if digest != m.TreeSHA256 {
-		return fmt.Errorf("installed payload was changed: %w", ErrIntegrity)
+		return 0, fmt.Errorf("installed payload was changed: %w", ErrIntegrity)
 	}
-	return nil
+	return bytes, nil
 }
 func (s *Store) Verify(ctx context.Context, ref InstallRef) (Installed, error) {
 	root, e := os.OpenRoot(s.dir)

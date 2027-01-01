@@ -24,9 +24,11 @@ async function open(t,binding){
     choose:(e,value)=>{e.value=value;e.dispatchEvent(new w.Event('change',{bubbles:true}));}};
 }
 test('Inventory retains historical versions and distinguishes verified, corrupt, unverified and unknown',async t=>{
-  const u=await open(t,{ListKernelVersions:async()=>[],ListInstalledKernels:async()=>[history('1','verified'),history('2','corrupt'),history('3','unverified'),history('4','new-state'),{kernel:'',tag:'',sha256:'',state:'unverified',error:'/private/sensitive-path'},{kernel,tag:'',sha256:sha,state:'corrupt'}],BeginKernelInstall(){throw Error('Unexpected')},GetKernelInstallStatus(){throw Error('Unexpected')},CancelKernelInstall(){throw Error('Unexpected')}});
+  const u=await open(t,{ListKernelVersions:async()=>[],ListInstalledKernels:async()=>[{...history('1','verified'),payloadBytes:1572864},{...history('2','corrupt'),payloadBytes:8388608},history('3','unverified'),history('4','new-state'),{kernel:'',tag:'',sha256:'',state:'unverified',error:'/private/sensitive-path'},{kernel,tag:'',sha256:sha,state:'corrupt'}],BeginKernelInstall(){throw Error('Unexpected')},GetKernelInstallStatus(){throw Error('Unexpected')},CancelKernelInstall(){throw Error('Unexpected')}});
   await until(()=>u.root.querySelectorAll('.km-row').length===6);
   assert.equal(u.find('.km-summary-number').textContent,'1');
+  assert.match(u.root.textContent,/Verified extracted files: 1.5 MiB/);
+  assert.doesNotMatch(u.root.textContent,/8.0 MiB/);
   assert.match(u.find('.km-list').textContent,/Verified.*Integrity error.*Unverified.*Status unavailable/);
   assert.doesNotMatch(u.root.innerHTML,/private\/sensitive-path/);
 });
