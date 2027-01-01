@@ -1,0 +1,79 @@
+{
+  "schema": "ob-macos-native-progress-v1",
+  "sourceCommit": "eacd88f6a501c8366cf25bc2a653c3d7ea61133f",
+  "sourceTree": "cf908c7cebef024fffd985236f391dafbad0c01d",
+  "workflowRunId": 53193126648,
+  "jobId": 164722906383,
+  "source": "https://github.com/zhu748/OpenBrowser/actions/runs/53193126648/job/164722906383",
+  "jobConclusion": "failure",
+  "steps": [
+    {
+      "name": "Set up job",
+      "conclusion": "success"
+    },
+    {
+      "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+      "conclusion": "success"
+    },
+    {
+      "name": "Confirm standard hosted arm64 and exact source",
+      "conclusion": "success"
+    },
+    {
+      "name": "Run actions/setup-go@v6",
+      "conclusion": "success"
+    },
+    {
+      "name": "Run actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
+      "conclusion": "success"
+    },
+    {
+      "name": "Verify native Go dependencies and source tests",
+      "conclusion": "success"
+    },
+    {
+      "name": "Generate Wails bindings without source change",
+      "conclusion": "success"
+    },
+    {
+      "name": "Build frontend",
+      "conclusion": "success"
+    },
+    {
+      "name": "Build native Wails executable and private app bundle",
+      "conclusion": "failure"
+    },
+    {
+      "name": "Observe exact native Wails window and normal close",
+      "conclusion": "skipped"
+    },
+    {
+      "name": "Summarize evidence without claiming an unobserved GUI pass",
+      "conclusion": "skipped"
+    },
+    {
+      "name": "Run actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+      "conclusion": "skipped"
+    },
+    {
+      "name": "Post Run actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
+      "conclusion": "skipped"
+    },
+    {
+      "name": "Post Run actions/setup-go@v6",
+      "conclusion": "skipped"
+    },
+    {
+      "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+      "conclusion": "success"
+    },
+    {
+      "name": "Complete job",
+      "conclusion": "success"
+    }
+  ],
+  "fixedDiagnostic": [
+    "error: unknown type name 'Wails'"
+  ],
+  "scope": "Native Go tests, generated bindings and frontend succeeded in the real macOS job. The desktop build failed compiling the C preamble, before framework-link or window launch verification; no macOS application delivered."
+}
