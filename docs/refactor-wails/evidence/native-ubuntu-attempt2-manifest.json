@@ -1,0 +1,172 @@
+{
+  "schema": "ob-native-content-v1",
+  "platform": "linux",
+  "hostMachine": "x86_64",
+  "osVersion": "Linux-7.0.0-1024-azure-x86_64-with-glibc2.43",
+  "locale": "zh-CN",
+  "contentPixels": [
+    1448,
+    960
+  ],
+  "scale": 1,
+  "data": "distinct disposable empty preview for each theme; explicit preferences",
+  "method": "native accessibility navigation and document bounds, owned client pixels only",
+  "visualParity": "not assessed",
+  "errors": [],
+  "cleanupErrors": [],
+  "pages": [
+    {
+      "section": "kernels",
+      "theme": "light",
+      "file": "kernels-light.png",
+      "sha256": "ba2dd4d479957cd42a2182e04881848f678e7f9c52a79525c6824a55de192723",
+      "geometry": {
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "gdkScale": 1,
+        "boundsSource": "AT-SPI Document / X11 client drawable"
+      },
+      "marker": "尚无已安装内核。",
+      "medianLuma": 255,
+      "stdDevLuma": 22.975
+    },
+    {
+      "section": "profiles",
+      "theme": "light",
+      "file": "profiles-light.png",
+      "sha256": "c019e7978153123c136c97d4c3b1cb2d5c889943e7d17ae9a40bbbc51f066ab4",
+      "geometry": {
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "gdkScale": 1,
+        "boundsSource": "AT-SPI Document / X11 client drawable"
+      },
+      "marker": "暂无窗口",
+      "medianLuma": 255,
+      "stdDevLuma": 18.996
+    },
+    {
+      "section": "groups",
+      "theme": "light",
+      "file": "groups-light.png",
+      "sha256": "b86298d4f130cc2f1b3191ed313319092b0c7307a30d3e1f92ed73d0f3521db3",
+      "geometry": {
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "gdkScale": 1,
+        "boundsSource": "AT-SPI Document / X11 client drawable"
+      },
+      "marker": "暂无项目",
+      "medianLuma": 255,
+      "stdDevLuma": 18.205
+    },
+    {
+      "section": "appearance",
+      "theme": "light",
+      "error": "RuntimeError: RuntimeError('workspace appearance entry inaccessible')"
+    },
+    {
+      "section": "kernels",
+      "theme": "dark",
+      "file": "kernels-dark.png",
+      "sha256": "c3d34da3b14ae30abf77ca50ee25a2647d671b710d4294039cd2937c4502d83b",
+      "geometry": {
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "gdkScale": 1,
+        "boundsSource": "AT-SPI Document / X11 client drawable"
+      },
+      "marker": "尚无已安装内核。",
+      "medianLuma": 14,
+      "stdDevLuma": 23.088
+    },
+    {
+      "section": "profiles",
+      "theme": "dark",
+      "file": "profiles-dark.png",
+      "sha256": "84f77d44ac4001c7da93a41881cd759a0adaa525cf79ac0511151df2e677d2bb",
+      "geometry": {
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "gdkScale": 1,
+        "boundsSource": "AT-SPI Document / X11 client drawable"
+      },
+      "marker": "暂无窗口",
+      "medianLuma": 27,
+      "stdDevLuma": 18.307
+    },
+    {
+      "section": "groups",
+      "theme": "dark",
+      "file": "groups-dark.png",
+      "sha256": "74e80f5301fdd4261006fb0df24b44551e9ee1f86ffd01c3f0a7258d184d9917",
+      "geometry": {
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "gdkScale": 1,
+        "boundsSource": "AT-SPI Document / X11 client drawable"
+      },
+      "marker": "暂无项目",
+      "medianLuma": 27,
+      "stdDevLuma": 17.888
+    },
+    {
+      "section": "appearance",
+      "theme": "dark",
+      "error": "RuntimeError: RuntimeError('workspace appearance entry inaccessible')"
+    }
+  ],
+  "arch": "x64",
+  "commit": "1b81929ba3d65dc5fc5f9077cc05d38143af4b8b",
+  "dirtyCheckout": false,
+  "executableSha256": "91ca16d126dc7f945508aad419239923aee336c9b8c8b82c5f5e366c61df30fb",
+  "fixtureSha256": "9f7053639ee6ac39a0545b723b45c9414d12b4656183c8b872a024c6496314f5"
+}
