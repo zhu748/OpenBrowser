@@ -1,0 +1,164 @@
+{
+  "runId": 53192167933,
+  "afterCommit": "c208c736bfb87970ce8039a3bcb75037427acb83",
+  "beforeCommit": "2ca06b58c299722aeaf42b5833dbc1e88f063abc",
+  "legacyCommit": "229d6b4c08a5bb81076f5db9eed0b0a7a3cd207d",
+  "viewport": [
+    1448,
+    960
+  ],
+  "locale": "zh-CN",
+  "themes": [
+    "light",
+    "dark"
+  ],
+  "scope": "Solid proxy table-header color band only; height matches original; starts 1px earlier. No overall visual parity claim.",
+  "platforms": {
+    "ubuntu": {
+      "old": {
+        "commit": "229d6b4c08a5bb81076f5db9eed0b0a7a3cd207d",
+        "platform": "linux",
+        "headers": {
+          "light": {
+            "pngSha256": "980806c6b424b551f0d3e75e366362861786581af6754903c6eb18ae3fa51a58",
+            "firstY": 106,
+            "lastY": 137,
+            "height": 32
+          },
+          "dark": {
+            "pngSha256": "576fa759c67dfd9b63f3da3887935ce4949284bff3059f1c0113ca690c94aaa7",
+            "firstY": 106,
+            "lastY": 137,
+            "height": 32
+          }
+        },
+        "zipSha256": "9fc2c1d6565ce357536566ece8c842aed2f70fbcff52e98ba887e7739faed876",
+        "zipBytes": 3371821,
+        "manifestSha256": "6e6d589eb03d8168661a327a90d756dcf4c238c2cf1ee511b368f019e0a4424f",
+        "verifiedManifestPNGCount": 40
+      },
+      "before": {
+        "commit": "2ca06b58c299722aeaf42b5833dbc1e88f063abc",
+        "platform": "linux",
+        "headers": {
+          "light": {
+            "pngSha256": "9d76d2622638643fd470280c58561c58687031903df2b7c07116c21c554588f5",
+            "firstY": 105,
+            "lastY": 139,
+            "height": 35
+          },
+          "dark": {
+            "pngSha256": "309afc3491317f41548f60fc5e1ad4a11171db0da54f04412c5dee1eb7b78df8",
+            "firstY": 105,
+            "lastY": 139,
+            "height": 35
+          }
+        },
+        "zipSha256": "dcd186ce3ed9b269284aff5c3401d3c604147c7425f4d0ad11b5cbf3b10ae93e",
+        "zipBytes": 2989066,
+        "manifestSha256": "33fd9a1bb9e634d2d2fb98f6b80b134eaac4f77cd9fa7242636027557c7e7e72",
+        "verifiedManifestPNGCount": 20
+      },
+      "after": {
+        "commit": "c208c736bfb87970ce8039a3bcb75037427acb83",
+        "platform": "linux",
+        "headers": {
+          "light": {
+            "pngSha256": "0d0c03e9b90dd8d6e8d67fabb386edacca1ff917f4f51acad1555e92bbd7c357",
+            "firstY": 105,
+            "lastY": 136,
+            "height": 32
+          },
+          "dark": {
+            "pngSha256": "5cf57c022c6644999c79e0ca6362735b803e44c4dc3dde08a9f79eb5b3f6fc64",
+            "firstY": 105,
+            "lastY": 136,
+            "height": 32
+          }
+        },
+        "zipSha256": "b25018621d6cfd39ea09bd7dd3f95c53aec0687293ba8a87fd0ba7ec257ef211",
+        "zipBytes": 3003467,
+        "manifestSha256": "7b9175540409d8405f0b3d5b62abfc55913b4bad805d58fcdb15f5219db568a8",
+        "verifiedManifestPNGCount": 20,
+        "artifactId": 18422591408,
+        "artifactUrl": "https://github.com/zhu748/OpenBrowser/actions/runs/53192167933/artifacts/18422591408",
+        "dirtyCheckout": false,
+        "captureErrors": [],
+        "cleanupErrors": []
+      }
+    },
+    "windows": {
+      "old": {
+        "commit": "229d6b4c08a5bb81076f5db9eed0b0a7a3cd207d",
+        "platform": "win32",
+        "headers": {
+          "light": {
+            "pngSha256": "8b68f619068b8ed9563b114eed0650b58a8062d5f4e8de4a71c6e4a81ccc11dc",
+            "firstY": 106,
+            "lastY": 137,
+            "height": 32
+          },
+          "dark": {
+            "pngSha256": "f12c335bf0db08bacdda5b013fcf1a5b58b222532cd16651c267c88005d7cae0",
+            "firstY": 106,
+            "lastY": 137,
+            "height": 32
+          }
+        },
+        "zipSha256": "2b2b71f4537ae4b1b5919da5d612ad12f4f189cbd2210887e0a22d6575c45821",
+        "zipBytes": 4037160,
+        "manifestSha256": "1a51f1cc749b825ba437b86b076dd1652d1c2e87c1a0122720aa5a0b9e148393",
+        "verifiedManifestPNGCount": 40
+      },
+      "before": {
+        "commit": "2ca06b58c299722aeaf42b5833dbc1e88f063abc",
+        "platform": "win32",
+        "headers": {
+          "light": {
+            "pngSha256": "723a50983ebb0e70249fbfa2157db388da74b78e48c5e6d5aa7bf74fc49285de",
+            "firstY": 105,
+            "lastY": 140,
+            "height": 36
+          },
+          "dark": {
+            "pngSha256": "ad99baccf8dbcf260796fee9b858f4050a2e0db4c0f7106f190879ad25675372",
+            "firstY": 105,
+            "lastY": 140,
+            "height": 36
+          }
+        },
+        "zipSha256": "aeeed21897c24d7736d85afa2d4b26449cf18d3d4517971d31c9bfd4fbb366e5",
+        "zipBytes": 2671637,
+        "manifestSha256": "1fb733a795b6a556a49d13628c03f29e0b2a8ebfe4fd5a7cd474ef7264be1b72",
+        "verifiedManifestPNGCount": 20
+      },
+      "after": {
+        "commit": "c208c736bfb87970ce8039a3bcb75037427acb83",
+        "platform": "win32",
+        "headers": {
+          "light": {
+            "pngSha256": "9471c463cd1453c5eb7ff46ce12b05579b1c44ca93f6d4b72ef0c7ee5e13e116",
+            "firstY": 105,
+            "lastY": 136,
+            "height": 32
+          },
+          "dark": {
+            "pngSha256": "4238e0b7a98c06f32c307b2ee933b005b8341d4ca1841c37f5f222022afbcb00",
+            "firstY": 105,
+            "lastY": 136,
+            "height": 32
+          }
+        },
+        "zipSha256": "5b264310f22362784ddc50744722e2113619380721df21678ff454a8a40e4b61",
+        "zipBytes": 2681060,
+        "manifestSha256": "b553889df5d343f39042874dda596ac154fb7fb6136d6f642a5e9860025bd3f0",
+        "verifiedManifestPNGCount": 20,
+        "artifactId": 18422995822,
+        "artifactUrl": "https://github.com/zhu748/OpenBrowser/actions/runs/53192167933/artifacts/18422995822",
+        "dirtyCheckout": false,
+        "captureErrors": [],
+        "cleanupErrors": []
+      }
+    }
+  }
+}

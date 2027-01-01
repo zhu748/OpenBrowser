@@ -62,10 +62,10 @@ In the clean, matching 1448×960 zh-CN native captures (legacy
 both themes show the following solid table-header background bounds
 (exclusive of the border):
 
-| Platform | Legacy | Before preview fix |
-| --- | --- | --- |
-| Ubuntu | y106–137, 32px | y105–139, 35px |
-| Windows | y106–137, 32px | y105–140, 36px |
+| Platform | Legacy | Before preview fix | After (c208c736) |
+| --- | --- | --- | --- |
+| Ubuntu | y106–137, 32px | y105–139, 35px | y105–136, 32px |
+| Windows | y106–137, 32px | y105–140, 36px | y105–136, 32px |
 
 The legacy browser table stylesheet (`shared/tables/browser-data-table.css`)
 defines a 16px header title line height, 8px block padding and a 16px checkbox
@@ -73,9 +73,13 @@ box. Restore those dimensions for the preview header only; explicitly make
 its native checkbox a block with no default margin so its inline baseline
 does not inflate the row. This targets density without adjusting typefaces,
 themes, illustration content, or any functionality. The intended band is
-32px, excluding border rounding. Local DOM tests do not measure native
-layout; the post-fix native measurement is pending fresh Windows and Linux
-captures. For either historical or new captures, reproduce the measurement:
+32px, excluding border rounding. Fresh native Windows and Ubuntu captures
+from run 53192167933, exact commit `c208c736`, confirm 32px in both themes
+on both platforms. The preview band still starts 1px earlier than the
+legacy band; only the measured header height aligns. Local DOM tests do not
+measure native layout. See the [independent receipt](../../../../docs/refactor-wails/evidence/proxy-header-native-c208c736-receipt.json)
+for all six archive digests and verified manifest PNG counts. For either
+historical or new captures, reproduce the measurement:
 
 ```sh
 python scripts/native_visual/proxy_header_geometry.py LEGACY.zip PREVIEW.zip

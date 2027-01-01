@@ -4,10 +4,10 @@
 
 ## 一、Windows x64 预览安装包
 
-已验证的一个阶段性安装包来自 Windows 原生 CI：
-[Windows preview installer · run 53191263779](https://github.com/zhu748/OpenBrowser/actions/runs/53191263779)（[安装包下载](https://github.com/zhu748/OpenBrowser/actions/runs/53191263779/artifacts/18422616889)、[独立校验与原生测试证据](evidence/windows-installer-artifact-e92b55e2.json)）。
+已验证的阶段性安装包来自 Windows 原生 CI：
+[Windows preview installer · run 53192167925](https://github.com/zhu748/OpenBrowser/actions/runs/53192167925)（[安装包下载](https://github.com/zhu748/OpenBrowser/actions/runs/53192167925/artifacts/18423585583)、[独立校验与原生测试证据](evidence/windows-installer-artifact-c208c736.json)）。
 
-它包含可选分组名称和单条旧记录→全新空窗口迁移、SQLite 标签/真实启动历史、窗口排序、模板打开新建草稿、单条静态模板删除，以及已校验安装内容大小和手动查看下载缓存的只读统计。确切对应 `e92b55e2d949c4b9830ac4ebdb80d1bad66b9ab3`，源码树为 `befd5f9e118e37049226889ab273178f997ad09b`；不自动等同分支将来的最新提交，后续窗口编号或界面几何修复也不自动包含在此包内。该 GitHub 工件保留至 2027-01-15 19:58:30 UTC；今后更新的预览包应以更新的通过原生测试的工作流及随包 JSON 清单为准。原始 ZIP 共 6,346,833 字节，SHA-256 为 `f91f323610f116981c2bc21d795b3560a8becb2be7e4ed3fd8d369bb005e6e71`。
+它包含可选分组名称和单条旧记录→全新空窗口迁移、SQLite 标签/真实启动历史、窗口排序和新窗口编号、模板打开新建草稿、单条静态模板删除，以及已校验安装内容大小和手动查看下载缓存的只读统计。它还包含代理表头高度修正，两个平台和两个主题实测均为原版的 32px，但位置仍提前 1px；不是整页视觉一致。确切对应 `c208c736bfb87970ce8039a3bcb75037427acb83`，源码树为 `58d562443d4b9603213fa2a18612b539f0097725`；未来提交的修复不会自动进入此包。已知此版本的下载缓存首次点击偶发不保留显示状态，未发现数据影响；后续修正不属于此包的验收范围。该 GitHub 工件保留至 2027-01-15 20:05:44 UTC；更新的预览包应以更新的通过原生测试的工作流及随包 JSON 清单为准。原始 ZIP 共 6,349,521 字节，SHA-256 为 `755dfd071c5d2e33eaff2b8efe436bfc91dd70790424433ef4f5678f16a1117d`。
 
 下载 ZIP 后解压，使用 PowerShell 验证安装程序的 SHA-256：
 
@@ -16,7 +16,7 @@ Get-FileHash -Algorithm SHA256 -LiteralPath .\OpenBrowser-Migration-Preview-x64-
 ```
 
 本次包的 Setup.exe SHA-256：
-`cceca3d0bf38bff5b3700272b41d8760a0928bbe5ed74b4b543d0029f80f9824`。
+`b0432d5db167af367927d764585339dbe18663631c5a543afcb63daf99c70b07`。
 
 - 安装包未签名，校验值不是 Authenticode 签名。只在可信、隔离的测试环境中运行，不要关闭系统安全验证或使用管理员身份强行运行内核。
 - 依赖现有兼容 WebView2 Runtime；预览不私自下载运行时或请求管理员权限。

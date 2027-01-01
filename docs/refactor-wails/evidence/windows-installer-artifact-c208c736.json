@@ -1,0 +1,198 @@
+{
+  "schema": "ob-verified-windows-installer-artifact-receipt-v1",
+  "workflowRunId": 53192167925,
+  "workflowJobId": 164719842409,
+  "workflowURL": "https://github.com/zhu748/OpenBrowser/actions/runs/53192167925",
+  "artifactURL": "https://github.com/zhu748/OpenBrowser/actions/runs/53192167925/artifacts/18423585583",
+  "artifactId": 18423585583,
+  "expiresAt": "2027-01-15T20:05:44Z",
+  "sourceCommit": "c208c736bfb87970ce8039a3bcb75037427acb83",
+  "sourceTree": "58d562443d4b9603213fa2a18612b539f0097725",
+  "branch": "refactor/wails-go-react",
+  "archiveBytes": 6349521,
+  "archiveSha256": "755dfd071c5d2e33eaff2b8efe436bfc91dd70790424433ef4f5678f16a1117d",
+  "githubArtifactDigest": "sha256:755dfd071c5d2e33eaff2b8efe436bfc91dd70790424433ef4f5678f16a1117d",
+  "jobs": [
+    {
+      "jobId": 164719807537,
+      "name": "select_installer",
+      "conclusion": "success",
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "conclusion": "skipped"
+        },
+        {
+          "name": "Run set -eu",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success"
+        }
+      ]
+    },
+    {
+      "jobId": 164719842409,
+      "name": "installer",
+      "conclusion": "success",
+      "steps": [
+        {
+          "name": "Set up job",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "conclusion": "success"
+        },
+        {
+          "name": "Confirm exact clean checkout before any build",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/setup-go@v6",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run go run -ldflags \"-s -w\" -tags bindings .",
+          "conclusion": "success"
+        },
+        {
+          "name": "Confirm generated bindings did not change checkout",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run npm ci --prefix frontend",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run npm run build --prefix frontend",
+          "conclusion": "success"
+        },
+        {
+          "name": "Build preview into fresh runner-private directory outside checkout",
+          "conclusion": "success"
+        },
+        {
+          "name": "Confirm build left exact source checkout unchanged",
+          "conclusion": "success"
+        },
+        {
+          "name": "Confirm standalone native preview window lifecycle",
+          "conclusion": "success"
+        },
+        {
+          "name": "Bind and verify preview source provenance",
+          "conclusion": "success"
+        },
+        {
+          "name": "Build unsigned per-user preview installer",
+          "conclusion": "success"
+        },
+        {
+          "name": "Verify manifest integrity and source-provenance rejection",
+          "conclusion": "success"
+        },
+        {
+          "name": "Native installer, installed window and data-preserving uninstall smoke",
+          "conclusion": "success"
+        },
+        {
+          "name": "Confirm exact checkout unchanged after installed smoke",
+          "conclusion": "success"
+        },
+        {
+          "name": "Run actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/setup-go@v6",
+          "conclusion": "success"
+        },
+        {
+          "name": "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+          "conclusion": "success"
+        },
+        {
+          "name": "Complete job",
+          "conclusion": "success"
+        }
+      ]
+    }
+  ],
+  "workflowLogEvidence": [
+    "2027-01-01T20:04:16.5896017Z Verified exact unfiltered generated binding bytes",
+    "2027-01-01T20:04:16.5900878Z Verified clean preview source commit c208c736bfb87970ce8039a3bcb75037427acb83 / tree 58d562443d4b9603213fa2a18612b539f0097725",
+    "2027-01-01T20:05:05.4047978Z Verified exact unfiltered generated binding bytes",
+    "2027-01-01T20:05:05.4052165Z Verified clean preview source commit c208c736bfb87970ce8039a3bcb75037427acb83 / tree 58d562443d4b9603213fa2a18612b539f0097725",
+    "2027-01-01T20:05:19.2608366Z Verified exact unfiltered generated binding bytes",
+    "2027-01-01T20:05:19.2611906Z Verified clean preview source commit c208c736bfb87970ce8039a3bcb75037427acb83 / tree 58d562443d4b9603213fa2a18612b539f0097725",
+    "2027-01-01T20:05:28.5769098Z   PREVIEW_TESTED_SHA256: 1a4aa97b9789e620da16b87db957231302987ffb834a091ab6594ca98ae69176",
+    "2027-01-01T20:05:29.1772237Z Verified exact unfiltered generated binding bytes",
+    "2027-01-01T20:05:29.1776245Z Verified clean preview source commit c208c736bfb87970ce8039a3bcb75037427acb83 / tree 58d562443d4b9603213fa2a18612b539f0097725",
+    "2027-01-01T20:05:29.2522218Z   PREVIEW_TESTED_SHA256: 1a4aa97b9789e620da16b87db957231302987ffb834a091ab6594ca98ae69176",
+    "2027-01-01T20:05:31.0305857Z Command line defined: \"PREVIEW_SHA256=1a4aa97b9789e620da16b87db957231302987ffb834a091ab6594ca98ae69176\"",
+    "2027-01-01T20:05:37.6321322Z Setup SHA-256: b0432d5db167af367927d764585339dbe18663631c5a543afcb63daf99c70b07",
+    "2027-01-01T20:05:37.7044220Z   PREVIEW_TESTED_SHA256: 1a4aa97b9789e620da16b87db957231302987ffb834a091ab6594ca98ae69176",
+    "2027-01-01T20:05:38.0705679Z PASS: 12 synthetic package manifest integrity/provenance checks (no setup execution).",
+    "2027-01-01T20:05:38.1297875Z   PREVIEW_TESTED_SHA256: 1a4aa97b9789e620da16b87db957231302987ffb834a091ab6594ca98ae69176",
+    "2027-01-01T20:05:43.7973257Z PASS: Windows install, verified executable, native window/close, silent uninstall, legacy/preview preservation.",
+    "2027-01-01T20:05:43.8918660Z   PREVIEW_TESTED_SHA256: 1a4aa97b9789e620da16b87db957231302987ffb834a091ab6594ca98ae69176",
+    "2027-01-01T20:05:44.4302633Z Verified exact unfiltered generated binding bytes",
+    "2027-01-01T20:05:44.4307187Z Verified clean preview source commit c208c736bfb87970ce8039a3bcb75037427acb83 / tree 58d562443d4b9603213fa2a18612b539f0097725",
+    "2027-01-01T20:05:44.4945435Z   PREVIEW_TESTED_SHA256: 1a4aa97b9789e620da16b87db957231302987ffb834a091ab6594ca98ae69176",
+    "2027-01-01T20:05:45.6132280Z SHA256 digest of uploaded artifact zip is 755dfd071c5d2e33eaff2b8efe436bfc91dd70790424433ef4f5678f16a1117d"
+  ],
+  "independentVerification": {
+    "rawZipExactlyTwoMembers": true,
+    "zipAndMemberSizeAndHashVerified": true,
+    "manifestSourceAndTreeVerified": true,
+    "manifestPayloadMatchesTestedHashAndNSISInput": true,
+    "powerShellManifestValidatorPassed": true,
+    "localTreeEquivalentCommit": "2442f8ad48e3b02030f0bd2c9cf228865c026a47",
+    "localTreeEquivalent": "58d562443d4b9603213fa2a18612b539f0097725",
+    "nativeWindowsLifecycleVerifiedFromWorkflowLogs": true,
+    "localWindowsRuntimeNotExecuted": true,
+    "libraryFileSize": 6349521,
+    "libraryRoundtripByteForByteMatch": true,
+    "libraryRoundtripSha256": "755dfd071c5d2e33eaff2b8efe436bfc91dd70790424433ef4f5678f16a1117d"
+  },
+  "scope": "Unsigned preview-only installer tested on disposable Windows GitHub-hosted runner: actual install, launch and close, quiet uninstall and synthetic old/new data preservation. No release or unsupported-feature claim.",
+  "archiveMembers": [
+    {
+      "name": "OpenBrowser-Migration-Preview-x64-Setup.exe",
+      "bytes": 6361400,
+      "sha256": "b0432d5db167af367927d764585339dbe18663631c5a543afcb63daf99c70b07"
+    },
+    {
+      "name": "OpenBrowser-Migration-Preview-x64-Setup.json",
+      "bytes": 530,
+      "sha256": "d0aef5f3a88438d1c973a46fdd3e1e2274ace155332eccc51aee35c3ecbf2ffd"
+    }
+  ],
+  "installerManifest": {
+    "schema": 1,
+    "artifact": "OpenBrowser-Migration-Preview-x64-Setup.exe",
+    "setupSha256": "b0432d5db167af367927d764585339dbe18663631c5a543afcb63daf99c70b07",
+    "inputFile": "OpenBrowser-preview.exe",
+    "inputSha256": "1a4aa97b9789e620da16b87db957231302987ffb834a091ab6594ca98ae69176",
+    "architecture": "windows-amd64",
+    "compilerVersion": "v3.11",
+    "signed": false,
+    "release": false,
+    "sourceCommit": "c208c736bfb87970ce8039a3bcb75037427acb83",
+    "sourceTree": "58d562443d4b9603213fa2a18612b539f0097725"
+  }
+}
