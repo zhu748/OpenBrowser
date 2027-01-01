@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import secrets
 import sqlite3
 import stat
 import subprocess
@@ -14,7 +15,7 @@ import tempfile
 import time
 
 from policy import (GateError, GROUP_NAMES, IMPORT_TITLE, SNAPSHOT_CONSENT,
-                    GROUP_CONSENT, SNAPSHOT_TITLE, STAGE_TITLE, require,
+                    GROUP_CONSENT, SNAPSHOT_TITLE, STAGE_TITLE, capture_private_home, require,
                     verify_review_manifest)
 
 HERE=Path(__file__).resolve().parent
@@ -44,6 +45,9 @@ CODES={"accessibility_tree_bound","ambiguous_native_control","ambiguous_owned_ap
        "unsafe_synthetic_destination","chooser_not_active","chooser_location_missing",
        "chooser_focus_changed","chooser_location_rejected","chooser_location_readback_failed",
        "chooser_location_changed_before_accept","chooser_open_not_ready","chooser_open_changed_before_accept","chooser_close_unconfirmed",
+       "chooser_file_table_bound","chooser_folder_row_unproven","chooser_folder_row_ambiguous",
+       "chooser_selection_readback_failed","chooser_selection_precondition_failed","chooser_folder_row_changed",
+       "chooser_selection_rejected","chooser_folder_list_not_proven","chooser_show_location_unavailable","chooser_home_ambiguous",
        "stage_manifest_invalid","native_host_unavailable","unexpected_checkout",
        "untrusted_artifact","private_workspace_required","snapshot_cli_failed",
        "snapshot_receipt_invalid","stage_receipt_invalid","unsafe_fixture_file",
@@ -313,6 +317,18 @@ def run(args,receipt):
         receipt.end()
         receipt.start("synthetic_snapshot_and_stage")
         snapshot,stage,origin,names,source,plan,manifest=prep_synthetic(cli,tmp,env)
+        home=tmp/"home"
+        require(env.get("HOME")==str(home),"private_workspace_required")
+        marker=home/("ob-home-proof-"+secrets.token_hex(16))
+        marker.mkdir(mode=0o700)
+        home_proof=capture_private_home(home,marker)
+        def verify_sources():
+            for p,before in origin.items():
+                require(sha(file_bytes(p))==before,"fixture_source_changed")
+            require({p.name for p in snapshot.iterdir()}=={SNAPSHOT_FILE} and
+                    {p.name for p in stage.iterdir()}=={STAGE_FILE} and
+                    {p.name for p in (home/"frozen-source").iterdir()}=={LEGACY_DB},
+                    "fixture_source_changed")
         receipt.value.update(sourceSHA256=source,planSHA256=plan,manifestSHA256=manifest,
                              reviewedGroupCount=len(names),syntheticSourceFileCount=len(origin))
         subprocess.run([str(fixture),str(tmp/"config"),"light"],env=env,cwd=tmp/"work",
@@ -337,7 +353,7 @@ def run(args,receipt):
         ui.check_product(SNAPSHOT_CONSENT)
         ui.click_product("选择快照并预检")
         receipt.step("owned_snapshot_chooser")
-        ui.choose_directory(SNAPSHOT_TITLE,snapshot,tmp/"home")
+        receipt.value["chooserSelectionProofs"]=[ui.choose_directory(SNAPSHOT_TITLE,snapshot,home_proof,verify_sources)]
         receipt.step("snapshot_review_markers")
         ui.require_text("已生成只读审核计划")
         ui.require_text(source)
@@ -350,7 +366,7 @@ def run(args,receipt):
         ui.require_text(IMPORT_TITLE)
         ui.click_product("选择分组暂存清单")
         receipt.step("owned_stage_chooser")
-        ui.choose_directory(STAGE_TITLE,stage,tmp/"home")
+        receipt.value["chooserSelectionProofs"].append(ui.choose_directory(STAGE_TITLE,stage,home_proof,verify_sources))
         receipt.step("stage_review_markers")
         section=ui.import_scope("添加已审核的分组")
         ui.require_text("待审核分组 (2)",section)
@@ -392,12 +408,8 @@ def run(args,receipt):
         session.close();session=None
         store2=verify_store(tmp,names,source,plan,manifest)
         require(store1==store2,"private_config_reopened_unproven")
-        for p,before in origin.items():
-            require(sha(file_bytes(p))==before,"fixture_source_changed")
-        require({p.name for p in snapshot.iterdir()}=={SNAPSHOT_FILE} and
-                {p.name for p in stage.iterdir()}=={STAGE_FILE} and
-                {p.name for p in (tmp/"home"/"frozen-source").iterdir()}=={LEGACY_DB},
-                "fixture_source_changed")
+        home_proof.verify()
+        verify_sources()
         receipt.value.update(reopenedStoreSHA256=store2,sourceFilesUnchanged=True,
                              verifiedGroups=2,verifiedProfiles=0)
         # Only the freshly created, owned runner root is removed after BOTH

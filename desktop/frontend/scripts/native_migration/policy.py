@@ -1,6 +1,9 @@
 """Pure fail-closed policy for the synthetic real GTK group-import harness."""
 from dataclasses import dataclass
+import os
+from pathlib import Path
 import re
+import stat
 import time
 
 
@@ -25,6 +28,8 @@ ROLE_ENUMS = {
     "STATUS_BAR":"status-bar", "STATUS":"status", "ALERT":"alert", "TABLE":"table",
     "FILE_CHOOSER":"file-chooser", "DIALOG":"dialog", "FRAME":"frame",
     "COMBO_BOX":"combo-box", "PUSH_BUTTON_MENU":"push-button-menu", "PARAGRAPH":"paragraph",
+    "SCROLL_PANE":"scroll-pane", "LIST":"list", "LIST_ITEM":"list-item", "TREE_TABLE":"tree-table",
+    "TABLE_CELL":"table-cell", "TABLE_COLUMN_HEADER":"table-column-header", "COLUMN_HEADER":"column-header",
 }
 
 def canonical_role(value, enum_type):
@@ -96,6 +101,7 @@ def chooser_open_ready(pair):
         return False
     # A displayed/enabled control with an unrecognized or ambiguous action is
     # not a transient rendering condition. Fail closed without invoking it.
+    require(len(c.actions)==1,"unexpected_native_action")
     action_index(c, OPEN_ACTIONS, allow_unnamed=False)
     return True
 
@@ -103,10 +109,10 @@ def chooser_open_ready(pair):
 def accept_ready_open(observe, invoke, *, seconds=6, now=time.monotonic, pause=time.sleep):
     """Read-only bounded polls of an independently guarded, unique Open.
 
-    Every observation must revalidate owned active modal and exact focused
-    location; a guard failure is fatal, not a condition to wait out. An
-    initially unavailable/disabled Open may become ready after GTK validates
-    the entered directory. Only one invocation, never a retry or fallback.
+    Every observation must revalidate owned active modal and exact selected
+    directory evidence; a guard failure is fatal, not a condition to wait out.
+    An initially unavailable/disabled Open may become ready after GTK
+    evaluates the selection. Only one invocation, never a retry or fallback.
     """
     deadline = now() + seconds
     while now() < deadline:
@@ -125,6 +131,123 @@ def accept_ready_open(observe, invoke, *, seconds=6, now=time.monotonic, pause=t
         if remaining > 0:
             pause(min(.2, remaining))
     raise GateError("chooser_open_not_ready")
+
+
+# The fixture parent is independently bound to its absolute private HOME and
+# four real directory identities. The random, visible marker is NOT a source
+# record or a possible selected target.
+FOLDER_KEYS = frozenset(("source", "snapshot", "stage", "marker"))
+
+
+def private_directory_identity(path):
+    require(isinstance(path, Path) and path.is_absolute() and path.resolve(strict=True)==path,
+            "unsafe_synthetic_destination")
+    info=path.lstat()
+    require(stat.S_ISDIR(info.st_mode) and info.st_uid==os.getuid() and stat.S_IMODE(info.st_mode)&0o077==0,
+            "unsafe_synthetic_destination")
+    return (info.st_dev,info.st_ino)
+
+
+@dataclass(frozen=True)
+class PrivateHomeProof:
+    home: Path
+    marker: Path
+    identities: tuple
+
+    @property
+    def names(self):
+        return {"source":"frozen-source","snapshot":"snapshot","stage":"stage","marker":self.marker.name}
+
+    def verify(self):
+        paths=(self.home,*(self.home/self.names[k] for k in ("source","snapshot","stage","marker")))
+        require(tuple(private_directory_identity(p) for p in paths)==self.identities and
+                not any(self.marker.iterdir()), "unsafe_synthetic_destination")
+
+
+def capture_private_home(home, marker):
+    require(isinstance(home,Path) and isinstance(marker,Path) and marker.parent==home and
+            re.fullmatch(r"ob-home-proof-[a-f0-9]{32}",marker.name), "unsafe_synthetic_destination")
+    paths=(home,home/"frozen-source",home/"snapshot",home/"stage",marker)
+    proof=PrivateHomeProof(home,marker,tuple(private_directory_identity(p) for p in paths))
+    require(len(set(proof.identities))==len(paths),"unsafe_synthetic_destination")
+    proof.verify()
+    return proof
+
+
+@dataclass(frozen=True)
+class FolderRow:
+    # Only recognized fixture keys are retained: never raw displayed filenames.
+    key: str
+    index: int
+    showing: bool
+    enabled: bool
+    selectable: bool
+
+
+@dataclass(frozen=True)
+class FolderListEvidence:
+    home_selected: bool
+    row_count: int
+    column_count: int
+    name_column: int
+    rows: tuple[FolderRow,...]
+    selected_rows: tuple[int,...]
+    selected_row_flags: tuple[int,...]
+    entry_mode: str # empty / target / other / unavailable
+
+
+def proven_folder_row(e, target, *, after=False):
+    require(target in ("snapshot","stage"),"unsafe_synthetic_destination")
+    if e is None:
+        return None
+    require(0<=e.row_count<=64 and 1<=e.column_count<=12 and 0<=e.name_column<e.column_count,
+            "chooser_file_table_bound")
+    require(all(r.key in FOLDER_KEYS and 0<=r.index<e.row_count for r in e.rows),
+            "chooser_folder_row_unproven")
+    require(len({r.key for r in e.rows})==len(e.rows) and len({r.index for r in e.rows})==len(e.rows),
+            "chooser_folder_row_ambiguous")
+    require(len(set(e.selected_rows))==len(e.selected_rows) and
+            all(0<=i<e.row_count for i in e.selected_rows) and
+            tuple(sorted(e.selected_rows))==tuple(sorted(e.selected_row_flags)),
+            "chooser_selection_readback_failed")
+    if not e.home_selected or {r.key for r in e.rows}!=FOLDER_KEYS or any(
+            not(r.showing and r.enabled and r.selectable) for r in e.rows):
+        return None
+    row=next(r.index for r in e.rows if r.key==target)
+    if after:
+        require(e.selected_rows==(row,) and e.entry_mode=="target","chooser_selection_readback_failed")
+    else:
+        require(len(e.selected_rows)<=1 and row not in e.selected_rows and
+                all(i in {r.index for r in e.rows} for i in e.selected_rows) and e.entry_mode=="empty",
+                "chooser_selection_precondition_failed")
+    return row
+
+
+def select_proven_folder(observe, select, target, *, seconds=8, now=time.monotonic, pause=time.sleep):
+    """Only a single actual Table.add_row_selection after two fresh proofs."""
+    deadline=now()+seconds
+    while now()<deadline:
+        pair=observe()
+        row=proven_folder_row(pair[1] if pair else None,target)
+        if now()>=deadline:
+            break
+        if row is not None:
+            current=observe()
+            if now()>=deadline:
+                break
+            require(current is not None and current[1]==pair[1] and
+                    proven_folder_row(current[1],target)==row,"chooser_folder_row_changed")
+            require(bool(select(current[0],row)),"chooser_selection_rejected")
+            # This is an actual GTK selection, not an activation or a guessed
+            # path. Require immediate independent readback; never select again.
+            result=observe()
+            require(result is not None and proven_folder_row(result[1],target,after=True)==row,
+                    "chooser_selection_readback_failed")
+            return row
+        remaining=deadline-now()
+        if remaining>0:
+            pause(min(.2,remaining))
+    raise GateError("chooser_folder_list_not_proven")
 
 
 @dataclass(frozen=True)

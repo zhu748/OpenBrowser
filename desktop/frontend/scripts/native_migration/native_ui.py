@@ -1,16 +1,13 @@
 """Real Wails/GTK accessibility driver, scoped to one synthetic app process."""
-from pathlib import Path
-import os
-import stat
 import re
 import subprocess
 import time
 
 # The harness adds the adjacent native_visual directory to sys.path.
 from linux_native import Native, Atspi, output
-from policy import (GateError, Control, WindowEvidence, IMPORT_TITLE, CHOOSER_TITLES,
+from policy import (GateError, Control, WindowEvidence, FolderRow, FolderListEvidence, IMPORT_TITLE, CHOOSER_TITLES, SNAPSHOT_TITLE, STAGE_TITLE,
                     OPEN_ACTIONS, OPEN_ROLES, accept_ready_open, action_index, canonical_role, control_matches, focused_location, parse_window_properties,
-                    prove_owned_modal, require, unique)
+                    prove_owned_modal, proven_folder_row, select_proven_folder, require, unique)
 
 BUTTON_ROLES = frozenset(("push-button", "toggle-button", "menu-item"))
 CHECKBOX_ROLES = frozenset(("check-box",))
@@ -258,64 +255,191 @@ class MigrationNative(Native):
                 rows.append((n,describe(n,actions=False)))
         return unique(rows,focused_location,"ambiguous_chooser_location")
 
-    def choose_directory(self, title, destination, private_home):
-        # Only the deterministic private synthetic leaves prepared by this
-        # harness may ever be entered in the actual native GTK chooser.
-        def checked_destination():
-            require(isinstance(destination, Path) and destination.is_absolute() and
-                    destination.resolve(strict=True)==destination and destination.parent==private_home and
-                    destination.name in {"snapshot","stage"} and destination.is_dir() and
-                    not destination.is_symlink(), "unsafe_synthetic_destination")
-            info=destination.stat()
-            require(info.st_uid==os.getuid() and stat.S_IMODE(info.st_mode)&0o077==0,
-                    "unsafe_synthetic_destination")
-            return (info.st_dev,info.st_ino)
+    def choose_directory(self, title, destination, home_proof, verify_sources):
+        # The GTK3 SELECT_FOLDER text-change callback deliberately does not
+        # emit selection-changed. A user selects a real folder row instead.
+        # Never inject paths, send keyboard events, activate a folder row,
+        # use coordinates, or issue a second selection/acceptance.
         require(title in CHOOSER_TITLES,"unexpected_chooser_title")
-        directory_identity=checked_destination()
-        self.chooser_accept_trace={"title":title,"observations":0,"sameOwnedModal":False,
-                                   "activeWindowMatches":False,"exactFocusedLocation":False,
-                                   "openControlFound":False,"openShowing":False,"openEnabled":False,
-                                   "openActionCount":0,"acceptAttempted":False}
-        dialog, xid = wait(lambda:self.modal(title), "chooser_owner_or_title_missing")
+        target="snapshot" if title==SNAPSHOT_TITLE else "stage"
+        require(destination==home_proof.home/home_proof.names[target],"unsafe_synthetic_destination")
+        home_proof.verify()
+        verify_sources()
+        trace={"title":title,"observations":0,"sameOwnedModal":False,
+               "activeWindowMatches":False,"homeSelected":False,"filesTableFound":False,
+               "nameColumnFound":False,"parentMarkerFound":False,"snapshotRowFound":False,
+               "stageRowFound":False,"sourceRowFound":False,"targetRowProven":False,
+               "selectedCount":0,"exactSelectionReadback":False,"exactNativeEntryReadback":False,
+               "showLocationFound":False,"showLocationAttempted":False,
+               "selectionAttempted":False,"acceptAttempted":False,"selectionAttempts":0,"acceptAttempts":0,
+               "modalClosed":False,"sourceUnchangedAtClosure":False,
+               "openControlFound":False,"openShowing":False,"openEnabled":False,"openActionCount":0}
+        self.chooser_accept_trace=trace
+        dialog,xid=wait(lambda:self.modal(title),"chooser_owner_or_title_missing")
         output(["xdotool","windowactivate","--sync",str(xid)])
-        require(int(output(["xdotool","getactivewindow"]).strip())==xid, "chooser_not_active")
-        # GTK Ctrl+L opens the folder chooser's location entry. The keyboard
-        # shortcut goes only to the verified active dialog in our private X11
-        # session; the actual path is entered with the native accessibility
-        # EditableText interface, never clipboard or eval/injected JS.
-        output(["xdotool","key","ctrl+l"])
-        entry,_ = wait(lambda:self.focused_entry(dialog), "chooser_location_missing")
-        require(self.same_modal(title,xid) and int(output(["xdotool","getactivewindow"]).strip())==xid,
-                "chooser_focus_changed")
-        iface=entry.get_editable_text_iface()
-        require(iface and Atspi.EditableText.set_text_contents(iface,str(destination)),
-                "chooser_location_rejected")
-        def entry_matches(current_dialog):
-            pair=self.focused_entry(current_dialog)
-            if pair is None:
-                return False
-            t=pair[0].get_text_iface()
-            return bool(t and Atspi.Text.get_character_count(t)==len(str(destination)) and
-                        Atspi.Text.get_text(t,0,len(str(destination)))==str(destination))
-        wait(lambda:entry_matches(dialog),"chooser_location_readback_failed",5)
 
-        def observe_open():
-            trace=self.chooser_accept_trace
-            trace.update(observations=trace["observations"]+1,sameOwnedModal=False,
-                         activeWindowMatches=False,exactFocusedLocation=False,
-                         openControlFound=False,openShowing=False,openEnabled=False,openActionCount=0)
-            require(checked_destination()==directory_identity,"unsafe_synthetic_destination")
-            # Use the fresh accessible chooser from the exact same owned XID.
-            # modal() independently verifies PID/title/transient-owner and
-            # AT-SPI role/app for each poll, not just the initial window.
+        def checked_modal():
+            trace.update(sameOwnedModal=False,activeWindowMatches=False)
+            home_proof.verify()
+            verify_sources()
             current=self.modal(title)
             trace["sameOwnedModal"]=bool(current and current[1]==xid)
             require(trace["sameOwnedModal"],"chooser_owner_unproven")
             trace["activeWindowMatches"]=int(output(["xdotool","getactivewindow"]).strip())==xid
             require(trace["activeWindowMatches"],"chooser_focus_changed")
-            trace["exactFocusedLocation"]=entry_matches(current[0])
-            require(trace["exactFocusedLocation"],"chooser_location_changed_before_accept")
-            pair=self.find_control("Open",OPEN_ROLES,current[0])
+            return current[0]
+
+        def show_location_control():
+            current=checked_modal()
+            rows=[]
+            # GTK's GtkFileChooserWidgetAccessible has exactly one action,
+            # show_location, which enters Browse (HOME if no current folder)
+            # and shows an empty location entry. It is not an accept action.
+            for node in walk(current):
+                if role(node)!="file-chooser":
+                    continue
+                c=describe(node)
+                if c.showing and c.enabled and c.actions==("show_location",):
+                    rows.append((node,c))
+            match=unique(rows,lambda c:True)
+            trace["showLocationFound"]=bool(match)
+            return match
+
+        found=wait(show_location_control,"chooser_show_location_unavailable",5)
+        fresh=show_location_control()
+        require(fresh is not None and fresh[1]==found[1],"native_control_changed")
+        trace["showLocationAttempted"]=True
+        self.invoke(fresh[0],fresh[1].name,{"file-chooser"},allow_unnamed=False,
+                    approved_actions=("show_location",),observed=fresh[1])
+
+        def visible_text(root, expected, limit=24):
+            return any(state(n,"SHOWING") and text_equals(n,expected) for n in walk(root,limit))
+
+        def home_selected(current):
+            match=self.find_control("Places",{"scroll-pane"},current)
+            if match is None or not match[1].showing or not match[1].enabled:
+                return False
+            # Only GTK itself may highlight Home. Never select the sidebar
+            # row to manufacture evidence of current-folder identity.
+            rows=[n for n in walk(match[0],300) if role(n)=="list-item" and state(n,"SHOWING")]
+            homes=[n for n in rows if visible_text(n,"Home")]
+            require(len(homes)<=1,"chooser_home_ambiguous")
+            selected=[n for n in rows if state(n,"SELECTED")]
+            return (len(homes)==1 and len(selected)==1 and state(homes[0],"SELECTED")
+                    and state(homes[0],"ENABLED"))
+
+        def entry_mode(current):
+            pair=self.focused_entry(current)
+            if pair is None:
+                return "unavailable"
+            # Never read arbitrary location values. The GTK widget starts
+            # empty; its OWN list_selection_changed callback writes the
+            # selected basename. No renderer/driver edits that text.
+            t=pair[0].get_text_iface()
+            if t is None:
+                return "unavailable"
+            count=Atspi.Text.get_character_count(t)
+            if count==0:
+                return "empty"
+            if count==len(destination.name) and Atspi.Text.get_text(t,0,count)==destination.name:
+                return "target"
+            return "other"
+
+        def showing_in_table(cell, table_node):
+            # GtkCellAccessible SHOWING can follow mapping of the entire
+            # GtkTreeView. Also require an actual positive onscreen cell
+            # rectangle intersecting the owned Files table, not guessed row
+            # coordinates or scrolling/focus of an individual cell.
+            a=cell.get_component_iface();b=table_node.get_component_iface()
+            if a is None or b is None:
+                return False
+            one=Atspi.Component.get_extents(a,Atspi.CoordType.SCREEN)
+            two=Atspi.Component.get_extents(b,Atspi.CoordType.SCREEN)
+            return bool(one and two and one.width>0 and one.height>0 and two.width>0 and two.height>0 and
+                        one.x<two.x+two.width and one.x+one.width>two.x and
+                        one.y<two.y+two.height and one.y+one.height>two.y)
+
+        def observe_folder():
+            current=checked_modal()
+            trace.update(observations=trace["observations"]+1,homeSelected=False,
+                         filesTableFound=False,nameColumnFound=False,parentMarkerFound=False,
+                         snapshotRowFound=False,stageRowFound=False,sourceRowFound=False,targetRowProven=False,
+                         selectedCount=0,exactSelectionReadback=False,exactNativeEntryReadback=False)
+            trace["homeSelected"]=home_selected(current)
+            if not trace["homeSelected"]:
+                return None
+            found=self.find_control("Files",{"table","tree-table"},current)
+            if found is None or not found[1].showing or not found[1].enabled:
+                return None
+            table_node=found[0]
+            table=table_node.get_table_iface()
+            if table is None:
+                return None
+            trace["filesTableFound"]=True
+            n=Atspi.Table.get_n_rows(table);m=Atspi.Table.get_n_columns(table)
+            require(0<=n<=64 and 1<=m<=12,"chooser_file_table_bound")
+            columns=[]
+            for col in range(m):
+                if Atspi.Table.get_column_description(table,col)!="Name":
+                    continue
+                header=Atspi.Table.get_column_header(table,col)
+                if header is not None and visible_text(header,"Name"):
+                    columns.append(col)
+            require(len(columns)<=1,"chooser_folder_row_ambiguous")
+            if not columns:
+                return None
+            column=columns[0]
+            trace["nameColumnFound"]=True
+            rows=[]
+            for index in range(n):
+                cell=Atspi.Table.get_accessible_at(table,index,column)
+                if cell is None or role(cell)!="table-cell":
+                    continue
+                for key,name in home_proof.names.items():
+                    # Compare only known fixture names, don't retain any
+                    # other filenames, metadata, raw tree text or paths.
+                    if visible_text(cell,name,12):
+                        rows.append(FolderRow(key,index,
+                            state(cell,"SHOWING") and showing_in_table(cell,table_node),
+                            state(cell,"ENABLED") and state(cell,"SENSITIVE"),
+                            state(cell,"SELECTABLE")))
+            flags=tuple(i for i in range(n) if Atspi.Table.is_row_selected(table,i))
+            count=Atspi.Table.get_n_selected_rows(table)
+            value=Atspi.Table.get_selected_rows(table)
+            require(isinstance(value,(list,tuple)) or (value is None and count==0),
+                    "chooser_selection_readback_failed")
+            selected=tuple(value or ())
+            require(count==len(selected),"chooser_selection_readback_failed")
+            mode=entry_mode(current)
+            trace.update(parentMarkerFound=any(r.key=="marker" for r in rows),
+                         snapshotRowFound=any(r.key=="snapshot" for r in rows),
+                         stageRowFound=any(r.key=="stage" for r in rows),
+                         sourceRowFound=any(r.key=="source" for r in rows),
+                         selectedCount=count,exactNativeEntryReadback=mode=="target")
+            evidence=FolderListEvidence(True,n,m,column,tuple(rows),selected,flags,mode)
+            # Files are proved directories independently by the fixture
+            # lstat/inode/mode/nonce checks plus GtkFileChooser SELECT_FOLDER
+            # list selection filtering/readback. Type/Size text and icon
+            # resemblance are NOT used as directory-type evidence.
+            trace["targetRowProven"]=any(r.key==target and r.showing and r.enabled and r.selectable for r in rows)
+            trace["exactSelectionReadback"]=len(selected)==1 and any(
+                r.key==target and r.index==selected[0] for r in rows) and tuple(sorted(flags))==tuple(sorted(selected))
+            return (current,table),evidence
+
+        def select_row(context,row):
+            require(trace["selectionAttempts"]==0,"chooser_selection_rejected")
+            trace["selectionAttempts"]+=1
+            trace["selectionAttempted"]=True
+            return Atspi.Table.add_row_selection(context[1],row)
+
+        selected_row=select_proven_folder(observe_folder,select_row,target,seconds=8)
+
+        def observe_open():
+            observed=observe_folder()
+            require(observed is not None and proven_folder_row(observed[1],target,after=True)==selected_row,
+                    "chooser_selection_readback_failed")
+            trace.update(openControlFound=False,openShowing=False,openEnabled=False,openActionCount=0)
+            pair=self.find_control("Open",OPEN_ROLES,observed[0][0])
             if pair is not None:
                 c=pair[1]
                 trace.update(openControlFound=True,openShowing=c.showing,
@@ -323,12 +447,16 @@ class MigrationNative(Native):
             return pair
 
         def invoke_open(pair):
-            # Called at most once after a final fresh guarded observation.
-            self.chooser_accept_trace["acceptAttempted"]=True
+            require(trace["acceptAttempts"]==0,"native_action_rejected")
+            trace["acceptAttempts"]+=1
+            trace["acceptAttempted"]=True
             self.invoke(pair[0],"Open",OPEN_ROLES,allow_unnamed=False,
                         approved_actions=OPEN_ACTIONS,observed=pair[1])
 
         accept_ready_open(observe_open,invoke_open,seconds=6)
-        # Never blindly send a second Open/Enter. A GTK build that does not
-        # accept this verified location is an unverified native gate.
-        wait(lambda:self.modal_closed(title), "chooser_close_unconfirmed",15)
+        wait(lambda:self.modal_closed(title),"chooser_close_unconfirmed",15)
+        trace["modalClosed"]=True
+        home_proof.verify()
+        verify_sources()
+        trace["sourceUnchangedAtClosure"]=True
+        return dict(trace)

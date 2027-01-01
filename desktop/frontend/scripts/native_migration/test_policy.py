@@ -1,8 +1,10 @@
 import unittest
+import tempfile
+from pathlib import Path
 from dataclasses import replace
-from policy import (Control, GateError, WindowEvidence, SNAPSHOT_TITLE, STAGE_TITLE,
-                    accept_ready_open, action_index, canonical_role, focused_location, parse_window_properties,
-                    prove_owned_modal, unique, control_matches, verify_review_manifest)
+from policy import (Control, GateError, WindowEvidence, FolderRow, FolderListEvidence, SNAPSHOT_TITLE, STAGE_TITLE,
+                    accept_ready_open, action_index, canonical_role, capture_private_home, focused_location, parse_window_properties,
+                    prove_owned_modal, proven_folder_row, select_proven_folder, unique, control_matches, verify_review_manifest)
 
 
 class PolicyTests(unittest.TestCase):
@@ -125,7 +127,7 @@ class PolicyTests(unittest.TestCase):
             observations=iter(((mock,ready),final))
             with self.assertRaisesRegex(GateError,"chooser_open_changed_before_accept"):
                 accept_ready_open(lambda:next(observations),lambda _:self.fail("accepted changed final control"))
-        for actions in (("",),("unknown",),("click","click"),("toggle",)):
+        for actions in (("",),("unknown",),("click","click"),("click","press"),("toggle",)):
             with self.assertRaisesRegex(GateError,"unexpected_native_action"):
                 accept_ready_open(lambda:(mock,replace(ready,actions=actions)),lambda _:self.fail("accepted unsafe action"))
         calls=[]
@@ -143,6 +145,98 @@ class PolicyTests(unittest.TestCase):
                     replace(location, role="password-text"), replace(location, showing=False),
                     replace(location, enabled=False)):
             self.assertFalse(focused_location(bad))
+
+    def fixture_folder_evidence(self):
+        rows=tuple(FolderRow(k,i,True,True,True) for i,k in enumerate(("source","snapshot","stage","marker")))
+        return FolderListEvidence(True,4,4,0,rows,(),(),"empty")
+
+    def test_private_home_nonce_and_siblings_are_distinct_owned_real_directories(self):
+        with tempfile.TemporaryDirectory() as root:
+            home=Path(root).resolve()/"home";home.mkdir(mode=0o700)
+            marker=home/("ob-home-proof-"+"1"*32)
+            for p in (home/"frozen-source",home/"snapshot",home/"stage",marker):
+                p.mkdir(mode=0o700)
+            original=capture_private_home(home,marker)
+            original.verify()
+            (marker/"unexpected").touch()
+            with self.assertRaises(GateError):
+                original.verify()
+            (marker/"unexpected").unlink()
+            (home/"snapshot").rename(home/"old-snapshot")
+            (home/"snapshot").mkdir(mode=0o700)
+            with self.assertRaises(GateError):
+                original.verify()
+            (home/"snapshot").rmdir()
+            (home/"snapshot").symlink_to(home/"old-snapshot",target_is_directory=True)
+            with self.assertRaises(GateError):
+                capture_private_home(home,marker)
+            (home/"snapshot").unlink()
+            (home/"old-snapshot").rename(home/"snapshot")
+            original.verify()
+            (home/"stage").chmod(0o755)
+            with self.assertRaises(GateError):
+                original.verify()
+            (home/"stage").chmod(0o700)
+
+    def test_single_folder_selection_and_independent_exact_readback(self):
+        before=self.fixture_folder_evidence()
+        after=replace(before,selected_rows=(1,),selected_row_flags=(1,),entry_mode="target")
+        table=object()
+        observed=iter(((table,before),(table,before),(table,after)))
+        selected=[]
+        def apply(t,row):
+            selected.append((t,row))
+            return True
+        self.assertEqual(select_proven_folder(lambda:next(observed),apply,"snapshot"),1)
+        self.assertEqual(selected,[(table,1)])
+        self.assertEqual(proven_folder_row(after,"snapshot",after=True),1)
+        # GTK single-select may initially highlight one other known row.
+        before=replace(before,selected_rows=(0,),selected_row_flags=(0,))
+        after=replace(before,selected_rows=(2,),selected_row_flags=(2,),entry_mode="target")
+        observed=iter(((table,before),(table,before),(table,after)))
+        self.assertEqual(select_proven_folder(lambda:next(observed),apply,"stage"),2)
+        self.assertEqual(selected,[(table,1),(table,2)])
+
+    def test_folder_selection_requires_parent_nonce_visible_unique_rows_and_empty_entry(self):
+        before=self.fixture_folder_evidence()
+        for bad in (replace(before,home_selected=False),replace(before,rows=before.rows[:3]),
+                    replace(before,rows=(replace(before.rows[0],showing=False),*before.rows[1:])),
+                    replace(before,rows=(before.rows[0],replace(before.rows[1],enabled=False),*before.rows[2:])),
+                    replace(before,rows=(before.rows[0],replace(before.rows[1],selectable=False),*before.rows[2:]))):
+            now=[0.0]
+            with self.assertRaisesRegex(GateError,"chooser_folder_list_not_proven"):
+                select_proven_folder(lambda:(object(),bad),lambda *_:self.fail("selected without proof"),"snapshot",
+                                     seconds=.3,now=lambda:now[0],pause=lambda delay:now.__setitem__(0,now[0]+delay))
+        for bad in (replace(before,row_count=100),replace(before,name_column=99),
+                    replace(before,rows=(*before.rows,before.rows[1])),
+                    replace(before,rows=(replace(before.rows[0],index=1),*before.rows[1:])),
+                    replace(before,selected_rows=(1,),selected_row_flags=(1,)),
+                    replace(before,selected_rows=(0,2),selected_row_flags=(0,2)),
+                    replace(before,entry_mode="other"),replace(before,selected_rows=(0,),selected_row_flags=())):
+            with self.assertRaises(GateError):
+                select_proven_folder(lambda:(object(),bad),lambda *_:self.fail("selected ambiguous or unsafe row"),"snapshot")
+
+    def test_folder_selection_refuses_changed_guards_or_wrong_readback_never_retries(self):
+        before=self.fixture_folder_evidence()
+        table=object()
+        for changed in (replace(before,home_selected=False),replace(before,rows=before.rows[:3]),
+                        replace(before,selected_rows=(0,),selected_row_flags=(0,))):
+            observed=iter(((table,before),(table,changed)))
+            with self.assertRaisesRegex(GateError,"chooser_folder_row_changed"):
+                select_proven_folder(lambda:next(observed),lambda *_:self.fail("selected after proof changed"),"snapshot")
+        for after in (replace(before,selected_rows=(2,),selected_row_flags=(2,),entry_mode="target"),
+                      replace(before,selected_rows=(0,1),selected_row_flags=(0,1),entry_mode="target"),
+                      replace(before,selected_rows=(1,),selected_row_flags=(),entry_mode="target"),
+                      replace(before,selected_rows=(1,),selected_row_flags=(1,),entry_mode="other"),
+                      replace(before,home_selected=False,selected_rows=(1,),selected_row_flags=(1,),entry_mode="target")):
+            selected=[];observed=iter(((table,before),(table,before),(table,after)))
+            with self.assertRaises(GateError):
+                select_proven_folder(lambda:next(observed),lambda t,i:selected.append((t,i)) or True,"snapshot")
+            self.assertEqual(selected,[(table,1)])
+        selected=[]
+        with self.assertRaisesRegex(GateError,"chooser_selection_rejected"):
+            select_proven_folder(lambda:(table,before),lambda t,i:selected.append((t,i)) or False,"snapshot")
+        self.assertEqual(selected,[(table,1)])
 
     def test_exact_inert_manifest_subset(self):
         groups = {"ga": "迁移测试 A", "gb": "迁移测试 B"}

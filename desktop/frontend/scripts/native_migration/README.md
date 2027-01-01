@@ -14,15 +14,32 @@ binding, browser launch, external site, or user's files are involved.
 - Each native modal must have the known exact Wails title, unique matching
   X11 window, same app PID, transient owner equal to the owned main window,
   and actual accessible dialog / file-chooser under the same app PID.
-  The native Ctrl+L location entry must be uniquely focused, editable, and
-  read back exactly as the prepared private snapshot or stage directory.
-  The exact Open push-button is observed until enabled for a bounded six
-  seconds; every poll and final read repeat the same owned active modal,
-  private directory identity, unique focused entry and exact path checks.
-  Only its recognized named action is invoked once, never an Enter fallback.
-  Loss of ownership, focus or path while waiting fails closed. Both X11 and AT-SPI
-  must confirm closure; a different accessibility/toolkit presentation
-  remains an incomplete phase, with no blind retry or guessed mouse target.
+  GTK3 SELECT_FOLDER does not submit a directory merely because its location
+  entry was filled. Use the GtkFileChooserWidget accessible `show_location`
+  action solely to expose the real browsing list. Independently prove native
+  current HOME (automatic Places/Home selection from GTK's current URI) and
+  the real Files/Name table contains distinct, visible sibling rows for the
+  prepared snapshot, stage, frozen source and freshly created private random
+  empty directory marker. Recheck all directory identities with lstat, mode,
+  owner, canonical paths and no links, as well as the original three source
+  file hashes. The marker is outside the snapshot and stage, is never selected
+  and is never exposed in the report. Do not infer folder type from Type/Size
+  cells or icon appearance; rely on the bound existing actual directory,
+  GTK SELECT_FOLDER filter/selection and independent readback.
+  An exact AT-SPI Table row selection happens once; no cell activation,
+  navigation into a selected directory, raw keys, path entry editing, focus
+  manipulation of individual cells, scrolling or guessed coordinates. Read
+  back the one selected row and the GTK-populated focused basename, with the
+  same parent/marker/file proofs, then wait at most six seconds for the unique
+  Open push-button. Each poll and final observation reverify same owned active
+  modal, directory identities, parent/row, exact selection, and source hashes.
+  Invoke only the recognized named Open action once. Require both X11 and
+  AT-SPI closure. The final receipt records both sanitized selection traces;
+  an inaccessible/ambiguous widget or unsupported action remains incomplete.
+  Upstream behavior: [GtkFileChooserDialog selection sensitivity](https://github.com/GNOME/gtk/blob/gtk-3-24/gtk/gtkfilechooserdialog.c#L362-L378),
+  [SELECT_FOLDER list/entry selection](https://github.com/GNOME/gtk/blob/gtk-3-24/gtk/gtkfilechooserwidget.c#L7374-L7417),
+  [GTK file chooser accessibility action](https://github.com/GNOME/gtk/blob/gtk-3-24/gtk/a11y/gtkfilechooserwidgetaccessible.c#L51-L87)
+  and [AT-SPI row selection](https://docs.gtk.org/atspi2/method.Table.add_row_selection.html).
 - Confirms both independent affirmative UI gates, the native read-only
   snapshot and stage digest/record review, verifies the isolated store
   has not changed before final consent, then requires the real added-count

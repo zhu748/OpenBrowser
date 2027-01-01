@@ -128,6 +128,21 @@ jobs:
                   assert report.get('nativeReadbackConfirmed') is True and report.get('sourceFilesUnchanged') is True
                   assert report.get('reviewedGroupCount')==2 and report.get('syntheticSourceFileCount')==3
                   assert report.get('firstStoreSHA256')==report.get('reopenedStoreSHA256')
+                  proofs=report.get('chooserSelectionProofs')
+                  assert type(proofs) is list and len(proofs)==2
+                  titles=('Select a verified offline SQLite snapshot directory','Select a private reviewed group metadata staging directory')
+                  for expected_title,proof in zip(titles,proofs):
+                      assert type(proof) is dict and proof.get('title')==expected_title
+                      assert all(type(proof.get(k)) is int and proof[k]==1 for k in ('selectionAttempts','acceptAttempts'))
+                      assert type(proof.get('observations')) is int and 3<=proof['observations']<=100
+                      assert type(proof.get('openActionCount')) is int and proof['openActionCount']==1
+                      assert type(proof.get('selectedCount')) is int and proof.get('selectedCount')==1
+                      assert all(proof.get(k) is True for k in (
+                          'sameOwnedModal','activeWindowMatches','homeSelected','filesTableFound','nameColumnFound',
+                          'parentMarkerFound','snapshotRowFound','stageRowFound','sourceRowFound','targetRowProven',
+                          'exactSelectionReadback','exactNativeEntryReadback','showLocationFound','showLocationAttempted',
+                          'selectionAttempted','acceptAttempted','openControlFound','openShowing','openEnabled',
+                          'modalClosed','sourceUnchangedAtClosure'))
                   assert all(isinstance(report.get(k),str) and re.fullmatch('[0-9a-f]{64}',report[k]) for k in (
                       'appSha256','fixtureSha256','cliSha256','sourceSHA256','planSHA256','manifestSHA256',
                       'firstStoreSHA256','reopenedStoreSHA256'))
