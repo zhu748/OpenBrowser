@@ -1,0 +1,107 @@
+name: OpenBrowser native official version pair (install and pins only)
+
+# Deliberate opt-in on the isolated refactor branch. No browser launch,
+# migration, profile data, release, deployment or ordinary-push workload.
+on:
+  push:
+    branches: ['refactor/wails-go-react']
+
+permissions:
+  contents: read
+
+jobs:
+  version-pair:
+    if: github.ref_name == 'refactor/wails-go-react' && contains(github.event.head_commit.message, '[verify-version-pair]')
+    name: version pair / ${{ matrix.platform }} amd64 / ${{ matrix.channel }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            platform: linux
+            channel: fingerprint-chromium
+          - runner: ubuntu-latest
+            platform: linux
+            channel: camoucat
+          - runner: windows-latest
+            platform: windows
+            channel: fingerprint-chromium
+          - runner: windows-latest
+            platform: windows
+            channel: camoucat
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    env:
+      OPENBROWSER_NATIVE_VERSION_PAIR: '1'
+      OPENBROWSER_NATIVE_VERSION_PAIR_OS: ${{ matrix.platform }}
+      OPENBROWSER_NATIVE_VERSION_PAIR_CHANNEL: ${{ matrix.channel }}
+      OPENBROWSER_NATIVE_VERSION_PAIR_ALLOW_BETA: ${{ contains(github.event.head_commit.message, '[allow-package-prerelease]') && '1' || '0' }}
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - name: Require disposable GitHub-hosted native x64 runner
+        shell: pwsh
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+        run: |
+          if ($env:RUNNER_KIND -ne 'github-hosted' -or $env:RUNNER_ARCH -ne 'X64') {
+            throw 'Requires a disposable hosted native x64 runner'
+          }
+        working-directory: .
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: desktop/go.mod
+          cache-dependency-path: desktop/go.sum
+      - name: Verify exact commit and synthetic selection/rollback fixtures
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'Unexpected checkout revision' }
+          if (git status --porcelain) { throw 'Checkout is not clean' }
+          & go test -count=1 -v -run '^TestVersionPair' ./internal/kernels
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify two distinct official versions, full files, same-family switch and rollback
+        shell: pwsh
+        run: |
+          $reports = [System.Collections.Generic.List[Object]]::new()
+          & go test -count=1 -timeout 80m -v -run '^TestNativeOfficialVersionPair$' ./internal/kernels | ForEach-Object {
+            Write-Host $_
+            if ($_ -match 'native-version-pair-report (\{.*\})') {
+              $reports.Add(($Matches[1] | ConvertFrom-Json -ErrorAction Stop))
+            }
+          }
+          $code = $LASTEXITCODE
+          if ($reports.Count -ne 1) { throw 'Expected a single native version-pair receipt.' }
+          if ($code -ne 0) { exit $code }
+          $r = $reports[0]
+          if ($r.schema -ne 'ob-native-version-pair-v1' -or $r.status -ne 'passed' -or $r.phase -ne 'complete' -or
+              $r.platform.os -ne $env:OPENBROWSER_NATIVE_VERSION_PAIR_OS -or $r.platform.arch -ne 'amd64' -or
+              $r.kernel -ne $env:OPENBROWSER_NATIVE_VERSION_PAIR_CHANNEL -or
+              $r.catalogEligible -lt 2 -or $r.catalogEligible -gt 10 -or
+              $r.current.catalogIndex -ge $r.older.catalogIndex -or
+              $r.current.catalogIndex -lt 0 -or $r.older.catalogIndex -ge $r.catalogEligible -or
+              $r.current.tag -eq $r.older.tag -or
+              $r.current.archiveSHA256 -eq $r.older.archiveSHA256 -or
+              -not $r.initialOlderPin -or -not $r.switchedCurrentPin -or -not $r.switchReopened -or
+              -not $r.rolledBackOlderPin -or -not $r.rollbackReopened -or -not $r.independentPeerUnchanged -or
+              -not $r.exactTwoGenerationInventory -or -not $r.noAdditionalHTTPAfterInstall -or
+              $r.browserExecuted -ne $false -or $r.userDataOpened -ne $false) {
+            throw 'Incomplete or inconsistent version-pair receipt'
+          }
+          foreach ($v in @($r.current, $r.older)) {
+            if (-not $v.verified -or $v.archiveBytes -le 0 -or $v.verifiedPayloadBytes -le 0 -or
+                $v.archiveSHA256 -notmatch '^[a-f0-9]{64}$' -or
+                $v.observedArchiveSHA256 -cne $v.archiveSHA256 -or
+                $v.treeSHA256 -notmatch '^[a-f0-9]{64}$' -or
+                $v.requiredBeforeInstall -lt 15032385536 -or
+                $v.availableBeforeInstall -lt $v.requiredBeforeInstall -or
+                ($v.prerelease -and ($env:OPENBROWSER_NATIVE_VERSION_PAIR_ALLOW_BETA -ne '1' -or
+                 $v.tag -notmatch '-beta\.[0-9]+$'))) {
+              throw 'Invalid version-pair package integrity or capacity evidence'
+            }
+          }
+      # Only sanitized fixed JSON logs retained; never upload archives,
+      # user data, browser binaries or real browser profile information.
