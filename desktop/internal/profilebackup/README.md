@@ -27,6 +27,12 @@ launched, and tests exclusively use synthetic profiles.
   path and file. The manifest associates the complete path/content digest with
   the original immutable kernel identity. This detects accidental changes,
   not intentional forgery by code with the same user's write permissions.
+- `VerifyForProfile(ctx, profileID, backupID)` checks the exact selected
+  current-profile association and family before hashing the private backup
+  payload under the very same pinned backup lock. Historical revisions are
+  permitted; same-revision references must match the exact current pin and
+  data-directory identity. This reads the backup only (not the live browser
+  payload), does not need a stopped-data lease, and is not restore authorization.
 - `StageRestore(ctx, backupID, profileID, expectedRevision)` requires a stopped
   target with the same original profile ID, data-directory ID and browser
   family. It verifies the backup and creates a **separate private staged copy**
@@ -60,6 +66,16 @@ reported as `ErrDurabilityUncertain` only when the visible published receipt
 can still be confirmed. A substituted/detached publication or damaged receipt
 after rename reports `ErrPublicationUnconfirmed` without a success receipt.
 The app should reconcile state, not pretend publication failed or silently retry.
+
+The Wails App exposes explicit `CreatePreviewProfileBackup(profileID, revision)`
+(stopped lease/CAS) and `VerifyPreviewProfileBackup(profileID, backupID)`
+(read-only selected private backup verification). Both return only backup ID,
+profile ID, family, release label/digest, revision, byte count and creation time;
+creation also returns a `durabilityUncertain` flag for the known-visible copy.
+Unknown publication produces no receipt. `ListPreviewBackups(profileID)` is
+metadata-only inventory, not verification. These three actions are independent
+of a live or verified kernel installation. No automatic snapshot/restore,
+credential export, arbitrary paths, raw payload or cleanup is exposed.
 
 Limits: up to 100,000 entries, 8 GiB per file and 16 GiB per payload; directory
 enumeration reads bounded batches before sorting, so cancellation and entry

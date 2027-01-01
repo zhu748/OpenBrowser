@@ -79,18 +79,28 @@ func (a *App) versionServices() (*profiledb.Store, *profilebackup.Store, *profil
 	return s, backups, v, err
 }
 func (a *App) ListPreviewBackups(profileID string) (PreviewBackupList, error) {
-	s, backups, _, err := a.versionServices()
-	if err != nil {
-		return PreviewBackupList{}, previewVersionBoundaryError(err)
+	if !previewBackupIDPattern.MatchString(profileID) {
+		return PreviewBackupList{}, profilebackup.ErrInvalid
 	}
-	if _, err = s.GetProfile(profileID); err != nil {
-		return PreviewBackupList{}, previewVersionBoundaryError(err)
+	s, err := a.profileStore()
+	if err != nil {
+		return PreviewBackupList{}, previewBackupBoundaryError(err)
+	}
+	p, err := s.GetProfile(profileID)
+	if err != nil {
+		return PreviewBackupList{}, previewBackupBoundaryError(err)
+	}
+	// History must remain available for manual backup reconciliation even
+	// when the kernel inventory is missing or not currently verifiable.
+	backups, err := profilebackup.New(s)
+	if err != nil {
+		return PreviewBackupList{}, previewBackupBoundaryError(err)
 	}
 	ctx, cancel := context.WithTimeout(a.ctx, 2*time.Minute)
 	defer cancel()
 	rows, err := backups.Inventory(ctx)
 	if err != nil {
-		return PreviewBackupList{}, previewVersionBoundaryError(err)
+		return PreviewBackupList{}, previewBackupBoundaryError(err)
 	}
 	out := PreviewBackupList{Backups: []PreviewBackup{}}
 	for _, row := range rows {
@@ -98,9 +108,23 @@ func (a *App) ListPreviewBackups(profileID string) (PreviewBackupList, error) {
 			out.Unrecognized++
 			continue
 		}
-		if row.Manifest.ProfileID == profileID {
-			out.Backups = append(out.Backups, backupView(*row.Manifest))
+		m := *row.Manifest
+		if m.ProfileID != p.ID {
+			continue
 		}
+		if m.ID != row.ID || m.Family != p.Family || m.Revision > p.Revision || (m.Revision == p.Revision &&
+			(m.DataDirID != p.DataDirID || m.Version != p.Version || m.KernelDigest != p.KernelDigest)) {
+			out.Unrecognized++
+			continue
+		}
+		out.Backups = append(out.Backups, backupView(m))
+	}
+	current, err := s.GetProfile(profileID)
+	if err != nil {
+		return PreviewBackupList{}, previewBackupBoundaryError(err)
+	}
+	if current != p {
+		return PreviewBackupList{}, profiledb.ErrStale
 	}
 	return out, nil
 }
