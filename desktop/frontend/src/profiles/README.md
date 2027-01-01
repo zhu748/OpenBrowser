@@ -342,3 +342,48 @@ time; unknowns are last in both directions and ties preserve response order.
 Only the column and direction may be remembered in origin-local WebView
 storage. Sorting never changes a profile, and clears the bounded batch
 selection. The old numerical window ID remains unavailable, not reconstructed.
+
+### Restored project-list direct page jump
+
+Old source proof: `Browserapp/frontend/src/workbench/projects/ProjectsWorkbench.vue`
+uses its `Table` with `cache-key="project-list"`, default pagination and
+explicit refresh retaining the page. `Browserapp/frontend/src/workbench/shared/tables/BrowserDataTable.vue`
+declares `paginator=true` and the real PrimeVue
+`JumpToPageInput PrevPageLink PageLinks NextPageLink` with visible
+`跳转页数至`. The old checked-in
+`Browserapp/frontend/workbench/assets/paginator-vnwyVxKC.js`
+emits `page-change` from that exact input. The rebuilt React project
+list previously had page-size and previous/next controls only. The old
+project columns explicitly hide the table header and do not declare
+click-to-sort name or window-count; this change does not claim to restore
+a nonexistent group sort.
+
+The existing project footer now includes the direct page field with a
+small explicit submit control (same form accepts keyboard Enter), localized
+for zh/en/ru, labeled and focusable, with invalid input announced. Positive
+decimal safe integers within the observed local page count select the exact
+existing slice; no new data request, write, ID, hidden selection or backend
+parameter is introduced. A bad target is not rounded or clamped.
+A successful list refresh retains the current page if possible and clamps
+when the fresh list shrinks. Filtering/page-size changes reset page 1 and
+discard unsubmitted text; loading, failed, unavailable, mutation-locked or
+verified-empty lists cannot jump and do not display a fabricated requested
+page value. Existing profile/detail controls and counts retain their prior
+semantics. The new control is only on the project list.
+
+`npm run build && node --test src/profiles/tests/group-page-jump-entry.test.mjs`
+runs the real built root and generated bridge against a synthetic 27-project
+catalog with counted active-window references; tests cover third-page direct
+navigation, invalid input, filter/page-size reset, delayed/failing refresh,
+list shrink, detail action and actual submit controls in three languages.
+JSDOM proves the form and visual DOM layout hook, not OS pixels or native
+key-event delivery. An attempted Linux production Wails build on the cloud
+host was blocked by missing development pkg-config modules
+(gtk+-3.0, gio-unix-2.0, webkit2gtk-4.1, libsoup-3.0), and the host lacked
+Xvfb/xdotool/AT-SPI. No populated native WebView screenshot was obtained;
+no visual parity claim. On a disposable supported native display with the
+new build, create synthetic projects 01–27 in the isolated preview metadata
+catalog, open Project Management, focus the jump field and submit 3, check
+Project 21–27 and Page 3/3, refresh, then filter and verify Page 1. Observe
+the footer at native document size with the existing accessibility and
+window-ownership guard; no browser launch or real user records needed.

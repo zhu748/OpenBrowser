@@ -3,6 +3,7 @@ import {countByGroup,searchGroups,searchProfiles,type ProfileBinding,type Profil
 import {labels,type Labels} from './labels';
 import {useSnapshot,type SnapshotController} from './useSnapshot';
 import {DraftEditor} from './DraftEditor';
+import {GroupPageJump} from './GroupPageJump';
 import {mutationLabels} from './mutationLabels';
 import {supportsMutation,type DraftKind,type Outcome} from './mutation';
 import {usePreviewProcesses,type ProcessController} from './usePreviewProcesses';
@@ -406,7 +407,8 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
     </div>
     <footer className="ob-rec-footer"><span aria-live="polite">{t.total} {listKnown?total:t.notKnown}</span>
       <label><select aria-label={t.each} value={size} disabled={!listKnown||viewLocked} onChange={e=>{setSize(Number(e.target.value));setPage(1);}}>{PAGE_SIZES.map(value=><option value={value} key={value}>{value} {t.each}</option>)}</select></label>
-      <span className="ob-rec-right">{t.page} {listKnown?page:t.notKnown} {t.of} {listKnown?pages:t.notKnown}</span>
+      {!showProfiles&&<GroupPageJump page={page} pages={pages} ready={phase==='ready'&&listKnown&&total>0} locked={viewLocked||!!editor||!!versionEditor} scope={JSON.stringify([query,size])} t={t} onJump={setPage}/>}
+      <span className="ob-rec-right" aria-live={!showProfiles?'polite':undefined}>{t.page} {listKnown?page:t.notKnown} {t.of} {listKnown?pages:t.notKnown}</span>
       <button className="ob-rec-btn" disabled={!listKnown||viewLocked||page<=1} onClick={()=>setPage(page-1)}>{t.previous}</button>
       <button className="ob-rec-btn" disabled={!listKnown||viewLocked||page>=pages} onClick={()=>setPage(page+1)}>{t.next}</button>
     </footer></>}

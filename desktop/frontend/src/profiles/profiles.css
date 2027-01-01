@@ -157,3 +157,11 @@
 .ob-rec-sort:focus-visible{outline:2px solid var(--ob-accent,#0a98e8);outline-offset:2px}
 th[aria-sort] .ob-rec-sort svg{opacity:1;color:var(--ob-accent,#0a98e8)}
 th[aria-sort=ascending] .ob-rec-sort .down,th[aria-sort=descending] .ob-rec-sort .up{opacity:.22}
+
+/* Project-list direct jump restores the old paginator's keyboard field
+   without adding another toolbar, changing row density or moving the pager. */
+.ob-rec-group-jump{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;margin:0;margin-inline-start:auto}
+.ob-rec-group-jump + .ob-rec-right{margin-inline-start:0}
+.ob-rec-group-jump input{width:56px;min-width:0;height:26px;box-sizing:border-box;text-align:center;padding:3px 5px;border:1px solid var(--ob-border);border-radius:4px;background:var(--ob-panel);color:var(--ob-fg)}
+.ob-rec-group-jump input[aria-invalid=true]{border-color:var(--ob-error)}
+.ob-rec-group-jump-error{font-size:12px;color:var(--ob-error)}

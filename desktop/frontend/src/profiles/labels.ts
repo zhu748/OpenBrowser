@@ -7,7 +7,7 @@ const zh = {
   readStale:'刷新失败，仍显示上次成功读取的列表。',host:'当前宿主未连接本地列表服务。请在桌面应用中打开。',
   pending:'当前仅支持读取窗口和项目。创建、打开、编辑、收藏等操作仍需使用旧版。',
   unavailable:'此功能尚未迁移',notKnown:'—',unknownGroup:'项目暂不可用',total:'总计',each:'条/页',previous:'上一页',next:'下一页',
-  page:'页码',of:'/',filterByGroup:'按项目筛选',version:'内核版本'
+  page:'页码',of:'/',jumpToPage:'跳转页数至',jumpPageGo:'跳转',jumpPageInvalid:'请输入有效页码',filterByGroup:'按项目筛选',version:'内核版本'
 };
 export type Labels=typeof zh;
 const en:Labels={
@@ -19,7 +19,7 @@ const en:Labels={
   readStale:'Refresh failed. Showing the last successfully loaded list.',host:'The local list service is unavailable. Open the desktop application.',
   pending:'Read-only profile and project preview. Use the old app to create, open, edit or favorite profiles.',
   unavailable:'Not migrated yet',notKnown:'—',unknownGroup:'Project unavailable',total:'Total',each:'/page',previous:'Previous',next:'Next',
-  page:'Page',of:'/',filterByGroup:'Filter by project',version:'Kernel version'
+  page:'Page',of:'/',jumpToPage:'Jump to page',jumpPageGo:'Go',jumpPageInvalid:'Enter a valid page number',filterByGroup:'Filter by project',version:'Kernel version'
 };
 const ru:Labels={
   profiles:'Управление окнами',groups:'Управление проектами',allProfiles:'Все окна',favorite:'Избранное',opened:'Открытые',transfer:'Перемещение',trash:'Корзина',
@@ -30,7 +30,7 @@ const ru:Labels={
   readStale:'Обновление не удалось. Показан последний успешно загруженный список.',host:'Служба списков недоступна. Откройте настольное приложение.',
   pending:'Предпросмотр только для чтения. Для создания, открытия, изменения и избранного используйте прежнее приложение.',
   unavailable:'Пока недоступно',notKnown:'—',unknownGroup:'Проект недоступен',total:'Всего',each:'/стр.',previous:'Назад',next:'Далее',
-  page:'Страница',of:'/',filterByGroup:'Фильтр по проекту',version:'Версия ядра'
+  page:'Страница',of:'/',jumpToPage:'Перейти к странице',jumpPageGo:'Перейти',jumpPageInvalid:'Введите допустимый номер страницы',filterByGroup:'Фильтр по проекту',version:'Версия ядра'
 };
 export function labels(locale:string):Labels {
   const lang=locale.toLowerCase().split('-')[0];
