@@ -243,14 +243,8 @@ func discover(ctx context.Context, root *os.Root, id KernelID, p Platform) (stri
 	chosen := ""
 	rank := 0
 	ambiguous := false
-	err := fs.WalkDir(root.FS(), ".", func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if e := ctx.Err(); e != nil {
-			return e
-		}
-		if !d.Type().IsRegular() {
+	err := walkKernelTree(ctx, root, func(path string, info os.FileInfo) error {
+		if !info.Mode().IsRegular() {
 			return nil
 		}
 		rank2 := binaryRank(id, path, p)
@@ -438,7 +432,7 @@ func (s *Store) Install(ctx context.Context, v Version, notify Progress) (instal
 		return Installed{}, e
 	}
 	defer func() {
-		if !stage.renamed {
+		if !stage.renamed && !stage.preserve {
 			retErr = errors.Join(retErr, stage.cleanup())
 		}
 		_ = stage.close()
@@ -504,14 +498,8 @@ func (s *Store) Install(ctx context.Context, v Version, notify Progress) (instal
 	// The commit manifest is already synced. Flush directory entries leaf-first
 	// before publishing; every extracted regular file was flushed before close.
 	var dirs []string
-	if e = fs.WalkDir(staged.FS(), ".", func(name string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if d.IsDir() {
+	if e = walkKernelTree(ctx, payload, func(name string, info os.FileInfo) error {
+		if info.IsDir() {
 			dirs = append(dirs, name)
 		}
 		return nil
@@ -519,9 +507,12 @@ func (s *Store) Install(ctx context.Context, v Version, notify Progress) (instal
 		return Installed{}, e
 	}
 	for i := len(dirs) - 1; i >= 0; i-- {
-		if e = syncOwnedDir(staged, filepath.FromSlash(dirs[i])); e != nil {
+		if e = syncOwnedDir(payload, filepath.FromSlash(dirs[i])); e != nil {
 			return Installed{}, e
 		}
+	}
+	if e = syncOwnedDir(staged, "."); e != nil {
+		return Installed{}, e
 	}
 	if s.beforePublish != nil {
 		if e = s.beforePublish(stage.name); e != nil {
@@ -531,13 +522,16 @@ func (s *Store) Install(ctx context.Context, v Version, notify Progress) (instal
 	if e = ctx.Err(); e != nil {
 		return Installed{}, e
 	}
-	if e = stage.checkReady(stage.name); e != nil {
+	if e = stage.verifyPayload(ctx, stage.name, m.TreeSHA256); e != nil {
 		return Installed{}, e
 	}
 	if _, e = versions.Lstat(name); !errors.Is(e, os.ErrNotExist) {
 		if e == nil {
 			e = errors.New("install generation already exists")
 		}
+		return Installed{}, e
+	}
+	if e = ctx.Err(); e != nil {
 		return Installed{}, e
 	}
 	// Both stage and destination are direct names in the pinned versions root.
@@ -557,7 +551,13 @@ func (s *Store) Install(ctx context.Context, v Version, notify Progress) (instal
 	if e == nil {
 		e = syncOwnedDir(versions, ".")
 	}
-	if err := stage.checkReady(name); err != nil {
+	// Publication crossed the atomic rename. A cancellation now must neither
+	// masquerade as an ordinary failed/canceled pre-publication operation nor
+	// skip checking the actual visible payload. Bound this reconciliation
+	// independently of the canceled request.
+	confirm, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Minute)
+	defer cancel()
+	if err := stage.verifyPayload(confirm, name, m.TreeSHA256); err != nil {
 		return Installed{}, errors.Join(ErrInstallPublicationUnconfirmed, e, err)
 	}
 	m.Integrity = "verified"

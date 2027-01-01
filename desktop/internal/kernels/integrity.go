@@ -25,25 +25,10 @@ type treeEntry struct {
 func treeHash(ctx context.Context, root *os.Root) (string, error) {
 	h := sha256.New()
 	enc := json.NewEncoder(h)
-	count := 0
 	var total int64
-	err := fs.WalkDir(root.FS(), ".", func(name string, d fs.DirEntry, e error) error {
-		if e != nil {
-			return e
-		}
-		if e = ctx.Err(); e != nil {
-			return e
-		}
+	err := walkKernelTree(ctx, root, func(name string, fi os.FileInfo) error {
 		if name == "." {
 			return nil
-		}
-		count++
-		if count > 2*maxFiles {
-			return errors.New("tree entry limit exceeded")
-		}
-		fi, e := d.Info()
-		if e != nil {
-			return e
 		}
 		rec := treeEntry{Path: name, Mode: uint32(fi.Mode().Perm())}
 		path := filepath.FromSlash(name)
@@ -55,6 +40,10 @@ func treeHash(ctx context.Context, root *os.Root) (string, error) {
 			s, e := root.Readlink(path)
 			if e != nil {
 				return e
+			}
+			visible, e := root.Lstat(path)
+			if e != nil || !sameTreeEntry(fi, visible) || len(s) > 4096 {
+				return errors.Join(ErrIntegrity, e)
 			}
 			rec.Digest = filepath.ToSlash(s)
 		case fi.Mode().IsRegular():
@@ -68,17 +57,23 @@ func treeHash(ctx context.Context, root *os.Root) (string, error) {
 			if e != nil {
 				return e
 			}
+			opened, e := f.Stat()
+			if e != nil || !sameTreeEntry(fi, opened) {
+				return errors.Join(ErrIntegrity, e, f.Close())
+			}
 			fh := sha256.New()
 			n, e := io.Copy(fh, contextReader{ctx, io.LimitReader(f, rec.Size+1)})
+			final, statErr := f.Stat()
+			visible, nameErr := root.Lstat(path)
 			ce := f.Close()
 			if e != nil {
 				return e
 			}
-			if ce != nil {
-				return ce
+			if h := errors.Join(ce, statErr, nameErr); h != nil {
+				return h
 			}
-			if n != rec.Size {
-				return errors.New("file changed during verification")
+			if n != rec.Size || !sameTreeEntry(fi, final) || !sameTreeEntry(fi, visible) {
+				return errors.Join(ErrIntegrity, errors.New("file changed during verification"))
 			}
 			rec.Digest = hex.EncodeToString(fh.Sum(nil))
 		default:
@@ -90,6 +85,10 @@ func treeHash(ctx context.Context, root *os.Root) (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func sameTreeEntry(a, b os.FileInfo) bool {
+	return a != nil && b != nil && os.SameFile(a, b) && a.Mode() == b.Mode() && a.Size() == b.Size() && a.ModTime().Equal(b.ModTime())
 }
 func verify(ctx context.Context, root *os.Root, m Installed) error {
 	name, e := refName(m.Ref)

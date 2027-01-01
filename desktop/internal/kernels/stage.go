@@ -2,11 +2,11 @@ package kernels
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -121,6 +121,7 @@ type installStage struct {
 	manifest            *os.File
 	manifestBytes       []byte
 	renamed             bool
+	preserve            bool // payload integrity no longer established; do not recursively clean it
 }
 
 func newInstallStage(s *Store, root, versions *os.Root) (*installStage, error) {
@@ -282,14 +283,33 @@ func (st *installStage) checkReady(name string) error {
 		return err
 	}
 	// No scratch or other top-level entries may become installed content.
-	entries, err := fs.ReadDir(st.dir.FS(), ".")
+	entries, err := boundedKernelDir(context.Background(), st.dir, ".", 2)
 	if err != nil {
-		return err
+		return errors.Join(errStageOwnership, err)
 	}
 	if len(entries) != 2 || entries[0].Name() != "install.json" || entries[1].Name() != "payload" {
 		return errStageOwnership
 	}
 	return nil
+}
+
+// Directory/manifest identity alone cannot certify the data that will run.
+// Hash the pinned payload at the publication boundary and check its visible
+// association again after the hash; a damaged tree may contain unknown data
+// and is retained for explicit reconciliation, never recursively cleaned.
+func (st *installStage) verifyPayload(ctx context.Context, name, digest string) error {
+	if err := st.checkReady(name); err != nil {
+		return err
+	}
+	actual, err := treeHash(ctx, st.payload)
+	if err != nil || actual != digest {
+		st.preserve = true
+		if err != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+			return err
+		}
+		return errors.Join(ErrIntegrity, err)
+	}
+	return st.checkReady(name)
 }
 
 func (st *installStage) close() error {
@@ -313,7 +333,7 @@ func clearStageChildren(dir *os.Root, depth int, budget *int) error {
 	if depth > maxPathDepth {
 		return errStageOwnership
 	}
-	entries, err := fs.ReadDir(dir.FS(), ".")
+	entries, err := boundedKernelDir(context.Background(), dir, ".", *budget)
 	if err != nil {
 		return err
 	}
@@ -375,13 +395,13 @@ func clearStageChildren(dir *os.Root, depth int, budget *int) error {
 // identity changed, leave the stage untouched rather than deleting a
 // substituted pathname or guessing where the original went.
 func (st *installStage) cleanup() error {
-	if st.renamed {
+	if st.renamed || st.preserve {
 		return nil
 	}
 	if err := st.check(st.name); err != nil {
 		return err
 	}
-	entries, err := fs.ReadDir(st.dir.FS(), ".")
+	entries, err := boundedKernelDir(context.Background(), st.dir, ".", 2)
 	if err != nil {
 		return err
 	}
@@ -438,7 +458,7 @@ func (st *installStage) cleanup() error {
 	if err := st.check(st.name); err != nil {
 		return err
 	}
-	if entries, err := fs.ReadDir(st.dir.FS(), "."); err != nil || len(entries) != 0 {
+	if entries, err := boundedKernelDir(context.Background(), st.dir, ".", 0); err != nil || len(entries) != 0 {
 		return errors.Join(errStageOwnership, err)
 	}
 	// This cannot recursively remove a substituted directory. Portable
