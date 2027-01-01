@@ -214,6 +214,16 @@ func RunWatchdogIfRequested() bool {
 	return true
 }
 
+// A deferred Darwin group permission error is resolved by the independent
+// post-reap disappearance observation only. Any other cleanup error stays
+// untouched; a continuing/unknown group retains the recovery marker.
+func ownedGroupConfirmationResult(permissionPending bool, confirmation error) error {
+	if permissionPending && confirmation != nil {
+		return errors.Join(fmt.Errorf("owned browser group signal permission was not resolved: %w", syscall.EPERM), confirmation)
+	}
+	return confirmation
+}
+
 func runWatchdog(control, output, lease *os.File) error {
 	// Parse exactly one bounded launch frame; subsequent bytes are only
 	// fixed stop/force commands. A single decoder for both would over-read.
@@ -270,8 +280,9 @@ func runWatchdog(control, output, lease *os.File) error {
 	// known ownership of its group number. Never persist any PID for recovery.
 	finished := make(chan response, 1)
 	go func() {
-		code, diagnostics, err := browser.wait()
-		err = errors.Join(err, confirmOwnedTreeGone(browser.pid()))
+		code, diagnostics, err, permissionPending := browser.wait()
+		confirmation := confirmOwnedTreeGone(browser.pid())
+		err = errors.Join(err, ownedGroupConfirmationResult(permissionPending, confirmation))
 		finished <- response{Final: true, ExitCode: code, Error: stringify(err), Diagnostics: diagnostics}
 	}()
 

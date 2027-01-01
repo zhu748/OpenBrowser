@@ -44,8 +44,14 @@ process by reading a PID from disk.
   macOS kqueue NOTE_EXIT), signal remaining group members with the group still
   owned, then reap. Linux sets the isolated watchdog to be a child subreaper
   and waits for its own adopted descendants, rather than scanning PIDs.
-  macOS performs a read-only group-existence check after reaping; if group ID
-  reuse or a persistent process makes cleanup uncertain, it leaves the marker.
+  macOS performs a read-only group-existence check after reaping; Darwin's
+  POSIX group signal can return EPERM for a zombie-only group as well as a
+  genuinely inaccessible group. The owned, unreaped group's SIGKILL EPERM
+  stays pending until the independent bounded post-reap zero-signal probe
+  observes actual ESRCH (group absence). It is never itself a success.
+  Other errors, persistent EPERM, visible groups, deadline expiration or
+  group-ID reuse that prevents confirmation leave the recovery marker.
+  No numeric group is signalled after reaping except this zero-signal probe.
   macOS cannot police deliberately detached descendants; native validation is
   still needed. Windows creates the browser suspended, assigns it to a
   kill-on-close job, and resumes it only after containment; if the host crashes,

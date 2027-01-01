@@ -8,6 +8,10 @@ import (
 	"time"
 )
 
+// Linux retains its existing explicit signal-error semantics; no permission
+// error is special-cased by the Linux subreaper.
+func groupPermissionNeedsConfirmation(error) bool { return false }
+
 const cleanupConfirmTimeout = 2 * time.Second
 
 // This is called only in the isolated, per-browser watchdog before it starts

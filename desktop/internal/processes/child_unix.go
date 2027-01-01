@@ -14,10 +14,11 @@ import (
 )
 
 type directChild struct {
-	cmd               *exec.Cmd
-	mu                sync.Mutex
-	groupSafe, reaped bool
-	capture           *stderrCapture
+	cmd                    *exec.Cmd
+	mu                     sync.Mutex
+	groupSafe, reaped      bool
+	groupPermissionPending bool
+	capture                *stderrCapture
 }
 
 func startupDiagnosticsSupported() bool { return true }
@@ -59,6 +60,13 @@ func (p *directChild) signal(sig syscall.Signal, group bool) error {
 	var err error
 	if group && p.groupSafe {
 		err = syscall.Kill(-p.pid(), sig)
+		if sig == syscall.SIGKILL && groupPermissionNeedsConfirmation(err) {
+			// A Darwin group with only exited members can return EPERM.
+			// Defer this error to the waiter's independent disappearance
+			// observation; it is not evidence of successful cleanup.
+			p.groupPermissionPending = true
+			return nil
+		}
 	} else {
 		err = p.cmd.Process.Signal(sig)
 	}
@@ -70,7 +78,7 @@ func (p *directChild) signal(sig syscall.Signal, group bool) error {
 func (p *directChild) requestStop() error { return p.signal(syscall.SIGTERM, false) }
 func (p *directChild) force() error       { return p.signal(syscall.SIGKILL, true) }
 
-func (p *directChild) wait() (int, DiagnosticReport, error) {
+func (p *directChild) wait() (int, DiagnosticReport, error, bool) {
 	// Observe exit without freeing the pid. Never signal a numeric process
 	// group after its leader has been reaped: its ID may have been reused.
 	observeErr := observeExit(p.pid())
@@ -79,6 +87,9 @@ func (p *directChild) wait() (int, DiagnosticReport, error) {
 	if observeErr == nil {
 		cleanErr = syscall.Kill(-p.pid(), syscall.SIGKILL)
 		if errors.Is(cleanErr, syscall.ESRCH) {
+			cleanErr = nil
+		} else if groupPermissionNeedsConfirmation(cleanErr) {
+			p.groupPermissionPending = true
 			cleanErr = nil
 		}
 		// The observed leader is already dead. No further signals are needed.
@@ -98,6 +109,7 @@ func (p *directChild) wait() (int, DiagnosticReport, error) {
 	}
 	p.mu.Lock()
 	p.reaped = true
+	permissionPending := p.groupPermissionPending
 	p.mu.Unlock()
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
@@ -117,5 +129,5 @@ func (p *directChild) wait() (int, DiagnosticReport, error) {
 		}
 		report = p.capture.finish(signal, drainIncomplete)
 	}
-	return code, report, errors.Join(observeErr, cleanErr, err)
+	return code, report, errors.Join(observeErr, cleanErr, err), permissionPending
 }
