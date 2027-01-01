@@ -65,8 +65,9 @@ test('Workspace settings menu uses original access path, supports keyboard and h
  assert.deepEqual(calls,['appearance']);
  u.root.querySelector('.ob-shell-create').click();u.root.querySelector('[aria-label="Refresh Interface"]').click();assert.equal(creates,1);assert.equal(refreshes,1);
  trigger.click();await until(()=>u.route('migration'));u.route('migration').click();await until(()=>!u.root.querySelector('[role=menu]'));assert.deepEqual(calls,['appearance','migration']);
+ trigger.click();await until(()=>u.route('windowtemplates'));u.route('windowtemplates').click();await until(()=>!u.root.querySelector('[role=menu]'));assert.deepEqual(calls,['appearance','migration','windowtemplates']);
  trigger.click();await until(()=>u.root.querySelector('[role=menu]'));u.w.document.dispatchEvent(new u.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await until(()=>!u.root.querySelector('[role=menu]'));
  u.render({...props,navigationDisabled:true});await until(()=>u.route('groups').disabled);
  u.route('groups').click();u.root.querySelector('.ob-shell-create').click();u.root.querySelector('[aria-label="Refresh Interface"]').click();trigger.click();
- assert.equal(creates,1);assert.equal(refreshes,1);assert.deepEqual(calls,['appearance','migration']);assert(!u.root.querySelector('[role=menu]'));
+ assert.equal(creates,1);assert.equal(refreshes,1);assert.deepEqual(calls,['appearance','migration','windowtemplates']);assert(!u.root.querySelector('[role=menu]'));
 });

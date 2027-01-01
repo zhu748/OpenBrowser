@@ -1,0 +1,65 @@
+/* Independently authored React layout measured from the native Windows My
+   Templates light/dark evidence: centered 1004px content, top header actions,
+   rounded saved collection with 60px header and 69px empty body. */
+.ob-tpl-page{
+  --tpl-bg:#fff;--tpl-card:#fff;--tpl-head:#f3f6f8;--tpl-line:#d7dfe5;--tpl-fg:#182230;--tpl-muted:#526175;--tpl-primary:#005c55;--tpl-hover:#ecf3f4;--tpl-alert:#b32620;--tpl-dialog:#fff;
+  box-sizing:border-box;width:100%;height:100%;min-height:0;overflow:auto;background:var(--tpl-bg);color:var(--tpl-fg);padding:46px 28px 40px;
+  font:14px/1.4 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+}
+:host([data-theme="dark"]) .ob-tpl-page,.ob-shell[data-theme="dark"] .ob-tpl-page{
+  --tpl-bg:#05101a;--tpl-card:#1b242d;--tpl-head:#24313c;--tpl-line:#3b4b57;--tpl-fg:#e2eaf0;--tpl-muted:#aebecb;--tpl-primary:#187367;--tpl-hover:#293845;--tpl-alert:#ff8580;--tpl-dialog:#1b242d;color-scheme:dark;
+}
+.ob-tpl-page *{box-sizing:border-box}
+.ob-tpl-page button,.ob-tpl-page input,.ob-tpl-page select,.ob-tpl-page textarea{font:inherit;color:inherit}
+.ob-tpl-page button:not(:disabled),.ob-tpl-page select:not(:disabled){cursor:pointer}
+.ob-tpl-page button:disabled,.ob-tpl-page select:disabled,.ob-tpl-page input:disabled,.ob-tpl-page textarea:disabled{opacity:.54;cursor:not-allowed}
+.ob-tpl-page :is(button,input,select,textarea):focus-visible{outline:2px solid #11a3fd;outline-offset:2px}
+.ob-tpl-wrap{max-width:1004px;margin:0 auto;min-width:0}
+.ob-tpl-heading{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin:0 0 24px}
+.ob-tpl-heading h1{font-size:28px;line-height:1.2;font-weight:700;letter-spacing:-.015em;margin:0 0 6px}
+.ob-tpl-heading p{font-size:14px;line-height:1.45;color:var(--tpl-muted);margin:0;overflow-wrap:anywhere}
+.ob-tpl-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap;flex:none}
+.ob-tpl-btn{display:inline-flex;align-items:center;justify-content:center;padding:7px 12px;gap:4px;min-height:35px;white-space:nowrap;border:1px solid var(--tpl-line);border-radius:8px;background:var(--tpl-card);font-size:13px!important}
+.ob-tpl-btn:not(:disabled):hover{background:var(--tpl-hover)}
+.ob-tpl-primary{border-color:var(--tpl-primary);background:var(--tpl-primary);color:#fff!important}
+.ob-tpl-primary:not(:disabled):hover{filter:brightness(1.1);background:var(--tpl-primary)}
+.ob-tpl-quiet{background:transparent;border-color:transparent}
+.ob-tpl-danger{color:var(--tpl-alert)!important}
+.ob-tpl-collection{overflow:hidden;border:1px solid var(--tpl-line);border-radius:12px;background:var(--tpl-card)}
+.ob-tpl-collection-head{min-height:60px;padding:12px 16px;display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--tpl-head)}
+.ob-tpl-collection-head h2{margin:0;font-size:16px;line-height:1.4;font-weight:700}
+.ob-tpl-empty{min-height:69px;margin:0;padding:24px 16px;color:var(--tpl-muted)}
+.ob-tpl-collection ul{list-style:none;margin:0;padding:0}
+.ob-tpl-collection li{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 16px;border-top:1px solid var(--tpl-line);min-height:68px}
+.ob-tpl-row-copy{min-width:0;display:flex;flex-direction:column;gap:3px}
+.ob-tpl-row-copy>*{overflow-wrap:anywhere}
+.ob-tpl-row-name{font-size:14px;font-weight:600}
+.ob-tpl-row-ref{font:12px/1.4 ui-monospace,monospace;color:var(--tpl-muted)}
+.ob-tpl-row-status,.ob-tpl-row-date{color:var(--tpl-muted);font-size:12px}
+.ob-tpl-row-remark{white-space:pre-wrap;font-size:13px}
+.ob-tpl-message,.ob-tpl-alert{margin:0 0 12px;padding:8px 12px;border:1px solid var(--tpl-line);border-radius:6px;background:var(--tpl-card);overflow-wrap:anywhere}
+.ob-tpl-alert{color:var(--tpl-alert)}
+.ob-tpl-subtle,.ob-tpl-hint{color:var(--tpl-muted);font-size:12px;margin:0 0 8px;overflow-wrap:anywhere}
+.ob-tpl-backdrop{position:fixed;inset:0;z-index:1000;background:#0006;display:grid;place-items:center;padding:16px}
+.ob-tpl-dialog{display:flex;flex-direction:column;min-height:0;width:min(620px,100%);max-height:90vh;overflow:auto;background:var(--tpl-dialog);color:var(--tpl-fg);padding:18px 24px;border:1px solid var(--tpl-line);border-radius:12px;box-shadow:0 8px 24px #0003}
+.ob-tpl-dialog-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 10px;flex:none}
+.ob-tpl-dialog-head h2{font-size:18px;line-height:1.4;margin:0;font-weight:600}
+.ob-tpl-dialog-head h2:focus{outline:none}
+.ob-tpl-dialog-close{background:transparent;border:0;width:28px;height:28px;flex:none;display:grid;place-items:center;line-height:1;border-radius:4px;font-size:20px!important}
+.ob-tpl-dialog-close:not(:disabled):hover{background:var(--tpl-hover)}
+.ob-tpl-form{display:grid;gap:6px;min-height:0;overflow:auto;padding-inline:2px}
+.ob-tpl-form>label,.ob-tpl-config label{font-weight:600;font-size:13px}
+.ob-tpl-form input,.ob-tpl-form textarea,.ob-tpl-config select{width:100%;max-width:100%;min-width:0;min-height:35px;padding:6px 9px;border:1px solid var(--tpl-line);border-radius:6px;background:var(--tpl-dialog)}
+.ob-tpl-form textarea{resize:vertical}
+.ob-tpl-config{padding:10px 12px;margin:4px 0;border:1px solid var(--tpl-line);border-radius:8px}
+.ob-tpl-config h3{font-size:13px;font-weight:600;margin:0 0 8px}
+.ob-tpl-config .ob-tpl-btn{min-height:29px}
+.ob-tpl-config .ob-tpl-alert{font-size:12px;margin-top:8px}
+.ob-tpl-select-heading{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px}
+.ob-tpl-ref-summary{margin:10px 0;display:grid;grid-template-columns:minmax(100px,30%) minmax(0,1fr);gap:4px 8px;font-size:12px}
+.ob-tpl-ref-summary dt{color:var(--tpl-muted);overflow-wrap:anywhere}
+.ob-tpl-ref-summary dd{margin:0;overflow-wrap:anywhere}
+.ob-tpl-digest{font:11px/1.4 ui-monospace,monospace}
+.ob-tpl-dialog-actions{display:flex;justify-content:flex-end;align-items:center;gap:8px;margin-top:10px;flex-wrap:wrap}
+.ob-tpl-dialog-actions .ob-tpl-hint{margin:0 auto 0 0}
+@media(max-width:760px){.ob-tpl-page{padding:24px 16px}.ob-tpl-heading,.ob-tpl-collection li{align-items:flex-start;flex-direction:column}.ob-tpl-actions{justify-content:flex-start}.ob-tpl-dialog{padding:12px 16px}.ob-tpl-backdrop{padding:8px}}
