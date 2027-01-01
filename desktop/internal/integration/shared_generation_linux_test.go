@@ -415,7 +415,13 @@ type sharedNativeSession struct {
 
 func (s *sharedNativeSession) Guard(ctx context.Context) error { return guardSharedIsolation(ctx) }
 
-func (s *sharedNativeSession) Prepare(ctx context.Context) error {
+func (s *sharedNativeSession) Prepare(ctx context.Context) error { return s.prepareProfiles(ctx, 2) }
+
+// Only the fixed native abnormal-exit test uses the single-profile variant.
+func (s *sharedNativeSession) prepareProfiles(ctx context.Context, count int) error {
+	if count != 1 && count != 2 {
+		return errSharedWorkspace
+	}
 	if err := s.Guard(ctx); err != nil {
 		return err
 	}
@@ -465,7 +471,7 @@ func (s *sharedNativeSession) Prepare(ctx context.Context) error {
 	if !privateSharedDir(s.profileDataRoot) || sharedPathWithin(storeDir, s.profileDataRoot) || sharedPathWithin(s.profileDataRoot, storeDir) || storeDir == s.profileDataRoot {
 		return errSharedWorkspace
 	}
-	for i, label := range []string{"Synthetic profile A", "Synthetic profile B"} {
+	for i, label := range []string{"Synthetic profile A", "Synthetic profile B"}[:count] {
 		row, err := s.profiles.CreateProfile(profiledb.ProfileDraft{Name: label, Family: profiledb.Firefox, Version: sharedTag, KernelDigest: sharedArchiveSHA})
 		if err != nil {
 			return err
@@ -485,9 +491,15 @@ func (s *sharedNativeSession) Prepare(ctx context.Context) error {
 		}
 		s.dirs[i], s.infos[i] = dir, info
 	}
-	if s.rows[0].ID == s.rows[1].ID || s.rows[0].DataDirID == s.rows[1].DataDirID || s.dirs[0] == s.dirs[1] ||
-		os.SameFile(s.infos[0], s.infos[1]) || s.rows[0].Pin() != s.rows[1].Pin() {
+	if count == 2 && (s.rows[0].ID == s.rows[1].ID || s.rows[0].DataDirID == s.rows[1].DataDirID || s.dirs[0] == s.dirs[1] ||
+		os.SameFile(s.infos[0], s.infos[1]) || s.rows[0].Pin() != s.rows[1].Pin()) {
 		return errSharedWorkspace
+	}
+	if count == 1 {
+		rows, e := s.profiles.ListProfiles()
+		if e != nil || len(rows) != 1 || rows[0] != s.rows[0] || s.infos[1] != nil {
+			return errSharedWorkspace
+		}
 	}
 	s.manager, err = processes.NewWithStartupDiagnostics(filepath.Join(storeDir, "versions"), s.profileDataRoot)
 	return err

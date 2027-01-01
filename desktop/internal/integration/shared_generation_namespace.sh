@@ -28,7 +28,7 @@ if [[ ${1:-} == --inside ]]; then
   shift
   [[ $# == 10 && $(id -u) == 0 ]] || die 'isolated shared-generation setup requires root and fixed arguments'
   host_net=$1; host_pid=$2; host_mnt=$3; uid=$4; gid=$5; username=$6; root=$7; commit=$8; binary_sha=$9; mode=${10}
-  [[ "$mode" == ordinary || "$mode" == repeat || "$mode" == soak8 || "$mode" == soak24 || "$mode" == appearance ]] || die 'invalid fixed test mode'
+  [[ "$mode" == ordinary || "$mode" == repeat || "$mode" == soak8 || "$mode" == soak24 || "$mode" == appearance || "$mode" == abnormal-exit ]] || die 'invalid fixed test mode'
   [[ "$uid" =~ ^[1-9][0-9]*$ && "$gid" =~ ^[0-9]+$ && "$binary_sha" =~ ^[0-9a-f]{64}$ ]] ||
     die 'invalid non-root runner identity or binary digest'
   check_root "$root" "$commit"
@@ -72,7 +72,7 @@ if [[ ${1:-} == --as-user ]]; then
      $(readlink /proc/self/ns/net) == "${OB_SHARED_ISOLATED_NETNS:-}" ]] ||
     die 'shared-generation non-root namespace setup failed'
   root=$1; commit=$2; binary_sha=$3; mode=$4
-  [[ "$mode" == ordinary || "$mode" == repeat || "$mode" == soak8 || "$mode" == soak24 || "$mode" == appearance ]] || die 'invalid fixed test mode'
+  [[ "$mode" == ordinary || "$mode" == repeat || "$mode" == soak8 || "$mode" == soak24 || "$mode" == appearance || "$mode" == abnormal-exit ]] || die 'invalid fixed test mode'
   check_root "$root" "$commit"
   [[ $(stat -c %u -- "$root") == "$(id -u)" && $(sha256sum -- "$root/bin/shared-generation.test" | cut -d ' ' -f1) == "$binary_sha" ]] ||
     die 'prepared test ownership or exact binary digest changed'
@@ -94,6 +94,7 @@ if [[ ${1:-} == --as-user ]]; then
   case "$mode" in
     repeat) selector='^TestLiveSharedGenerationRepeated$'; deadline=47m ;;
     soak8) selector='^TestLiveSharedGenerationSoak8Hours$'; deadline=8h5m ;;
+    abnormal-exit) selector='^TestLiveNativeAbnormalExitRecovery$'; deadline=4m; export OPENBROWSER_REAL_ABNORMAL_EXIT=1 ;;
     appearance) selector='^TestLiveWebsiteAppearance$'; deadline=6m; export OPENBROWSER_REAL_WEBSITE_APPEARANCE=1 ;;
     soak24) selector='^TestLiveSharedGenerationSoak24Hours$'; deadline=24h5m ;;
   esac
@@ -103,8 +104,8 @@ fi
 
 # Public entrypoint accepts one dedicated runner root and the exact commit,
 # not an arbitrary program or a path to an installed/user profile.
-[[ $(id -u) != 0 && $(uname -m) == x86_64 && ( $# == 2 || ( $# == 3 && ( ${3:-} == repeat || ${3:-} == soak8 || ${3:-} == soak24 || ${3:-} == appearance ) ) ) ]] ||
-  die 'usage: non-root Linux x64 shared_generation_namespace.sh <dedicated prepared runner root> <preview commit> [repeat|soak8|soak24|appearance]'
+[[ $(id -u) != 0 && $(uname -m) == x86_64 && ( $# == 2 || ( $# == 3 && ( ${3:-} == repeat || ${3:-} == soak8 || ${3:-} == soak24 || ${3:-} == appearance || ${3:-} == abnormal-exit ) ) ) ]] ||
+  die 'usage: non-root Linux x64 shared_generation_namespace.sh <dedicated prepared runner root> <preview commit> [repeat|soak8|soak24|appearance|abnormal-exit]'
 root=$1; commit=$2; mode=${3:-ordinary}
 check_root "$root" "$commit"
 [[ $(stat -c %u -- "$root") == "$(id -u)" ]] || die 'disposable workspace not owned by runner'

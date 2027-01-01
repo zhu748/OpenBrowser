@@ -12,6 +12,7 @@ on:
       - 'desktop/internal/integration/runtime_stability_*'
       - 'desktop/internal/integration/runtime_soak_*'
       - 'desktop/internal/integration/website_appearance_*'
+      - 'desktop/internal/integration/abnormal_exit_*'
   workflow_dispatch:
     inputs:
       repeat_cycles:
@@ -172,6 +173,32 @@ jobs:
         with:
           name: openbrowser-native-website-appearance-camoucat-linux-x64
           path: ${{ env.RUN_ROOT }}/appearance-upload/website-appearance.json
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Controlled single-browser leader abnormal exit (explicit short opt-in only)
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[verify-abnormal-exit]')
+        id: abnormal_exit_runtime
+        timeout-minutes: 6
+        run: |
+          set -euo pipefail
+          (cd preview/desktop && go test -race -count=1 -run '^TestAbnormalExitOwnershipContract$' ./internal/integration)
+          PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 preview/desktop/internal/integration/abnormal_exit_report.py --self-test
+          timeout --kill-after=15s 5m bash preview/desktop/internal/integration/shared_generation_namespace.sh \
+            "$RUN_ROOT" "$GITHUB_SHA" abnormal-exit
+
+      - name: Validate bounded controlled abnormal-exit receipt
+        if: always() && github.event_name == 'push' && contains(github.event.head_commit.message, '[verify-abnormal-exit]') && runner.environment == 'github-hosted'
+        env:
+          ABNORMAL_EXIT_OUTCOME: ${{ steps.abnormal_exit_runtime.outcome }}
+        run: PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 preview/desktop/internal/integration/abnormal_exit_report.py
+
+      - name: Upload only controlled abnormal-exit receipt
+        if: always() && github.event_name == 'push' && contains(github.event.head_commit.message, '[verify-abnormal-exit]') && runner.environment == 'github-hosted'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: openbrowser-native-abnormal-exit-camoucat-linux-x64
+          path: ${{ env.RUN_ROOT }}/abnormal-exit-upload/abnormal-exit.json
           if-no-files-found: warn
           retention-days: 14
 
