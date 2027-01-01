@@ -1,0 +1,88 @@
+name: OpenBrowser Windows resource observation only
+
+# Standard hosted Windows runner may have active network connectivity.
+# Never launch any browser or attempt to isolate/change this runner network.
+on:
+  push:
+    branches: ['refactor/wails-go-react']
+
+permissions:
+  contents: read
+
+jobs:
+  native-windows-capacity:
+    if: github.ref == 'refs/heads/refactor/wails-go-react' && contains(github.event.head_commit.message, '[verify-windows-capacity]')
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: desktop
+        shell: pwsh
+    steps:
+      - name: Check disposable native hosted platform
+        working-directory: .
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+        run: |
+          if ($env:RUNNER_KIND -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows' -or $env:RUNNER_ARCH -ne 'X64') {
+            throw 'Expected standard disposable native Windows x64 runner'
+          }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: desktop/go.mod
+          cache-dependency-path: desktop/go.sum
+      - name: Verify clean commit and resource admission policy fixtures
+        run: |
+          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA -or (git status --porcelain)) { throw 'Unexpected dirty source revision' }
+          & go test -count=1 -timeout 5m -v -run '^TestWindowsNativeCapacityPolicy$' ./internal/integration
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Read native OS capacity and the current test process only
+        env:
+          OPENBROWSER_WINDOWS_CAPACITY_ONLY: '1'
+        run: |
+          $reports = [System.Collections.Generic.List[Object]]::new()
+          & go test -count=1 -timeout 5m -v -run '^TestWindowsNativeResourceObservation$' ./internal/integration | ForEach-Object {
+            Write-Host $_
+            if ($_ -match 'windows-native-capacity-report (\{.*\})') {
+              $reports.Add(($Matches[1] | ConvertFrom-Json -ErrorAction Stop))
+            }
+          }
+          $code = $LASTEXITCODE
+          if ($reports.Count -ne 1) { throw 'Expected a single native capacity observation receipt.' }
+          if ($code -ne 0) { exit $code }
+          $r=$reports[0]
+          if ($r.schema -ne 'ob-windows-capacity-only-v1' -or $r.status -ne 'observed' -or $r.platform -ne 'windows/amd64' -or
+              $r.browserExecuted -ne $false -or $r.isolationVerified -ne $false -or -not $r.selfBirthUnchanged -or
+              $r.selfSampleIntervalMs -lt 250 -or $r.activeNonLoopbackInterfaces -lt 0 -or
+              $r.host.physicalTotal -le 0 -or $r.host.physicalAvailable -gt $r.host.physicalTotal -or
+              $r.host.commitLimit -lt $r.host.commitTotal -or $r.host.commitHeadroom -gt $r.host.processCommitAvailable -or
+              $r.host.systemProcesses -le 0 -or $r.host.systemThreads -lt $r.host.systemProcesses -or
+              $r.host.systemHandles -le 0 -or $r.host.diskAvailable -le 0 -or $r.host.affinityCpus -le 0 -or
+              $r.host.goUsableCpus -le 0 -or $r.sample1.workingSet -le 0 -or $r.sample2.workingSet -le 0 -or
+              $r.sample1.privateBytes -le 0 -or $r.sample2.privateBytes -le 0 -or
+              $r.sample2.cpuTotal100ns -lt $r.sample1.cpuTotal100ns -or $r.tiers.Count -ne 3) {
+            throw 'Incomplete native self-process/capacity observation; no browser was launched.'
+          }
+          $indices=@(5,10,20)
+          for ($i=0;$i -lt 3;$i++) {
+            if ($r.tiers[$i].requestedProfiles -ne $indices[$i] -or $r.tiers[$i].browserLaunchAuthorized -ne $false -or
+                $r.tiers[$i].resourceAssessment -notin @('physical_memory_headroom','commit_headroom','disk_headroom','cpu_headroom','job_limits_unverified','job_memory_headroom','process_memory_limit','job_process_headroom','job_ancestry_unverified','observed_resource_estimate_only')) {
+              throw 'Unexpected capacity tier or browser-launch assertion.'
+            }
+          }
+          $dest=Join-Path $env:RUNNER_TEMP 'openbrowser-capacity-only'
+          if (Test-Path -LiteralPath $dest) { throw 'Expected fresh receipt directory' }
+          $null=New-Item -ItemType Directory -Path $dest
+          $evidence=@{schema='ob-windows-capacity-ci-v1';commit=$env:GITHUB_SHA;status='observed_only';observation=$r;
+            limitations=@('Ordinary hosted runner, no verified egress isolation; no browser launched or downloaded.','Native resource measurements and own test process only; no Chromium concurrency result.')}
+          $evidence | ConvertTo-Json -Depth 16 | Set-Content -Encoding utf8NoBOM -LiteralPath (Join-Path $dest 'windows-capacity.json')
+      - name: Upload sanitized self-process/capacity observation only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: openbrowser-native-windows-resource-observation-only
+          path: ${{ runner.temp }}/openbrowser-capacity-only/windows-capacity.json
+          retention-days: 14
+          if-no-files-found: error
