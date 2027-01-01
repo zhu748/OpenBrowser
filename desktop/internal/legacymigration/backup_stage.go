@@ -6,9 +6,10 @@ import (
 	"os"
 )
 
-// The only named staging artifact is this final database copy, created
-// exclusively *after* SQLite has finished on anonymous scratch. No recursive
-// cleanup or operation on an arbitrary path is permitted.
+// A published private output uses an exclusively created named temporary
+// file. For database snapshots this happens only after SQLite finishes on
+// anonymous scratch; group metadata also uses this boundary after approval.
+// No recursive cleanup or operation on an arbitrary caller path is allowed.
 type snapshotStage struct {
 	dst      *backupRoot
 	name     string
@@ -18,10 +19,15 @@ type snapshotStage struct {
 }
 
 func newSnapshotStage(dst *backupRoot) (*snapshotStage, error) {
+	return newPrivateOutputStage(dst, ".legacy-snapshot-")
+}
+
+// prefix is a fixed internal artifact-specific constant, never caller input.
+func newPrivateOutputStage(dst *backupRoot, prefix string) (*snapshotStage, error) {
 	if e := dst.verify(); e != nil {
 		return nil, e
 	}
-	name := ".legacy-snapshot-" + rand.Text()
+	name := prefix + rand.Text()
 	f, e := dst.root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
 	if e != nil {
 		return nil, ErrDestination

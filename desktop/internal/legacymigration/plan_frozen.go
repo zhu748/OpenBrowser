@@ -7,7 +7,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"runtime"
 	"sync"
 	"sync/atomic"
 
@@ -25,44 +24,26 @@ const (
 // root. Even an absolute-directory substitution is not authorization to use
 // new bytes. SQLite never receives this host path.
 type planSource struct {
-	dir      string
-	root     *os.Root
-	identity os.FileInfo
+	*backupRoot
 }
 
 func openPlanSource(dir string) (*planSource, error) {
-	dir, e := canonicalDir(dir, true)
+	// Reuse the backup source/destination identity and actual private
+	// filesystem checks. In particular Windows permission bits alone do
+	// not establish ACL privacy, and a canonical pathname alone would miss
+	// replacement of an ancestor alias from the selected path.
+	r, e := openBackupRoot(dir, true)
 	if e != nil {
 		return nil, ErrSnapshotRequired
 	}
-	i, e := os.Lstat(dir)
-	if e != nil || !privatePlanDir(i) {
-		return nil, ErrSnapshotRequired
-	}
-	r, e := os.OpenRoot(dir)
-	if e != nil {
-		return nil, ErrSnapshotRequired
-	}
-	s := &planSource{dir: dir, root: r, identity: i}
-	if e = s.verify(); e != nil {
-		r.Close()
-		return nil, e
-	}
-	return s, nil
-}
-func privatePlanDir(i os.FileInfo) bool {
-	return i != nil && i.IsDir() && i.Mode()&os.ModeSymlink == 0 && (runtime.GOOS == "windows" || i.Mode().Perm()&0077 == 0)
+	return &planSource{r}, nil
 }
 func (s *planSource) verify() error {
-	pinned, e := s.root.Stat(".")
-	if e != nil || !privatePlanDir(pinned) || !os.SameFile(pinned, s.identity) {
-		return ErrSourceChanged
-	}
-	visible, e := os.Lstat(s.dir)
-	if e != nil || !privatePlanDir(visible) || !os.SameFile(visible, pinned) {
-		return ErrSourceChanged
-	}
-	return nil
+	return s.sourceVerify()
+}
+
+func (s *planSource) privateFile(f *os.File, i os.FileInfo) bool {
+	return backupPrivateFile(f) && backupSourceFileSafe(f, i, s.root, s.identity)
 }
 
 // frozenSnapshot is a logical read-only freeze, not an extra plaintext copy:
@@ -86,7 +67,7 @@ func freezeSnapshot(ctx context.Context, s *planSource) (*frozenSnapshot, error)
 	if e := ctx.Err(); e != nil {
 		return nil, e
 	}
-	initial, e := snapshotFile(s.root)
+	initial, e := snapshotFile(s)
 	if e != nil {
 		return nil, e
 	}
@@ -96,7 +77,7 @@ func freezeSnapshot(ctx context.Context, s *planSource) (*frozenSnapshot, error)
 	}
 	fail := func(e error) (*frozenSnapshot, error) { f.Close(); return nil, e }
 	actual, e := f.Stat()
-	if e != nil || !unchanged(initial, actual) {
+	if e != nil || !unchanged(initial, actual) || !s.privateFile(f, actual) {
 		return fail(ErrSourceChanged)
 	}
 	size := initial.Size()
@@ -165,15 +146,15 @@ func (f *frozenSnapshot) verifySource(ctx context.Context, s *planSource) error 
 	if e := s.verify(); e != nil {
 		return ErrSourceChanged
 	}
-	i, e := snapshotFile(s.root)
+	i, e := snapshotFile(s)
 	if e != nil || !unchanged(f.initial, i) {
 		return ErrSourceChanged
 	}
 	held, e := f.f.Stat()
-	if e != nil || !unchanged(f.initial, held) {
+	if e != nil || !unchanged(f.initial, held) || !s.privateFile(f.f, held) {
 		return ErrSourceChanged
 	}
-	current, e := hashFile(ctx, s.root, BackupFilename, f.initial, nil)
+	current, e := hashBackupSource(ctx, s.backupRoot, BackupFilename, f.initial, nil)
 	if e != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -183,12 +164,12 @@ func (f *frozenSnapshot) verifySource(ctx context.Context, s *planSource) error 
 	if current != f.digest {
 		return ErrSourceChanged
 	}
-	final, e := snapshotFile(s.root)
+	final, e := snapshotFile(s)
 	if e != nil || !unchanged(f.initial, final) {
 		return ErrSourceChanged
 	}
 	held, e = f.f.Stat()
-	if e != nil || !unchanged(f.initial, held) || s.verify() != nil {
+	if e != nil || !unchanged(f.initial, held) || !s.privateFile(f.f, held) || s.verify() != nil {
 		return ErrSourceChanged
 	}
 	return nil

@@ -1,6 +1,6 @@
 # 旧版 OpenBrowser 数据迁移设计、离线 SQLite 恢复点
 
-状态：独立后端里程碑。当前实现**已经明确冻结、单独选取的 SQLite DB 文件组的只读抓取、SQLite 原生一致备份/校验和汇总，以及对其私有独立快照进行非破坏、受限元数据规划**。未接入应用入口，不会发现或访问真实旧用户目录，不进行任何明文/系统密钥解密，不启用任何旧配置或任务。它不是全量无损迁移或原版 UI 验收。
+状态：独立后端里程碑。当前实现**已经明确冻结、单独选取的 SQLite DB 文件组的只读抓取、SQLite 原生一致备份/校验和汇总，以及对其私有独立快照进行非破坏、受限元数据规划**。只读规划已经接入原生私有快照目录选择器；独立命令 `desktop/cmd/legacy-snapshot` 提供离线恢复点创建与摘要复核，以及经明确审核选中的候选分组元数据独立 staging 清单。不会发现或访问真实旧用户目录，不进行任何明文/系统密钥解密，不启用任何旧配置或任务。它不是全量无损迁移或原版 UI 验收。
 
 ## 一、真实旧版数据边界
 
@@ -18,7 +18,7 @@
 
 **认证和密钥边界：** `Browserapp/credential-crypto.js` 定义 OBS1（原 Electron safeStorage，受当前操作系统、原账户及系统凭据库约束）、OBE1（原 AES-GCM 封装，依赖正确已有密钥及版本兼容）、历史无头数据三类。当前代码只在 SQLite 内部按前四字节**计数**。两个头不证明能解密、数据有效或密钥已迁移。无头也不代表已知明文 JSON，可能损坏或为未知格式。不得新生密钥去尝试解锁现有资料、猜测口令、将原密钥或原记录传给前端，也不把读取失败当作删除或空数据授权。后续需要授权的原宿主/同系统账号使用既有安全解锁机制，准备最小化、持久化加密的迁移交换档，才能考虑转换。未解锁或异常的记录只留原备份、报告聚合阻塞；不执行配置。迁移介质和系统密钥备份要分开、由用户掌握。
 
-## 二、当前实现：精确描述符绑定的离线 SQLite 一致恢复点（后端，不接 UI）
+## 二、当前实现：精确描述符绑定的离线 SQLite 一致恢复点（独立命令，不接 UI 写入）
 
 ```go
 receipt, err := legacymigration.BackupOfflineCopyVerified(
@@ -39,9 +39,9 @@ receipt, err := legacymigration.BackupOfflineCopyVerified(
 4. 输出仅在私有 VFS 内 `wal_checkpoint(TRUNCATE)`、`journal_mode=DELETE`、`query_only=ON`；执行固定 schema/`integrity_check(1)` 和聚合查询，不读取记录内容到 Go/界面。检查查询前后（关闭连接后）的同一输出描述符哈希、单独主库头和无输出 sidecar。复制最终确切输出到私有目标根相对独占创建的**唯一有名**暂存文件，校验并 flush；源/目标及暂存文件身份、源文件组和输出哈希再次核对。
 5. 在固定目标根上 `Root.Link` 原子无覆盖发布 `legacy-sqlite-snapshot.sqlite`；核验实际可见目标是同一暂存 inode/文件身份、字节哈希正确、目录仍是原目标并无 sidecar。仅移除已确认属于本操作的临时链接，绝不 `RemoveAll`、删除替代目录或自动重试；不明确的暂存/发布保留在私有目录。Unix 持有根句柄同步目录；Windows flush 文件但不能证明目录持久化，明确返回已核验可见的 `ErrDurability` 及回执，不假称断电安全。任何已尝试发布但无法确认身份/内容的结果返回 `ErrPublicationUnconfirmed` **且没有回执**。发布后确认不因调用方刚取消而虚报普通失败；需再独立核验，不忽略安全错误。
 
-`SnapshotReceipt` 只含 `Report` 聚合、固定源文件组 SHA-256、已发布快照 SHA-256 与字节数。摘要不是来源证明、签名或用户批准。随后独立调用既有 `PlanFromSnapshot`，其精确只读 VFS 绑定同一 `SourceSHA256` 并生成只读计划摘要；无 `Apply`。现有 SQLite 备份文件包含敏感原始记录（包括 opaque/encrypted 及可能的明文旧记录），**本包不另外加密**，仅保留在已核验的私有目录，不分享、上传、输出原始路径/内容或用于解密/登录。老旧凭据系统、其它文件域、实际浏览器数据不在这个恢复点范围内。
+`SnapshotReceipt` 只含 `Report` 聚合、固定源文件组 SHA-256、已发布快照 SHA-256 与字节数。摘要不是来源证明、签名或用户批准。随后独立调用既有 `PlanFromSnapshot`，其精确只读 VFS 绑定同一 `SourceSHA256` 并生成只读计划摘要；独立命令使用 `PlanFromSnapshotMatchingDigest`，在 SQLite 查询前比较固定描述符上的预期 SHA-256。无 `Apply`。现有 SQLite 备份文件包含敏感原始记录（包括 opaque/encrypted 及可能的明文旧记录），**本包不另外加密**，仅保留在已核验的私有目录，不分享、上传、输出原始路径/内容或用于解密/登录。老旧凭据系统、其它文件域、实际浏览器数据不在这个恢复点范围内。
 
-**用户可见入口仍明确阻塞：** 该版本 `vfs.Register` 自带的 SQLite 临时文件机制使用内部内存，不能由此 VFS 强制总进程 RAM 上限。已限制输入/文件/并行/SQL/parser/cache，仅固定恢复和检查操作，不运行任意 SQL、VACUUM、排序导入或执行配置。但这不是恶意数据库或空间/断电情形的进程资源保证。接入真正 native picker 前须验证受限的独立 worker 和完整 Native Windows/macOS 行为（包括 delete-pending scratch、真实 ACL、目录 flush/恢复）；UI 必须再次明示冻结 DB-only 副本及敏感本地保存，生成私有新 checkout ID，只输出已验证报告/计划摘要，异常/无回执不自动重新执行。不暴露本 API 给渲染器，不允许解密、应用、导入真实凭据、覆盖或删除原源。
+**主程序内创建恢复点仍明确阻塞：** 该版本 `vfs.Register` 自带的 SQLite 临时文件机制使用内部内存，不能由此 VFS 强制总进程 RAM 上限。已限制输入/文件/并行/SQL/parser/cache，仅固定恢复和检查操作，不运行任意 SQL、VACUUM、排序导入或执行配置。但这不是恶意数据库或空间/断电情形的进程资源保证。接入真正 native picker 前须验证受限的独立 worker 和完整 Native Windows/macOS 行为（包括 delete-pending scratch、真实 ACL、目录 flush/恢复）；UI 必须再次明示冻结 DB-only 副本及敏感本地保存，生成私有新 checkout ID，只输出已验证报告/计划摘要，异常/无回执不自动重新执行。不暴露该写入 API 给渲染器，不允许解密、应用、导入真实凭据、覆盖或删除原源。可信本地操作员可使用独立命令 [legacy-snapshot](../../cmd/legacy-snapshot/README.md)，在程序外明确提供冻结副本及目标目录，输出摘要及聚合计数并进行独立的只读验证；它仍不提供硬资源沙箱或真实用户数据全量迁移。
 
 合成 WAL/SHM 验证仍通过 SQLite 原生 NewRestore 验证提交行、opaque BLOB 字节、文件组不变；新增精确快照与计划哈希、源/目标路径替换、硬链接、超限、VFS 未知逻辑名称/写入上限、无覆盖、已知同步错误、发布后篡改和取消测试。Windows 原生测试需要实际 CI，交叉编译不能代替验证。
 
@@ -53,13 +53,19 @@ plan, err := legacymigration.PlanFromSnapshot(
 )
 ```
 
-- 输入只允许现有私有目录中的固定 `legacy-sqlite-snapshot.sqlite` 文件。调用方须独立确认它是选定的离线备份结果或经验证的私有副本；文件名、布尔值、哈希都不是来源认证或授权。文件普通、Unix 私有模式、无 -wal/-shm/-journal 且 DB header/journal_mode 为 DELETE；首先通过已固定目录根打开一个只读文件描述符，限定 8 GiB；同一字节流生成全文件 SHA-256 与 64 KiB 分块 SHA-256 索引（至多 4 MiB）。已固定 pure-Go SQLite 驱动的官方只读 VFS 只接收单个虚拟文件名，任何页读取仅从持有的描述符取得与冻结分块摘要完全一致的字节，单分块缓存 64 KiB；不再按绝对路径重开 SQLite 或复制明文数据库到额外落盘文件。SQLite `mode=ro`、`query_only=ON`，在同一只读事务检查完整性、统计和映射。捕获后和查询完成后核对可见目录/文件身份、大小、全哈希及无 sidecar；任何读块不匹配立即拒绝，即使外部进程随后恢复原始文件。实际 VFS 不承认任何其它路径或 WAL/journal 文件；最终按顺序关闭事务、连接、VFS 和已持有描述符。只读逻辑冻结不能证明未知来源或抵御同用户权限的所有恶意行为，但确保交给规划 SQLite 的字节与计划源摘要来自同一 verified byte view。无源、目标、应用数据、暂存明文或计划文件写入。不解析任何真实用户目录，不能将此 API 暴露为前端任意路径绑定。
+- 输入只允许现有私有目录中的固定 `legacy-sqlite-snapshot.sqlite` 文件。调用方须独立确认它是选定的离线备份结果或经验证的私有副本；文件名、布尔值、哈希都不是来源认证或授权。对 Unix 目录所有者/模式及本地文件系统、Windows 实际 ACL 与所有者、普通单链接文件和原始/规范路径目录身份重复核验，无 -wal/-shm/-journal 且 DB header/journal_mode 为 DELETE；首先通过已固定目录根打开一个只读文件描述符，限定 8 GiB；同一字节流生成全文件 SHA-256 与 64 KiB 分块 SHA-256 索引（至多 4 MiB）。已固定 pure-Go SQLite 驱动的官方只读 VFS 只接收单个虚拟文件名，任何页读取仅从持有的描述符取得与冻结分块摘要完全一致的字节，单分块缓存 64 KiB；不再按绝对路径重开 SQLite 或复制明文数据库到额外落盘文件。SQLite `mode=ro`、`query_only=ON`，在同一只读事务检查完整性、统计和映射。捕获后和查询完成后核对可见目录/文件身份、大小、全哈希及无 sidecar；任何读块不匹配立即拒绝，即使外部进程随后恢复原始文件。实际 VFS 不承认任何其它路径或 WAL/journal 文件；最终按顺序关闭事务、连接、VFS 和已持有描述符。只读逻辑冻结不能证明未知来源或抵御同用户权限的所有恶意行为，但确保交给规划 SQLite 的字节与计划源摘要来自同一 verified byte view。无源、目标、应用数据、暂存明文或计划文件写入。不解析任何真实用户目录，不能将此 API 暴露为前端任意路径绑定。
 - 使用旧实际 schema 的字段、类型、主键结构及 rowid 能力核验；缺表、错 schema、缺失主键、未知生成列/rowid 别名等异常立即停止。普通额外列/表、视图、触发器和虚拟/影子表按数目提请复核，仅留在完整快照中，不复制或执行。在最多 10,000 个 group 和 profile（合计各表映射最多 30,000 条）的边界内，全量对账；超限失败而非截断。
 - `MigrationPlan` 只返回 schema、`SourceSHA256`、`SourceBytes`、确定性 `PlanSHA256`、源聚合 Report/Summary、分组/环境的 source rowid（十进制字符串，仅在此原快照有效）、满足验证的旧 ID 与名称、环境显示序号及 group 关联提示、回收状态、payload 分类与问题码、已归档扩展 ID/关联行。没有新 profile ID、KernelDigest、候选目录、口令、自由错误字符串或任意路径。不能从超长非法 ID/name 推断身份，不返回原始异常字段；对明显 URL、绝对/上级路径、常见登录式邮箱/含认证 URL、显式 token/password 等机密赋值及可识别常见密钥/JWT 样式的显示名称（含 opaque/blocked/recycled 行）隐藏原字符串并标记 InvalidName；普通中英文名称、相对分组显示、标点和合理 emoji 保留。这是有限的显式格式检查，不是全面个人信息/密钥检测；名称与关联 ID 仍只供授权私有查阅。仍保留相应行的稳定 rowid 和阻塞原因，完整原始记录在快照。
 - OBS1/OBE1 只做 opaque 头分类，不解密；这些行的 SQL 名称/ID、分组绑定只作待核验元数据提示，不能成为可应用候选。无头对象仅在单行 8 MiB 上限内，用 SQLite JSON 标量函数按固定允许字段提取 id/name/groupId/trashed/engine/engineVersion（group 和 extension 的允许字段更少）。JSON 解析中间值限制在 SQLite 内存，payload 原文、cookies、账户、proxy、指纹、其它未知设置或文件路径都不进入 Go 结果。重复顶层键、未知/损坏/超限 payload、旧 decode quarantine、ID 或元数据冲突明确提示；身份不匹配不提供 family/tag 提示。旧数字 group ID 只在其精确字符串确实对应分组记录时作为关联，不猜测按名称匹配。大小写碰撞、缺失/被阻塞分组、未知回收状态均阻塞；回收窗口保留为 archive-only，不伪造当前 preview 的回收功能。
 - family 只在匹配身份的明文对象确实声明 chromium/firefox 时标记为**原版提示**。未知、缺失的 family 不按默认 chromium 推断；不从浏览器名字推断（旧 sanitizer 的 browser 字段并非可信引擎种类）。旧 latest/空版本请求明确未锁定；有合法版本文本也仅为 unverified label，不自动选最新/推断安装版本或构造摘要。不同家族的数据不可混用；所有记录的浏览器文件数据和新版兼容性仍未检查。扩展/关联只归档，对缺失 profile/extension 等悬空引用明确计数。
 - 三种 disposition：`metadata_candidate` 仅表明允许的元数据初步满足条件（不是可启动、已迁移或统计上完成）；`blocked` 需后续明确解锁/修复/映射；`archive_only` 保留原始快照但不拟自动应用。Summary 复核所有组、环境（活动/回收/未知状态）、加密头分类、扩展和关联计数，任何不一致均拒绝返回。
-- 计划保持 `ApplyAllowed=false`、`RequiresUserApproval=true` 和 `RequiresExplicitKernelMappings=true`。 `VerifyDigest()` 只做完整性校验，不证明用户批准。未来提供实际转换时应重新验证原快照 hash、完全一致的计划及单独记录的用户批准 hash；为每个候选建立显式旧 ID→新 ID 和分组关联对照，逐项选择已安装、已核验、同 family 的具体版本及不可变 archive SHA-256，另行验证并备份文件数据/凭据库/其它文件域。不同 family/版本不兼容、未解锁/未解决记录必须保留原档并阻止无损迁移完成标记。仅当用户明示批准最终 dry-run 及映射后的方案、存在可恢复完整备份时，方可在新独立目标实现后续事务。当前**未实现任何 Apply 或 UI 绑定**，也不输出迁移计划文件。计划可能含用户自己设置的名称和关联 ID，应仅在授权的私有后端流程中使用，不上传/分享/产生日志。
+- 计划保持 `ApplyAllowed=false`、`RequiresUserApproval=true` 和 `RequiresExplicitKernelMappings=true`。 `VerifyDigest()` 只做完整性校验，不证明用户批准。未来提供实际转换时应重新验证原快照 hash、完全一致的计划及单独记录的用户批准 hash；为每个候选建立显式旧 ID→新 ID 和分组关联对照，逐项选择已安装、已核验、同 family 的具体版本及不可变 archive SHA-256，另行验证并备份文件数据/凭据库/其它文件域。不同 family/版本不兼容、未解锁/未解决记录必须保留原档并阻止无损迁移完成标记。仅当用户明示批准最终 dry-run 及映射后的方案、存在可恢复完整备份时，方可在新独立目标实现后续事务。当前**未实现任何 Apply**；原生 UI 目录选择器仅绑定只读 planner，也不输出迁移计划文件。独立命令可另外输出不激活、不属于真实 profile store 的候选分组 staging 清单。计划可能含用户自己设置的名称和关联 ID，应仅在授权的私有后端流程中使用，不上传/分享/产生日志。
+
+## 追加：候选分组元数据的显式、独立 staging
+
+`StageGroupMetadata` 仅在可信本地操作员明确确认“仅选定分组元数据”时使用。通过同一个冻结源描述符重新生成完整计划，匹配独立持有的快照 SHA-256 和审核的 PlanSHA256；逐项要求用户明确选择的精确旧 ID 对应无阻塞纯 JSON 候选分组。对每个所选组转换出 source row、旧 ID、名称及基于准确源身份的确定性新 ID。未知、重复、opaque、大小写冲突等阻塞项拒绝整个请求；没有自动全选或跳过。原快照完整保留全部字段；导入新的 profile store、环境/浏览器数据、分组其他字段及跨文件关系均不在此次 staging 范围，不能据此宣称无损迁移。
+
+仅向既有、独立、空私有目标根发布固定名 `legacy-group-metadata-stage-v1.json`。该类型化清单不是 profiledb 文件，`ApplyAllowed=false`，同一精确源/审核计划/选取集合内容一致，重复操作必须再次验证源及既有清单而不改写其字节；不同已存在清单、非独立目录、不相关文件或身份/私有权限不能证明时拒绝。发布前再次验证源哈希，暂存文件 flush/精确哈希及身份，无覆盖链接发布、删除前已核验的暂存链接、复核可见产物单链接与完整内容，Windows 目录持久性警告与未确认发布状态明确报告。原始快照、活动 preview 和未选文件不写入、不删除。清单虽未包含凭据，但名称可能是个人数据，只应保留在本地私有目录。CLI 回执仅有摘要、计数和字节数；见 [操作命令说明](../../cmd/legacy-snapshot/README.md)。
 
 ## 四、将来完整迁移步骤及停止条件
 

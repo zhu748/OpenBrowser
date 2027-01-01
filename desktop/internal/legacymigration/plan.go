@@ -10,7 +10,6 @@ import (
 	"io"
 	"os"
 	"regexp"
-	"runtime"
 	"strconv"
 	"strings"
 	"unicode"
@@ -26,15 +25,16 @@ const (
 )
 
 var (
-	ErrSnapshotRequired      = errors.New("explicit selection of a verified private standalone SQLite snapshot required")
-	ErrPlanCapacity          = errors.New("migration plan exceeds bounded record limits; original snapshot retained")
-	legacyIDPattern          = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
-	legacyExtensionIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,100}$`)
-	legacyVersionPattern     = regexp.MustCompile(`^[vV]?[0-9]+(?:\.[0-9]+)*(?:[A-Za-z][-A-Za-z0-9._+]*|[-+][A-Za-z0-9._+-]+)?$`)
-	legacyNamePathPattern    = regexp.MustCompile(`(^|[\s([{"'])(?:/[\S]+|[A-Za-z]:[\\/][\S]+|\\\\[\S]+|~/[\S]+|\.\./[\S]+)`)
-	legacyNameURLPattern     = regexp.MustCompile(`(?i)\b(?:(?:https?|ftp|sftp|file|ssh|socks[45h]?|wss?):/[\S]+|mailto:[\S]+@|www\.[a-z0-9.-]+(?:/|\b)|[a-z0-9.-]+\.[a-z]{2,}/[\S]+|data:[^\s,]+,|javascript:\S+)`)
-	legacyNameLoginPattern   = regexp.MustCompile(`(?i)[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}|[^:\s@]+:[^:\s@]+@[^\s@]+`)
-	legacyNameSecretPattern  = regexp.MustCompile(`(?i)\b(?:password|passwd|pwd|token|secret|api[-_ ]?key|access[-_ ]?token|session[-_ ]?(?:id|token)|cookie|authorization|totp[-_ ]?secret)\s*[:=]\s*\S+|\bbearer\s+[A-Z0-9._~+/=-]{8,}|\b(?:sk-[A-Z0-9_-]{20,}|ghp_[A-Z0-9]{20,}|github_pat_[A-Z0-9_]{20,}|gh[ours]_[A-Z0-9]{20,}|xox[baprs]-[A-Z0-9-]{16,})\b|\beyJ[A-Z0-9_-]{8,}\.[A-Z0-9_-]{8,}\.[A-Z0-9_-]{8,}\b`)
+	ErrSnapshotRequired       = errors.New("explicit selection of a verified private standalone SQLite snapshot required")
+	ErrPlanCapacity           = errors.New("migration plan exceeds bounded record limits; original snapshot retained")
+	ErrSnapshotDigestMismatch = errors.New("selected snapshot digest differs from expected receipt")
+	legacyIDPattern           = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+	legacyExtensionIDPattern  = regexp.MustCompile(`^[A-Za-z0-9_-]{1,100}$`)
+	legacyVersionPattern      = regexp.MustCompile(`^[vV]?[0-9]+(?:\.[0-9]+)*(?:[A-Za-z][-A-Za-z0-9._+]*|[-+][A-Za-z0-9._+-]+)?$`)
+	legacyNamePathPattern     = regexp.MustCompile(`(^|[\s([{"'])(?:/[\S]+|[A-Za-z]:[\\/][\S]+|\\\\[\S]+|~/[\S]+|\.\./[\S]+)`)
+	legacyNameURLPattern      = regexp.MustCompile(`(?i)\b(?:(?:https?|ftp|sftp|file|ssh|socks[45h]?|wss?):/[\S]+|mailto:[\S]+@|www\.[a-z0-9.-]+(?:/|\b)|[a-z0-9.-]+\.[a-z]{2,}/[\S]+|data:[^\s,]+,|javascript:\S+)`)
+	legacyNameLoginPattern    = regexp.MustCompile(`(?i)[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}|[^:\s@]+:[^:\s@]+@[^\s@]+`)
+	legacyNameSecretPattern   = regexp.MustCompile(`(?i)\b(?:password|passwd|pwd|token|secret|api[-_ ]?key|access[-_ ]?token|session[-_ ]?(?:id|token)|cookie|authorization|totp[-_ ]?secret)\s*[:=]\s*\S+|\bbearer\s+[A-Z0-9._~+/=-]{8,}|\b(?:sk-[A-Z0-9_-]{20,}|ghp_[A-Z0-9]{20,}|github_pat_[A-Z0-9_]{20,}|gh[ours]_[A-Z0-9]{20,}|xox[baprs]-[A-Z0-9-]{16,})\b|\beyJ[A-Z0-9_-]{8,}\.[A-Z0-9_-]{8,}\.[A-Z0-9_-]{8,}\b`)
 )
 
 type Disposition string
@@ -241,6 +241,25 @@ func PlanFromSnapshot(ctx context.Context, privateSnapshotDir string, confirmedS
 // in-place changes deterministically in synthetic tests. The public method
 // never supplies hooks or accepts callbacks from callers.
 func planFromSnapshot(ctx context.Context, privateSnapshotDir string, confirmedSnapshot bool, beforeQuery, afterQuery func()) (MigrationPlan, error) {
+	return planFromSnapshotDigest(ctx, privateSnapshotDir, confirmedSnapshot, "", beforeQuery, afterQuery)
+}
+
+// PlanFromSnapshotMatchingDigest requires a separately held receipt digest.
+// The exact frozen bytes are compared BEFORE SQLite receives any input, so
+// a different, valid-looking database cannot silently be parsed as the
+// approved snapshot. The digest is a content identity, not authorization or
+// proof of origin; a confirmed private snapshot is still required.
+func PlanFromSnapshotMatchingDigest(ctx context.Context, privateSnapshotDir string, confirmedSnapshot bool, expectedSHA256 string) (MigrationPlan, error) {
+	if !confirmedSnapshot {
+		return MigrationPlan{}, ErrSnapshotRequired
+	}
+	if !validSHA256(expectedSHA256) {
+		return MigrationPlan{}, ErrSnapshotDigestMismatch
+	}
+	return planFromSnapshotDigest(ctx, privateSnapshotDir, confirmedSnapshot, expectedSHA256, nil, nil)
+}
+
+func planFromSnapshotDigest(ctx context.Context, privateSnapshotDir string, confirmedSnapshot bool, expectedSHA256 string, beforeQuery, afterQuery func()) (MigrationPlan, error) {
 	if !confirmedSnapshot {
 		return MigrationPlan{}, ErrSnapshotRequired
 	}
@@ -257,6 +276,18 @@ func planFromSnapshot(ctx context.Context, privateSnapshotDir string, confirmedS
 		return MigrationPlan{}, e
 	}
 	defer frozen.Close()
+	return planFromFrozen(ctx, source, frozen, expectedSHA256, beforeQuery, afterQuery)
+}
+
+func validSHA256(value string) bool {
+	digest, e := hex.DecodeString(value)
+	return e == nil && len(digest) == sha256.Size && value == strings.ToLower(value)
+}
+
+func planFromFrozen(ctx context.Context, source *planSource, frozen *frozenSnapshot, expectedSHA256 string, beforeQuery, afterQuery func()) (MigrationPlan, error) {
+	if expectedSHA256 != "" && hex.EncodeToString(frozen.digest[:]) != expectedSHA256 {
+		return MigrationPlan{}, ErrSnapshotDigestMismatch
+	}
 	if beforeQuery != nil {
 		beforeQuery()
 	}
@@ -345,14 +376,15 @@ func queryFrozenPlan(ctx context.Context, frozen *frozenSnapshot) (MigrationPlan
 	return p, nil
 }
 
-func snapshotFile(r *os.Root) (os.FileInfo, error) {
+func snapshotFile(s *planSource) (os.FileInfo, error) {
+	r := s.root
 	for _, suffix := range []string{"-wal", "-shm", "-journal"} {
 		if _, e := r.Lstat(BackupFilename + suffix); !errors.Is(e, os.ErrNotExist) {
 			return nil, ErrSnapshotRequired
 		}
 	}
 	info, e := r.Lstat(BackupFilename)
-	if e != nil || !info.Mode().IsRegular() || info.Size() < 100 || info.Size() > maxCohortBytes || (runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0) {
+	if e != nil || !info.Mode().IsRegular() || info.Size() < 100 || info.Size() > maxCohortBytes {
 		return nil, ErrSnapshotRequired
 	}
 	f, e := openRegular(r, BackupFilename)
@@ -363,6 +395,9 @@ func snapshotFile(r *os.Root) (os.FileInfo, error) {
 	actual, e := f.Stat()
 	if e != nil || !unchanged(info, actual) {
 		return nil, ErrSourceChanged
+	}
+	if !s.privateFile(f, actual) {
+		return nil, ErrSnapshotRequired
 	}
 	var header [100]byte
 	if _, e = io.ReadFull(f, header[:]); e != nil || string(header[:16]) != "SQLite format 3\x00" {
