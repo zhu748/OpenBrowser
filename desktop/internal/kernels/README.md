@@ -172,3 +172,26 @@ bytes**, measured during the same complete tree-digest verification. This
 excludes the shared compressed archive, temporary downloads, symlinks,
 filesystem allocation overhead and user profile data. It is not a physical
 free-space estimate. A failed/corrupt entry has no verified size.
+
+### Read-only download cache observation
+
+The desktop's explicit cache-statistics action uses the cache directory
+already bound during normal initialization. It does not initialize a store,
+acquire archive locks, read cache-file data, hash or delete anything, or
+recurse. The kernel-task registry rejects active installations and discards
+observations if any new installation started during the sample (even one
+that failed or was cancelled). On stable reads, two bounded direct-entry
+metadata listings (up to 4,096 entries per listing) agree in name, identity,
+size, mode and modification time, with directory identity checked throughout.
+Root and parent ownership/permissions are checked without repair; Windows
+uses the application's native security-descriptor checks. A failed or changed
+observation returns no aggregate, unlike a successful empty cache.
+
+The aggregate counts regular bounded `<digest>.archive`/`.part` names and
+logical byte lengths, regular empty lock-named files, unknown names, and
+recognized but unproven entries. Only regular stable archive/part entries
+count toward bytes. File names and raw diagnostics do not cross the App
+boundary. This is a bounded metadata observation, not archive integrity or
+content verification, unique physical allocation, lock-owner detection,
+reclaimable space, or a guarantee against another process or same-user
+adversarial changes between samples.

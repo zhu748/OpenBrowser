@@ -55,13 +55,15 @@ type inventoryRun struct {
 	err        error
 }
 type kernelTasks struct {
-	mu         sync.Mutex
-	store      installStore
-	jobs       map[string]*kernelJob
-	blocked    map[kernels.InstallRef]struct{} // exact prior uncertain publications; retained for this store session
-	order      []string
-	inventory  *inventoryRun
-	generation uint64
+	mu              sync.Mutex
+	store           installStore
+	jobs            map[string]*kernelJob
+	blocked         map[kernels.InstallRef]struct{} // exact prior uncertain publications; retained for this store session
+	order           []string
+	inventory       *inventoryRun
+	generation      uint64
+	cacheGeneration uint64 // all started installs, including failure and cancellation
+	cacheRoot       string // fixed by normal app initialization; never renderer supplied
 }
 
 func newKernelTasks() *kernelTasks {
@@ -91,7 +93,8 @@ func (a *App) installStore() (installStore, error) {
 	if err != nil {
 		return nil, err
 	}
-	cache, err := kernels.NewCache(filepath.Join(root, "kernel-cache"))
+	cacheRoot := filepath.Join(root, "kernel-cache")
+	cache, err := kernels.NewCache(cacheRoot)
 	if err != nil {
 		return nil, err
 	}
@@ -100,6 +103,7 @@ func (a *App) installStore() (installStore, error) {
 		return nil, err
 	}
 	t.store = store
+	t.cacheRoot = cacheRoot
 	return store, nil
 }
 
@@ -236,6 +240,7 @@ func (a *App) BeginKernelInstall(kernel, tag, sha string, acceptPrerelease bool)
 	jobCtx, jobCancel := context.WithCancel(a.ctx)
 	job := &kernelJob{ref: ref, status: KernelInstallStatus{ID: id, Kernel: kernel, Tag: tag, State: "downloading", Total: v.Asset.Size}, cancel: jobCancel, done: make(chan struct{})}
 	t.jobs[id] = job
+	t.cacheGeneration++
 	t.order = append(t.order, id)
 	go func() {
 		defer jobCancel()

@@ -24,6 +24,7 @@ var ErrIntegrity = errors.New("kernel archive integrity check failed")
 
 type Cache struct {
 	dir         string
+	rootInfo    os.FileInfo // identity established at normal cache initialization
 	client      *http.Client
 	syncArchive func(*os.File) error // pre-publication file flush; injectable for fault tests
 }
@@ -43,7 +44,19 @@ func NewCache(dir string) (*Cache, error) {
 	if !fi.IsDir() || fi.Mode()&os.ModeSymlink != 0 || !privateRoot(fi) {
 		return nil, errors.New("invalid cache directory")
 	}
-	return &Cache{dir: dir, syncArchive: (*os.File).Sync, client: &http.Client{Timeout: 2 * time.Hour, CheckRedirect: downloadRedirect}}, nil
+	opened, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer opened.Close()
+	rootInfo, err := opened.Stat(".")
+	if err != nil {
+		return nil, err
+	}
+	if err := exactStoreRoot(dir, opened, rootInfo); err != nil {
+		return nil, err
+	}
+	return &Cache{dir: dir, rootInfo: rootInfo, syncArchive: (*os.File).Sync, client: &http.Client{Timeout: 2 * time.Hour, CheckRedirect: downloadRedirect}}, nil
 }
 func downloadRedirect(r *http.Request, via []*http.Request) error {
 	if len(via) > 5 || r.URL.Scheme != "https" || r.URL.User != nil || (r.URL.Host != "release-assets.githubusercontent.com" && r.URL.Host != "objects.githubusercontent.com") {
