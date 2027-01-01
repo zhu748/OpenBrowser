@@ -209,3 +209,43 @@ func TestConcurrentStageRefusesToTouchOtherPendingOutput(t *testing.T) {
 		t.Fatal("unexpected residual artifacts", e)
 	}
 }
+
+// Cancel on the first context-aware digest read, after the initial
+// recheck entry's cancellation test. This avoids a timing-dependent race.
+type cancelOnDigestRead struct {
+	context.Context
+	cancel context.CancelFunc
+	calls  int
+}
+
+func (c *cancelOnDigestRead) Err() error {
+	c.calls++
+	if c.calls == 2 {
+		c.cancel()
+	}
+	return c.Context.Err()
+}
+
+func TestExistingGroupStageCancellationDuringDigestNotConflict(t *testing.T) {
+	src, p, _ := groupStageFixture(t)
+	dir := privateDir(t)
+	if _, e := StageGroupMetadata(context.Background(), src, dir, p.SourceSHA256, p.PlanSHA256, []string{"team-a"}, true); !backupVisible(e) {
+		t.Fatal(e)
+	}
+	before := read(t, filepath.Join(dir, GroupStageFilename))
+	dst, e := openBackupRoot(dir, true)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer dst.root.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	duringRead := &cancelOnDigestRead{Context: ctx, cancel: cancel}
+	e = recheckExistingGroupStage(duringRead, dst, sha256.Sum256(before), int64(len(before)))
+	if !errors.Is(e, context.Canceled) || errors.Is(e, ErrGroupStageConflict) {
+		t.Fatalf("canceled digest reported as content conflict: %v", e)
+	}
+	if !bytes.Equal(before, read(t, filepath.Join(dir, GroupStageFilename))) {
+		t.Fatal("cancel changed existing manifest")
+	}
+}

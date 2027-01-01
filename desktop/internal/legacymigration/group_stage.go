@@ -111,40 +111,52 @@ func stageNames(dst *backupRoot, names ...string) bool {
 // exact same selected source, plan and record set. It never modifies bytes
 // or returns success for a separate, linked, insecure or different file.
 func recheckExistingGroupStage(ctx context.Context, dst *backupRoot, sum [sha256.Size]byte, size int64) error {
-	if !stageNames(dst, GroupStageFilename) {
+	conflict := func() error {
+		if e := ctx.Err(); e != nil {
+			return e
+		}
 		return ErrGroupStageConflict
+	}
+	if e := ctx.Err(); e != nil {
+		return e
+	}
+	if !stageNames(dst, GroupStageFilename) {
+		return conflict()
 	}
 	f, e := openRegular(dst.root, GroupStageFilename)
 	if e != nil {
-		return ErrGroupStageConflict
+		return conflict()
 	}
 	defer f.Close()
 	info, e := f.Stat()
 	if e != nil {
-		return ErrGroupStageConflict
+		return conflict()
 	}
-	verify := func() bool {
+	verify := func() error {
 		named, e := dst.root.Lstat(GroupStageFilename)
 		if e != nil || !unchanged(info, named) || !backupPrivateFile(f) || !backupSourceFileSafe(f, info, dst.root, dst.identity) {
-			return false
+			return conflict()
 		}
 		digest, e := digestBackupFile(ctx, f, size)
 		if e != nil || digest != sum {
-			return false
+			return conflict()
 		}
 		held, e := f.Stat()
 		named, ne := dst.root.Lstat(GroupStageFilename)
-		return e == nil && ne == nil && unchanged(info, held) && unchanged(info, named) &&
-			backupPrivateFile(f) && backupSourceFileSafe(f, held, dst.root, dst.identity) && stageNames(dst, GroupStageFilename)
+		if e != nil || ne != nil || !unchanged(info, held) || !unchanged(info, named) ||
+			!backupPrivateFile(f) || !backupSourceFileSafe(f, held, dst.root, dst.identity) || !stageNames(dst, GroupStageFilename) {
+			return conflict()
+		}
+		return ctx.Err()
 	}
-	if !verify() {
-		return ErrGroupStageConflict
+	if e = verify(); e != nil {
+		return e
 	}
 	// Re-read before returning a verified existing artifact. Fsync does not
 	// alter contents; Windows still cannot prove directory durability.
 	flush := errors.Join(f.Sync(), syncBackupRoot(dst.root))
-	if !verify() {
-		return ErrGroupStageConflict
+	if e = verify(); e != nil {
+		return e
 	}
 	if flush != nil {
 		return ErrDurability

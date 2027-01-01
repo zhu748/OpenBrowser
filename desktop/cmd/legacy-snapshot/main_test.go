@@ -311,3 +311,33 @@ func TestCommandStagesOnlyReviewedSelectedGroup(t *testing.T) {
 		t.Fatal("same stage not reconciled", code, repeated)
 	}
 }
+
+func TestRejectsDuplicateSingletonFlagsBeforeAnyOperation(t *testing.T) {
+	src, dst := privateDirectory(t), privateDirectory(t)
+	digest := strings.Repeat("0", 64)
+	for _, args := range [][]string{
+		{"prepare", "--source=" + src, "-source", src, "--destination", dst, "--confirm-offline-copy"},
+		{"prepare", "--source", src, "--destination", src, "--destination=" + dst, "--confirm-offline-copy"},
+		{"prepare", "--source", src, "--destination", dst, "--confirm-offline-copy=false", "-confirm-offline-copy"},
+		{"verify", "--snapshot", src, "--expect-sha256=" + digest, "-expect-sha256", digest, "--confirm-private-snapshot"},
+		{"verify", "--snapshot=" + src, "--snapshot", src, "--expect-sha256", digest, "--confirm-private-snapshot"},
+		{"stage-groups", "--snapshot", src, "--destination", dst, "--expect-sha256", digest, "--approved-plan-sha256", digest, "--approved-plan-sha256=" + digest, "--group-id", "g", "--confirm-group-metadata-only"},
+		{"stage-groups", "--snapshot", src, "--destination", dst, "--expect-sha256", digest, "--approved-plan-sha256", digest, "--group-id", "g", "--confirm-group-metadata-only", "-confirm-group-metadata-only=true"},
+	} {
+		code, stdout, _ := invoke(t, args...)
+		if code != exitUsage || len(stdout) != 0 {
+			t.Fatalf("duplicate singleton reached operation: %d %s", code, stdout)
+		}
+	}
+	// Multiple group-id occurrences (including mixed syntax) remain valid
+	// parsing: the intentionally empty private snapshot fails at the backend,
+	// rather than rejecting the valid multi-selection as malformed arguments.
+	args := []string{"stage-groups", "--snapshot", src, "--destination", dst, "--expect-sha256", digest, "--approved-plan-sha256", digest, "--group-id", "g", "-group-id=h", "--confirm-group-metadata-only"}
+	code, stdout, _ := invoke(t, args...)
+	if code != exitRefused || parse(t, stdout).Issue != "verified_snapshot_required" {
+		t.Fatal("explicit multi-group selection did not reach backend", code, string(stdout))
+	}
+	if entries, _ := os.ReadDir(dst); len(entries) != 0 {
+		t.Fatal("bad arguments wrote destination")
+	}
+}

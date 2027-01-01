@@ -146,6 +146,36 @@ func emit(out, stderr io.Writer, r output, code int) int {
 	return code
 }
 
+// FlagSet normally lets a repeated singleton silently replace the earlier
+// value. Preserve the standard parser (including bool, =, and one/two-dash
+// forms), but count actual Set calls so only --group-id can be repeated.
+type singletonFlag struct {
+	value flag.Value
+	seen  bool
+}
+
+func (v *singletonFlag) String() string { return v.value.String() }
+func (v *singletonFlag) IsBoolFlag() bool {
+	b, ok := v.value.(interface{ IsBoolFlag() bool })
+	return ok && b.IsBoolFlag()
+}
+func (v *singletonFlag) Set(s string) error {
+	if v.seen {
+		return errors.New("duplicate singleton option")
+	}
+	v.seen = true
+	return v.value.Set(s)
+}
+
+func parseFlags(f *flag.FlagSet, args []string) error {
+	f.VisitAll(func(option *flag.Flag) {
+		if option.Name != "group-id" {
+			option.Value = &singletonFlag{value: option.Value}
+		}
+	})
+	return f.Parse(args)
+}
+
 func run(ctx context.Context, args []string, out, stderr io.Writer) int {
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h" || args[0] == "help") {
 		_, _ = io.WriteString(out, help)
@@ -167,7 +197,7 @@ func run(ctx context.Context, args []string, out, stderr io.Writer) int {
 		src := f.String("source", "", "")
 		dst := f.String("destination", "", "")
 		confirmed := f.Bool("confirm-offline-copy", false, "")
-		if err := f.Parse(args[1:]); err != nil || f.NArg() != 0 || !*confirmed || !absolute(*src) || !absolute(*dst) {
+		if err := parseFlags(f, args[1:]); err != nil || f.NArg() != 0 || !*confirmed || !absolute(*src) || !absolute(*dst) {
 			return usage()
 		}
 		receipt, err := legacymigration.BackupOfflineCopyVerified(ctx, *src, *dst, true)
@@ -201,7 +231,7 @@ func run(ctx context.Context, args []string, out, stderr io.Writer) int {
 		dir := f.String("snapshot", "", "")
 		expected := f.String("expect-sha256", "", "")
 		confirmed := f.Bool("confirm-private-snapshot", false, "")
-		if err := f.Parse(args[1:]); err != nil || f.NArg() != 0 || !*confirmed || !absolute(*dir) || !digest(*expected) {
+		if err := parseFlags(f, args[1:]); err != nil || f.NArg() != 0 || !*confirmed || !absolute(*dir) || !digest(*expected) {
 			return usage()
 		}
 		plan, issue := recheck(ctx, *dir, *expected)
@@ -227,7 +257,7 @@ func run(ctx context.Context, args []string, out, stderr io.Writer) int {
 			ids = append(ids, id)
 			return nil
 		})
-		if err := f.Parse(args[1:]); err != nil || f.NArg() != 0 || !*confirmed || !absolute(*dir) || !absolute(*dst) ||
+		if err := parseFlags(f, args[1:]); err != nil || f.NArg() != 0 || !*confirmed || !absolute(*dir) || !absolute(*dst) ||
 			!digest(*expected) || !digest(*approved) || len(ids) == 0 {
 			return usage()
 		}
