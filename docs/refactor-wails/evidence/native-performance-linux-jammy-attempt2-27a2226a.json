@@ -1,0 +1,110 @@
+{
+  "schema": "ob-native-perf-v1",
+  "status": "incomplete",
+  "platform": "linux",
+  "os": "Linux-6.8.0-1077-azure-x86_64-with-glibc2.35",
+  "arch": "x86_64",
+  "logicalCpuCount": 4,
+  "physicalMemoryBytes": 16765358080,
+  "toolVersions": {
+    "python": "3.10.12",
+    "psutil": "5.9.0",
+    "pillow": "9.0.1",
+    "AT-SPI": "native distro GI"
+  },
+  "locale": "zh-CN",
+  "theme": "light",
+  "viewport": [
+    1448,
+    960
+  ],
+  "scale": 1,
+  "offline": "verified disposable Linux net/PID/mount namespaces and loopback-only checks",
+  "pairs": 3,
+  "settleSeconds": 5,
+  "sampleSeconds": 6,
+  "targetPollIntervalSeconds": 0.5,
+  "browserFlags": [
+    "--force-device-scale-factor=1",
+    "--force-color-profile=srgb",
+    "--force-renderer-accessibility",
+    "--disable-background-networking",
+    "--disable-component-update",
+    "--lang=zh-CN"
+  ],
+  "linuxLegacyExtraFlags": [
+    "--ozone-platform=x11"
+  ],
+  "routes": [
+    "/browser/list",
+    "/kernels"
+  ],
+  "runs": [],
+  "cleanupErrors": [],
+  "limitations": [
+    "Empty synthetic data only; no browser profile launches, kernel fetch, proxy, external API, automation or user data.",
+    "Pinned legacy Workbench and incomplete preview have different feature coverage and default routes.",
+    "Initial-ready medians refer to different default pages and are not a comparable startup speed claim.",
+    "Launch-to-profile-ready includes navigation and native accessibility/geometry/pixel observation costs; kernel metric includes preceding profile idle measurement.",
+    "Working set is sum of observed RSS and can double count shared pages; not system-wide RAM freed.",
+    "Kernel-page transition timing and idle samples only; no workload throughput, long-run leak guarantee or performance parity.",
+    "Only descendants tied to observed process identities; detached/broker-owned processes or births/deaths between polls can be missed.",
+    "Ownership and counter failures, identity churn or missing engine children invalidate paired comparisons.",
+    "Process startup is fresh private data, not a flushed OS cache. Alternating order only mitigates warm-cache bias.",
+    "Native run proves only the recorded platform/versions/viewport, not other operating systems or whole-project speed.",
+    "Linux uses default native app sandboxes; any sandbox-denial is a failed gate, never retried with a weakened sandbox."
+  ],
+  "guestLoopbackPreflight": "passed",
+  "error": "AttributeError: native observation or preparation failed (details withheld)",
+  "summary": {
+    "requestedPairs": 3,
+    "variants": {
+      "legacy": {
+        "attempted": 0,
+        "withoutRunOrCleanupError": 0,
+        "initialVisibleReadyMsMedian": null
+      },
+      "wails": {
+        "attempted": 0,
+        "withoutRunOrCleanupError": 0,
+        "initialVisibleReadyMsMedian": null
+      }
+    },
+    "pages": {
+      "profiles": {
+        "eligiblePairs": [],
+        "comparison": null,
+        "reason": "requires at least three pairs and all requested runs fully observed and gracefully cleaned"
+      },
+      "kernels": {
+        "eligiblePairs": [],
+        "comparison": null,
+        "reason": "requires at least three pairs and all requested runs fully observed and gracefully cleaned"
+      }
+    }
+  },
+  "ci": {
+    "runner": "github-hosted",
+    "runnerImage": "ubuntu22",
+    "runnerImageVersion": "20261213.390.1",
+    "requestedRunnerImage": "ubuntu-22.04",
+    "previewRequestedCommit": "27a2226aca09d00b9509bed70aec3baf729766e6",
+    "legacyRequestedCommit": "229d6b4c08a5bb81076f5db9eed0b0a7a3cd207d",
+    "gates": {
+      "runner_gate": "success",
+      "preview_checkout": "success",
+      "legacy_checkout": "success",
+      "revisions": "success",
+      "node_setup": "success",
+      "go_setup": "success",
+      "prerequisites": "success",
+      "offline_tests": "success",
+      "legacy_build": "success",
+      "bindings": "success",
+      "frontend": "success",
+      "preview_build": "success",
+      "native_gate": "failure",
+      "jammy_userns": "success"
+    }
+  }
+}
