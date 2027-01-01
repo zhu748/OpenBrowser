@@ -24,6 +24,7 @@ const (
 // lock for its lifetime. Close must be called on desktop shutdown.
 type Store struct {
 	mu                       sync.Mutex
+	metadataSQLiteWork       sync.Mutex // one bounded conversion/export owner per Store
 	root, parent, data       *os.Root
 	dir, parentDir, leaf     string
 	rootID, parentID, dataID os.FileInfo

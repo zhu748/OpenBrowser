@@ -81,22 +81,39 @@ func (c *MetadataSQLiteCheck) Convert(ctx context.Context) (MetadataSQLiteCounts
 	if ctx == nil || c == nil || c.store == nil || c.attempted {
 		return MetadataSQLiteCounts{}, ErrInvalid
 	}
-	c.attempted = true
-	if e := ctx.Err(); e != nil {
-		return MetadataSQLiteCounts{}, e
+	store := c.store
+	if !store.metadataSQLiteWork.TryLock() {
+		return MetadataSQLiteCounts{}, ErrBusy
 	}
-	// Strict token/JSON validation is deliberately outside the Store/business locks.
-	state, e := decodeState(c.raw)
-	c.raw = nil
+	defer store.metadataSQLiteWork.Unlock()
+	state, _, e := c.convertFrozen(ctx)
 	if e != nil {
 		return MetadataSQLiteCounts{}, e
 	}
-	if _, e := encodeMetadataSQLite(ctx, state, hex.EncodeToString(c.proof.digest[:])); e != nil {
-		return MetadataSQLiteCounts{}, e
+	return metadataSQLiteCounts(state), nil
+}
+
+// convertFrozen is shared with the opaque export candidate preparation; the
+// check-only caller discards the image and never receives row metadata.
+func (c *MetadataSQLiteCheck) convertFrozen(ctx context.Context) (snapshot, []byte, error) {
+	if ctx == nil || c == nil || c.store == nil || c.attempted {
+		return snapshot{}, nil, ErrInvalid
+	}
+	c.attempted = true
+	if e := ctx.Err(); e != nil {
+		return snapshot{}, nil, e
+	}
+	state, e := decodeState(c.raw)
+	c.raw = nil
+	if e != nil {
+		return snapshot{}, nil, e
+	}
+	image, e := encodeMetadataSQLite(ctx, state, hex.EncodeToString(c.proof.digest[:]))
+	if e != nil {
+		return snapshot{}, nil, e
 	}
 	c.converted = true
-	// No candidate image is retained.
-	return metadataSQLiteCounts(state), nil
+	return state, image, nil
 }
 func metadataSQLiteCounts(s snapshot) MetadataSQLiteCounts {
 	out := MetadataSQLiteCounts{Groups: len(s.Groups), RetiredDirectories: len(s.RetiredDataDirs), GroupImportBatches: len(s.GroupImports), ProfileImports: len(s.ProfileImports)}

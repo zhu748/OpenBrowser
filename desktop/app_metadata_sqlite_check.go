@@ -66,6 +66,9 @@ func (a *App) checkPreviewMetadataSQLite(afterCapture func()) PreviewMetadataSQL
 		afterCapture()
 	} // trusted test hook, never a binding
 	counts, e := frozen.Convert(ctx)
+	if errors.Is(e, profiledb.ErrBusy) {
+		return busy
+	}
 	if e != nil {
 		return unavailable
 	}
