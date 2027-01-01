@@ -236,3 +236,61 @@ Wails binding equality, production React build, all 203 frontend tests
 native performance policy tests. Subsequent commits before synchronization
 modify only documentation and request a fresh Windows package checkpoint.
 Remote native tests pending, no claims of new package availability yet.
+
+### 18:14 UTC native 130-commit checkpoint: all four workflows green
+
+Remote source `8106b06239500c699366bc988cbd4f10a3ad428c`, exact local equivalent
+`0933c441601547077c456889564e4c57369bb733`, tree
+`f50d71bd57ce6ac8f4ec249af6c7470af60c0f75`. Main still
+`229d6b4c08a5bb81076f5db9eed0b0a7a3cd207d`.
+
+- [General preview 53178093260](https://github.com/zhu748/OpenBrowser/actions/runs/53178093260)
+  Windows and Ubuntu actual success, Go test/vet, Linux race, exact generated
+  bindings, all React tests and native Windows app startup/close. Native
+  Windows synthetic SQLite snapshot recovery and updated group/catalog
+  suites pass; not actual user data, no user-facing snapshot creation gate.
+- [Installer 53178093256](https://github.com/zhu748/OpenBrowser/actions/runs/53178093256)
+  actual install, native startup and settings persistence, close, uninstall
+  and legacy/preview preservation passed. [Artifact 18417376917](https://github.com/zhu748/OpenBrowser/actions/runs/53178093256/artifacts/18417376917),
+  ZIP SHA-256 `2d41ce1c6e851d11c0f92347b31d7463a3b9d565b408ec7275e4c275d6581fcb`,
+  Setup.exe verified against own manifest:
+  `b6080e362517bc19731bd39c91e083756c7823553f7a3c660aacc208cca6a9be`,
+  input PE SHA `60a58c493347ad1faf12d2108763294ad9ed54298a0963aa32df7bb30546f745`.
+  CRC and byte hash verified; independent unsigned preview not a Release.
+- [Native visual 53178093255](https://github.com/zhu748/OpenBrowser/actions/runs/53178093255)
+  both native jobs passed, 20/20 each for 40 PNGs, exact physical 1448×960,
+  each image SHA and archive CRC/digest verified; no capture/cleanup errors.
+  Ubuntu artifact `18417340851` ZIP
+  `ffa4ff04c8fe04de98ac25cff6b0c0b23011c230970c5a3a566a581fed53c6dd`,
+  raw manifest `7c6e6612dbf9a6504f67e4f89a7c2d34575f67d0f17ab53b6003c51460e0e58d`.
+  Windows artifact `18417660367` ZIP
+  `74bd4f086775216977505f8b17bd263e1239909480749fd84c0df25e304d2712`,
+  raw manifest `1ca14795daea36d888348b78c310d21b4a6f05892ffe44a091d2e5d42dc3da93`.
+  Reports preserve the Windows manifest's dirtyCheckout=true (also present in
+  attempt8), Ubuntu false, and exact requested commit; not a claim of clean
+  Windows screenshot checkout or pixel parity. Actual separate Windows general
+  CI verifies generated bindings equality.
+- [Shared verified generation 53178093317](https://github.com/zhu748/OpenBrowser/actions/runs/53178093317)
+  actual Linux amd64 hosted isolated native success; official Camoucat
+  v159.0-beta.54 test-only prerelease exact 1,736,981,392-byte archive verified,
+  immutable tree hash exact pre/post. Five connected preparation phases and
+  25 isolated runtime phases all passed: two synthetic profiles, distinct
+  owned processes and data directories, concurrent liveness, independent
+  stop of A, restart A preserving pin/directory, stop B with A unaffected,
+  final both stopped exact leases, unchanged generation tree/pins and owned
+  shutdown, isolation pre/postflight. Verified receipt ZIP artifact
+  `18417850553` SHA
+  `9f45f2a49c96faf0f35c8ef8d2589de2e5a5383eafab931903e5cd168c1283ae`,
+  exact raw JSON SHA `9808971f275dbdb92e104586aefec5fd3e12d4f9eb18de00ceccf2a3eb6ce2d9`.
+  No user data or external navigation; no different engine/platform,
+  high-concurrency, prolonged use or browser-setting claims.
+
+**Handoff boundary:** the stable safe preview is usable for isolated testing.
+It is not full legacy replacement. Actual user data migration, ordinary
+non-admin Windows Camoucat, eligible Linux Chromium sandbox, macOS native,
+full original seeded/modal/language parity, long-run workloads, and fair
+paired old Electron/Wails native performance are not established. Do not
+weaken runtime sandbox, infer unverified adapter support, or implement
+identity spoofing, external automation or credential handling. No official
+Release and no merge to main. Latest exact verified package and branch link
+already shared with the owner.
