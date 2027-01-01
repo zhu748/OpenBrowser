@@ -28,6 +28,7 @@ jobs:
       PYTHONDONTWRITEBYTECODE: '1'
     steps:
       - name: Require disposable non-root hosted Linux x64 runner
+        working-directory: .
         env:
           KIND: ${{ runner.environment }}
         run: |
@@ -50,6 +51,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ $(git rev-parse HEAD) == "$GITHUB_SHA" && -z $(git status --porcelain) ]]
+          /usr/bin/python3 frontend/scripts/native_group_page/test_workflow.py
           go test -race ./frontend/scripts/native_group_page/fixture
           go run -ldflags "-s -w" -tags bindings .
           git diff --exit-code -- frontend/wailsjs/go
