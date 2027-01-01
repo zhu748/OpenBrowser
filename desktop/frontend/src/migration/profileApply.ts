@@ -19,8 +19,14 @@ export function supportsProfileApply(b:ProfileApplyBinding|undefined):b is Nativ
     typeof b.ListGroups==='function'&&typeof b.ListInstalledKernels==='function'&&typeof b.ListProfiles==='function'&&typeof b.ListArchivedPreviewProfiles==='function';
 }
 export type EligibleSource=ProfilePlan&{name:string;legacyId:string;familyHint:Family};
+const versionReviewIssues={unspecified:'kernel_version_unspecified',latest_unpinned:'kernel_latest_request_unpinned',unverified_label:'kernel_version_hint_unverified'} as const;
+const exactCandidateIssues=(r:ProfilePlan)=>{
+  const expected=r.versionRequest==='unspecified'||r.versionRequest==='latest_unpinned'||r.versionRequest==='unverified_label'?versionReviewIssues[r.versionRequest]:undefined;
+  return !!expected&&r.issues.length===3&&new Set(r.issues).size===3&&r.issues.includes(expected)&&
+    r.issues.includes('browser_data_family_and_version_compatibility_not_checked')&&r.issues.includes('unmapped_fields_retained_only_in_snapshot');
+};
 export const eligibleSources=(p:MigrationPlan)=>p.profiles.filter((r):r is EligibleSource=>r.status==='active'&&r.disposition==='metadata_candidate'&&r.payload==='plaintext_object'&&
-  !!r.name&&!!r.legacyId&&!!r.familyHint&&(r.groupLink==='none'||r.groupLink==='linked')&&['unspecified','latest_unpinned','unverified_label'].includes(r.versionRequest));
+  !!r.name&&!!r.legacyId&&!!r.familyHint&&(r.groupLink==='none'||r.groupLink==='linked')&&exactCandidateIssues(r));
 export type ProfileReview={ticket:string;reviewSHA256:string;sourceSHA256:string;planSHA256:string;source:EligibleSource;
   target:TargetSelection&{groupName:string;family:Family;treeSHA256:string;prereleaseKnown:boolean;prerelease:boolean}};
 export type ProfileReceipt={sourceSHA256:string;planSHA256:string;sourceRow:string;targetProfileId:string;status:'created'|'present_unchanged'|'modified'|'archived'|'missing';previouslyImported:boolean;exactSource:boolean;durabilityUncertain:boolean};

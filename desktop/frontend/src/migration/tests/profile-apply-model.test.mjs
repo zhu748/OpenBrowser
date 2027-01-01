@@ -19,6 +19,8 @@ const profile=(extra={})=>({id,name:target.name,groupId:target.groupId,family:'c
 
 test('Only eligible active plaintext metadata candidates are selectable; exact installed matching-family generations, explicit group, exact name and channel required',()=>{
   assert.deepEqual(eligibleSources(plan).map(r=>r.sourceRow),['1']);
+  for(const issues of [[...source.issues,'invalid_or_unavailable_name'],source.issues.slice(0,2),[source.issues[0],source.issues[0],source.issues[2]],[...source.issues.slice(0,2),'kernel_latest_request_unpinned']])
+    assert.deepEqual(eligibleSources({...plan,profiles:[{...source,issues}]}),[]);
   const rows=parseTargetInventory([group],[kernel(),kernel('latest'),kernel('159.0.1.2','corrupt'),kernel('v1.2','verified',{kernel:'camoucat'}),kernel('160.0.1.2','verified',{prereleaseKnown:false}),kernel('161.0.1.2-beta.1')],source);
   assert.deepEqual(rows.generations.map(g=>g.channel),['stable','unknown','prerelease']);
   assert.deepEqual(makeTarget(source,'New name',null,gen,false),{...target,groupId:'',groupRevision:0});
