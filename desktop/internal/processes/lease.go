@@ -16,27 +16,9 @@ const leaseName = ".openbrowser-supervisor.lock"
 // throughout reading/snapshotting the data to prevent concurrent Start
 // across managers; an ordinary status lookup alone is not sufficient.
 func AcquireStoppedDataLease(dataRoot, dataDir string) (io.Closer, error) {
-	root, err := canon(dataRoot, true)
+	dir, err := managedDataDir(dataRoot, dataDir)
 	if err != nil {
 		return nil, err
-	}
-	rel, err := filepath.Rel(dataRoot, dataDir)
-	if err != nil || filepath.IsAbs(rel) || rel == "." || rel == ".." || filepath.Dir(rel) != "." {
-		return nil, errors.New("snapshot requires a direct managed profile directory")
-	}
-	fi, err := os.Lstat(dataDir)
-	if err != nil {
-		return nil, err
-	}
-	if !fi.IsDir() || fi.Mode()&os.ModeSymlink != 0 {
-		return nil, errors.New("snapshot data directory must not be a link")
-	}
-	dir, err := canon(dataDir, true)
-	if err != nil {
-		return nil, err
-	}
-	if !within(root, dir) || !samePath(dir, filepath.Join(root, rel)) {
-		return nil, errors.New("snapshot data directory escaped managed root")
 	}
 	lock, err := lease(dir)
 	if err != nil {
@@ -49,6 +31,32 @@ func AcquireStoppedDataLease(dataRoot, dataDir string) (io.Closer, error) {
 	}
 	return lock, nil
 }
+func managedDataDir(dataRoot, dataDir string) (string, error) {
+	root, err := canon(dataRoot, true)
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(dataRoot, dataDir)
+	if err != nil || filepath.IsAbs(rel) || rel == "." || rel == ".." || filepath.Dir(rel) != "." {
+		return "", errors.New("requires a direct managed profile directory")
+	}
+	fi, err := os.Lstat(dataDir)
+	if err != nil {
+		return "", err
+	}
+	if !fi.IsDir() || fi.Mode()&os.ModeSymlink != 0 {
+		return "", errors.New("managed profile directory must be a real directory, not a link")
+	}
+	dir, err := canon(dataDir, true)
+	if err != nil {
+		return "", err
+	}
+	if !within(root, dir) || !samePath(dir, filepath.Join(root, rel)) {
+		return "", errors.New("profile data directory escaped managed root")
+	}
+	return dir, nil
+}
+
 func lease(dir string) (*os.File, error) {
 	base, err := os.OpenRoot(dir)
 	if err != nil {

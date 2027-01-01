@@ -8,6 +8,23 @@ import (
 
 const pendingMarker = ".openbrowser-supervisor.pending"
 
+// CheckManagedProfileRecovery is a read-only, point-in-time observation for
+// the trusted backend, using the persisted direct profile data directory
+// from its store (not a renderer path). ErrRecoveryRequired means a pending
+// ownership marker exists. Any other error means the directory or marker
+// could not be verified; callers must not display it as safely stopped.
+// Nil means no marker was observed, NOT that a browser is definitely stopped.
+// In-memory running status takes precedence for an owned live browser, and
+// operations requiring exclusion must still acquire the OS lease and recheck.
+// This function never creates lease files or takes actions on process IDs.
+func CheckManagedProfileRecovery(dataRoot, dataDir string) error {
+	dir, err := managedDataDir(dataRoot, dataDir)
+	if err != nil {
+		return fmt.Errorf("inspect managed profile recovery: %w", err)
+	}
+	return checkRecovery(dir)
+}
+
 // The marker contains no PID. A new manager may never infer ownership of a
 // surviving process from a marker or persisted process number.
 func checkRecovery(dir string) error {

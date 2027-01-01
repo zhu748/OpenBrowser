@@ -352,16 +352,19 @@ func TestTreeDiesWhenLeaderStopsOrExits(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			eventually(t, "leader has exited", func() bool { st, _ := e.s.Status(spec.ProfileID); return st.State == Exited })
+			eventually(t, "owned browser tree exited with confirmed cleanup", func() bool { st, _ := e.s.Status(spec.ProfileID); return st.State == Exited && !st.CleanupUnconfirmed })
 			f, err := os.OpenFile(filepath.Join(spec.DataDir, "helper.lease"), os.O_RDWR, 0)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer f.Close()
 			eventually(t, "descendant released its OS lock", func() bool { return lockFile(f) == nil })
-			// On Windows this proves that all owned processes released the
-			// executable image after terminal status; never retry or ignore.
-			if err := os.Remove(e.exe); err != nil {
+			// The supervisor has confirmed process/group cleanup (on Windows:
+			// job accounting active count zero and process/job handles closed).
+			// We also independently hold the descendant's formerly exclusive
+			// lease above. Only after both checks may a Windows transient image
+			// sharing error be retried, with a strict timeout and hard failure.
+			if err := removeFixtureImageAfterConfirmedExit(e.exe); err != nil {
 				t.Fatalf("child image still in use after confirmed exit: %v", err)
 			}
 		})

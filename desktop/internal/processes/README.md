@@ -74,3 +74,10 @@ Run the native-process contract (no network, real disposable subprocesses):
 `go test -race ./internal/processes` from the desktop module. Windows/macOS
 cross-compiles check types, not native job/window or macOS runtime semantics.
 The package alone does not verify either third-party browser's compatibility.
+
+For truthful startup summaries, the trusted backend may call
+CheckManagedProfileRecovery using its persisted exact data directory. Its
+three outcomes distinguish a pending recovery marker, an inspection failure
+(unknown), and no observed marker. None authorizes process signalling, data
+changes, or bypassing the exclusive launch/snapshot lease. The check never
+creates a lease or modifies a profile.
