@@ -20,10 +20,13 @@ const (
 )
 
 type Store struct {
-	mu     sync.Mutex
-	root   *os.Root
-	lock   *os.File
-	cipher cipher.AEAD
+	mu                   sync.Mutex
+	root, parent         *os.Root
+	dir, parentDir, leaf string
+	rootID, parentID     os.FileInfo
+	storeID              string
+	lock                 *os.File
+	cipher               cipher.AEAD
 	// Testable publication seams. Neither is exposed to the caller.
 	rename func(*os.Root, string, string) error
 	sync   func(*os.Root) error
@@ -35,6 +38,12 @@ type Store struct {
 // never imports credentials, derives a fallback key, or touches an unidentified
 // legacy folder. The key is not persisted or returned.
 func Open(dir string, key []byte) (*Store, error) {
+	return openWithParentSync(dir, key, syncRoot)
+}
+
+// syncParent is an internal creation-failure seam; public callers cannot
+// replace the directory durability primitive.
+func openWithParentSync(dir string, key []byte, syncParent func(*os.Root) error) (*Store, error) {
 	c, e := credentialCipher(key)
 	if e != nil {
 		return nil, e
@@ -44,34 +53,49 @@ func Open(dir string, key []byte) (*Store, error) {
 	}
 	parentDir, leaf := filepath.Dir(dir), filepath.Base(dir)
 	pi, e := os.Lstat(parentDir)
-	if e != nil || !pi.IsDir() {
+	if e != nil || !safeDir(pi, false) {
 		return nil, ErrInvalid
 	}
 	parent, e := os.OpenRoot(parentDir)
 	if e != nil {
 		return nil, ErrIO
 	}
-	defer parent.Close()
+	handedOff := false
+	defer func() {
+		if !handedOff {
+			_ = parent.Close()
+		}
+	}()
 	pinned, e := parent.Stat(".")
-	if e != nil || !os.SameFile(pi, pinned) {
+	if e != nil || !safeDir(pinned, false) || !os.SameFile(pi, pinned) {
 		return nil, ErrInvalid
 	}
-	if e = parent.Mkdir(leaf, 0700); e != nil && !errors.Is(e, os.ErrExist) {
+	visibleParent, e := os.Lstat(parentDir)
+	if e != nil || !safeDir(visibleParent, false) || !os.SameFile(pinned, visibleParent) {
+		return nil, ErrInvalid
+	}
+	created := false
+	if e = parent.Mkdir(leaf, 0700); e == nil {
+		created = true
+		if e = syncParent(parent); e != nil {
+			return nil, ErrIO
+		}
+	} else if !errors.Is(e, os.ErrExist) {
 		return nil, ErrIO
 	}
 	info, e := parent.Lstat(leaf)
-	if e != nil || !info.IsDir() || !privateOwner(info) {
+	if e != nil || !safeDir(info, true) {
 		return nil, ErrInvalid
 	}
 	root, e := parent.OpenRoot(leaf)
 	if e != nil {
 		return nil, ErrIO
 	}
-	s := &Store{root: root, cipher: c, rename: func(r *os.Root, a, b string) error { return r.Rename(a, b) }, sync: syncRoot}
-	fail := func(err error) (*Store, error) { _ = s.Close(); return nil, err }
-	id, e := root.Stat(".")
-	if e != nil || !os.SameFile(info, id) || !privateOwner(id) {
-		return fail(ErrInvalid)
+	s := &Store{root: root, parent: parent, dir: dir, parentDir: parentDir, leaf: leaf, rootID: info, parentID: pi, cipher: c, rename: func(r *os.Root, a, b string) error { return r.Rename(a, b) }, sync: syncRoot}
+	handedOff = true
+	fail := func(err error) (*Store, error) { _ = s.Close(); return nil, classify(err) }
+	if e = s.verifyRoot(); e != nil {
+		return fail(e)
 	}
 	empty, e := inspectDir(root)
 	if e != nil {
@@ -79,6 +103,17 @@ func Open(dir string, key []byte) (*Store, error) {
 	}
 	fresh := false
 	if empty {
+		// An existing empty folder may be from an interrupted first mkdir
+		// (including an earlier failed parent sync). Establish the same durability
+		// boundary before creating the first lock/state.
+		if !created {
+			if e = syncParent(parent); e != nil {
+				return fail(ErrIO)
+			}
+		}
+		if e = s.verifyRoot(); e != nil {
+			return fail(e)
+		}
 		s.lock, e = root.OpenFile(lockName, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
 		if e == nil {
 			fresh = true
@@ -87,7 +122,7 @@ func Open(dir string, key []byte) (*Store, error) {
 		}
 	}
 	if !fresh {
-		s.lock, e = openPrivate(root, lockName, os.O_RDWR)
+		e = retrySharing(func() error { s.lock, e = openPrivate(root, lockName, os.O_RDWR); return e })
 		if e != nil {
 			return fail(ErrCorrupt)
 		}
@@ -113,30 +148,23 @@ func Open(dir string, key []byte) (*Store, error) {
 				return fail(ErrIO)
 			}
 		}
-		newID, e := randomID()
+		s.storeID, e = randomID()
 		if e != nil {
 			return fail(e)
 		}
-		_, e = s.write(snapshot{Schema: 1, StoreID: newID, Records: []stored{}})
-		if e != nil {
+		if _, e = s.write(snapshot{Schema: 1, StoreID: s.storeID, Records: []stored{}}, nil); e != nil {
 			return fail(e)
 		}
 	} else {
-		if _, e = s.read(); e != nil {
+		p, proof, e := s.read()
+		if e != nil {
 			return fail(e)
 		}
-		// Valid main snapshot is authoritative; no automatic recovery from an
-		// interrupted stage. Remove only a verified private regular stage.
-		f, e := openPrivate(root, stageName, os.O_RDONLY)
-		if e == nil {
-			if e = f.Close(); e != nil {
-				return fail(ErrIO)
-			}
-			if e = root.Remove(stageName); e != nil {
-				return fail(ErrIO)
-			}
-		} else if !errors.Is(e, os.ErrNotExist) {
-			return fail(ErrCorrupt)
+		s.storeID = p.StoreID
+		// Never replay an interrupted stage. Only the already-verified main
+		// snapshot is authoritative; an aliased/replaced stage is preserved.
+		if e = s.removePending(proof); e != nil {
+			return fail(e)
 		}
 	}
 	return s, nil
@@ -159,35 +187,70 @@ func inspectDir(r *os.Root) (bool, error) {
 	}
 	return len(names) == 0, nil
 }
+func safeDir(i os.FileInfo, private bool) bool {
+	return i != nil && i.IsDir() && i.Mode()&os.ModeSymlink == 0 && owned(i, private)
+}
 func openPrivate(r *os.Root, name string, flags int) (*os.File, error) {
 	i, e := r.Lstat(name)
 	if e != nil {
 		return nil, e
 	}
-	if !i.Mode().IsRegular() || !privateOwner(i) {
+	if !i.Mode().IsRegular() || !owned(i, true) {
 		return nil, ErrCorrupt
 	}
-	f, e := r.OpenFile(name, flags, 0)
+	f, e := regularOpen(r, name, flags)
 	if e != nil {
 		return nil, e
 	}
 	j, e := f.Stat()
-	if e != nil || !os.SameFile(i, j) || !j.Mode().IsRegular() || !privateOwner(j) || !singleLink(f, j) {
+	if e != nil || !os.SameFile(i, j) || !j.Mode().IsRegular() || !owned(j, true) || !singleLink(f, j) {
 		_ = f.Close()
 		return nil, ErrCorrupt
 	}
 	return f, nil
 }
+func (s *Store) verifyRoot() error {
+	if s.root == nil || s.parent == nil {
+		return ErrClosed
+	}
+	parent, e := s.parent.Stat(".")
+	if e != nil || !safeDir(parent, false) || !os.SameFile(parent, s.parentID) {
+		return ErrCorrupt
+	}
+	visibleParent, e := os.Lstat(s.parentDir)
+	if e != nil || !safeDir(visibleParent, false) || !os.SameFile(parent, visibleParent) {
+		return ErrCorrupt
+	}
+	held, e := s.root.Stat(".")
+	if e != nil || !safeDir(held, true) || !os.SameFile(held, s.rootID) {
+		return ErrCorrupt
+	}
+	child, e := s.parent.Lstat(s.leaf)
+	if e != nil || !safeDir(child, true) || !os.SameFile(child, held) {
+		return ErrCorrupt
+	}
+	visible, e := os.Lstat(s.dir)
+	if e != nil || !safeDir(visible, true) || !os.SameFile(held, visible) {
+		return ErrCorrupt
+	}
+	return nil
+}
 func (s *Store) verifyLock() error {
+	if e := s.verifyRoot(); e != nil {
+		return e
+	}
+	if s.lock == nil {
+		return ErrCorrupt
+	}
 	held, e := s.lock.Stat()
-	if e != nil {
-		return ErrIO
+	if e != nil || !held.Mode().IsRegular() || !owned(held, true) || !singleLink(s.lock, held) {
+		return ErrCorrupt
 	}
 	visible, e := s.root.Lstat(lockName)
 	if e != nil {
 		return ErrCorrupt
 	}
-	if !visible.Mode().IsRegular() || !os.SameFile(held, visible) || !privateOwner(held) || !singleLink(s.lock, held) {
+	if !visible.Mode().IsRegular() || !os.SameFile(held, visible) || !owned(visible, true) {
 		return ErrCorrupt
 	}
 	return nil
@@ -211,9 +274,16 @@ func (s *Store) Close() error {
 		e = s.lock.Close()
 	}
 	e = errors.Join(e, s.root.Close())
+	if s.parent != nil {
+		e = errors.Join(e, s.parent.Close())
+	}
 	s.root = nil
+	s.parent = nil
 	s.lock = nil
 	s.cipher = nil
+	s.rootID = nil
+	s.parentID = nil
+	s.storeID = ""
 	if e != nil {
 		return ErrIO
 	}
@@ -227,7 +297,7 @@ func (s *Store) Get(id string) (View, error) {
 	if !idRE.MatchString(id) {
 		return View{}, ErrInvalid
 	}
-	p, e := s.read()
+	p, _, e := s.read()
 	if e != nil {
 		return View{}, e
 	}
@@ -240,7 +310,7 @@ func (s *Store) Get(id string) (View, error) {
 func (s *Store) List() ([]View, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	p, e := s.read()
+	p, _, e := s.read()
 	if e != nil {
 		return nil, e
 	}
@@ -256,7 +326,7 @@ func (s *Store) List() ([]View, error) {
 func (s *Store) Create(d Draft, a AuthChange) (View, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	p, e := s.read()
+	p, proof, e := s.read()
 	if e != nil {
 		return View{}, e
 	}
@@ -291,7 +361,7 @@ func (s *Store) Create(d Draft, a AuthChange) (View, error) {
 	}
 	i, _ := p.find(id)
 	p.Records = slices.Insert(p.Records, i, r)
-	if published, e := s.write(p); !published {
+	if published, e := s.write(p, &proof); !published {
 		return View{}, e
 	} else {
 		return r.view(), e
@@ -307,7 +377,7 @@ func (s *Store) Update(id string, expected uint64, d Draft, a AuthChange) (View,
 	if !idRE.MatchString(id) || expected < 1 || expected > maxRevision {
 		return View{}, ErrInvalid
 	}
-	p, e := s.read()
+	p, proof, e := s.read()
 	if e != nil {
 		return View{}, e
 	}
@@ -351,7 +421,12 @@ func (s *Store) Update(id string, expected uint64, d Draft, a AuthChange) (View,
 		}
 	}
 	p.Records[i] = next
-	if published, e := s.write(p); !published {
+	if published, e := s.write(p, &proof); !published {
+		// A displaced or changed primary is no longer a verified authoritative
+		// view. Do not return the stale read as if it were current metadata.
+		if errors.Is(e, ErrCorrupt) || errors.Is(e, ErrClosed) {
+			return View{}, e
+		}
 		return old.view(), e
 	} else {
 		return next.view(), e

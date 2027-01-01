@@ -11,10 +11,16 @@ import (
 )
 
 // ACL isolation is inherited from the trusted, per-user preview parent.
-func privateOwner(os.FileInfo) bool { return true }
+func owned(i os.FileInfo, _ bool) bool {
+	st, ok := i.Sys().(*syscall.Win32FileAttributeData)
+	return ok && st.FileAttributes&syscall.FILE_ATTRIBUTE_REPARSE_POINT == 0
+}
+func regularOpen(r *os.Root, name string, flags int) (*os.File, error) {
+	return r.OpenFile(name, flags, 0)
+}
 func singleLink(f *os.File, _ os.FileInfo) bool {
 	var info syscall.ByHandleFileInformation
-	return syscall.GetFileInformationByHandle(syscall.Handle(f.Fd()), &info) == nil && info.NumberOfLinks == 1
+	return syscall.GetFileInformationByHandle(syscall.Handle(f.Fd()), &info) == nil && info.NumberOfLinks == 1 && info.FileAttributes&syscall.FILE_ATTRIBUTE_REPARSE_POINT == 0
 }
 
 var lockEx = syscall.NewLazyDLL("kernel32.dll").NewProc("LockFileEx")

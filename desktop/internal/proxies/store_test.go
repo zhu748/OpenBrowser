@@ -428,3 +428,235 @@ func TestBoundedSnapshotRows(t *testing.T) {
 		t.Fatal("record cap not enforced before decode", e)
 	}
 }
+
+func TestFirstCatalogParentSyncBeforeInitializationAndOnEmptyRetry(t *testing.T) {
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "new-preview-proxies")
+	calls := 0
+	checkEmpty := func(r *os.Root) error {
+		calls++
+		sub, e := r.OpenRoot("new-preview-proxies")
+		if e != nil {
+			return e
+		}
+		defer sub.Close()
+		empty, e := inspectDir(sub)
+		if e != nil {
+			return e
+		}
+		if !empty {
+			t.Fatal("catalog files existed before parent sync")
+		}
+		return nil
+	}
+	s, e := openWithParentSync(dir, nil, func(r *os.Root) error {
+		if e := checkEmpty(r); e != nil {
+			return e
+		}
+		return errors.New("synthetic parent flush failure")
+	})
+	if s != nil || !errors.Is(e, ErrIO) || calls != 1 {
+		t.Fatal(s, e, calls)
+	}
+	entries, e := os.ReadDir(dir)
+	if e != nil || len(entries) != 0 {
+		t.Fatal("failed parent sync initialized catalog", entries, e)
+	}
+	s, e = openWithParentSync(dir, nil, func(r *os.Root) error {
+		if e := checkEmpty(r); e != nil {
+			return e
+		}
+		return syncRoot(r)
+	})
+	if e != nil || calls != 2 {
+		t.Fatal(e, calls)
+	}
+	if _, e = s.Create(draft(), RetainAuth()); e != nil {
+		t.Fatal(e)
+	}
+	s.Close()
+	// An already-identified valid catalog does not need a first-create sync.
+	s, e = openWithParentSync(dir, nil, func(*os.Root) error { t.Fatal("existing catalog unexpectedly executed first-create sync"); return nil })
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer s.Close()
+}
+func TestForeignCanonicalStoreIDNotAdoptedByOpenHandle(t *testing.T) {
+	s, dir := openFresh(t, nil)
+	first, e := s.Create(draft(), RetainAuth())
+	if e != nil {
+		t.Fatal(e)
+	}
+	foreign, foreignDir := openFresh(t, nil)
+	d := draft()
+	d.Name = "Foreign synthetic"
+	if _, e = foreign.Create(d, RetainAuth()); e != nil {
+		t.Fatal(e)
+	}
+	changed := body(t, foreignDir)
+	writeBody(t, dir, changed)
+	if _, e = s.List(); !errors.Is(e, ErrCorrupt) {
+		t.Fatal("adopted foreign catalog", e)
+	}
+	if _, e = s.Get(first.ID); !errors.Is(e, ErrCorrupt) {
+		t.Fatal(e)
+	}
+	if _, e = s.Create(draft(), RetainAuth()); !errors.Is(e, ErrCorrupt) {
+		t.Fatal("mutated foreign catalog", e)
+	}
+	if !bytes.Equal(body(t, dir), changed) || !bytes.Equal(body(t, foreignDir), changed) {
+		t.Fatal("foreign content changed")
+	}
+}
+func TestPriorSnapshotProofRejectsEditAndSameBytesReplacement(t *testing.T) {
+	for _, replaceInode := range []bool{false, true} {
+		t.Run(fmt.Sprint(replaceInode), func(t *testing.T) {
+			s, dir := openFresh(t, nil)
+			original, e := s.Create(draft(), RetainAuth())
+			if e != nil {
+				t.Fatal(e)
+			}
+			p, proof, e := s.read()
+			if e != nil {
+				t.Fatal(e)
+			}
+			primary := filepath.Join(dir, stateName)
+			external := body(t, dir)
+			if replaceInode {
+				detached := filepath.Join(filepath.Dir(dir), "detached-primary")
+				if e = os.Rename(primary, detached); e != nil {
+					t.Fatal(e)
+				}
+				writeBody(t, dir, external)
+			} else {
+				changed := p
+				changed.Records = append([]stored(nil), p.Records...)
+				changed.Records[0].Name = "Externally changed"
+				changed.Records[0].Revision++
+				external, e = json.Marshal(changed)
+				if e != nil {
+					t.Fatal(e)
+				}
+				writeBody(t, dir, external)
+			}
+			p.Records[0].Name = "Stale local candidate"
+			p.Records[0].Revision = original.Revision + 1
+			ok, e := s.write(p, &proof)
+			if ok || !errors.Is(e, ErrCorrupt) {
+				t.Fatal("prior proof mismatch accepted", ok, e)
+			}
+			if !bytes.Equal(body(t, dir), external) {
+				t.Fatal("changed primary overwritten")
+			}
+			if _, e = os.Stat(filepath.Join(dir, stageName)); !errors.Is(e, os.ErrNotExist) {
+				t.Fatal("own failed stage retained", e)
+			}
+		})
+	}
+}
+func TestStagingTamperAndSubstitutedStageArePreserved(t *testing.T) {
+	s, dir := openFresh(t, nil)
+	main := body(t, dir)
+	stage := filepath.Join(dir, stageName)
+	if e := os.WriteFile(stage, []byte("first"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	identity, e := os.Lstat(stage)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = os.WriteFile(stage, []byte("other"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if e = s.verifyStage(identity, []byte("first")); !errors.Is(e, ErrCorrupt) {
+		t.Fatal("same-size edit accepted", e)
+	}
+	detached := filepath.Join(filepath.Dir(dir), "detached-stage")
+	if e = os.Rename(stage, detached); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.WriteFile(stage, []byte("first"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if e = s.verifyStage(identity, []byte("first")); !errors.Is(e, ErrCorrupt) {
+		t.Fatal("identity-swapped stage accepted", e)
+	}
+	if e = s.removeStageIfMatching(identity); !errors.Is(e, ErrCorrupt) {
+		t.Fatal("identity-swapped stage erased", e)
+	}
+	if b, e := os.ReadFile(stage); e != nil || string(b) != "first" {
+		t.Fatal(b, e)
+	}
+	if b, e := os.ReadFile(detached); e != nil || string(b) != "other" {
+		t.Fatal(b, e)
+	}
+	if !bytes.Equal(main, body(t, dir)) {
+		t.Fatal("main state changed")
+	}
+}
+
+func TestPendingCleanupRequiresSamePrimaryProof(t *testing.T) {
+	s, dir := openFresh(t, nil)
+	if _, e := s.Create(draft(), RetainAuth()); e != nil {
+		t.Fatal(e)
+	}
+	p, proof, e := s.read()
+	if e != nil {
+		t.Fatal(e)
+	}
+	pending := filepath.Join(dir, stageName)
+	if e = os.WriteFile(pending, []byte("synthetic interrupted stage"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	p.Records[0].Name = "External edit"
+	p.Records[0].Revision++
+	changed, e := json.Marshal(p)
+	if e != nil {
+		t.Fatal(e)
+	}
+	writeBody(t, dir, changed)
+	if e = s.removePending(proof); !errors.Is(e, ErrCorrupt) {
+		t.Fatal("stage cleanup accepted changed primary", e)
+	}
+	if b, e := os.ReadFile(pending); e != nil || string(b) != "synthetic interrupted stage" {
+		t.Fatal(b, e)
+	}
+	if !bytes.Equal(body(t, dir), changed) {
+		t.Fatal("changed primary overwritten")
+	}
+}
+func TestVisiblePrimaryChangeAfterRenameIsUncertain(t *testing.T) {
+	s, dir := openFresh(t, nil)
+	row, e := s.Create(draft(), RetainAuth())
+	if e != nil {
+		t.Fatal(e)
+	}
+	s.sync = func(r *os.Root) error {
+		if e := syncRoot(r); e != nil {
+			return e
+		}
+		p, e := decodeSnapshot(body(t, dir))
+		if e != nil {
+			return e
+		}
+		p.Records[0].Name = "External edit after publication"
+		p.Records[0].Revision++
+		b, e := json.Marshal(p)
+		if e != nil {
+			return e
+		}
+		writeBody(t, dir, b)
+		return nil
+	}
+	d := draft()
+	d.Name = "Own candidate"
+	receipt, e := s.Update(row.ID, row.Revision, d, RetainAuth())
+	if !errors.Is(e, ErrDurability) || receipt.Name != d.Name || receipt.Revision != row.Revision+1 {
+		t.Fatal(receipt, e)
+	}
+	got, e := s.Get(row.ID)
+	if e != nil || got.Name != "External edit after publication" || got.Revision != row.Revision+2 {
+		t.Fatal(got, e)
+	}
+}

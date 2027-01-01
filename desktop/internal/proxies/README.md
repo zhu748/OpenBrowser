@@ -27,9 +27,11 @@ The package is not wired to Wails or application startup.
   It never includes usernames, passwords, raw URL, ciphertext, key or paths.
   A renderer receives only this view, never an internal store/row.
 - `ErrStale` returns the authoritative current View on Update. A failed
-  publication leaves the previous record; `ErrDurability` means the new
-  result was published but directory durability could not be confirmed.
-  Do not automatically repeat a write after either condition.
+  publication does not replace the primary; `ErrDurability` means atomic
+  replacement occurred in the pinned catalog, but its directory durability or
+  subsequent visible identity could not be confirmed. The returned receipt
+  is not proof that a detached/replaced catalog is the currently visible one.
+  Read/reconcile, and do not automatically repeat a write.
 
 ## Credentials: intentionally gated
 
@@ -81,12 +83,31 @@ The versioned catalog is a canonical bounded JSON snapshot (up to 1,000 rows,
 16 MiB). Credentials within it are individually sealed; other metadata is not
 encrypted by this component. A cooperating process holds an exclusive OS lock
 for the store lifetime. No unknown directory files are opened or modified.
-Private regular file/link checks use a pinned `os.Root`; Unix modes are
-owner-only and Windows relies on the trusted user's parent ACL. Publication
-writes an exclusive stage, flushes it, then replaces the target in the same
-directory. No delete/copy fallback. Unix also syncs the directory; Windows
-cannot promise power-loss directory durability. Interrupted stages are not
-replayed; corrupt/unknown files are preserved.
+The catalog retains pinned parent and child `os.Root` handles with their
+directory identities. Before reads/writes and after replacement it checks that
+both still match the originally configured visible paths, the parent's direct
+child and the same owned lock inode. A renamed/detached root, a substituted
+parent/root or alias/reparse point is not silently adopted. Unix requires a
+current-user-owned parent that is not group/other-writable and an owner-only
+catalog/files; Windows rejects reparse points and relies on the trusted
+per-user parent's ACL. A fresh (or interrupted empty) directory is flushed
+through the parent before first lock/state initialization on POSIX.
+
+An open handle retains the original catalog StoreID. Reads require canonical
+state and snapshot file identity; mutations bind to the exact prior file
+identity and SHA-256 of bytes, and recheck the prior state and owned stage
+identity/content just before each attempted native replacement. Publication
+writes and flushes an exclusive stage then replaces the target in the same
+directory. No delete/copy fallback. Directory sync and post-publication
+identity/content verification bracket publication; Windows flushes files but
+cannot promise power-loss directory durability. A changed visible root/primary
+after replacement yields ErrDurability rather than false authoritative success.
+An interrupted stage is not replayed and is removed only when the same verified
+primary and the exact private regular pending identity still exist. Substituted,
+linked, corrupt/unknown files are preserved. These checks detect the tested
+accidental/unsupported external replacements; they are not an atomic defense
+against arbitrary simultaneous same-user filesystem tampering or complete
+catalog rollback between Open lifetimes.
 
 ```sh
 cd desktop
@@ -97,5 +118,10 @@ go vet ./internal/proxies
 Tests exercise only synthetic metadata and random temporary directories:
 validation without DNS/network, atomic publication failures, optimistic
 concurrency, lock contention, strict snapshots, credential key/nonce and
-tampering, projection redaction, and symlink/hardlink protection on Unix.
+tampering and projection redaction (existing synthetic credential coverage),
+Unix symlink/hardlink protection, parent/root move/swap/alias refusal, writable
+parent refusal, initial parent-flush fault and retry, foreign StoreID, external
+primary bytes/inode changes, staged-file edits/substitution, identity-proven
+pending cleanup, and post-rename detachment or visible-primary replacement
+reported as uncertain publication. No real account or connection is used.
 Native Windows/macOS runtime verification remains separate from cross-builds.
