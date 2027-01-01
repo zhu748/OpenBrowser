@@ -22,9 +22,93 @@ if ((Test-Path -LiteralPath $install) -or (Test-Path -LiteralPath $reg)) {
 $root = Join-Path $env:RUNNER_TEMP ('preview-install-smoke-' + [guid]::NewGuid().ToString('N'))
 $null = New-Item -ItemType Directory -Path $root
 $oldAppData = $env:APPDATA
-$env:APPDATA = Join-Path $root 'Roaming'
-$legacyData = Join-Path $env:APPDATA 'OpenBrowser'
-$previewData = Join-Path $env:APPDATA 'OpenBrowser-Migration-Preview'
+$syntheticAppData = Join-Path $root 'Roaming'
+
+# Only the fresh, randomly named disposable fixture uses an explicit ACL.
+# CreateDirectoryW applies DirectorySecurity during creation and fails for an
+# existing name. Never Set-Acl on a user's APPDATA or any existing path.
+# OI/CI propagates to preview descendants. This helper is test-only.
+Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+namespace OpenBrowserPreviewFixture {
+    public static class NewDirectory {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SecurityAttributes {
+            public uint Length;
+            public IntPtr Descriptor;
+            [MarshalAs(UnmanagedType.Bool)] public bool InheritHandle;
+        }
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool CreateDirectoryW(string path, ref SecurityAttributes attributes);
+        public static void Create(string path, byte[] descriptor) {
+            var pinned = GCHandle.Alloc(descriptor, GCHandleType.Pinned);
+            try {
+                var attributes = new SecurityAttributes {
+                    Length = (uint)Marshal.SizeOf<SecurityAttributes>(),
+                    Descriptor = pinned.AddrOfPinnedObject(),
+                    InheritHandle = false
+                };
+                if (!CreateDirectoryW(path, ref attributes)) {
+                    throw new Win32Exception(Marshal.GetLastWin32Error(), "Fresh synthetic config creation failed");
+                }
+            } finally { pinned.Free(); }
+        }
+    }
+}
+'@
+function Get-SyntheticTrustedSids {
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    try { $sid = $identity.User.Value } finally { $identity.Dispose() }
+    @($sid, 'S-1-5-18', 'S-1-5-32-544' | Select-Object -Unique)
+}
+function New-SyntheticPrivateConfig([string] $Path) {
+    if (Test-Path -LiteralPath $Path) { throw 'Synthetic config directory already exists' }
+    $trustedSids = @(Get-SyntheticTrustedSids)
+    $security = [Security.AccessControl.DirectorySecurity]::new()
+    $security.SetAccessRuleProtection($true, $false)
+    foreach ($trustedSid in $trustedSids) {
+        $principal = [Security.Principal.SecurityIdentifier]::new($trustedSid)
+        $rule = [Security.AccessControl.FileSystemAccessRule]::new(
+            $principal, [Security.AccessControl.FileSystemRights]::FullControl,
+            ([Security.AccessControl.InheritanceFlags]::ObjectInherit -bor [Security.AccessControl.InheritanceFlags]::ContainerInherit),
+            [Security.AccessControl.PropagationFlags]::None, [Security.AccessControl.AccessControlType]::Allow)
+        $security.AddAccessRule($rule)
+    }
+    [OpenBrowserPreviewFixture.NewDirectory]::Create($Path, $security.GetSecurityDescriptorBinaryForm())
+    Assert-SyntheticPrivateAcl $Path $true
+}
+function Assert-SyntheticPrivateAcl([string] $Path, [bool] $Protected) {
+    $trustedSids = @(Get-SyntheticTrustedSids)
+    $created = Get-Item -LiteralPath $Path -Force
+    if (-not $created.PSIsContainer -or ($created.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Synthetic config is not an ordinary directory'
+    }
+    # Verify the actual ACL rather than assuming security attributes were honored.
+    $actual = Get-Acl -LiteralPath $Path
+    $ownerSid = $actual.GetOwner([Security.Principal.SecurityIdentifier]).Value
+    $rules = @($actual.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
+    if ($actual.AreAccessRulesProtected -ne $Protected -or $ownerSid -notin $trustedSids -or $rules.Count -ne $trustedSids.Count) {
+        throw 'Synthetic config directory did not receive the expected private ACL'
+    }
+    $seen = @{}
+    foreach ($rule in $rules) {
+        $ruleSid = $rule.IdentityReference.Value
+        if ($ruleSid -notin $trustedSids -or $seen.ContainsKey($ruleSid) -or ($rule.IsInherited -eq $Protected) -or
+            $rule.AccessControlType -ne [Security.AccessControl.AccessControlType]::Allow -or
+            $rule.FileSystemRights -ne [Security.AccessControl.FileSystemRights]::FullControl -or
+            $rule.InheritanceFlags -ne ([Security.AccessControl.InheritanceFlags]::ObjectInherit -bor [Security.AccessControl.InheritanceFlags]::ContainerInherit) -or
+            $rule.PropagationFlags -ne [Security.AccessControl.PropagationFlags]::None) {
+            throw 'Synthetic config has unexpected access permissions'
+        }
+        $seen[$ruleSid] = $true
+    }
+}
+New-SyntheticPrivateConfig $syntheticAppData
+$legacyData = Join-Path $syntheticAppData 'OpenBrowser'
+$previewData = Join-Path $syntheticAppData 'OpenBrowser-Migration-Preview'
 $legacyProgram = Join-Path $root 'Existing Legacy OpenBrowser'
 $null = New-Item -ItemType Directory -Path $legacyData,$legacyProgram -Force
 $legacyConfigSentinel = Join-Path $legacyData 'private-data.fixture'
@@ -52,6 +136,7 @@ function Assert-LegacyUnchanged {
 }
 
 try {
+    $env:APPDATA = $syntheticAppData
     # Refuse an explicit /D targeting the inert neighboring legacy app.
     Invoke-Setup "/S /D=$legacyProgram" $false
     Assert-LegacyUnchanged
@@ -93,15 +178,24 @@ try {
     if ((Get-FileHash -LiteralPath $exe).Hash.ToLowerInvariant() -ne $manifest.inputSha256) { throw 'Redirected uninstall altered preview' }
 
     $previewProcess = Start-Process -FilePath $exe -PassThru -WorkingDirectory $install
+    $settingsFile = Join-Path $previewData 'settings\preview-settings-v1.json'
     $deadline = [DateTime]::UtcNow.AddSeconds(45)
     do {
         Start-Sleep -Milliseconds 500
         $previewProcess.Refresh()
         if ($previewProcess.HasExited) { throw 'Installed preview exited before presenting a window' }
-    } until (($previewProcess.MainWindowHandle -ne 0 -and $previewProcess.MainWindowTitle -like '*OpenBrowser*') -or [DateTime]::UtcNow -ge $deadline)
+    } until (($previewProcess.MainWindowHandle -ne 0 -and $previewProcess.MainWindowTitle -like '*OpenBrowser*' -and
+        (Test-Path -LiteralPath $settingsFile -PathType Leaf)) -or [DateTime]::UtcNow -ge $deadline)
     if ($previewProcess.MainWindowHandle -eq 0 -or $previewProcess.MainWindowTitle -notlike '*OpenBrowser*') {
         throw 'Installed executable did not present a native preview window'
     }
+    # A window can exist even when persistence is refused. The real app must
+    # have opened its new private preview root and initialized its settings.
+    if (-not (Test-Path -LiteralPath $settingsFile -PathType Leaf)) {
+        throw 'Installed preview did not initialize its isolated native settings'
+    }
+    Assert-SyntheticPrivateAcl $previewData $false
+    Assert-SyntheticPrivateAcl (Join-Path $previewData 'settings') $false
     if (-not $previewProcess.CloseMainWindow() -or -not $previewProcess.WaitForExit(30000) -or $previewProcess.ExitCode -ne 0) {
         throw 'Installed preview did not close normally'
     }

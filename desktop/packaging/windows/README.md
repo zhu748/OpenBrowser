@@ -83,9 +83,12 @@ checks the artifact manifest and input hash, tests rejection of an explicit
 `/D` old-app override and an existing-preview leaf, then performs a real
 silent install in the fresh runner's fixed per-user program directory. It
 launches/closes the installed Wails executable with an isolated temporary
-`APPDATA`, runs silent uninstall, asserts preview registration/package
-files removed, and compares synthetic legacy/preview data/user-file
-hashes. An existing install or non-CI environment is an error, not a
+`APPDATA` whose fresh synthetic Roaming parent is created with a protected,
+inheritable current-user/SYSTEM/Administrators ACL (no existing ACL is
+rewritten). It waits for the native app to initialize its settings, verifies
+private ACL inheritance on the preview/settings directories, runs silent
+uninstall, asserts preview registration/package files removed, and compares
+synthetic legacy/preview data/user-file hashes. An existing install or non-CI environment is an error, not a
 cleanup target.
 
 ## Build tooling / reproducibility

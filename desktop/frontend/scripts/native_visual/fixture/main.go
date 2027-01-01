@@ -15,7 +15,7 @@ func seed(config, theme string) error {
 		return fmt.Errorf("expected absolute new config path and explicit theme")
 	}
 	// Never open an existing preview, including an accidentally provided real one.
-	if err := os.Mkdir(config, 0700); err != nil {
+	if err := createFixtureConfig(config); err != nil {
 		return fmt.Errorf("refusing an existing or unavailable config directory: %w", err)
 	}
 	dir := filepath.Join(config, "OpenBrowser-Migration-Preview")

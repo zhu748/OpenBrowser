@@ -4,6 +4,8 @@ This harness drives the built Wails process, not a browser fallback or Vite fixt
 
 Use a disposable, interactive CI worker (not a personal desktop), a fresh output directory, and the production build from the same checkout. A separate Go test executable seeds only a **new** settings store for each theme. No real profiles, accounts, installed browsers, credentials, network-location lookup, external fetch, downloads, profile launch or browser automation are used. The only UI actions permitted are local section navigation and opening the workspace settings menu. The script never turns on a debug server. Dependency installation/builds below are preparation; an egress-blocked test desktop can perform the actual capture.
 
+On Windows, the shared visual/performance fixture creates only its new synthetic `config` parent with a protected, inheritable ACL for the current token user, SYSTEM and Administrators. It verifies the actual ACL before seeding; the preview and settings leaves use ordinary inheritance, so the production root permission gate remains active. Existing config paths are refused without an ACL change. Native Windows coverage: `go test -count=1 -v ./frontend/scripts/native_visual/fixture` from `desktop`; tests cover a broad synthetic parent and untouched pre-existing config. This is not a repair tool for real `%APPDATA%`.
+
 ## Proposed CI steps (working directory: desktop)
 
 After frontend build/bindings and production-tagged Go build, keep the existing startup smoke test separate. Limit the capture job (e.g. 15 minutes); upload the output directory with the job's always condition, including on failure. Never upload the temporary workspace/profile. No release or main-branch changes are required.
