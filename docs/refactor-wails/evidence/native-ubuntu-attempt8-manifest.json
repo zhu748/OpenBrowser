@@ -1,0 +1,496 @@
+{
+  "schema": "ob-native-content-v1",
+  "platform": "linux",
+  "hostMachine": "x86_64",
+  "osVersion": "Linux-7.0.0-1021-aws-x86_64-with-glibc2.43",
+  "locale": "zh-CN",
+  "contentPixels": [
+    1448,
+    960
+  ],
+  "scale": 1,
+  "sections": [
+    "kernels",
+    "profiles",
+    "groups",
+    "appearance",
+    "proxies",
+    "extensions",
+    "migration",
+    "accounts",
+    "windowtemplates",
+    "localapi"
+  ],
+  "data": "distinct disposable empty preview for each theme; explicit preferences",
+  "method": "native accessibility navigation and document bounds, owned client pixels only",
+  "visualParity": "not assessed",
+  "errors": [],
+  "cleanupErrors": [],
+  "pages": [
+    {
+      "section": "kernels",
+      "theme": "light",
+      "file": "kernels-light.png",
+      "sha256": "3d62c3b92bd4980b594fd389f5715ade3ba85c3dc04da575fc8c004303c61ed6",
+      "geometry": {
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "gdkScale": 1,
+        "boundsSource": "AT-SPI Document / X11 client drawable"
+      },
+      "marker": "尚无已安装内核。",
+      "medianLuma": 255,
+      "stdDevLuma": 25.059
+    },
+    {
+      "section": "profiles",
+      "theme": "light",
+      "file": "profiles-light.png",
+      "sha256": "c87ec003f99561e16387b99d5c76ee68665ea3e70124f536afca87738fea8ffe",
+      "geometry": {
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "gdkScale": 1,
+        "boundsSource": "AT-SPI Document / X11 client drawable"
+      },
+      "marker": "暂无窗口",
+      "medianLuma": 255,
+      "stdDevLuma": 20.846
+    },
+    {
+      "section": "groups",
+      "theme": "light",
+      "file": "groups-light.png",
+      "sha256": "f186fa25198edb8f735f4b65770720252b98154346a0492e92b51a9a56b3f6a3",
+      "geometry": {
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "gdkScale": 1,
+        "boundsSource": "AT-SPI Document / X11 client drawable"
+      },
+      "marker": "暂无项目",
+      "medianLuma": 255,
+      "stdDevLuma": 18.795
+    },
+    {
+      "section": "appearance",
+      "theme": "light",
+      "file": "appearance-light.png",
+      "sha256": "a793ac307e90cc4018072ef1b5ca4db8f87190ab218ac279c78ca3263e237e36",
+      "geometry": {
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "gdkScale": 1,
+        "boundsSource": "AT-SPI Document / X11 client drawable"
+      },
+      "marker": "重新读取",
+      "medianLuma": 255,
+      "stdDevLuma": 18.273
+    },
+    {
+      "section": "proxies",
+      "theme": "light",
+      "file": "proxies-light.png",
+      "sha256": "9d76d2622638643fd470280c58561c58687031903df2b7c07116c21c554588f5",
+      "geometry": {
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "gdkScale": 1,
+        "boundsSource": "AT-SPI Document / X11 client drawable"
+      },
+      "marker": "暂无代理 IP",
+      "medianLuma": 255,
+      "stdDevLuma": 19.785
+    },
+    {
+      "section": "extensions",
+      "theme": "light",
+      "file": "extensions-light.png",
+      "sha256": "2cae7c8f702631b565697975001ddf86d6eaabefffd3fb1c8f185edfe2ae358e",
+      "geometry": {
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "gdkScale": 1,
+        "boundsSource": "AT-SPI Document / X11 client drawable"
+      },
+      "marker": "尚未导入本地扩展。",
+      "medianLuma": 255,
+      "stdDevLuma": 18.905
+    },
+    {
+      "section": "migration",
+      "theme": "light",
+      "file": "migration-light.png",
+      "sha256": "a921f8427d496645994d09a3aa8242a010bb905290def70cbbc26f6f4c5d69e8",
+      "geometry": {
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "gdkScale": 1,
+        "boundsSource": "AT-SPI Document / X11 client drawable"
+      },
+      "marker": "旧版数据迁移预检",
+      "medianLuma": 255,
+      "stdDevLuma": 20.348
+    },
+    {
+      "section": "accounts",
+      "theme": "light",
+      "file": "accounts-light.png",
+      "sha256": "6422cb789756aaa61148199bf4eed0cad181e637305cd544def6fed66f3f970c",
+      "geometry": {
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "gdkScale": 1,
+        "boundsSource": "AT-SPI Document / X11 client drawable"
+      },
+      "marker": "暂无平台账号",
+      "medianLuma": 255,
+      "stdDevLuma": 20.749
+    },
+    {
+      "section": "windowtemplates",
+      "theme": "light",
+      "file": "windowtemplates-light.png",
+      "sha256": "29b61614a64fbe6cf7de3a374c6e248a4c0089304cb0efca030675773edab72a",
+      "geometry": {
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "gdkScale": 1,
+        "boundsSource": "AT-SPI Document / X11 client drawable"
+      },
+      "marker": "暂无模板",
+      "medianLuma": 255,
+      "stdDevLuma": 21.628
+    },
+    {
+      "section": "localapi",
+      "theme": "light",
+      "file": "localapi-light.png",
+      "sha256": "bba06615132b04bc236a721ce835adf2d0dbfbbaf86fa9609a3742b5e0f5b0cc",
+      "geometry": {
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "gdkScale": 1,
+        "boundsSource": "AT-SPI Document / X11 client drawable"
+      },
+      "marker": "已关闭",
+      "medianLuma": 255,
+      "stdDevLuma": 26.119
+    },
+    {
+      "section": "kernels",
+      "theme": "dark",
+      "file": "kernels-dark.png",
+      "sha256": "5b964f7c589c03302adacf18ede170952c0758bed9a23848df8da1b583da58f3",
+      "geometry": {
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "gdkScale": 1,
+        "boundsSource": "AT-SPI Document / X11 client drawable"
+      },
+      "marker": "尚无已安装内核。",
+      "medianLuma": 34,
+      "stdDevLuma": 27.694
+    },
+    {
+      "section": "profiles",
+      "theme": "dark",
+      "file": "profiles-dark.png",
+      "sha256": "33e1731119ddd239497edb1e828013de0d104698cf147967e5090a52563e85dc",
+      "geometry": {
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "gdkScale": 1,
+        "boundsSource": "AT-SPI Document / X11 client drawable"
+      },
+      "marker": "暂无窗口",
+      "medianLuma": 14,
+      "stdDevLuma": 21.446
+    },
+    {
+      "section": "groups",
+      "theme": "dark",
+      "file": "groups-dark.png",
+      "sha256": "46cba53daf023f25fbad0352e4fb1d58da896972ae5a48d61f84026d650f367d",
+      "geometry": {
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "gdkScale": 1,
+        "boundsSource": "AT-SPI Document / X11 client drawable"
+      },
+      "marker": "暂无项目",
+      "medianLuma": 14,
+      "stdDevLuma": 19.6
+    },
+    {
+      "section": "appearance",
+      "theme": "dark",
+      "file": "appearance-dark.png",
+      "sha256": "1bf6796b4c704da178800241b01903be89c13ab66da66dae57fbc50daadfa227",
+      "geometry": {
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "gdkScale": 1,
+        "boundsSource": "AT-SPI Document / X11 client drawable"
+      },
+      "marker": "重新读取",
+      "medianLuma": 14,
+      "stdDevLuma": 18.803
+    },
+    {
+      "section": "proxies",
+      "theme": "dark",
+      "file": "proxies-dark.png",
+      "sha256": "309afc3491317f41548f60fc5e1ad4a11171db0da54f04412c5dee1eb7b78df8",
+      "geometry": {
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "gdkScale": 1,
+        "boundsSource": "AT-SPI Document / X11 client drawable"
+      },
+      "marker": "暂无代理 IP",
+      "medianLuma": 14,
+      "stdDevLuma": 20.791
+    },
+    {
+      "section": "extensions",
+      "theme": "dark",
+      "file": "extensions-dark.png",
+      "sha256": "8b9e05d714de8b4b0c5305f7e78209b7b44d124e377adb21d938800a964aab6f",
+      "geometry": {
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "gdkScale": 1,
+        "boundsSource": "AT-SPI Document / X11 client drawable"
+      },
+      "marker": "尚未导入本地扩展。",
+      "medianLuma": 14,
+      "stdDevLuma": 19.57
+    },
+    {
+      "section": "migration",
+      "theme": "dark",
+      "file": "migration-dark.png",
+      "sha256": "fc7865c3a63bbd9d6bb9e32dd647c0533955bc8ceb52e68c8bba489ec6783fca",
+      "geometry": {
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "gdkScale": 1,
+        "boundsSource": "AT-SPI Document / X11 client drawable"
+      },
+      "marker": "旧版数据迁移预检",
+      "medianLuma": 14,
+      "stdDevLuma": 20.438
+    },
+    {
+      "section": "accounts",
+      "theme": "dark",
+      "file": "accounts-dark.png",
+      "sha256": "a7e8ff6825c4e11fd71aca764410267ffaacc359584c89a97c704f89f17e75d0",
+      "geometry": {
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "gdkScale": 1,
+        "boundsSource": "AT-SPI Document / X11 client drawable"
+      },
+      "marker": "暂无平台账号",
+      "medianLuma": 14,
+      "stdDevLuma": 21.991
+    },
+    {
+      "section": "windowtemplates",
+      "theme": "dark",
+      "file": "windowtemplates-dark.png",
+      "sha256": "c305dbfa2b997a2bd5af1ab3118d86c129b5ef44d31baa234f01e278097272b5",
+      "geometry": {
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "gdkScale": 1,
+        "boundsSource": "AT-SPI Document / X11 client drawable"
+      },
+      "marker": "暂无模板",
+      "medianLuma": 14,
+      "stdDevLuma": 21.702
+    },
+    {
+      "section": "localapi",
+      "theme": "dark",
+      "file": "localapi-dark.png",
+      "sha256": "b41ef9c821706b24d16251d7f5e1652a9733acc1c098b22ef02f123ad97d751d",
+      "geometry": {
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "gdkScale": 1,
+        "boundsSource": "AT-SPI Document / X11 client drawable"
+      },
+      "marker": "已关闭",
+      "medianLuma": 27,
+      "stdDevLuma": 25.215
+    }
+  ],
+  "arch": "x64",
+  "commit": "3b5980a389b85b1d2488b5a6cd68643669838f11",
+  "dirtyCheckout": false,
+  "executableSha256": "22768fcfe0279579d7efe10c171762ab7e14cea31a193ab2aa0a18053dd9881b",
+  "fixtureSha256": "d1a1bac78ffb85180f67776e4b10ccf036ac519d8f67fad19810e300e04b0509"
+}
