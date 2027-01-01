@@ -229,7 +229,7 @@ func appearanceQuit(ctx context.Context, s *sharedNativeSession, label sharedLab
 }
 
 func TestLiveWebsiteAppearance(t *testing.T) {
-	if os.Getenv("OPENBROWSER_REAL_WEBSITE_APPEARANCE") != "1" {
+	if !sharedShortModeSelected("TestLiveWebsiteAppearance") {
 		t.Skip("explicit ordinary website appearance opt-in")
 	}
 	if os.Getenv("OPENBROWSER_SHARED_GEN_RUNTIME") != "1" || os.Getenv("OPENBROWSER_SHARED_GEN_ALLOW_PINNED_BETA") != "1" || os.Getenv("OPENBROWSER_SHARED_GEN_PREPARE") != "" {

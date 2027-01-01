@@ -34,6 +34,8 @@ def validated(r, identity):
     work=[n for n in names if n in PHASES]; cleanup=[n for n in names if n in CLEANUP]
     if work!=PHASES[:len(work)] or cleanup!=CLEANUP[:len(cleanup)] or names!=work+cleanup:
         return None
+    if any(not p['passed'] for p in phases[:max(0,len(work)-1)]):
+        return None
     for n,v in observations.items():
         if n not in names or set(v)!={'dark','light'} or type(v['dark']) is not bool or type(v['light']) is not bool or v['dark']==v['light']:
             return None
@@ -43,6 +45,23 @@ def validated(r, identity):
         if any(observations[n]!={'dark':True,'light':False} for n in ('a_dark','a_dark_reopened')) or any(observations[n]!={'dark':False,'light':True} for n in ('a_light','a_light_reopened')) or any(observations[n]!=observations['peer_baseline'] for n in ('peer_after_dark','peer_after_light','peer_final')):
             return None
     return r
+
+
+def cleanup_confirmed(result, outcome):
+    # Only a validated, actually entered mode with a consistent outcome can
+    # prove its ordered, complete cleanup. Missing or false phases deny reuse.
+    if result is None or outcome not in ('success','failure'):
+        return False
+    if (outcome=='success') != (result['status']=='succeeded'):
+        return False
+    phases=result['phases']
+    # An entered mode must have positively established its fresh isolation,
+    # exact artifact and profile prerequisites, even if its UI later failed.
+    if not phases or phases[0]['name']!=PHASES[0] or phases[0]['passed'] is not True:
+        return False
+    if outcome=='failure' and ('failureCode' not in result or not any(p['name'] in PHASES and p['passed'] is False for p in phases)):
+        return False
+    return len(phases)>=len(CLEANUP)+1 and [p['name'] for p in phases[-len(CLEANUP):]]==CLEANUP and all(p['passed'] is True for p in phases[-len(CLEANUP):])
 
 
 def main():
@@ -61,11 +80,14 @@ def main():
     outcome=os.environ.get('APPEARANCE_OUTCOME','skipped')
     if outcome not in ('success','failure','cancelled','skipped'): outcome='unconfirmed'
     success=outcome=='success' and result is not None and result['status']=='succeeded'
+    confirmed=cleanup_confirmed(result,outcome)
     export={'schema':'ob-native-website-appearance-ci-v1','status':'succeeded' if success else 'incomplete','target':TARGET,
-            'previewRequestedCommit':os.environ['GITHUB_SHA'],'testBinarySha256':digest,'nativeGate':outcome,'runtime':result,
+            'previewRequestedCommit':os.environ['GITHUB_SHA'],'testBinarySha256':digest,'nativeGate':outcome,'cleanupConfirmed':confirmed,'runtime':result,
             'limitations':['Ordinary browser-native Website appearance only; no external pages, profile data reads, privacy setting changes or identity modifications.','Only exact pinned Linux amd64 test beta; not a general adapter capability.']}
     out=root/'appearance-upload';out.mkdir(mode=0o700,parents=True)
     with (out/'website-appearance.json').open('x',encoding='utf-8') as f: json.dump(export,f,indent=2,allow_nan=False);f.write('\n')
     if outcome=='success' and not success: raise SystemExit('native gate returned success without complete validated receipt')
+    if os.environ.get('GITHUB_OUTPUT'):
+        with open(os.environ['GITHUB_OUTPUT'],'a',encoding='utf-8') as f: f.write('cleanupConfirmed='+str(confirmed).lower()+'\n')
 
 if __name__=='__main__': main()

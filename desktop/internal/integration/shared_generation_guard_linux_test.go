@@ -5,6 +5,7 @@ package integration_test
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"net"
@@ -156,6 +157,22 @@ func privateSharedDir(path string) bool {
 func sharedPathWithin(root, path string) bool {
 	rel, err := filepath.Rel(root, path)
 	return err == nil && rel != "." && rel != ".." && !filepath.IsAbs(rel) && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// The new fixed short-mode tests require both the existing approved runtime
+// opt-in and their exact Go test selector. Do not inject extra OPENBROWSER_
+// environment variables into browser launch or expand the guard allowlist.
+func fixedSharedShortSelector(value, name string) bool {
+	switch name {
+	case "TestLiveWebsiteAppearance", "TestLiveNativeAbnormalExitRecovery":
+		return value == "^"+name+"$"
+	default:
+		return false
+	}
+}
+func sharedShortModeSelected(name string) bool {
+	f := flag.Lookup("test.run")
+	return os.Getenv("OPENBROWSER_SHARED_GEN_RUNTIME") == "1" && f != nil && fixedSharedShortSelector(f.Value.String(), name)
 }
 
 func sharedEnvironmentPrivate() bool {

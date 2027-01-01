@@ -303,7 +303,7 @@ func (s *sharedNativeSession) verifySingleFinal(ctx context.Context) (result err
 }
 
 func TestLiveNativeAbnormalExitRecovery(t *testing.T) {
-	if os.Getenv("OPENBROWSER_REAL_ABNORMAL_EXIT") != "1" {
+	if !sharedShortModeSelected("TestLiveNativeAbnormalExitRecovery") {
 		t.Skip("explicit fixed single browser abnormal-exit opt-in")
 	}
 	if os.Getenv("OPENBROWSER_SHARED_GEN_RUNTIME") != "1" || os.Getenv("OPENBROWSER_SHARED_GEN_ALLOW_PINNED_BETA") != "1" || os.Getenv("OPENBROWSER_SHARED_GEN_PREPARE") != "" || kernels.HostPlatform() != sharedPlatform {

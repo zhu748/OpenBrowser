@@ -94,8 +94,8 @@ if [[ ${1:-} == --as-user ]]; then
   case "$mode" in
     repeat) selector='^TestLiveSharedGenerationRepeated$'; deadline=47m ;;
     soak8) selector='^TestLiveSharedGenerationSoak8Hours$'; deadline=8h5m ;;
-    abnormal-exit) selector='^TestLiveNativeAbnormalExitRecovery$'; deadline=4m; export OPENBROWSER_REAL_ABNORMAL_EXIT=1 ;;
-    appearance) selector='^TestLiveWebsiteAppearance$'; deadline=6m; export OPENBROWSER_REAL_WEBSITE_APPEARANCE=1 ;;
+    abnormal-exit) selector='^TestLiveNativeAbnormalExitRecovery$'; deadline=4m ;;
+    appearance) selector='^TestLiveWebsiteAppearance$'; deadline=6m ;;
     soak24) selector='^TestLiveSharedGenerationSoak24Hours$'; deadline=24h5m ;;
   esac
   exec dbus-run-session -- xvfb-run -a -s '-screen 0 1920x1080x24 -dpi 96 -nolisten tcp' \

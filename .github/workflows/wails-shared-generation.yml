@@ -97,6 +97,7 @@ jobs:
           go vet ./internal/integration
           bash -n internal/integration/shared_generation_namespace.sh
           /usr/bin/python3 internal/integration/shared_generation_report_test.py
+          PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 internal/integration/shared_generation_short_modes_test.py
           /usr/bin/python3 internal/integration/runtime_stability_report.py --self-test
           [[ -z $(git status --porcelain) ]]
           go test -c -buildvcs=true -o "$RUN_ROOT/bin/shared-generation.test" ./internal/integration
@@ -150,18 +151,50 @@ jobs:
           timeout --kill-after=15s 48m bash preview/desktop/internal/integration/shared_generation_namespace.sh \
             "$RUN_ROOT" "$GITHUB_SHA" repeat
 
-      - name: Observe ordinary website appearance through native settings (explicit short opt-in only)
-        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[verify-website-appearance]')
-        id: appearance_runtime
-        timeout-minutes: 8
+      - name: Prepare ordinary website appearance test-only UI dependencies (explicit opt-in)
+        if: >-
+          !cancelled() && github.event_name == 'push' && contains(github.event.head_commit.message, '[verify-website-appearance]') &&
+          runner.environment == 'github-hosted' && steps.runner_guard.outcome == 'success' &&
+          steps.checkout.outcome == 'success' && steps.revisions.outcome == 'success' &&
+          steps.go_setup.outcome == 'success' && steps.prerequisites.outcome == 'success' &&
+          steps.test_build.outcome == 'success' && steps.disk_gate.outcome == 'success' &&
+          steps.preparation.outcome == 'success' && steps.runtime.outcome == 'success' &&
+          (steps.repeated_runtime.outcome == 'skipped' || steps.repeated_runtime.outcome == 'success')
+        id: appearance_prerequisites
+        timeout-minutes: 4
         run: |
           set -euo pipefail
           sudo apt-get install -y xdotool python3-pyatspi at-spi2-core
           (cd preview/desktop && go test -race -count=1 -run '^TestWebsiteAppearance' ./internal/integration)
+
+      - name: Observe ordinary website appearance through native settings (explicit short opt-in only)
+        if: >-
+          !cancelled() && github.event_name == 'push' && contains(github.event.head_commit.message, '[verify-website-appearance]') &&
+          runner.environment == 'github-hosted' && steps.runner_guard.outcome == 'success' &&
+          steps.checkout.outcome == 'success' && steps.revisions.outcome == 'success' &&
+          steps.go_setup.outcome == 'success' && steps.prerequisites.outcome == 'success' &&
+          steps.test_build.outcome == 'success' && steps.disk_gate.outcome == 'success' &&
+          steps.preparation.outcome == 'success' && steps.runtime.outcome == 'success' &&
+          (steps.repeated_runtime.outcome == 'skipped' || steps.repeated_runtime.outcome == 'success') &&
+          steps.appearance_prerequisites.outcome == 'success'
+        id: appearance_runtime
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          # A normal shell return (Go test 0 or 1) means the bounded
+          # unshare --fork invocation finished. A timeout/signal is not
+          # evidence: do not start a subsequent independent native mode.
+          echo 'namespaceEntered=true' >> "$GITHUB_OUTPUT"
+          rc=0
           timeout --kill-after=15s 7m bash preview/desktop/internal/integration/shared_generation_namespace.sh \
-            "$RUN_ROOT" "$GITHUB_SHA" appearance
+            "$RUN_ROOT" "$GITHUB_SHA" appearance || rc=$?
+          case "$rc" in
+            0|1) printf 'namespaceReturned=true\nnamespaceExitCode=%s\n' "$rc" >> "$GITHUB_OUTPUT" ;;
+          esac
+          exit "$rc"
 
       - name: Validate bounded native website appearance receipt
+        id: appearance_receipt
         if: always() && github.event_name == 'push' && contains(github.event.head_commit.message, '[verify-website-appearance]') && runner.environment == 'github-hosted'
         env:
           APPEARANCE_OUTCOME: ${{ steps.appearance_runtime.outcome }}
@@ -177,7 +210,24 @@ jobs:
           retention-days: 14
 
       - name: Controlled single-browser leader abnormal exit (explicit short opt-in only)
-        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[verify-abnormal-exit]')
+        if: >-
+          !cancelled() && github.event_name == 'push' && contains(github.event.head_commit.message, '[verify-abnormal-exit]') &&
+          runner.environment == 'github-hosted' && steps.runner_guard.outcome == 'success' &&
+          steps.checkout.outcome == 'success' && steps.revisions.outcome == 'success' &&
+          steps.go_setup.outcome == 'success' && steps.prerequisites.outcome == 'success' &&
+          steps.test_build.outcome == 'success' && steps.disk_gate.outcome == 'success' &&
+          steps.preparation.outcome == 'success' && steps.runtime.outcome == 'success' &&
+          (steps.repeated_runtime.outcome == 'skipped' || steps.repeated_runtime.outcome == 'success') &&
+          ((!contains(github.event.head_commit.message, '[verify-website-appearance]') &&
+            steps.appearance_prerequisites.outcome == 'skipped' && steps.appearance_runtime.outcome == 'skipped' &&
+            steps.appearance_receipt.outcome == 'skipped' && steps.appearance_runtime.outputs.namespaceEntered == '' &&
+            steps.appearance_runtime.outputs.namespaceReturned == '' && steps.appearance_runtime.outputs.namespaceExitCode == '') ||
+           (contains(github.event.head_commit.message, '[verify-website-appearance]') &&
+            steps.appearance_prerequisites.outcome == 'success' && steps.appearance_receipt.outcome == 'success' &&
+            steps.appearance_receipt.outputs.cleanupConfirmed == 'true' &&
+            steps.appearance_runtime.outputs.namespaceEntered == 'true' && steps.appearance_runtime.outputs.namespaceReturned == 'true' &&
+            ((steps.appearance_runtime.outcome == 'success' && steps.appearance_runtime.outputs.namespaceExitCode == '0') ||
+             (steps.appearance_runtime.outcome == 'failure' && steps.appearance_runtime.outputs.namespaceExitCode == '1'))))
         id: abnormal_exit_runtime
         timeout-minutes: 6
         run: |
