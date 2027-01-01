@@ -9,7 +9,6 @@ import (
 	"errors"
 	"io"
 	"os"
-	"path/filepath"
 	"regexp"
 	"runtime"
 	"strconv"
@@ -32,6 +31,10 @@ var (
 	legacyIDPattern          = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 	legacyExtensionIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,100}$`)
 	legacyVersionPattern     = regexp.MustCompile(`^[vV]?[0-9]+(?:\.[0-9]+)*(?:[A-Za-z][-A-Za-z0-9._+]*|[-+][A-Za-z0-9._+-]+)?$`)
+	legacyNamePathPattern    = regexp.MustCompile(`(^|[\s([{"'])(?:/[\S]+|[A-Za-z]:[\\/][\S]+|\\\\[\S]+|~/[\S]+|\.\./[\S]+)`)
+	legacyNameURLPattern     = regexp.MustCompile(`(?i)\b(?:(?:https?|ftp|sftp|file|ssh|socks[45h]?|wss?):/[\S]+|mailto:[\S]+@|www\.[a-z0-9.-]+(?:/|\b)|[a-z0-9.-]+\.[a-z]{2,}/[\S]+|data:[^\s,]+,|javascript:\S+)`)
+	legacyNameLoginPattern   = regexp.MustCompile(`(?i)[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}|[^:\s@]+:[^:\s@]+@[^\s@]+`)
+	legacyNameSecretPattern  = regexp.MustCompile(`(?i)\b(?:password|passwd|pwd|token|secret|api[-_ ]?key|access[-_ ]?token|session[-_ ]?(?:id|token)|cookie|authorization|totp[-_ ]?secret)\s*[:=]\s*\S+|\bbearer\s+[A-Z0-9._~+/=-]{8,}|\b(?:sk-[A-Z0-9_-]{20,}|ghp_[A-Z0-9]{20,}|github_pat_[A-Z0-9_]{20,}|gh[ours]_[A-Z0-9]{20,}|xox[baprs]-[A-Z0-9-]{16,})\b|\beyJ[A-Z0-9_-]{8,}\.[A-Z0-9_-]{8,}\.[A-Z0-9_-]{8,}\b`)
 )
 
 type Disposition string
@@ -201,10 +204,19 @@ func safeLegacyID(v sql.NullString, extension bool) string {
 	return v.String
 }
 func safeLegacyName(v sql.NullString) string {
-	if !v.Valid || !utf8.ValidString(v.String) || strings.TrimSpace(v.String) == "" || utf8.RuneCountInString(v.String) > 100 || strings.IndexFunc(v.String, unicode.IsControl) >= 0 {
+	if !v.Valid || !utf8.ValidString(v.String) || strings.TrimSpace(v.String) == "" || utf8.RuneCountInString(v.String) > 100 ||
+		strings.IndexFunc(v.String, func(r rune) bool {
+			return unicode.IsControl(r) || (unicode.Is(unicode.Cf, r) && r != '\u200c' && r != '\u200d') || r == '\u2028' || r == '\u2029'
+		}) >= 0 {
 		return ""
 	}
-	return v.String
+	// Names are display hints, not a channel to expose a URL, absolute
+	// filesystem path, common login/secret syntax, or arbitrary payloads.
+	s := v.String
+	if strings.Contains(s, "://") || legacyNamePathPattern.MatchString(s) || legacyNameURLPattern.MatchString(s) || legacyNameLoginPattern.MatchString(s) || legacyNameSecretPattern.MatchString(s) {
+		return ""
+	}
+	return s
 }
 func rowRef(n int64) string { return strconv.FormatInt(n, 10) }
 func addIssue(issues []IssueCode, code IssueCode) []IssueCode {
@@ -222,35 +234,61 @@ func addIssue(issues []IssueCode, code IssueCode) []IssueCode {
 // target files are written. The snapshot's private local checksum is bound
 // to this deterministic, review-only plan.
 func PlanFromSnapshot(ctx context.Context, privateSnapshotDir string, confirmedSnapshot bool) (MigrationPlan, error) {
+	return planFromSnapshot(ctx, privateSnapshotDir, confirmedSnapshot, nil, nil)
+}
+
+// The optional private boundary hooks exist only to exercise path swaps and
+// in-place changes deterministically in synthetic tests. The public method
+// never supplies hooks or accepts callbacks from callers.
+func planFromSnapshot(ctx context.Context, privateSnapshotDir string, confirmedSnapshot bool, beforeQuery, afterQuery func()) (MigrationPlan, error) {
 	if !confirmedSnapshot {
 		return MigrationPlan{}, ErrSnapshotRequired
 	}
 	if e := ctx.Err(); e != nil {
 		return MigrationPlan{}, e
 	}
-	dir, e := canonicalDir(privateSnapshotDir, true)
-	if e != nil {
-		return MigrationPlan{}, ErrSnapshotRequired
-	}
-	r, e := os.OpenRoot(dir)
-	if e != nil {
-		return MigrationPlan{}, ErrSnapshotRequired
-	}
-	defer r.Close()
-	initial, e := snapshotFile(r)
+	source, e := openPlanSource(privateSnapshotDir)
 	if e != nil {
 		return MigrationPlan{}, e
 	}
-	hash, e := hashFile(ctx, r, BackupFilename, initial, nil)
+	defer source.root.Close()
+	frozen, e := freezeSnapshot(ctx, source)
 	if e != nil {
 		return MigrationPlan{}, e
 	}
-	// This is already verified as a standalone DELETE-journal snapshot.
-	// mode=ro plus query_only; no immutable URI applied to a live DB or WAL.
-	db, e := openSQLite(ctx, filepath.Join(dir, BackupFilename), "ro")
+	defer frozen.Close()
+	if beforeQuery != nil {
+		beforeQuery()
+	}
+	p, e := queryFrozenPlan(ctx, frozen)
+	if afterQuery != nil {
+		afterQuery()
+	}
+	if ctx.Err() != nil {
+		return MigrationPlan{}, ctx.Err()
+	}
+	if frozen.changed.Load() || source.verify() != nil {
+		return MigrationPlan{}, ErrSourceChanged
+	}
 	if e != nil {
 		return MigrationPlan{}, e
 	}
+	if e = frozen.verifySource(ctx, source); e != nil {
+		return MigrationPlan{}, e
+	}
+	p.PlanSHA256, e = planDigest(p)
+	if e != nil {
+		return MigrationPlan{}, ErrIntegrity
+	}
+	return p, nil
+}
+
+func queryFrozenPlan(ctx context.Context, frozen *frozenSnapshot) (MigrationPlan, error) {
+	db, reg, e := openFrozenSQLite(ctx, frozen)
+	if e != nil {
+		return MigrationPlan{}, e
+	}
+	defer reg.Close()
 	defer db.Close()
 	for _, q := range []string{"PRAGMA query_only=ON", "PRAGMA temp_store=MEMORY"} {
 		if _, e = db.ExecContext(ctx, q); e != nil {
@@ -278,7 +316,7 @@ func PlanFromSnapshot(ctx context.Context, privateSnapshotDir string, confirmedS
 		report.Profiles+report.Groups+report.Extensions+report.Assignments > maxPlanRows {
 		return MigrationPlan{}, ErrPlanCapacity
 	}
-	p := MigrationPlan{Schema: planSchema, SourceSHA256: hex.EncodeToString(hash[:]), SourceBytes: initial.Size(), Report: report,
+	p := MigrationPlan{Schema: planSchema, SourceSHA256: hex.EncodeToString(frozen.digest[:]), SourceBytes: frozen.size, Report: report,
 		RequiresUserApproval: true, RequiresExplicitKernelMappings: true, ApplyAllowed: false,
 		GlobalIssues: []IssueCode{OtherStoresNotInspected, OtherFieldsArchived, ExplicitApprovalRequired}}
 	p.Summary.AdditionalColumns = extraColumns
@@ -301,21 +339,7 @@ func PlanFromSnapshot(ctx context.Context, privateSnapshotDir string, confirmedS
 	if e = db.Close(); e != nil {
 		return MigrationPlan{}, ErrIntegrity
 	}
-	if _, e = snapshotFile(r); e != nil {
-		return MigrationPlan{}, ErrSourceChanged
-	}
-	current, e := hashFile(ctx, r, BackupFilename, initial, nil)
-	if e != nil {
-		return MigrationPlan{}, e
-	}
-	if current != hash {
-		return MigrationPlan{}, ErrSourceChanged
-	}
-	if final, e := snapshotFile(r); e != nil || !unchanged(initial, final) {
-		return MigrationPlan{}, ErrSourceChanged
-	}
-	p.PlanSHA256, e = planDigest(p)
-	if e != nil {
+	if e = reg.Close(); e != nil {
 		return MigrationPlan{}, ErrIntegrity
 	}
 	return p, nil
