@@ -7,6 +7,7 @@ import subprocess
 # arbitrary locations, command arguments or application content.
 REASONS = (
     "legacy checkout is not the pinned baseline",
+    "preview-only native run refuses a legacy launch",
     "legacy tracked sources modified",
     "pre-build the pinned default legacy Workbench and Electron dependencies",
     "legacy Electron path escapes isolated checkout",

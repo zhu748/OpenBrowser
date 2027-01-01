@@ -136,3 +136,75 @@ The wrapper performs bounded, local isolation only:
 The branch-only `.github/workflows/wails-native-performance.yml` uses a disposable GitHub-hosted Ubuntu 24.04 x64 runner, separate exact-revision checkouts with credentials not persisted, the pinned legacy dependency procedure above, generated binding verification, and three alternating paired runs. It runs the namespace wrapper only, never launches a connected desktop as a fallback, and exports only a bounded `performance.json` (14-day artifact retention). The finalizer annotates CI gate outcomes and creates an explicitly incomplete report with zero runs if preparation/preflight fails before the harness writes any manifest; it cannot fabricate successful native measurements. Test `unshare`/namespace and native sandbox support on actual CI. Linux runtime diagnostics classify bounded, privately inspected errors (sandbox misconfiguration, denied namespace, X11/DBus/WebKit startup) without uploading raw stderr or synthetic credential material. If the wrapper preflight fails before Python starts, inspect its console error and the incomplete report's gate statuses.
 
 **Observed cloud executor blocker:** plain `unshare --net` returned `Operation not permitted`. Combining unprivileged user+network namespaces did allocate a distinct namespace but mapped the user to UID 0 (legacy app rejects root) and every netlink operation, including bringing up its own loopback, failed `Cannot open netlink socket: Operation not permitted`. This executor has no sudo, no Xvfb/Openbox/xdotool, and no GTK3/WebKitGTK development pkg-config entries. Running the wrapper stopped before app launch with `required native isolation/runtime command unavailable: sudo`. Linux native benchmark has therefore not run here. CI on a disposable sudo-capable Ubuntu runner is the next actual test; report any failure as a blocker rather than assume it works. No actual platform benchmark numbers have been established by the synthetic tests.
+
+## Independent Linux Wails-only observations (not paired performance)
+
+The paired native gate remains separate. If the pinned legacy Electron
+desktop cannot start with its **ordinary native sandbox**, that paired run is
+incomplete. Its failure evidence is not overwritten or converted into a
+speedup estimate. Do not disable a sandbox, install or alter a privileged
+sandbox helper, or change host policy to obtain measurements.
+
+The opt-in, branch-only
+`.github/workflows/wails-native-preview-performance.yml` workflow is a separate
+absolute measurement of the current native Wails preview. It checks out only
+the exact preview commit; it neither obtains nor builds nor launches the
+legacy application. It is triggered only by changes to this separate harness
+or workflow and by a manual dispatch on the migration branch, not all
+preview source changes. Preparation and the production Wails/fixture build use
+the same Ubuntu 24.04 x64 prerequisites described above. No legacy
+dependencies or checkout are required for this mode.
+
+On a dedicated, authorized, non-root, sudo-capable **disposable Linux CI
+worker**, after preparing those preview binaries from committed clean source:
+
+```sh
+bash "$PREVIEW/desktop/frontend/scripts/native_perf/linux_namespace.sh" \
+  --wails-only "$OUTSIDE/bin/OpenBrowser-preview" "$OUTSIDE/bin/visual-fixture" \
+  "$OUTSIDE/result-wails-only" --runs 3 --viewport 1448x960
+```
+
+The **same** wrapper performs the verified private net/PID/mount namespaces,
+loopback-only checks, non-root UID/GID, cleared environment, isolated
+/tmp and /run, private Xvfb/D-Bus, and bounded shutdown described above. The
+preview command has no extra browser flags and the native WebKit sandbox is
+not disabled. No connected/local-desktop fallback exists. Native startup,
+marker/geometry, child ownership, counter, or isolation failures stop or
+invalidate the measurement; no unsafe retry is attempted.
+
+Each of at least three requested fresh runs uses an empty private synthetic
+app workspace, Chinese/light settings, scale 1, and the exact physical
+**1448×960** content viewport. The default kernel page is observed first,
+and then the local profile page. No browser profile is opened, no asset
+fetched and no external service is called. The initial visible marker timing
+is an observation via native accessibility after host launch and **before**
+viewport fitting. Exact-viewport-ready and stable-surface timings additionally
+include accessibility/geometry/screenshot observation costs. The profile
+launch-to-ready timing includes preceding kernel observation and idle
+sampling. Xvfb at 96 DPI with the existing software GL fixture is not a
+hardware-rendered user desktop benchmark, and fresh private data is not an
+OS cache flush.
+
+The artifact is **`wails-only-performance.json`** with distinct
+`ob-native-perf-wails-only-v1` schema, `mode: "wails-only"`,
+`comparisonAllowed: false`, and no legacy result. It records raw run
+observations, process identity/counter gate results, initial readiness,
+viewport/stable-surface timing, graceful exit, and absolute medians only
+when **all** requested runs passed and cleaned up. RSS is the sum of sampled
+observed owned-process RSS, which can double count shared pages; CPU is the
+sampled user+system delta and mean logical cores during the observed interval.
+Missing WebKit children, unstable identities, counter denial, incorrect
+viewport or unconfirmed cleanup invalidate the aggregate; partial raw
+observations remain explicitly incomplete. The CI finalizer revalidates the
+exact commit, all gates and recomputes the absolute summary before accepting
+a measured report. Only that bounded, sanitized JSON is uploaded, not app
+data, screenshots, private stderr, or credentials.
+
+This mode establishes no legacy startup measurement, memory saving, universal
+performance or speedup percentage, feature equivalence, long-duration
+stability, or Windows/macOS result. Its offline tests include rejection of
+incomplete/churned counters, malformed or mismatched receipt, non-exact
+viewport, cleanup uncertainty, legacy invocation, and a mock-only namespace
+wrapper argument test. They do not constitute native measurement evidence.
+Actual independent native results are established only by a validated CI
+manifest.

@@ -55,6 +55,13 @@ fi
 if [[ ${1:-} == --as-user ]]; then
   shift
   python=$1; shift
+  # Explicit preview-only mode uses a different report/runner and has no
+  # legacy argument; all namespace, UID, mount and loopback checks are shared.
+  script=benchmark.py
+  if [[ ${1:-} == --wails-only ]]; then
+    shift
+    script=wails_only.py
+  fi
   [[ $(id -u) != 0 && ${OB_PERF_HOST_NETNS:-} != "${OB_PERF_ISOLATED_NETNS:-}" &&
      $(readlink /proc/self/ns/net) == "${OB_PERF_ISOLATED_NETNS:-}" ]] ||
       { echo 'native runner non-root/namespace guard failed' >&2; exit 2; }
@@ -74,22 +81,31 @@ if [[ ${1:-} == --as-user ]]; then
       wmctrl -m >/dev/null
       exec_cmd=$1; shift
       "$exec_cmd" "$@"
-    ' bash "$python" "$(dirname "$SELF")/benchmark.py" "$@" --isolated-egress-blocked
+    ' bash "$python" "$(dirname "$SELF")/$script" "$@" --isolated-egress-blocked
   exit $?
 fi
 
 # Public invocation: as ordinary non-root, on a dedicated Linux/x64 CI worker.
 # Requires authorized sudo only for namespace creation and lo setup above.
-[[ $(id -u) != 0 && $# -ge 4 && ${1:-} != --* ]] || {
-  echo "usage: bash $SELF <legacy Browserapp> <preview> <fixture> <fresh out> [benchmark options]" >&2; exit 2;
+mode=()
+path_count=4
+if [[ ${1:-} == --wails-only ]]; then
+  shift
+  mode=(--wails-only)
+  path_count=3
+fi
+[[ $(id -u) != 0 && $# -ge $path_count && ${1:-} != --* ]] || {
+  echo "usage: bash $SELF <legacy Browserapp> <preview> <fixture> <fresh out> [benchmark options]" >&2
+  echo "   or: bash $SELF --wails-only <preview> <fixture> <fresh out> [preview-only options]" >&2
+  exit 2
 }
 for command in sudo unshare setpriv ip dbus-run-session xvfb-run Xvfb wmctrl xdotool openbox; do
   command -v "$command" >/dev/null || { echo "required native isolation/runtime command unavailable: $command" >&2; exit 2; }
 done
 # Refuse any code/build/output that would disappear under the namespace-private
-# /tmp and /run mounts. Resolve the first four positional paths before entering.
+# /tmp and /run mounts. Resolve mode-specific positional paths before entering.
 inputs=()
-for i in 1 2 3 4; do
+for ((i=0;i<path_count;i++)); do
   path=$(realpath -m -- "$1"); shift
   case "$path" in
     /tmp|/tmp/*|/run|/run/*|/var/run|/var/run/*) echo "native benchmark path cannot be under temporary isolated mount: $path" >&2; exit 2;;
@@ -104,4 +120,4 @@ python=${NATIVE_PERF_PYTHON:-/usr/bin/python3}
 # this new mount namespace. Killing its init terminates only its own processes.
 # No service or firewall changes on host. A failed setup never launches apps.
 sudo -n unshare --net --mount --pid --fork --kill-child=KILL --mount-proc --propagation private \
-  /bin/bash "$SELF" --inside "$host_net" "$host_pid" "$host_mnt" "$(id -u)" "$(id -g)" "$(id -un)" "$HOME" "$PATH" "$python" "${inputs[@]}" "$@"
+  /bin/bash "$SELF" --inside "$host_net" "$host_pid" "$host_mnt" "$(id -u)" "$(id -g)" "$(id -un)" "$HOME" "$PATH" "$python" "${mode[@]}" "${inputs[@]}" "$@"

@@ -40,21 +40,9 @@ def checked_output(cmd, timeout=20):
     return subprocess.check_output(cmd,text=True,timeout=timeout).strip()
 
 
-def inspect_artifacts(args):
-    app=args.legacy_app.resolve()
-    legacy_rev=checked_output(["git","-C",str(app),"rev-parse","HEAD"])
-    if legacy_rev!=BASE_COMMIT:
-        raise RuntimeError("legacy checkout is not the pinned baseline")
-    if checked_output(["git","-C",str(app),"status","--porcelain","--untracked-files=no"]):
-        raise RuntimeError("legacy tracked sources modified")
+def inspect_preview_artifacts(args):
+    """Verify only the clean native preview and fixture, without a legacy checkout."""
     goos="windows" if sys.platform=="win32" else "linux"
-    electron=app/"node_modules"/"electron"/"dist"/("electron.exe" if goos=="windows" else "electron")
-    if not (app/"roxy-ui"/"index.html").is_file() or not electron.is_file():
-        raise RuntimeError("pre-build the pinned default legacy Workbench and Electron dependencies")
-    if not electron.resolve().is_relative_to(app):
-        raise RuntimeError("legacy Electron path escapes isolated checkout")
-    legacy_version=json.loads((app/"package.json").read_text(encoding="utf-8"))["version"]
-    electron_version=json.loads((app/"node_modules"/"electron"/"package.json").read_text(encoding="utf-8"))["version"]
     repo=Path(__file__).resolve().parents[4]
     preview_rev=checked_output(["git","-C",str(repo),"rev-parse","HEAD"])
     if checked_output(["git","-C",str(repo),"status","--porcelain","--untracked-files=no"]):
@@ -81,6 +69,28 @@ def inspect_artifacts(args):
         raise RuntimeError("Linux Wails preview must use WebKitGTK 4.1")
     if platform.machine().lower() not in ("amd64","x86_64"):
         raise RuntimeError("benchmark currently requires a native x64 runner")
+    return preview, fixture, {
+        "commit":preview_rev,"executableSha256":digest(preview),
+        "fixtureSha256":digest(fixture),"build":"desktop,production",
+    }
+
+
+def inspect_artifacts(args):
+    app=args.legacy_app.resolve()
+    legacy_rev=checked_output(["git","-C",str(app),"rev-parse","HEAD"])
+    if legacy_rev!=BASE_COMMIT:
+        raise RuntimeError("legacy checkout is not the pinned baseline")
+    if checked_output(["git","-C",str(app),"status","--porcelain","--untracked-files=no"]):
+        raise RuntimeError("legacy tracked sources modified")
+    goos="windows" if sys.platform=="win32" else "linux"
+    electron=app/"node_modules"/"electron"/"dist"/("electron.exe" if goos=="windows" else "electron")
+    if not (app/"roxy-ui"/"index.html").is_file() or not electron.is_file():
+        raise RuntimeError("pre-build the pinned default legacy Workbench and Electron dependencies")
+    if not electron.resolve().is_relative_to(app):
+        raise RuntimeError("legacy Electron path escapes isolated checkout")
+    legacy_version=json.loads((app/"package.json").read_text(encoding="utf-8"))["version"]
+    electron_version=json.loads((app/"node_modules"/"electron"/"package.json").read_text(encoding="utf-8"))["version"]
+    preview,fixture,preview_meta=inspect_preview_artifacts(args)
     # Do not compare a mismatched binary architecture.
     with electron.open("rb") as f:
         if goos=="windows":
@@ -99,12 +109,11 @@ def inspect_artifacts(args):
     return app, electron, preview, fixture, {
         "legacy":{"commit":legacy_rev,"appVersion":legacy_version,"electronVersion":electron_version,
                    "executableSha256":digest(electron),"build":"pinned default Workbench"},
-        "wails":{"commit":preview_rev,"executableSha256":digest(preview),
-                 "fixtureSha256":digest(fixture),"build":"desktop,production"},
+        "wails":preview_meta,
     }
 
 
-def private_environment(tmp):
+def private_environment(tmp, wails_only=False):
     from capture import child_env
     env=child_env(tmp)
     # No ambient app tokens, automation options, debug endpoints or external
@@ -114,8 +123,9 @@ def private_environment(tmp):
         if upper.startswith(("OPENBROWSER_","ELECTRON_","WEBVIEW2_","WEBKIT_","CHROME_","CHROMIUM_")) or upper in (
             "NODE_OPTIONS","NODE_PATH","HTTP_PROXY","HTTPS_PROXY","ALL_PROXY","NO_PROXY"):
             env.pop(k,None)
-    env["WEBVIEW2_USER_DATA_FOLDER"]=str(tmp/"webview2")
-    env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"]=" ".join(BROWSER_FLAGS)
+    if not wails_only or sys.platform=="win32":
+        env["WEBVIEW2_USER_DATA_FOLDER"]=str(tmp/"webview2")
+        env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"]=" ".join(BROWSER_FLAGS)
     env["LANG"]="zh_CN.UTF-8"
     env["LC_ALL"]="zh_CN.UTF-8"
     return env
@@ -123,7 +133,10 @@ def private_environment(tmp):
 
 def launch_spec(args, artifacts, variant, tmp):
     app,electron,preview,fixture,meta=artifacts
-    env=private_environment(tmp)
+    wails_only=getattr(args,"wails_only",False)
+    if wails_only and variant!="wails":
+        raise RuntimeError("preview-only native run refuses a legacy launch")
+    env=private_environment(tmp,wails_only)
     if variant=="wails":
         subprocess.run([str(fixture),str(tmp/"config"),"light"],env=env,cwd=tmp/"work",
                        check=True,timeout=25,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
@@ -356,7 +369,7 @@ def startup_diagnostics(path):
     return [description for signature,description in patterns.items() if signature in text]
 
 
-def run_one(args,artifacts,variant,pair):
+def run_one(args,artifacts,variant,pair, pages=PAGES):
     import psutil
     from capture import expect
     tmp=Path(tempfile.mkdtemp(prefix="ob-native-perf-")).resolve()
@@ -382,7 +395,7 @@ def run_one(args,artifacts,variant,pair):
         expect(lambda:ui.marker(marker),"native initial page not visibly ready",seconds=35)
         row["initialReadyMs"]=(time.monotonic()-started)*1000
         guard_offline(psutil)
-        for page in PAGES:
+        for page in pages:
             row["lastStage"]=page
             row["pages"][page]=observe_ready(ui,variant,page,started,args,observer)
         guard_offline(psutil)

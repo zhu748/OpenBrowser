@@ -1,0 +1,239 @@
+name: Wails-only native performance (Linux preview)
+
+# A separate absolute observation, never a fallback comparison. Only explicit
+# changes to this independent harness/workflow or a manual dispatch opt in.
+on:
+  push:
+    branches: ['refactor/wails-go-react']
+    paths:
+      - '.github/workflows/wails-native-preview-performance.yml'
+      - 'desktop/frontend/scripts/native_perf/wails_only.py'
+      - 'desktop/frontend/scripts/native_perf/wails_only_report.py'
+      - 'desktop/frontend/scripts/native_perf/test_wails_only.py'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wails-native-preview-perf-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  linux-preview-only:
+    if: github.ref == 'refs/heads/refactor/wails-go-react'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    env:
+      PERF_ROOT: ${{ github.workspace }}/native-preview-perf-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - name: Require disposable GitHub-hosted Linux x64 worker
+        id: runner_guard
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_KIND" == github-hosted && "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 ]]
+          [[ $(id -u) != 0 && $(uname -m) == x86_64 ]]
+          sudo -n true
+          root=$(realpath -m -- "$PERF_ROOT")
+          case "$root" in /tmp|/tmp/*|/run|/run/*|/var/run|/var/run/*) exit 2;; esac
+          mkdir -m 700 -- "$PERF_ROOT"
+          mkdir -m 700 -- "$PERF_ROOT/bin"
+
+      - name: Checkout exact preview commit only
+        id: preview_checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: preview
+          persist-credentials: false
+
+      - name: Verify clean preview and no stored checkout authentication
+        id: revisions
+        run: |
+          set -euo pipefail
+          [[ $(git -C preview rev-parse HEAD) == "$GITHUB_SHA" ]]
+          [[ -z $(git -C preview status --porcelain) ]]
+          if git -C preview config --local --get-regexp '^(http\..*\.extraheader|credential\..*)$' >/dev/null; then
+            echo 'Unexpected local Git authentication config; stop before application build' >&2
+            exit 2
+          fi
+
+      - name: Prepare matching Node toolchain
+        id: node_setup
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - name: Prepare preview Go toolchain
+        id: go_setup
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: preview/desktop/go.mod
+          cache: false
+
+      - name: Prepare native UI and namespace prerequisites (connected preparation only)
+        id: prerequisites
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev \
+            xvfb xauth dbus-x11 openbox wmctrl xdotool x11-apps imagemagick \
+            gir1.2-gtk-3.0 gir1.2-atspi-2.0 at-spi2-core libatk-adaptor \
+            python3-gi python3-pil python3-psutil iproute2 util-linux fonts-noto-cjk locales
+          sudo locale-gen zh_CN.UTF-8
+          pkg-config --exists gtk+-3.0 webkit2gtk-4.1
+          /usr/bin/python3 -c 'import gi, PIL, psutil; gi.require_version("Atspi", "2.0"); from gi.repository import Atspi'
+
+      - name: Validate offline metric, ownership, isolation and preview-only reporting tests
+        id: offline_tests
+        working-directory: preview
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 -m unittest discover -s desktop/frontend/scripts/native_perf -p 'test_*.py'
+          /usr/bin/python3 -m py_compile desktop/frontend/scripts/native_perf/{benchmark,metrics,ownership,offline,linux_adapter,diagnostics,wails_only,wails_only_report}.py
+          bash -n desktop/frontend/scripts/native_perf/linux_namespace.sh
+
+      - name: Generate and verify native Wails bindings
+        id: bindings
+        working-directory: preview/desktop
+        run: |
+          set -euo pipefail
+          go run -ldflags '-s -w' -tags bindings .
+          git diff --exit-code -- frontend/wailsjs/go
+
+      - name: Build current preview frontend
+        id: frontend
+        working-directory: preview/desktop/frontend
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run build
+          [[ -z $(git status --porcelain) ]]
+
+      - name: Build production-tagged native preview and fixture outside checkout
+        id: preview_build
+        working-directory: preview/desktop
+        run: |
+          set -euo pipefail
+          [[ -z $(git status --porcelain) ]]
+          go build -buildvcs=true -tags desktop,production,webkit2_41 -o "$PERF_ROOT/bin/OpenBrowser-preview" .
+          go build -buildvcs=true -o "$PERF_ROOT/bin/visual-fixture" ./frontend/scripts/native_visual/fixture
+          [[ -z $(git status --porcelain) ]]
+
+      - name: Run fresh Wails-only native observations in private loopback-only namespaces
+        id: native
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          # Exactly the same namespace guard, nonroot identity, mount/IPC
+          # isolation and native sandbox policy as the independent paired gate.
+          # There is no legacy checkout, launch, credentials or comparison.
+          bash preview/desktop/frontend/scripts/native_perf/linux_namespace.sh \
+            --wails-only "$PERF_ROOT/bin/OpenBrowser-preview" \
+            "$PERF_ROOT/bin/visual-fixture" "$PERF_ROOT/result-linux" \
+            --runs 3 --viewport 1448x960
+
+      - name: Finalize sanitized independent report including failed gates
+        if: always() && runner.environment == 'github-hosted'
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+          RUNNER_GATE: ${{ steps.runner_guard.outcome }}
+          PREVIEW_CHECKOUT: ${{ steps.preview_checkout.outcome }}
+          REVISIONS: ${{ steps.revisions.outcome }}
+          NODE_SETUP: ${{ steps.node_setup.outcome }}
+          GO_SETUP: ${{ steps.go_setup.outcome }}
+          PREREQUISITES: ${{ steps.prerequisites.outcome }}
+          OFFLINE_TESTS: ${{ steps.offline_tests.outcome }}
+          BINDINGS: ${{ steps.bindings.outcome }}
+          FRONTEND: ${{ steps.frontend.outcome }}
+          PREVIEW_BUILD: ${{ steps.preview_build.outcome }}
+          NATIVE_GATE: ${{ steps.native.outcome }}
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 - <<'PY'
+          import json, os, sys
+          from pathlib import Path
+
+          root = Path(os.environ['PERF_ROOT'])
+          root_real = root.resolve()
+          workspace = Path(os.environ['GITHUB_WORKSPACE']).resolve()
+          if (root.is_symlink() or not root_real.is_relative_to(workspace)
+                  or any(root_real.is_relative_to(Path(p)) for p in ('/tmp', '/run', '/var/run'))):
+              raise SystemExit('refusing report path outside durable hosted workspace')
+          source = root / 'result-linux' / 'wails-only-performance.json'
+          dest = root / 'upload' / 'wails-only-performance.json'
+          gates = {k.lower(): os.environ.get(k, 'skipped') for k in (
+              'RUNNER_GATE', 'PREVIEW_CHECKOUT', 'REVISIONS', 'NODE_SETUP', 'GO_SETUP',
+              'PREREQUISITES', 'OFFLINE_TESTS', 'BINDINGS', 'FRONTEND', 'PREVIEW_BUILD', 'NATIVE_GATE')}
+
+          # Pure report validator from the exact checkout; if preparation
+          # failed before checkout, preserve an explicitly incomplete artifact.
+          report_envelope = measured_receipt = None
+          if gates['preview_checkout'] == 'success' and gates['revisions'] == 'success':
+              sys.path.insert(0, str(workspace / 'preview/desktop/frontend/scripts/native_perf'))
+              try:
+                  from wails_only_report import report_envelope, measured_receipt
+              except (ImportError, OSError):
+                  pass
+
+          def reject_nonfinite(value):
+              raise ValueError('nonfinite JSON value')
+
+          report = None
+          if (report_envelope is not None and not source.parent.is_symlink()
+                  and not source.is_symlink() and source.is_file()
+                  and source.stat().st_size <= 4 * 1024 * 1024):
+              try:
+                  candidate = json.loads(source.read_text(encoding='utf-8'), parse_constant=reject_nonfinite)
+                  if (report_envelope(candidate) and
+                          ('artifacts' not in candidate or isinstance(candidate['artifacts'], dict)
+                           and set(candidate['artifacts']) == {'wails'})):
+                      report = candidate
+              except (OSError, UnicodeError, ValueError, TypeError):
+                  pass
+          if report is None:
+              report = {'schema': 'ob-native-perf-wails-only-v1', 'mode': 'wails-only',
+                        'comparisonAllowed': False, 'legacyLaunched': False, 'status': 'incomplete',
+                        'platform': 'linux', 'runsRequested': 3, 'viewport': [1448, 960],
+                        'pageOrder': ['kernels', 'profiles'], 'runs': [],
+                        'summary': {'requestedRuns': 3, 'eligibleRuns': [], 'absoluteMetrics': None},
+                        'error': 'Preview-only native report unavailable; inspect recorded CI gates and console failure.',
+                        'limitations': ['No native performance measurements established by this report.',
+                                        'No legacy execution or comparison in this workflow.']}
+          all_gates = all(s == 'success' for s in gates.values())
+          valid = (all_gates and measured_receipt is not None
+                   and measured_receipt(report, os.environ['GITHUB_SHA'], expected_runs=3))
+          if not valid:
+              if report['status'] == 'measured':
+                  report['error'] = 'Native manifest lacks a validated complete preview-only receipt.'
+              report['status'] = 'incomplete'
+              # Failed lifecycle or CI gate cannot surface a measured aggregate.
+              if not isinstance(report.get('summary'), dict):
+                  report['summary'] = {'requestedRuns': 3, 'eligibleRuns': []}
+              report['summary']['absoluteMetrics'] = None
+          report['ci'] = {'runner': os.environ['RUNNER_KIND'], 'runnerImage': os.environ.get('ImageOS', ''),
+                          'runnerImageVersion': os.environ.get('ImageVersion', ''),
+                          'previewRequestedCommit': os.environ['GITHUB_SHA'], 'gates': gates}
+          root.mkdir(mode=0o700, exist_ok=True)
+          dest.parent.mkdir(mode=0o700)
+          with dest.open('x', encoding='utf-8') as f:
+              json.dump(report, f, ensure_ascii=False, indent=2, allow_nan=False)
+              f.write('\n')
+          if all_gates and not valid:
+              raise SystemExit('native preview-only gate returned no valid measured report')
+          PY
+
+      - name: Upload only Wails-only native report
+        if: always() && runner.environment == 'github-hosted'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: openbrowser-wails-only-native-performance-linux-x64
+          path: ${{ env.PERF_ROOT }}/upload/wails-only-performance.json
+          retention-days: 14
+          if-no-files-found: error
