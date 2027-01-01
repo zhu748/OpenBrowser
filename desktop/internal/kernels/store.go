@@ -3,9 +3,6 @@ package kernels
 import (
 	"context"
 	"crypto/sha256"
-	"debug/elf"
-	"debug/macho"
-	"debug/pe"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -198,57 +195,28 @@ func binaryRank(id KernelID, file string, p Platform) int {
 	return 0
 }
 func correctBinary(root *os.Root, path string, p Platform) bool {
-	f, e := root.Open(path)
-	if e != nil {
-		return false
-	}
-	defer f.Close()
-	switch p.OS {
-	case "linux":
-		b, e := elf.NewFile(f)
-		if e != nil {
-			return false
-		}
-		if b.Type != elf.ET_EXEC && b.Type != elf.ET_DYN {
-			return false
-		}
-		return (p.Arch == "amd64" && b.Machine == elf.EM_X86_64) || (p.Arch == "arm64" && b.Machine == elf.EM_AARCH64) || (p.Arch == "386" && b.Machine == elf.EM_386)
-	case "windows":
-		b, e := pe.NewFile(f)
-		if e != nil {
-			return false
-		}
-		if b.Characteristics&pe.IMAGE_FILE_DLL != 0 || b.Characteristics&pe.IMAGE_FILE_EXECUTABLE_IMAGE == 0 {
-			return false
-		}
-		return (p.Arch == "amd64" && b.Machine == pe.IMAGE_FILE_MACHINE_AMD64) || (p.Arch == "386" && b.Machine == pe.IMAGE_FILE_MACHINE_I386) || (p.Arch == "arm64" && b.Machine == pe.IMAGE_FILE_MACHINE_ARM64)
-	case "darwin":
-		good := func(cpu macho.Cpu) bool {
-			return (p.Arch == "amd64" && cpu == macho.CpuAmd64) || (p.Arch == "arm64" && cpu == macho.CpuArm64)
-		}
-		if b, e := macho.NewFile(f); e == nil {
-			return b.Type == macho.TypeExec && good(b.Cpu)
-		}
-		if b, e := macho.NewFatFile(f); e == nil {
-			for _, a := range b.Arches {
-				if a.Type == macho.TypeExec && good(a.Cpu) {
-					return true
-				}
-			}
-		}
-	}
-	return false
+	return correctBinaryBounded(root, path, p)
 }
 func discover(ctx context.Context, root *os.Root, id KernelID, p Platform) (string, error) {
 	chosen := ""
 	rank := 0
 	ambiguous := false
+	attempts := 0
 	err := walkKernelTree(ctx, root, func(path string, info os.FileInfo) error {
 		if !info.Mode().IsRegular() {
 			return nil
 		}
 		rank2 := binaryRank(id, path, p)
-		if rank2 == 0 || rank2 < rank || !correctBinary(root, filepath.FromSlash(path), p) {
+		if rank2 == 0 || rank2 < rank {
+			return nil
+		}
+		// Even individually bounded executable parsers must not run on
+		// an archive-controlled number of similarly named candidates.
+		attempts++
+		if attempts > maxBinaryCandidates {
+			return errors.Join(ErrIntegrity, errors.New("native executable candidate limit exceeded"))
+		}
+		if !correctBinary(root, filepath.FromSlash(path), p) {
 			return nil
 		}
 		if rank2 == rank {
