@@ -1,0 +1,89 @@
+{
+  "schema": "ob-native-tabs-ci-v1",
+  "status": "incomplete",
+  "target": {
+    "kernel": "camoucat",
+    "tag": "v159.0-beta.54",
+    "os": "linux",
+    "arch": "amd64",
+    "assetName": "camoucat-159.0-beta.54-lin.x86_64.zip",
+    "assetBytes": 1736981392,
+    "archiveSha256": "120c0be0073fb6918fd4af8b0c643cc43454146e39546c59b9b2ae41881e4336",
+    "treeSha256": "714a52225b64f06c3728dca4e7ca0ce5fcfe737cb531b58f3f4852d1f2b2ef22",
+    "testOnlyPrerelease": true
+  },
+  "previewRequestedCommit": "84c8676783f6fc0e5f371fc7200ae742f6dccf8a",
+  "testBinarySha256": "237d0fe3534f477b348273a4aa5ce368feb33fba522c7c10711ad676876dbe3a",
+  "nativeGate": "failure",
+  "runtime": {
+    "schema": "ob-native-tabs-v1",
+    "status": "incomplete",
+    "identity": {
+      "commit": "84c8676783f6fc0e5f371fc7200ae742f6dccf8a",
+      "testBinarySha256": "237d0fe3534f477b348273a4aa5ce368feb33fba522c7c10711ad676876dbe3a",
+      "target": {
+        "kernel": "camoucat",
+        "tag": "v159.0-beta.54",
+        "os": "linux",
+        "arch": "amd64",
+        "assetName": "camoucat-159.0-beta.54-lin.x86_64.zip",
+        "assetBytes": 1736981392,
+        "archiveSha256": "120c0be0073fb6918fd4af8b0c643cc43454146e39546c59b9b2ae41881e4336",
+        "treeSha256": "714a52225b64f06c3728dca4e7ca0ce5fcfe737cb531b58f3f4852d1f2b2ef22",
+        "testOnlyPrerelease": true
+      }
+    },
+    "profilesMaximum": 1,
+    "phases": [
+      {
+        "name": "single_profile_artifact_isolation_verified",
+        "passed": true,
+        "durationMs": 4383
+      },
+      {
+        "name": "start_single_profile",
+        "passed": true,
+        "durationMs": 2194
+      },
+      {
+        "name": "owned_birth_and_lease_verified",
+        "passed": true,
+        "durationMs": 7
+      },
+      {
+        "name": "loopback_fixture_bound",
+        "passed": true,
+        "durationMs": 0
+      },
+      {
+        "name": "a_first_local_receipt",
+        "passed": true,
+        "durationMs": 1903
+      },
+      {
+        "name": "a_selected_then_native_new_tab_b_receipt",
+        "passed": false,
+        "durationMs": 15075
+      },
+      {
+        "name": "owned_shutdown",
+        "passed": true,
+        "durationMs": 37
+      },
+      {
+        "name": "isolation_postflight",
+        "passed": true,
+        "durationMs": 2
+      },
+      {
+        "name": "profile_store_closed",
+        "passed": true,
+        "durationMs": 0
+      }
+    ]
+  },
+  "limitations": [
+    "One exact pinned Linux amd64 beta; one fresh profile, two fixed localhost pages only.",
+    "No external websites, identity settings, performance or broad tab compatibility certification."
+  ]
+}

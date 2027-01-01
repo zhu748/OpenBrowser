@@ -29,6 +29,23 @@ import (
 var tabsGUI string
 
 var errTabs = errors.New("native tabs proof unconfirmed")
+
+func tabsFailureCode(e error) string {
+	if e == nil {
+		return ""
+	}
+	switch e.Error() {
+	case "native_tabs_unconfirmed", "tabs_exact_window_unconfirmed", "tabs_focus_unconfirmed",
+		"tabs_accessibility_app_count", "tabs_accessibility_frame_count", "tabs_accessibility_tree_bounds",
+		"tabs_accessibility_tablist_count", "tabs_accessibility_sibling_count", "tabs_accessibility_sibling_role",
+		"tabs_accessibility_sibling_not_showing", "tabs_accessibility_selected_count", "tabs_accessibility_names_or_order",
+		"tabs_accessibility_query_unconfirmed", "tabs_native_key_unconfirmed", "tabs_local_receipt_unconfirmed":
+		return e.Error()
+	default:
+		return "tabs_lifecycle_or_fixture_unconfirmed"
+	}
+}
+
 var tabXID = regexp.MustCompile("^[1-9][0-9]{0,15}$")
 
 type tabRound struct{ route, title, challenge string }
@@ -188,8 +205,11 @@ func tabsAction(ctx context.Context, s *sharedNativeSession, p *abnormalProof, s
 	}
 	out, e := exec.CommandContext(run, "/usr/bin/python3", append([]string{"-c", helpers + "\n" + tabsGUI, strconv.Itoa(st.PID), *xid, mode}, args...)...).Output()
 	got := strings.TrimSpace(string(out))
-	if e != nil || !tabXID.MatchString(got) || (*xid != "" && got != *xid) {
-		return errTabs
+	if e != nil {
+		return errors.New(tabsFailureCode(errors.New(got)))
+	}
+	if !tabXID.MatchString(got) || (*xid != "" && got != *xid) {
+		return errors.New("tabs_exact_window_unconfirmed")
 	}
 	*xid = got
 	if mode == "quit" {
@@ -204,7 +224,7 @@ func tabsWait(ctx context.Context, c <-chan struct{}) error {
 	case <-c:
 		return nil
 	case <-deadline.Done():
-		return errTabs
+		return errors.New("tabs_local_receipt_unconfirmed")
 	}
 }
 
@@ -229,7 +249,8 @@ func TestLiveNativeTabs(t *testing.T) {
 		Identity        sharedIdentity `json:"identity"`
 		ProfilesMaximum int            `json:"profilesMaximum"`
 		Phases          []sharedPhase  `json:"phases"`
-	}{"ob-native-tabs-v1", "incomplete", identity, 1, []sharedPhase{}}
+		FailureCode     string         `json:"failureCode,omitempty"`
+	}{"ob-native-tabs-v2", "incomplete", identity, 1, []sharedPhase{}, ""}
 	const filename = "native-tabs.json"
 	if e = writeSharedJSON(reportDir, filename, report, true); e != nil {
 		t.Fatal("receipt create failed")
@@ -241,12 +262,15 @@ func TestLiveNativeTabs(t *testing.T) {
 		start := time.Now()
 		e := action()
 		report.Phases = append(report.Phases, sharedPhase{name, e == nil, time.Since(start).Milliseconds()})
+		if e != nil && report.FailureCode == "" {
+			report.FailureCode = tabsFailureCode(e)
+		}
 		if e := writeSharedJSON(reportDir, filename, report, false); e != nil {
 			t.Error("receipt write failed")
 			return false
 		}
 		if e != nil {
-			t.Errorf("native tabs phase %s unconfirmed", name)
+			t.Errorf("native tabs phase %s unconfirmed (%s)", name, tabsFailureCode(e))
 			return false
 		}
 		return true
@@ -300,7 +324,11 @@ func TestLiveNativeTabs(t *testing.T) {
 		return p.confirm(ctx, s, st)
 	}
 	if !phase("a_first_local_receipt", func() error { return observe(0, "first") }) ||
-		!phase("a_selected_then_native_new_tab_b_receipt", func() error { return observe(1, "second") }) ||
+		!phase("a_selected_single_sibling", func() error { return tabsAction(ctx, s, p, st, &xid, "prove_a") }) ||
+		!phase("native_new_tab_key_dispatched", func() error { return tabsAction(ctx, s, p, st, &xid, "new") }) ||
+		!phase("new_tab_selected_sibling", func() error { return tabsAction(ctx, s, p, st, &xid, "prove_new") }) ||
+		!phase("b_local_receipt", func() error { return observe(1, "second") }) ||
+		!phase("b_selected_two_siblings", func() error { return tabsAction(ctx, s, p, st, &xid, "prove_b") }) ||
 		!phase("two_sibling_tabs_b_selected_then_b_closed_a_selected", func() error { return tabsAction(ctx, s, p, st, &xid, "close") }) ||
 		!phase("a_selected_reload_fresh_receipt", func() error { return observe(2, "reload") }) ||
 		!phase("normal_native_quit", func() error {
@@ -328,6 +356,10 @@ func TestLiveNativeTabs(t *testing.T) {
 }
 
 func TestNativeTabsFixtureContract(t *testing.T) {
+	if tabsFailureCode(errors.New("tabs_accessibility_tablist_count")) != "tabs_accessibility_tablist_count" ||
+		tabsFailureCode(errors.New("raw private path")) != "tabs_lifecycle_or_fixture_unconfirmed" {
+		t.Fatal("fixed diagnostic allowlist failed")
+	}
 	s, e := newTabsFixture("127.0.0.1:54321")
 	if e != nil {
 		t.Fatal(e)

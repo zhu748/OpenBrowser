@@ -7,11 +7,14 @@ from pathlib import Path
 import sys
 
 from website_appearance_report import TARGET
-from native_tabs_gui import tab_shape, A, B
+from native_tabs_gui import tab_shape, A, B, CODES
+
+FAILURE_CODES = CODES | {'tabs_local_receipt_unconfirmed','tabs_lifecycle_or_fixture_unconfirmed'}
 
 PHASES = ['single_profile_artifact_isolation_verified', 'start_single_profile',
           'owned_birth_and_lease_verified', 'loopback_fixture_bound', 'a_first_local_receipt',
-          'a_selected_then_native_new_tab_b_receipt',
+          'a_selected_single_sibling', 'native_new_tab_key_dispatched', 'new_tab_selected_sibling',
+          'b_local_receipt', 'b_selected_two_siblings',
           'two_sibling_tabs_b_selected_then_b_closed_a_selected',
           'a_selected_reload_fresh_receipt', 'normal_native_quit',
           'immutable_tree_and_single_profile_unchanged']
@@ -19,8 +22,8 @@ CLEANUP = ['owned_shutdown', 'isolation_postflight', 'profile_store_closed']
 
 
 def validated(r, identity):
-    if (not isinstance(r, dict) or set(r) != {'schema','status','identity','profilesMaximum','phases'}
-            or r['schema'] != 'ob-native-tabs-v1' or r['identity'] != identity
+    if (not isinstance(r, dict) or set(r) - {'schema','status','identity','profilesMaximum','phases','failureCode'}
+            or r['schema'] != 'ob-native-tabs-v2' or r['identity'] != identity
             or r['status'] not in ('incomplete','succeeded')
             or type(r['profilesMaximum']) is not int or r['profilesMaximum'] != 1):
         return None
@@ -39,7 +42,10 @@ def validated(r, identity):
             [p['name'] for p in cleanup] != CLEANUP[:len(cleanup)] or
             rows != work+cleanup or any(not p['passed'] for p in work[:-1])):
         return None
-    if r['status'] == 'succeeded' and (names != PHASES+CLEANUP or any(not p['passed'] for p in rows)):
+    failed = any(not p['passed'] for p in rows)
+    if failed != ('failureCode' in r) or (failed and r['failureCode'] not in FAILURE_CODES):
+        return None
+    if r['status'] == 'succeeded' and (names != PHASES+CLEANUP or failed):
         return None
     return r
 
@@ -74,7 +80,7 @@ def main():
     if outcome not in ('success','failure','cancelled','skipped'):
         outcome = 'unconfirmed'
     success = outcome == 'success' and result is not None and result['status'] == 'succeeded'
-    export = {'schema':'ob-native-tabs-ci-v1','status':'succeeded' if success else 'incomplete','target':TARGET,
+    export = {'schema':'ob-native-tabs-ci-v2','status':'succeeded' if success else 'incomplete','target':TARGET,
               'previewRequestedCommit':os.environ['GITHUB_SHA'],'testBinarySha256':digest,'nativeGate':outcome,'runtime':result,
               'limitations':['One exact pinned Linux amd64 beta; one fresh profile, two fixed localhost pages only.',
                              'No external websites, identity settings, performance or broad tab compatibility certification.']}
@@ -88,13 +94,21 @@ def main():
 
 def self_test():
     identity = {'commit':'a'*40,'testBinarySha256':'b'*64,'target':TARGET}
-    valid = {'schema':'ob-native-tabs-v1','status':'succeeded','identity':identity,'profilesMaximum':1,
+    valid = {'schema':'ob-native-tabs-v2','status':'succeeded','identity':identity,'profilesMaximum':1,
              'phases':[{'name':n,'passed':True,'durationMs':1} for n in PHASES+CLEANUP]}
     assert validated(valid,identity) == valid
     for mutate in (lambda r:r.update(profilesMaximum=2),lambda r:r.update(rawPath='private'),
                    lambda r:r['phases'].pop(5),lambda r:r['phases'][6].update(passed=False),
                    lambda r:r['phases'][-1].update(passed=False),lambda r:r['identity'].update(commit='c'*40)):
         bad=copy.deepcopy(valid);mutate(bad);assert validated(bad,identity) is None
+    partial=copy.deepcopy(valid)
+    partial['status']='incomplete'
+    partial['phases']=partial['phases'][:6]+partial['phases'][-3:]
+    partial['phases'][5]['passed']=False
+    partial['failureCode']='tabs_accessibility_tablist_count'
+    assert validated(partial,identity)==partial
+    partial['failureCode']='raw private UI'
+    assert validated(partial,identity) is None
     assert tab_shape([(A,True)],'a')
     assert tab_shape([(A,False),('New Tab',True)],'new')
     assert tab_shape([(A,False),(B,True)],'b')

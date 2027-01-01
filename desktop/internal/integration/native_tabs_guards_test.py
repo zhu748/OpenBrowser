@@ -66,6 +66,25 @@ class TabsGuards(unittest.TestCase):
                     gui.main()
             self.assertEqual(events.count(('key','ctrl+w')),int(fail_after_key))
 
+    def test_diagnostic_observation_codes_do_not_grant_action(self):
+        for rows,code in (([(gui.A,True),(gui.B,False)],'tabs_accessibility_sibling_count'),
+                          ([(gui.A,False)],'tabs_accessibility_selected_count'),
+                          ([('private',True)],'tabs_accessibility_names_or_order')):
+            with mock.patch.object(gui,'tab_rows',return_value=rows), \
+                 mock.patch.object(gui.time,'monotonic',side_effect=[0,1,16]), \
+                 mock.patch.object(gui.time,'sleep'):
+                with self.assertRaisesRegex(RuntimeError,'^'+code+'$'):
+                    gui.require_tabs(42,'100','a')
+        self.assertEqual(gui.safe_code(RuntimeError('raw private URL')),'tabs_accessibility_query_unconfirmed')
+        events=[]
+        with mock.patch.object(sys,'argv',['probe','42','100','new']), \
+             mock.patch.object(gui,'verify_window',return_value='100'), \
+             mock.patch.object(gui,'require_tabs',side_effect=lambda pid,xid,expected:events.append(('proof',expected))), \
+             mock.patch.object(gui,'owned_key',side_effect=lambda pid,xid,key:events.append(('key',key))), \
+             mock.patch('builtins.print'):
+            gui.main()
+        self.assertEqual(events,[('proof','a'),('key','ctrl+t')])
+
     def test_exact_namespace_selector(self):
         source=(ROOT/'shared_generation_namespace.sh').read_text()
         self.assertEqual(source.count("tabs) selector='^TestLiveNativeTabs$'; deadline=5m ;;"),1)
