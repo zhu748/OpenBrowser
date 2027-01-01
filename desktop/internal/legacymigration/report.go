@@ -35,7 +35,12 @@ var requiredColumns = map[string][]string{
 	"record_decode_failures":  {"kind", "id", "raw_data", "failed_at"},
 }
 
-func inspect(ctx context.Context, db *sql.DB) (Report, error) {
+type readQueries interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func inspect(ctx context.Context, db readQueries) (Report, error) {
 	var report Report
 	// Check actual main-schema tables, not views/virtual tables masquerading
 	// as known legacy table names. Extra ordinary tables remain backed up.

@@ -1,6 +1,6 @@
 # 旧版 OpenBrowser 数据迁移设计、离线 SQLite 恢复点
 
-状态：独立后端里程碑。当前只实现**已经明确冻结、单独选取的 SQLite DB 文件组的只读抓取、SQLite 原生一致备份/校验和汇总**。未接入应用入口，不会发现或访问真实旧用户目录，不进行任何明文/系统密钥解密，不启用任何旧配置或任务。它不是全量无损迁移或原版 UI 验收。
+状态：独立后端里程碑。当前实现**已经明确冻结、单独选取的 SQLite DB 文件组的只读抓取、SQLite 原生一致备份/校验和汇总，以及对其私有独立快照进行非破坏、受限元数据规划**。未接入应用入口，不会发现或访问真实旧用户目录，不进行任何明文/系统密钥解密，不启用任何旧配置或任务。它不是全量无损迁移或原版 UI 验收。
 
 ## 一、真实旧版数据边界
 
@@ -40,10 +40,26 @@ report, err := legacymigration.BackupOfflineCopy(
 
 **安全说明：** 备份是本地私有、包含原样数据库数据的恢复点，可能包含历史未加密记录、原有加密数据、数据库内未清理页及敏感元数据。它不是安全的传送文件，不应上传、分享、作为附件、进入日志或返回给前端。实际迁移前必须明确选择合适本地加密介质/经过授权的备份加密方案；当前 helper 不另行解密或重写任何记录。即使聚合报表正常，也不能宣称完成用户数据迁移。
 
-## 三、将来完整迁移步骤及停止条件
+## 三、私有快照元数据 dry-run（已实现；没有 Apply）
+
+```go
+plan, err := legacymigration.PlanFromSnapshot(
+    ctx, privateSnapshotDir, true, // 可信流程明确选择已验证恢复点
+)
+```
+
+- 输入只允许现有私有目录中的固定 `legacy-sqlite-snapshot.sqlite` 文件。调用方须独立确认它是选定的离线备份结果或经验证的私有副本；文件名、布尔值、哈希都不是来源认证或授权。文件普通、Unix 私有模式、无 -wal/-shm/-journal 且 DB header/journal_mode 为 DELETE；SQLite 以 `mode=ro` 和 `query_only=ON`，在同一只读事务检查完整性、统计和读映射。前后核对文件身份/大小/哈希及 sidecar；不写入源、目标、应用数据或计划文件。不解析任何真实用户目录，不能将此 API 暴露为前端任意路径绑定。
+- 使用旧实际 schema 的字段、类型、主键结构及 rowid 能力核验；缺表、错 schema、缺失主键、未知生成列/rowid 别名等异常立即停止。普通额外列/表、视图、触发器和虚拟/影子表按数目提请复核，仅留在完整快照中，不复制或执行。在最多 10,000 个 group 和 profile（合计各表映射最多 30,000 条）的边界内，全量对账；超限失败而非截断。
+- `MigrationPlan` 只返回 schema、`SourceSHA256`、`SourceBytes`、确定性 `PlanSHA256`、源聚合 Report/Summary、分组/环境的 source rowid（十进制字符串，仅在此原快照有效）、满足验证的旧 ID 与名称、环境显示序号及 group 关联提示、回收状态、payload 分类与问题码、已归档扩展 ID/关联行。没有新 profile ID、KernelDigest、候选目录、口令、自由错误字符串或任意路径。不能从超长非法 ID/name 推断身份，不返回原始异常字段；仍保留相应行的稳定 rowid 和阻塞原因，完整原始记录在快照。
+- OBS1/OBE1 只做 opaque 头分类，不解密；这些行的 SQL 名称/ID、分组绑定只作待核验元数据提示，不能成为可应用候选。无头对象仅在单行 8 MiB 上限内，用 SQLite JSON 标量函数按固定允许字段提取 id/name/groupId/trashed/engine/engineVersion（group 和 extension 的允许字段更少）。JSON 解析中间值限制在 SQLite 内存，payload 原文、cookies、账户、proxy、指纹、其它未知设置或文件路径都不进入 Go 结果。重复顶层键、未知/损坏/超限 payload、旧 decode quarantine、ID 或元数据冲突明确提示；身份不匹配不提供 family/tag 提示。旧数字 group ID 只在其精确字符串确实对应分组记录时作为关联，不猜测按名称匹配。大小写碰撞、缺失/被阻塞分组、未知回收状态均阻塞；回收窗口保留为 archive-only，不伪造当前 preview 的回收功能。
+- family 只在匹配身份的明文对象确实声明 chromium/firefox 时标记为**原版提示**。未知、缺失的 family 不按默认 chromium 推断；不从浏览器名字推断（旧 sanitizer 的 browser 字段并非可信引擎种类）。旧 latest/空版本请求明确未锁定；有合法版本文本也仅为 unverified label，不自动选最新/推断安装版本或构造摘要。不同家族的数据不可混用；所有记录的浏览器文件数据和新版兼容性仍未检查。扩展/关联只归档，对缺失 profile/extension 等悬空引用明确计数。
+- 三种 disposition：`metadata_candidate` 仅表明允许的元数据初步满足条件（不是可启动、已迁移或统计上完成）；`blocked` 需后续明确解锁/修复/映射；`archive_only` 保留原始快照但不拟自动应用。Summary 复核所有组、环境（活动/回收/未知状态）、加密头分类、扩展和关联计数，任何不一致均拒绝返回。
+- 计划保持 `ApplyAllowed=false`、`RequiresUserApproval=true` 和 `RequiresExplicitKernelMappings=true`。 `VerifyDigest()` 只做完整性校验，不证明用户批准。未来提供实际转换时应重新验证原快照 hash、完全一致的计划及单独记录的用户批准 hash；为每个候选建立显式旧 ID→新 ID 和分组关联对照，逐项选择已安装、已核验、同 family 的具体版本及不可变 archive SHA-256，另行验证并备份文件数据/凭据库/其它文件域。不同 family/版本不兼容、未解锁/未解决记录必须保留原档并阻止无损迁移完成标记。仅当用户明示批准最终 dry-run 及映射后的方案、存在可恢复完整备份时，方可在新独立目标实现后续事务。当前**未实现任何 Apply 或 UI 绑定**，也不输出迁移计划文件。计划可能含用户自己设置的名称和关联 ID，应仅在授权的私有后端流程中使用，不上传/分享/产生日志。
+
+## 四、将来完整迁移步骤及停止条件
 
 1. **冻结与源选择**：用户明确执行迁移。记录旧版本/架构、平台、可信根、权威存储类型、干净关闭原应用、浏览器与监听服务。只在原应用仍可恢复的情况下制作一次独立快照。禁止从不确定的运行中根组合多文件。检测到待恢复日志、缺文件/键、源变化时中止。
-2. **多文件一致恢复点**：先 SQLite 一致恢复点和原始文件组；同一次冻结备份明确选中的相关 JSON/加密分区/附件索引/浏览器目录及其元数据。建立本地加密 manifest（文件大小、哈希、原 schema、域及跨引用，不含明文机密），独立验证恢复；原版始终可用。当前仅第一个 SQLite 恢复点已实施，完整跨文件事务尚未实现。
+2. **多文件一致恢复点**：先 SQLite 一致恢复点和原始文件组；同一次冻结备份明确选中的相关 JSON/加密分区/附件索引/浏览器目录及其元数据。建立本地加密 manifest（文件大小、哈希、原 schema、域及跨引用，不含明文机密），独立验证恢复；原版始终可用。当前已实施 SQLite 恢复点及只读受限元数据规划，完整跨文件事务尚未实现。
 3. **解锁/版本化转换**：旧版在用户授权及正当密钥库可用时显式导出必要数据；转换器按 legacy schema 版本进行映射、稳定 ID/关联表、状态修订、回收站状态及故障记录逐项对账。新内核版本与原家族的兼容性另行验证；曾保存的旧配置仅归档不执行，不能把不受支持字段假称支持。解密不可用、未知版本或冲突未解决时留旧档案、阻止新库发布。
 4. **新库 staging**：在独立新根中执行一项事务，不向已经使用的 preview metadata 写入/覆盖。新旧浏览器目录分开，按当前验证的家族和安装代绑定；版本不得默选最新；有身份关联/兼容数据无法验证时暂停并明确差异。验证数据库完整性、计数、唯一性、关系和保留档案，确认跨文件映射，不暴露记录内容。
 5. **演练与用户确认**：先用合成 fixture 验证备份、恢复、WAL、锁/崩溃/空间不足/错误密钥/旧版本/路径安全、跨平台行为。再用经用户明确授权的本地副本完成真实旧宿主重新打开、必要页面和原业务回归；机器环境允许的范围分别报告。恢复点可读不代表新架构可读。不得以删除旧配置或禁用失败检查换取通过。
@@ -51,8 +67,10 @@ report, err := legacymigration.BackupOfflineCopy(
 
 验收分层：SQLite 单域一致备份/恢复已验证；原始密钥库、用户全量数据、跨文件恢复、Windows/macOS 真机、大数据盘/故障断电及真实 UI/浏览器迁移均尚未验收。
 
-## 四、依赖与测试
+## 五、依赖与测试
 
 固定 `modernc.org/sqlite v1.64.0`（Go 1.26，官方 GitLab tag 6a88625bbbb68b6e93f486ee2a6b04e00126e683），官方 proxy.golang.org / sum.golang.org 校验：module h1:xCoLcRc2g33gLkmaRrcsJLitr4TRMQGGb3H4HYs3mbM=、go.mod h1:Jzjh1mt4s0HuQ0KvtB1LIuHiGRmU2D5pgj8dUhW7/SE=。原生纯 Go，不需要 Node、Python、sqlite3 CLI 或第三方动态 SQLite 库。驱动 BSD-3-Clause、SQLite 公有领域、随模块所含 sqlite-vec 为 MIT，原 license 见 licenses/；正式发行时须将所有二进制依赖适用声明汇编入发布材料。间接依赖只升级此驱动强制要求的 golang.org/x/sys 与 github.com/mattn/go-isatty，未广泛更新其它项目依赖。
 
 `go test -race -count=3 ./internal/legacymigration`、`CGO_ENABLED=0 go test ./internal/legacymigration`。schema fixture 摘自旧项目实际 _createSchema，不含用户资料。WAL fixture 主库明确只有一条记录；真实 SQLite 提交其余两条及关联表数据到 WAL，再模拟离线文件组。备份后通过真实 SQLite NewRestore/Step/Finish 恢复到独立测试库，聚合对账和合成 opaque BLOB 字节相等；验证源文件不变、输出无需 sidecar、无 SHM 仍可恢复、拒绝源变化/异常 WAL/rollback journal/未知数据库/非私有目标。不同平台交叉编译成功不代替真实运行。
+
+规划夹具包含真旧 schema、明文/opaque OBS1/OBE1 且无真实凭据，覆盖聚合对账、大小写碰撞、重复 JSON key、悬空关系、整数旧 group、缺失/不支持 family/version、回收状态、异常 schema/副文件、超限与取消、计划 checksum 确定性，以及源快照完整不变。假机密 sentinel 不出现在计划中。
