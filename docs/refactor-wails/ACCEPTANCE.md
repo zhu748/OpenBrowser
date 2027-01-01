@@ -7,7 +7,7 @@ Scope: isolated `refactor/wails-go-react` branch only. Existing production branc
 | 1. React/TypeScript frontend | Partial: catalog/install and profile/group list slices | Translate remaining owned routes, menus, dialogs, themes, languages; test all states |
 | 2. Wails native desktop | Generated bindings and Windows PE cross-build verified; first Ubuntu native Wails build passed, Windows test gate failed | Actual Windows and Linux application startup/close and macOS where supported |
 | 3. Go core backend | Partial: catalogs, installations, profile/group store, process supervision | Safe linking lifecycle, supported preferences, remaining functions |
-| 4. Existing UI & interactions | Legacy default build succeeds; actual screenshot blocked by host socket permission. New UI not certified | New native screenshot baseline + comparison at each viewport, UI state, language, theme |
+| 4. Existing UI & interactions | Native baseline CI captured 40 page screenshots per Windows/Ubuntu, 80 verified hashes, zero capture errors. New UI not certified | New native screenshot comparison at each viewport, UI state, language, theme; expand old baseline to modals and seeded states |
 | 5. Business feature parity | Partial only | Map legacy routes and preserve supported functionality; honest unavailable states |
 | 6. Fingerprint Chromium integration | Real official Linux archive downloaded, verified and installed | Real local browser startup/close through verified managed generation, privacy-only supported settings |
 | 7. Camoucat integration | Real official Linux archive downloaded, verified and installed | Same as above, including platform package differences |

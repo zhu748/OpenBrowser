@@ -1,0 +1,258 @@
+{
+  "commit": "229d6b4c08a5bb81076f5db9eed0b0a7a3cd207d",
+  "electron": "43.8.8",
+  "platform": "win32",
+  "arch": "x64",
+  "data": "new isolated, empty local workspace",
+  "locale": "zh-CN",
+  "viewport": {
+    "width": 1448,
+    "height": 960
+  },
+  "limitations": [
+    "Page-level captures only. Modal, focus, hover, seeded edit states, Windows native title bars and other locales require separate baselines.",
+    "Views are captured after visible text and fonts stabilize, not a guarantee that all asynchronous resources have completed."
+  ],
+  "pages": [
+    {
+      "route": "/browser/list",
+      "theme": "light",
+      "file": "browser-list-light.png",
+      "sha256": "801e63be1e7bdb371914eac031d33f7f1a120d1b7a690648212502244adf2ce3"
+    },
+    {
+      "route": "/browser/list",
+      "theme": "dark",
+      "file": "browser-list-dark.png",
+      "sha256": "f553e8bb2e99b4e0f9ee8d1630f7944f3727e5742153e3ef349bb3cda7938ac0"
+    },
+    {
+      "route": "/kernels",
+      "theme": "light",
+      "file": "kernels-light.png",
+      "sha256": "4060afc7ef5781a2898a8fccdaa9199a561df9d1f2fbd3b2cc1eaafe30c5ab07"
+    },
+    {
+      "route": "/kernels",
+      "theme": "dark",
+      "file": "kernels-dark.png",
+      "sha256": "593ae4c0ce3875db49484c5291fb49a55076e059d70690c8d8bf94fd338267ad"
+    },
+    {
+      "route": "/templates",
+      "theme": "light",
+      "file": "templates-light.png",
+      "sha256": "b6ddabbca191cca58c38b059a4b528c097415a548805fa8fd7e940710f398a2e"
+    },
+    {
+      "route": "/templates",
+      "theme": "dark",
+      "file": "templates-dark.png",
+      "sha256": "3b0b083ba8121f8ceeb60ec69e6566537bfe59e3cc17bba724b3f88ff27f0459"
+    },
+    {
+      "route": "/projects/list",
+      "theme": "light",
+      "file": "projects-list-light.png",
+      "sha256": "14b6eb528a585f1f35ac2577dde0d482fbb6a01630f30eab938762aee55680e0"
+    },
+    {
+      "route": "/projects/list",
+      "theme": "dark",
+      "file": "projects-list-dark.png",
+      "sha256": "d66a67b3cc818072acd51bc949c0385befd2873cc3fe594111a88a730d2e80e4"
+    },
+    {
+      "route": "/projects/local-default",
+      "theme": "light",
+      "file": "projects-local-default-light.png",
+      "sha256": "ae1653bbf9755017685979d13664b2defa2715168875591f3be823800a9e6dd2"
+    },
+    {
+      "route": "/projects/local-default",
+      "theme": "dark",
+      "file": "projects-local-default-dark.png",
+      "sha256": "c4729a43dd6bb264833257e5bfec32c8f40b6b8f90493b2bb71cb06d827ecba0"
+    },
+    {
+      "route": "/agent",
+      "theme": "light",
+      "file": "agent-light.png",
+      "sha256": "8b68f619068b8ed9563b114eed0650b58a8062d5f4e8de4a71c6e4a81ccc11dc"
+    },
+    {
+      "route": "/agent",
+      "theme": "dark",
+      "file": "agent-dark.png",
+      "sha256": "f12c335bf0db08bacdda5b013fcf1a5b58b222532cd16651c267c88005d7cae0"
+    },
+    {
+      "route": "/agent/create",
+      "theme": "light",
+      "file": "agent-create-light.png",
+      "sha256": "4012d527b248a28da37873f613dc000814f5bcd5eda4000794bb39b3482796e0"
+    },
+    {
+      "route": "/agent/create",
+      "theme": "dark",
+      "file": "agent-create-dark.png",
+      "sha256": "cd76825dee842cfa632eff6e3a5880fa097cdd65d9223b3bb362d093b0743e77"
+    },
+    {
+      "route": "/account/list",
+      "theme": "light",
+      "file": "account-list-light.png",
+      "sha256": "0c4f2e73d437992e2acb9560cf4b0cae21011697ccb5d09877510d679d402f0e"
+    },
+    {
+      "route": "/account/list",
+      "theme": "dark",
+      "file": "account-list-dark.png",
+      "sha256": "3b310614fbe65a4dbb16dfbd62720fed347c3bf4bc2fd67bebb45b13f21140e0"
+    },
+    {
+      "route": "/account/create",
+      "theme": "light",
+      "file": "account-create-light.png",
+      "sha256": "74d5565845ecad1427da0adfa4bff571442680858a1a1825971037de9587acae"
+    },
+    {
+      "route": "/account/create",
+      "theme": "dark",
+      "file": "account-create-dark.png",
+      "sha256": "aab228b70909d0dc6298d9b5acd7935ac5cc517e9821012d0caf632cab285a15"
+    },
+    {
+      "route": "/extensions",
+      "theme": "light",
+      "file": "extensions-light.png",
+      "sha256": "31d83a1f7936423d875ed0d5979d00362086eadd101a6d3ae097fae6e73b5975"
+    },
+    {
+      "route": "/extensions",
+      "theme": "dark",
+      "file": "extensions-dark.png",
+      "sha256": "71c7bb8b946bdcefe1ad55f4d93e9a6c5782ab0669a0145720d26643bf7cc37f"
+    },
+    {
+      "route": "/browser/create",
+      "theme": "light",
+      "file": "browser-create-light.png",
+      "sha256": "63e5f66485b1ae5ad34a32afd2f07fc3570601f4d0d4146331f0b12a7ee5a94b"
+    },
+    {
+      "route": "/browser/create",
+      "theme": "dark",
+      "file": "browser-create-dark.png",
+      "sha256": "0ca4d5cae4d763876f278cb6580128c52c3507b76407a6e5944b4b9aa80210fa"
+    },
+    {
+      "route": "/synchronizer",
+      "theme": "light",
+      "file": "synchronizer-light.png",
+      "sha256": "a1199b319f60e7aeb96b2a03f71ab4e5353587335abd8fcdcf2deebec323561b"
+    },
+    {
+      "route": "/synchronizer",
+      "theme": "dark",
+      "file": "synchronizer-dark.png",
+      "sha256": "9379856caecc683747938b16e6323141406a39b503f979219563e1bfbd7088b1"
+    },
+    {
+      "route": "/api-keys",
+      "theme": "light",
+      "file": "api-keys-light.png",
+      "sha256": "6a6494dc3f76fc2f7631675d48394a34a21cf11affbbd544ec06611096d59d05"
+    },
+    {
+      "route": "/api-keys",
+      "theme": "dark",
+      "file": "api-keys-dark.png",
+      "sha256": "ee61fa016ef497ddaf1d0c071ee46f4d8edb5058e9bf9ddbfb9aa03ae438f555"
+    },
+    {
+      "route": "/agent-console",
+      "theme": "light",
+      "file": "agent-console-light.png",
+      "sha256": "6c17fb09045b59138c9cc8dcf253bfa7615a58054bcf3bfe487214f1935b2577"
+    },
+    {
+      "route": "/agent-console",
+      "theme": "dark",
+      "file": "agent-console-dark.png",
+      "sha256": "6c17fb09045b59138c9cc8dcf253bfa7615a58054bcf3bfe487214f1935b2577"
+    },
+    {
+      "route": "/agent-console/task-manager",
+      "theme": "light",
+      "file": "agent-console-task-manager-light.png",
+      "sha256": "4a743906466ea4995b0036e14db8c75f611fac08bf903ce25769254247709f9d"
+    },
+    {
+      "route": "/agent-console/task-manager",
+      "theme": "dark",
+      "file": "agent-console-task-manager-dark.png",
+      "sha256": "597d4841a95625d830cd76ac0e1e4d362b83481f0f5e901d1e105b93525fb719"
+    },
+    {
+      "route": "/agent-console/templates",
+      "theme": "light",
+      "file": "agent-console-templates-light.png",
+      "sha256": "38ca16f7c965d758a469ce9a822f84f6cd0f8e1b96a5863781af96f6f05d1f31"
+    },
+    {
+      "route": "/agent-console/templates",
+      "theme": "dark",
+      "file": "agent-console-templates-dark.png",
+      "sha256": "38ca16f7c965d758a469ce9a822f84f6cd0f8e1b96a5863781af96f6f05d1f31"
+    },
+    {
+      "route": "/agent-console/template-store",
+      "theme": "light",
+      "file": "agent-console-template-store-light.png",
+      "sha256": "7096b86ac8f877f3b30be9e878493978907032be3fd2f45a94562c4be25243b8"
+    },
+    {
+      "route": "/agent-console/template-store",
+      "theme": "dark",
+      "file": "agent-console-template-store-dark.png",
+      "sha256": "c35b1b97222097ccc5e5c38ffa632c78d0131cf416cdf7a4a24fc42f7dde9e08"
+    },
+    {
+      "route": "/agent-console/mcp",
+      "theme": "light",
+      "file": "agent-console-mcp-light.png",
+      "sha256": "458892766d63ed2d515d55bd7bb1b7550c32e69591a6749282017d7e23f3709e"
+    },
+    {
+      "route": "/agent-console/mcp",
+      "theme": "dark",
+      "file": "agent-console-mcp-dark.png",
+      "sha256": "458892766d63ed2d515d55bd7bb1b7550c32e69591a6749282017d7e23f3709e"
+    },
+    {
+      "route": "/agent-console/settings",
+      "theme": "light",
+      "file": "agent-console-settings-light.png",
+      "sha256": "78d494b3dfdf49d790b7730265878dc607995d5dc8f7cddf0627bb9022d97b4b"
+    },
+    {
+      "route": "/agent-console/settings",
+      "theme": "dark",
+      "file": "agent-console-settings-dark.png",
+      "sha256": "c6f7330a09833ab07b3a3eaae711059beadf06df8dc5dce542c0ecf08160fab8"
+    },
+    {
+      "route": "/agent-console/skills",
+      "theme": "light",
+      "file": "agent-console-skills-light.png",
+      "sha256": "b26fdc86d380a19aa34709e9073fe0ce34b883300533f661183f1261e8e95a20"
+    },
+    {
+      "route": "/agent-console/skills",
+      "theme": "dark",
+      "file": "agent-console-skills-dark.png",
+      "sha256": "118737f5be81c8d6917bfe4ef9af8a9cb55ec76bc5b4833ba3a882a522afc758"
+    }
+  ]
+}
