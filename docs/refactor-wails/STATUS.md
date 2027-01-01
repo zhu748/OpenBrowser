@@ -294,3 +294,22 @@ weaken runtime sandbox, infer unverified adapter support, or implement
 identity spoofing, external automation or credential handling. No official
 Release and no merge to main. Latest exact verified package and branch link
 already shared with the owner.
+
+### 18:28 UTC new user-requested real official package acceptance
+
+Fresh Linux amd64 disposable, mode-0700 cache/store/scratch (no previously
+downloaded archives reused) ran the unchanged opt-in `TestLiveCatalogAndCache`
+against the official catalogs. Test **passed in 122.89s** for both channels:
+Chromium 6 compatible candidates, selected 158.0.8127.107 stable,
+167,293,320 bytes, archive SHA-256 `c2a1f0aae7e04b66a9e3603275399a15c56fc701658fd9a563e0e075c8050963`,
+installed tree `c296e527fd6a53647aa75ab3c13acc7d7225f883c63f7265e367e7388b2c750d`;
+Camoucat 10 compatible candidates, selected newest v159.0-beta.54 (test-only
+prerelease), 1,736,981,392 bytes, archive SHA-256
+`120c0be0073fb6918fd4af8b0c643cc43454146e39546c59b9b2ae41881e4336`,
+installed tree `714a52225b64f06c3728dca4e7ca0ce5fcfe737cb531b58f3f4852d1f2b2ef22`.
+Independently recomputed both complete archive SHA-256 values from cached
+bytes and compared exact install manifests and native executable existence.
+No browser execution in this file-only test. Separate 130-commit Linux
+Camoucat actual isolated native run already proves exact same generation
+lifecycle; other native launch prerequisites remain as recorded. New native
+four-cell download/verify/reinstall acceptance in development.

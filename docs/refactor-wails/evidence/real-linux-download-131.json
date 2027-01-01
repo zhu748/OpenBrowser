@@ -1,0 +1,50 @@
+{
+  "schema": "ob-local-real-package-acceptance-v1",
+  "sourceCommit": "f3863a15cdf7dcd73867fd7bb98b77a67b1dc4ec",
+  "test": "TestLiveCatalogAndCache",
+  "totalElapsedSeconds": 122.89,
+  "platform": {
+    "os": "linux",
+    "arch": "amd64"
+  },
+  "status": "passed",
+  "results": [
+    {
+      "kernel": "camoucat",
+      "tag": "v159.0-beta.54",
+      "platform": {
+        "os": "linux",
+        "arch": "amd64"
+      },
+      "prerelease": true,
+      "catalogEligible": 10,
+      "archiveBytes": 1736981392,
+      "archiveSHA256": "120c0be0073fb6918fd4af8b0c643cc43454146e39546c59b9b2ae41881e4336",
+      "treeSHA256": "714a52225b64f06c3728dca4e7ca0ce5fcfe737cb531b58f3f4852d1f2b2ef22",
+      "independentArchiveSHA256Matched": true,
+      "nativeExecutablePresent": true,
+      "downloadedFromFreshCache": true,
+      "installed": true,
+      "executed": false
+    },
+    {
+      "kernel": "fingerprint-chromium",
+      "tag": "158.0.8127.107",
+      "platform": {
+        "os": "linux",
+        "arch": "amd64"
+      },
+      "prerelease": false,
+      "catalogEligible": 6,
+      "archiveBytes": 167293320,
+      "archiveSHA256": "c2a1f0aae7e04b66a9e3603275399a15c56fc701658fd9a563e0e075c8050963",
+      "treeSHA256": "c296e527fd6a53647aa75ab3c13acc7d7225f883c63f7265e367e7388b2c750d",
+      "independentArchiveSHA256Matched": true,
+      "nativeExecutablePresent": true,
+      "downloadedFromFreshCache": true,
+      "installed": true,
+      "executed": false
+    }
+  ],
+  "scope": "Fresh local privacy-isolated package file download and install; independent cache SHA-256 and installed metadata checked; no native browser execution or real user data. Separate prior isolated Camoucat runtime verified by run 53178093317."
+}
