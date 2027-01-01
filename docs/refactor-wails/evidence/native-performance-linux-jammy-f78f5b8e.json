@@ -1,0 +1,145 @@
+{
+  "schema": "ob-native-perf-v1",
+  "status": "incomplete",
+  "platform": "linux",
+  "os": "Linux-6.8.0-1077-azure-x86_64-with-glibc2.35",
+  "arch": "x86_64",
+  "logicalCpuCount": 4,
+  "physicalMemoryBytes": 16765358080,
+  "toolVersions": {
+    "python": "3.10.12",
+    "psutil": "5.9.0",
+    "pillow": "9.0.1",
+    "AT-SPI": "native distro GI"
+  },
+  "locale": "zh-CN",
+  "theme": "light",
+  "viewport": [
+    1448,
+    960
+  ],
+  "scale": 1,
+  "offline": "verified disposable Linux net/PID/mount namespaces and loopback-only checks",
+  "pairs": 3,
+  "settleSeconds": 5,
+  "sampleSeconds": 6,
+  "targetPollIntervalSeconds": 0.5,
+  "browserFlags": [
+    "--force-device-scale-factor=1",
+    "--force-color-profile=srgb",
+    "--force-renderer-accessibility",
+    "--disable-background-networking",
+    "--disable-component-update",
+    "--lang=zh-CN"
+  ],
+  "linuxLegacyExtraFlags": [
+    "--ozone-platform=x11"
+  ],
+  "routes": [
+    "/browser/list",
+    "/kernels"
+  ],
+  "runs": [
+    {
+      "pair": 1,
+      "platform": "linux",
+      "variant": "legacy",
+      "initialPage": "profiles",
+      "pages": {},
+      "cleanupErrors": [
+        "graceful host close unconfirmed: RuntimeError"
+      ],
+      "workspaceRetained": true,
+      "lastStage": "launch",
+      "error": "RuntimeError: owned X11 application window and AT-SPI frame unavailable",
+      "nativeDiagnosticClasses": [
+        "native desktop reported D-Bus connection failure"
+      ],
+      "returncode": -9,
+      "remainingObservedChildren": 0
+    }
+  ],
+  "cleanupErrors": [],
+  "limitations": [
+    "Empty synthetic data only; no browser profile launches, kernel fetch, proxy, external API, automation or user data.",
+    "Pinned legacy Workbench and incomplete preview have different feature coverage and default routes.",
+    "Initial-ready medians refer to different default pages and are not a comparable startup speed claim.",
+    "Launch-to-profile-ready includes navigation and native accessibility/geometry/pixel observation costs; kernel metric includes preceding profile idle measurement.",
+    "Working set is sum of observed RSS and can double count shared pages; not system-wide RAM freed.",
+    "Kernel-page transition timing and idle samples only; no workload throughput, long-run leak guarantee or performance parity.",
+    "Only descendants tied to observed process identities; detached/broker-owned processes or births/deaths between polls can be missed.",
+    "Ownership and counter failures, identity churn or missing engine children invalidate paired comparisons.",
+    "Process startup is fresh private data, not a flushed OS cache. Alternating order only mitigates warm-cache bias.",
+    "Native run proves only the recorded platform/versions/viewport, not other operating systems or whole-project speed.",
+    "Linux uses default native app sandboxes; any sandbox-denial is a failed gate, never retried with a weakened sandbox."
+  ],
+  "guestLoopbackPreflight": "passed",
+  "artifacts": {
+    "legacy": {
+      "commit": "229d6b4c08a5bb81076f5db9eed0b0a7a3cd207d",
+      "appVersion": "1.0.0",
+      "electronVersion": "43.8.8",
+      "executableSha256": "5208569307e467d91ed7f9eb3c571a8f7af211f62bdfbbe230a57df63276bd9f",
+      "build": "pinned default Workbench",
+      "nativeDocumentTitle": "OpenBrowser 工作台"
+    },
+    "wails": {
+      "commit": "f78f5b8e6c9c5d0b702e5e99a22478499179816c",
+      "executableSha256": "bc48f57066a3cbb3e57365d0f9d49da6af9b9442fc6b4954dada4d44e5137d7f",
+      "fixtureSha256": "f7827e0073db46341c6651d0b4f40f8cf0d05c1bfdbd748e79eefb9637dfc2e6",
+      "build": "desktop,production"
+    }
+  },
+  "error": "RuntimeError: workspace/child cleanup not confirmed; stopped before next run",
+  "summary": {
+    "requestedPairs": 3,
+    "variants": {
+      "legacy": {
+        "attempted": 1,
+        "withoutRunOrCleanupError": 0,
+        "initialVisibleReadyMsMedian": null
+      },
+      "wails": {
+        "attempted": 0,
+        "withoutRunOrCleanupError": 0,
+        "initialVisibleReadyMsMedian": null
+      }
+    },
+    "pages": {
+      "profiles": {
+        "eligiblePairs": [],
+        "comparison": null,
+        "reason": "requires at least three pairs and all requested runs fully observed and gracefully cleaned"
+      },
+      "kernels": {
+        "eligiblePairs": [],
+        "comparison": null,
+        "reason": "requires at least three pairs and all requested runs fully observed and gracefully cleaned"
+      }
+    }
+  },
+  "ci": {
+    "runner": "github-hosted",
+    "runnerImage": "ubuntu22",
+    "runnerImageVersion": "20261213.390.1",
+    "requestedRunnerImage": "ubuntu-22.04",
+    "previewRequestedCommit": "f78f5b8e6c9c5d0b702e5e99a22478499179816c",
+    "legacyRequestedCommit": "229d6b4c08a5bb81076f5db9eed0b0a7a3cd207d",
+    "gates": {
+      "runner_gate": "success",
+      "preview_checkout": "success",
+      "legacy_checkout": "success",
+      "revisions": "success",
+      "node_setup": "success",
+      "go_setup": "success",
+      "prerequisites": "success",
+      "offline_tests": "success",
+      "legacy_build": "success",
+      "bindings": "success",
+      "frontend": "success",
+      "preview_build": "success",
+      "native_gate": "failure",
+      "jammy_userns": "success"
+    }
+  }
+}
