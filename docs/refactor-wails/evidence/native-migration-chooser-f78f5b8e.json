@@ -1,0 +1,150 @@
+{
+  "schema": "ob-native-group-migration-v1",
+  "commit": "f78f5b8e6c9c5d0b702e5e99a22478499179816c",
+  "status": "succeeded",
+  "phases": [
+    {
+      "name": "native_prerequisites",
+      "passed": true,
+      "durationMs": 350
+    },
+    {
+      "name": "synthetic_snapshot_and_stage",
+      "passed": true,
+      "durationMs": 67
+    },
+    {
+      "name": "initial_empty_preview",
+      "passed": true,
+      "durationMs": 3195
+    },
+    {
+      "name": "native_snapshot_chooser_and_review",
+      "passed": true,
+      "durationMs": 4599
+    },
+    {
+      "name": "native_stage_chooser_and_review",
+      "passed": true,
+      "durationMs": 4393
+    },
+    {
+      "name": "explicit_group_consent_and_readback",
+      "passed": true,
+      "durationMs": 543
+    },
+    {
+      "name": "actual_group_and_profile_pages",
+      "passed": true,
+      "durationMs": 404
+    },
+    {
+      "name": "first_orderly_shutdown_and_store_proof",
+      "passed": true,
+      "durationMs": 283
+    },
+    {
+      "name": "native_reopen_same_private_config",
+      "passed": true,
+      "durationMs": 1458
+    },
+    {
+      "name": "reopened_group_and_profile_pages",
+      "passed": true,
+      "durationMs": 464
+    },
+    {
+      "name": "second_orderly_shutdown_and_source_proof",
+      "passed": true,
+      "durationMs": 224
+    }
+  ],
+  "scope": "real production Wails/GTK chooser and accessible controls; synthetic SQLite and private preview configuration only",
+  "limits": [
+    "Two synthetic group names, one Ubuntu Linux x64 runtime, zh-CN light theme.",
+    "No original user data, full legacy migration, credentials, browser launch, other OS or power-loss claims.",
+    "Private X11/DBus/HOME; no external navigation. Network namespace not asserted."
+  ],
+  "appSha256": "0e61d97832fb3ba81ed1591afc1c460024338805c01be365512bbc71bc9b126b",
+  "fixtureSha256": "27fe4648ca27409871a9fe93a4f258d223820dce82c4f3d44fd3f4c56e98b911",
+  "cliSha256": "29f2e6cfb6f5b15cfe1a024834bfb6103048325fa65140d33a2cab5f15c110b8",
+  "sourceSHA256": "c518dcfc63eb068759a6b3cdfd310bc43fc7e35aea76a83e3512fa2b16e3abad",
+  "planSHA256": "6d8abcba19f9e2da432afc65b883e537689171dc781def371f820f7e9c78724f",
+  "manifestSHA256": "781816afa9af61d20120c7f866f160e4952f1636c8147abb609a4a87bdaa9859",
+  "reviewedGroupCount": 2,
+  "syntheticSourceFileCount": 3,
+  "chooserSelectionProofs": [
+    {
+      "title": "Select a verified offline SQLite snapshot directory",
+      "observations": 5,
+      "sameOwnedModal": true,
+      "activeWindowMatches": true,
+      "homeSelected": true,
+      "filesTableFound": true,
+      "nameColumnFound": true,
+      "parentMarkerFound": true,
+      "snapshotRowFound": true,
+      "stageRowFound": true,
+      "sourceRowFound": true,
+      "targetRowProven": true,
+      "selectedCount": 1,
+      "exactSelectionReadback": true,
+      "exactNativeEntryReadback": true,
+      "entryBoundBeforeSelection": true,
+      "sameEntryReadback": true,
+      "entryFocusedReadback": true,
+      "entryMode": "target_slash",
+      "showLocationFound": true,
+      "showLocationAttempted": true,
+      "selectionAttempted": true,
+      "acceptAttempted": true,
+      "selectionAttempts": 1,
+      "acceptAttempts": 1,
+      "modalClosed": true,
+      "sourceUnchangedAtClosure": true,
+      "openControlFound": true,
+      "openShowing": true,
+      "openEnabled": true,
+      "openActionCount": 1
+    },
+    {
+      "title": "Select a private reviewed group metadata staging directory",
+      "observations": 5,
+      "sameOwnedModal": true,
+      "activeWindowMatches": true,
+      "homeSelected": true,
+      "filesTableFound": true,
+      "nameColumnFound": true,
+      "parentMarkerFound": true,
+      "snapshotRowFound": true,
+      "stageRowFound": true,
+      "sourceRowFound": true,
+      "targetRowProven": true,
+      "selectedCount": 1,
+      "exactSelectionReadback": true,
+      "exactNativeEntryReadback": true,
+      "entryBoundBeforeSelection": true,
+      "sameEntryReadback": true,
+      "entryFocusedReadback": true,
+      "entryMode": "target_slash",
+      "showLocationFound": true,
+      "showLocationAttempted": true,
+      "selectionAttempted": true,
+      "acceptAttempted": true,
+      "selectionAttempts": 1,
+      "acceptAttempts": 1,
+      "modalClosed": true,
+      "sourceUnchangedAtClosure": true,
+      "openControlFound": true,
+      "openShowing": true,
+      "openEnabled": true,
+      "openActionCount": 1
+    }
+  ],
+  "nativeReadbackConfirmed": true,
+  "firstStoreSHA256": "c8de2fb3aeb9c263d1416283f5b58f8036e2d89fc1883c84e74df51c6a5d5319",
+  "reopenedStoreSHA256": "c8de2fb3aeb9c263d1416283f5b58f8036e2d89fc1883c84e74df51c6a5d5319",
+  "sourceFilesUnchanged": true,
+  "verifiedGroups": 2,
+  "verifiedProfiles": 0
+}

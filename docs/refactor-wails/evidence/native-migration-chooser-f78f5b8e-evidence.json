@@ -1,0 +1,125 @@
+{
+  "schema": "ob-native-group-migration-evidence-v1",
+  "commit": "f78f5b8e6c9c5d0b702e5e99a22478499179816c",
+  "runId": 53195513701,
+  "jobId": 164730488862,
+  "artifactId": 18422874799,
+  "runURL": "https://github.com/zhu748/OpenBrowser/actions/runs/53195513701",
+  "jobURL": "https://github.com/zhu748/OpenBrowser/actions/runs/53195513701/job/164730488862",
+  "artifactURL": "https://github.com/zhu748/OpenBrowser/actions/runs/53195513701/artifacts/18422874799",
+  "artifactZipBytes": 1564,
+  "artifactZipSHA256": "b2313c85eb286690d21d842197fab4bde4e65a35b8e81cc562d1b52bcadd64cc",
+  "receiptMember": "report.json",
+  "receiptFile": "native-migration-chooser-f78f5b8e.json",
+  "receiptSHA256": "5eeb83468503dda54ee4250f9f920af7f98b62ae277f36d55bdc1f195bf06e19",
+  "receiptBytes": 4755,
+  "status": "succeeded",
+  "workflowConclusion": "success",
+  "verifiedGroups": 2,
+  "verifiedProfiles": 0,
+  "nativeReadbackConfirmed": true,
+  "sourceFilesUnchanged": true,
+  "syntheticSourceFileCount": 3,
+  "sourceSHA256": "c518dcfc63eb068759a6b3cdfd310bc43fc7e35aea76a83e3512fa2b16e3abad",
+  "planSHA256": "6d8abcba19f9e2da432afc65b883e537689171dc781def371f820f7e9c78724f",
+  "manifestSHA256": "781816afa9af61d20120c7f866f160e4952f1636c8147abb609a4a87bdaa9859",
+  "firstStoreSHA256": "c8de2fb3aeb9c263d1416283f5b58f8036e2d89fc1883c84e74df51c6a5d5319",
+  "reopenedStoreSHA256": "c8de2fb3aeb9c263d1416283f5b58f8036e2d89fc1883c84e74df51c6a5d5319",
+  "passedPhases": [
+    {
+      "name": "native_prerequisites",
+      "passed": true,
+      "durationMs": 350
+    },
+    {
+      "name": "synthetic_snapshot_and_stage",
+      "passed": true,
+      "durationMs": 67
+    },
+    {
+      "name": "initial_empty_preview",
+      "passed": true,
+      "durationMs": 3195
+    },
+    {
+      "name": "native_snapshot_chooser_and_review",
+      "passed": true,
+      "durationMs": 4599
+    },
+    {
+      "name": "native_stage_chooser_and_review",
+      "passed": true,
+      "durationMs": 4393
+    },
+    {
+      "name": "explicit_group_consent_and_readback",
+      "passed": true,
+      "durationMs": 543
+    },
+    {
+      "name": "actual_group_and_profile_pages",
+      "passed": true,
+      "durationMs": 404
+    },
+    {
+      "name": "first_orderly_shutdown_and_store_proof",
+      "passed": true,
+      "durationMs": 283
+    },
+    {
+      "name": "native_reopen_same_private_config",
+      "passed": true,
+      "durationMs": 1458
+    },
+    {
+      "name": "reopened_group_and_profile_pages",
+      "passed": true,
+      "durationMs": 464
+    },
+    {
+      "name": "second_orderly_shutdown_and_source_proof",
+      "passed": true,
+      "durationMs": 224
+    }
+  ],
+  "chooserSelectionProofs": [
+    {
+      "title": "Select a verified offline SQLite snapshot directory",
+      "entryMode": "target_slash",
+      "observations": 5,
+      "selectionAttempts": 1,
+      "acceptAttempts": 1,
+      "selectedCount": 1,
+      "exactSelectionReadback": true,
+      "exactNativeEntryReadback": true,
+      "sameEntryReadback": true,
+      "openEnabled": true,
+      "modalClosed": true,
+      "sourceUnchangedAtClosure": true
+    },
+    {
+      "title": "Select a private reviewed group metadata staging directory",
+      "entryMode": "target_slash",
+      "observations": 5,
+      "selectionAttempts": 1,
+      "acceptAttempts": 1,
+      "selectedCount": 1,
+      "exactSelectionReadback": true,
+      "exactNativeEntryReadback": true,
+      "sameEntryReadback": true,
+      "openEnabled": true,
+      "modalClosed": true,
+      "sourceUnchangedAtClosure": true
+    }
+  ],
+  "historicalIncompleteEvidence": [
+    "native-migration-chooser-88765b88-evidence.json",
+    "native-migration-chooser-76f4842d-evidence.json"
+  ],
+  "interpretation": "Actual production Wails/GTK chooser completed both native folder selections and distinct single Open actions. The fixed trailing slash form was observed in both exact bound location entries, confirming documented native behavior in this run (not establishing the prior raw value). The native UI explicitly applied two reviewed group names only; independent production readback and identical store bytes after normal exit and same-configuration reopening were verified, with zero profiles and unchanged three synthetic source files. This is distinct from the unrelated seeded-pagination workflow and does not prove single-profile metadata import.",
+  "limits": [
+    "Two synthetic group names, one Ubuntu Linux x64 runtime, zh-CN light theme.",
+    "No original user data, full legacy migration, credentials, browser launch, other OS or power-loss claims.",
+    "Private X11/DBus/HOME; no external navigation. Network namespace not asserted."
+  ]
+}
