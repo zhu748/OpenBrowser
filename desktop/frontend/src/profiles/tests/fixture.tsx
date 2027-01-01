@@ -1,0 +1,12 @@
+import {createRoot} from 'react-dom/client';
+import {ProfileGroupPage,type ProfileGroupPageProps} from '../ProfileGroupPage';
+import css from '../profiles.css?inline';
+const host=document.getElementById('app')!;
+host.dataset.theme='dark';
+const root=host.attachShadow({mode:'open'});
+const style=document.createElement('style');
+style.textContent=css;
+const mount=document.createElement('div');
+root.append(style,mount);
+const react=createRoot(mount);
+Object.assign(window,{renderProfileFixture:(props:ProfileGroupPageProps)=>react.render(<ProfileGroupPage {...props}/>),unmountProfileFixture:()=>react.unmount()});

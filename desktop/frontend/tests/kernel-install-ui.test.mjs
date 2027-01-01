@@ -1,0 +1,106 @@
+/** Run after npm run build. The real entry point uses only test-injected Wails DTOs here. */
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {setTimeout as delay} from 'node:timers/promises';
+import {JSDOM} from 'jsdom';
+const html=await fs.readFile('dist/index.html','utf8');
+const d=new JSDOM(html);
+const js=await fs.readFile(path.join('dist',d.window.document.querySelector('script[type=module]').getAttribute('src')),'utf8'); d.window.close();
+const sha='a'.repeat(64), kernel='fingerprint-chromium';
+const row=(tag='150.0.1.0',prerelease=false)=>({kernel,tag,publishedAt:'2026-12-01T12:00:00Z',prerelease,asset:{id:1,name:'build.zip',url:'https://example.invalid/test-only',size:1048576,sha256:sha,format:'zip'}});
+const history=(tag,state)=>({kernel,tag,state,sha256:'b'.repeat(64),error:'/private/sensitive-path'});
+const status=(v,state,received=0,id='c'.repeat(32))=>({id,kernel:v.kernel,tag:v.tag,state,received,total:v.asset.size,error:'/private/job-error'});
+async function until(fn){for(let i=0;i<400;i++){if(fn())return;await delay(10)}assert.fail('Expected state missing')}
+async function open(t,binding){
+  const dom=new JSDOM(html,{runScripts:'outside-only',pretendToBeVisual:true,url:'https://fixture.invalid'});
+  const w=dom.window;w.matchMedia=()=>({matches:false,addEventListener(){},removeEventListener(){}});
+  Object.defineProperty(w.navigator,'language',{value:'en-US'});w.go={main:{App:binding}};w.eval(js);
+  const root=w.document.getElementById('app').shadowRoot;
+  t.after(()=>dom.window.close()); // test ends only after a terminal task (no lingering polling)
+  await until(()=>root.querySelector('#kernel-title'));
+  return {root,find:(q)=>root.querySelector(q),button:(name)=>[...root.querySelectorAll('button')].find(b=>b.textContent.trim()===name),
+    choose:(e,value)=>{e.value=value;e.dispatchEvent(new w.Event('change',{bubbles:true}));}};
+}
+test('Inventory retains historical versions and distinguishes verified, corrupt, unverified and unknown',async t=>{
+  const u=await open(t,{ListKernelVersions:async()=>[],ListInstalledKernels:async()=>[history('1','verified'),history('2','corrupt'),history('3','unverified'),history('4','new-state'),{kernel:'',tag:'',sha256:'',state:'unverified',error:'/private/sensitive-path'},{kernel,tag:'',sha256:sha,state:'corrupt'}],BeginKernelInstall(){throw Error('Unexpected')},GetKernelInstallStatus(){throw Error('Unexpected')},CancelKernelInstall(){throw Error('Unexpected')}});
+  await until(()=>u.root.querySelectorAll('.km-row').length===6);
+  assert.equal(u.find('.km-summary-number').textContent,'1');
+  assert.match(u.find('.km-list').textContent,/Verified.*Integrity error.*Unverified.*Status unavailable/);
+  assert.doesNotMatch(u.root.innerHTML,/private\/sensitive-path/);
+});
+test('Beta requires confirmation; status survives tab navigation; cancel then explicit resume refreshes inventory',async t=>{
+  const v=row('150.0.1.0',true),calls=[],inventory=[];
+  let stage='downloading', id=1, inventories=0, pendingPoll;
+  const u=await open(t,{ListKernelVersions:async()=>[v],ListInstalledKernels:async()=>{inventories++;return inventory},BeginKernelInstall:async(...args)=>{
+    calls.push(args);
+    const jobID=String(id++).padStart(32,'a');
+    if(calls.length===2){stage='installed';inventory.push({kernel,tag:v.tag,sha256:sha,state:'verified'});return status(v,'installed',v.asset.size,jobID);}
+    stage='downloading';return status(v,'downloading',v.asset.size/2,jobID);
+  },GetKernelInstallStatus:async(jobID)=>{
+    if(stage==='cancelling'){stage='cancelled';return status(v,'cancelled',1,jobID);}
+    return new Promise(resolve=>{pendingPoll=()=>resolve(status(v,'downloading',v.asset.size-1,jobID));});
+  },CancelKernelInstall:async(jobID)=>{stage='cancelling';return status(v,'cancelling',v.asset.size/2,jobID);}});
+  u.button('Get available versions').click();
+  await until(()=>u.find('#km-version-select').options.length===2);
+  assert.equal(u.find('#km-version-select').value,'');
+  u.choose(u.find('#km-version-select'),v.tag);
+  await until(()=>!u.button('Install selected version').disabled);
+  u.button('Install selected version').click();
+  await until(()=>u.button('Confirm prerelease installation'));
+  assert.equal(calls.length,0);
+  u.button('Confirm prerelease installation').click();
+  await until(()=>u.find('[role=progressbar]'));
+  assert.deepEqual(calls[0],[kernel,v.tag,sha,true]);
+  assert.equal(u.find('[role=progressbar]').getAttribute('aria-valuenow'),'50');
+  u.button('Profiles').click();await until(()=>u.find('.preview-panel').hidden);
+  u.button('Kernels').click();await until(()=>!u.find('.preview-panel').hidden&&u.button('Cancel download'));
+  await until(()=>pendingPoll);
+  u.button('Cancel download').click();
+  await until(()=>u.button('Resume download'));
+  // A stale pre-cancellation response must not revert a terminal cancel.
+  pendingPoll();await delay(30);
+  assert.equal(u.find('[role=progressbar]'),null);
+  assert.match(u.find('.km-banner').textContent,/Cancelled/);
+  u.button('Resume download').click();
+  await until(()=>u.button('Confirm prerelease installation'));
+  assert.equal(calls.length,1);u.button('Confirm prerelease installation').click();
+  await until(()=>u.find('.km-list')?.textContent.includes(v.tag));
+  assert.deepEqual(calls[1],[kernel,v.tag,sha,true]);assert(u.button('Installed').disabled);
+  assert(inventories>=3);
+});
+test('Published but unconfirmed remains a distinct terminal warning and blocks automatic repeat',async t=>{
+  const v=row(),calls=[];let reads=0;
+  const u=await open(t,{ListKernelVersions:async()=>[v],ListInstalledKernels:async()=>{reads++;return []},BeginKernelInstall:async(...args)=>{calls.push(args);return status(v,'published_unconfirmed',v.asset.size)},
+    GetKernelInstallStatus(){throw Error('Unexpected terminal poll')},CancelKernelInstall(){throw Error('Unexpected terminal cancel')}});
+  u.button('Get available versions').click();await until(()=>!u.button('Install selected version').disabled);
+  u.button('Install selected version').click();
+  await until(()=>u.find('.km-banner')?.textContent.includes('disk durability is unconfirmed'));
+  assert.deepEqual(calls,[[kernel,v.tag,sha,false]]);
+  assert(u.button('Status unavailable').disabled);
+  assert(reads>=2);assert.doesNotMatch(u.root.innerHTML,/private\/job-error/);
+});
+test('Unknown progress or a failed begin never triggers another automatic begin',async t=>{
+  const v=row();let starts=0,polls=0,cancels=0;
+  const u=await open(t,{ListKernelVersions:async()=>[v],ListInstalledKernels:async()=>[],BeginKernelInstall:async()=>{starts++;if(starts===2)throw Error('/private/job-error');return status(v,'downloading')},
+      GetKernelInstallStatus:async()=>{polls++;return status(v,'unexpected')},CancelKernelInstall:async()=>{cancels++;return status(v,'cancelled',0)}});
+  u.button('Get available versions').click();await until(()=>!u.button('Install selected version').disabled);
+  u.button('Install selected version').click();await until(()=>u.root.textContent.includes('Installation state unavailable'));
+  assert.equal(starts,1);assert(polls>=1);assert(u.button('Install selected version').disabled);
+  u.button('Cancel download').click();await until(()=>u.button('Resume download'));
+  assert.equal(cancels,1);u.button('Resume download').click();await until(()=>u.root.textContent.includes('Could not confirm whether installation started'));
+  assert.equal(starts,2);assert.doesNotMatch(u.root.innerHTML,/private\/job-error/);
+});
+
+test('Terminal installation refresh is not replaced by a late initial verification',async t=>{
+  const v=row();let firstResolve,reads=0;
+  const u=await open(t,{ListKernelVersions:async()=>[v],ListInstalledKernels:()=>{reads++;return reads===1?new Promise(r=>firstResolve=r):Promise.resolve([{kernel,tag:v.tag,sha256:sha,state:'verified'}]);},
+    BeginKernelInstall:async()=>status(v,'installed',v.asset.size),GetKernelInstallStatus(){throw Error('Unexpected terminal poll')},CancelKernelInstall(){throw Error('Unexpected terminal cancel')}});
+  await until(()=>firstResolve);
+  u.button('Get available versions').click();await until(()=>!u.button('Install selected version').disabled);
+  u.button('Install selected version').click();
+  await until(()=>u.find('.km-list')?.textContent.includes(v.tag));
+  firstResolve([]);await delay(30);
+  assert.match(u.find('.km-list').textContent,/Verified/);assert.equal(reads,2);
+});

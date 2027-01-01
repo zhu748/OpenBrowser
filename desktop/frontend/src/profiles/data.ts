@@ -1,0 +1,55 @@
+export type ProfileBinding = {
+  ListProfiles(): Promise<unknown>;
+  ListGroups(): Promise<unknown>;
+};
+export type Group = {id:string; name:string; revision:number};
+export type Profile = {id:string; name:string; groupId:string; family:'chromium'|'firefox'; version:string; revision:number};
+export type Snapshot = {profiles:Profile[]; groups:Group[]};
+export const maxRows = 10000;
+const idPattern = /^[0-9a-f]{32}$/;
+const versionPattern = /^[a-zA-Z0-9][a-zA-Z0-9._+-]{0,119}$/;
+const rec = (x:unknown):x is Record<string,unknown> => typeof x==='object' && x!==null;
+const validID=(x:unknown):x is string => typeof x==='string' && idPattern.test(x);
+const validName=(x:unknown):x is string => typeof x==='string' && x.trim().length>0 && Array.from(x).length<=100 && !/\p{Cc}/u.test(x);
+const validRevision=(x:unknown):x is number => typeof x==='number' && Number.isSafeInteger(x) && x>0;
+function group(x:unknown):Group {
+  if (!rec(x)||!validID(x.id)||!validName(x.name)||!validRevision(x.revision)) throw new Error('Invalid group list');
+  return {id:x.id,name:x.name,revision:x.revision};
+}
+function profile(x:unknown):Profile {
+  if (!rec(x)||!validID(x.id)||!validName(x.name)||!validRevision(x.revision)
+      ||!(x.groupId===''||validID(x.groupId))||(x.family!=='chromium'&&x.family!=='firefox')
+      ||typeof x.version!=='string'||!versionPattern.test(x.version)||!/[0-9]/.test(x.version)||x.version.includes('..')) throw new Error('Invalid profile list');
+  // Deliberately project the DTO: never retain dataDirId, path or any other backend-only metadata.
+  return {id:x.id,name:x.name,revision:x.revision,groupId:x.groupId,family:x.family,version:x.version};
+}
+function rows<T extends {id:string}>(raw:unknown,parse:(x:unknown)=>T):T[] {
+  if (raw===null) return [];
+  if (!Array.isArray(raw)||raw.length>maxRows) throw new Error('Invalid desktop list');
+  const result = raw.map(parse);
+  if (new Set(result.map(row=>row.id)).size!==result.length) throw new Error('Duplicate desktop list entries');
+  return result;
+}
+export function hasProfileBinding(binding:ProfileBinding|undefined):binding is ProfileBinding {
+  return typeof binding?.ListProfiles==='function' && typeof binding?.ListGroups==='function';
+}
+export async function readSnapshot(binding:ProfileBinding|undefined):Promise<Snapshot> {
+  if(!hasProfileBinding(binding)) throw new Error('Missing desktop list binding');
+  const [p,g] = await Promise.all([binding.ListProfiles(),binding.ListGroups()]);
+  // A failed or malformed response must not publish a misleading partial inventory.
+  return {profiles:rows(p,profile),groups:rows(g,group)};
+}
+export function searchProfiles(snapshot:Snapshot, query:string, groupId:string|null):Profile[] {
+  const term=query.trim().toLocaleLowerCase();
+  return snapshot.profiles.filter(row=>(groupId===null||row.groupId===groupId) &&
+    (!term||row.name.toLocaleLowerCase().includes(term)));
+}
+export function searchGroups(snapshot:Snapshot,query:string):Group[] {
+  const term=query.trim().toLocaleLowerCase();
+  return snapshot.groups.filter(row=>!term||row.name.toLocaleLowerCase().includes(term));
+}
+export function countByGroup(profiles:Profile[]):Map<string,number> {
+  const counts=new Map<string,number>();
+  for(const row of profiles)counts.set(row.groupId,(counts.get(row.groupId)??0)+1);
+  return counts;
+}
