@@ -17,15 +17,41 @@ func TestKernelReferencesExistingTrustedStores(t *testing.T) {
 	fixture := &capabilityInventoryFixture{check: func(_ context.Context, r kernels.InstallRef) (kernels.Installed, error) {
 		return syntheticCapabilityInstalled(r, tag, strings.Repeat("b", 64)), nil
 	}}
+	// Register the temp root before the app shutdown hook. Cleanup is LIFO;
+	// Windows must release the real store/lock handles before TempDir removal.
+	root := filepath.Join(t.TempDir(), "profiles")
+	created := false
+	t.Cleanup(func() {
+		if !created {
+			return
+		}
+		reopened, err := profiledb.Open(root)
+		if err != nil {
+			t.Errorf("profile lock was not released on app shutdown: %v", err)
+			return
+		}
+		defer func() {
+			if err := reopened.Close(); err != nil {
+				t.Error("close reopened fixture:", err)
+			}
+		}()
+		if !t.Failed() {
+			counts, err := reopened.CountKernelReferences(context.Background(), profiledb.KernelPin{Family: profiledb.Chromium, Version: tag, KernelDigest: digest})
+			if err != nil || counts != (profiledb.KernelReferences{Active: 1, Archived: 1}) {
+				t.Errorf("reopen lost reference counts: %+v, %v", counts, err)
+			}
+		}
+	})
 	a := capabilitiesAppFixture(t, fixture)
 	if got := a.GetPreviewKernelReferences(string(ref.Kernel), tag, digest); got.Status != "unavailable" || got.Counts != nil || len(fixture.calls) != 0 || a.profiles.store != nil {
 		t.Fatal(got)
 	}
-	db, e := profiledb.Open(filepath.Join(t.TempDir(), "profiles"))
+	db, e := profiledb.Open(root)
 	if e != nil {
 		t.Fatal(e)
 	}
 	a.profiles.store = db
+	created = true
 	for i := 0; i < 2; i++ {
 		p, e := db.CreateProfile(profiledb.ProfileDraft{Name: "Synthetic", Family: profiledb.Chromium, Version: tag, KernelDigest: digest})
 		if e != nil {
