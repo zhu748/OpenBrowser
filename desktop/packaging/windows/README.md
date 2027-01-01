@@ -45,10 +45,19 @@ dependencies and source verified by the existing migration workflow. Build
 the frontend and preview executable, and retain the existing process window
 startup/close step **before** packaging. Run the following PowerShell 7 steps
 after that successful gate; a build without native smoke validation is not
-sufficient. Use the runner-provided official NSIS compiler (look in
-`C:\Program Files (x86)\NSIS\makensis.exe` if not on PATH). If unavailable,
-provision an approved official NSIS installation in the disposable runner;
-do not silently replace it with another installer generator.
+sufficient. On a fresh GitHub-hosted Windows runner use the included pinned NSIS
+provisioner, even if another version is preinstalled. It downloads the
+[official NSIS 3.11 portable ZIP](https://sourceforge.net/projects/nsis/files/NSIS%203/3.11/nsis-3.11.zip/download)
+from the project's SourceForge HTTPS download service, permits HTTPS-only
+redirects to official mirrors, checks the release-published SHA-256
+`c7d27f780ddb6cffb4730138cd1591e841f4b7edb155856901cdf5f214394fa1`
+and exact archive size before extraction, checks the extracted launcher
+and compiler hashes, and asserts `v3.11`. No NSIS installer, elevation,
+package manager, global PATH change, registry write or fallback provider
+is involved. Tool files stay under `RUNNER_TEMP`. The provisioner refuses
+non-Windows, non-GitHub-hosted or non-CI invocation. Capture the launcher
+path and use it explicitly in the same PowerShell step so the process-scoped
+NSISDIR points to the pinned tree.
 
 ```pwsh
 # Existing migration build (from desktop):
@@ -58,8 +67,9 @@ do not silently replace it with another installer generator.
 # existing native window launch/close gate above this step
 $testedHash = (Get-FileHash -Algorithm SHA256 -LiteralPath OpenBrowser-preview.exe).Hash
 $packageDir = Join-Path $env:RUNNER_TEMP 'openbrowser-preview-installer'
+$nsis = & ./packaging/windows/Provision-PreviewNsis.ps1
 ./packaging/windows/Build-PreviewInstaller.ps1 -InputExe ./OpenBrowser-preview.exe `
-   -ExpectedSha256 $testedHash -OutputDirectory $packageDir
+   -ExpectedSha256 $testedHash -OutputDirectory $packageDir -MakeNsis $nsis
 # Set a CI step timeout (e.g. 5 minutes).
 ./packaging/windows/Test-PreviewInstaller.ps1 -OutputDirectory $packageDir
 ```
@@ -83,7 +93,7 @@ cleanup target.
 The build script accepts PowerShell 7 on Windows (official NSIS) or Linux
 (NSIS cross-compiler) with `-MakeNsis /absolute/path/to/makensis`. It verifies
 the input digest before and after private staging, checks PE machine and
-GUI subsystem, compiles with warnings treated as errors, writes an artifact
+GUI subsystem, compiles with warnings treated as errors and disables external compiler config files, writes an artifact
 and JSON digest provenance, and refuses overwrite. The Windows smoke is
 intentionally native-only and must not run on a user's own computer.
 

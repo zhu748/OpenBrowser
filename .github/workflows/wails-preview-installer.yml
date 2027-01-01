@@ -50,7 +50,8 @@ jobs:
         run: |
           $hash=(Get-FileHash -LiteralPath OpenBrowser-preview.exe -Algorithm SHA256).Hash
           $out=Join-Path $env:RUNNER_TEMP 'openbrowser-preview-installer'
-          ./packaging/windows/Build-PreviewInstaller.ps1 -InputExe ./OpenBrowser-preview.exe -ExpectedSha256 $hash -OutputDirectory $out
+          $nsis = & ./packaging/windows/Provision-PreviewNsis.ps1
+          ./packaging/windows/Build-PreviewInstaller.ps1 -InputExe ./OpenBrowser-preview.exe -ExpectedSha256 $hash -OutputDirectory $out -MakeNsis $nsis
       - name: Native installer, installed window and data-preserving uninstall smoke
         timeout-minutes: 5
         run: ./packaging/windows/Test-PreviewInstaller.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'openbrowser-preview-installer')

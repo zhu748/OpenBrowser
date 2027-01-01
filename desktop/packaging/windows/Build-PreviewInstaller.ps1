@@ -66,7 +66,7 @@ try {
     $prefix = if ($IsWindows) { '/' } else { '-' }
     $version = & $compiler.FullName "${prefix}VERSION"
     if ($LASTEXITCODE -ne 0) { throw 'Failed to identify NSIS version' }
-    & $compiler.FullName "${prefix}V3" "${prefix}WX" "${prefix}DPREVIEW_EXE=$stagedExe" "${prefix}DPREVIEW_SHA256=$expected" "${prefix}DOUTPUT_FILE=$stagedSetup" (Join-Path $PSScriptRoot 'preview.nsi')
+    & $compiler.FullName "${prefix}V3" "${prefix}WX" "${prefix}NOCONFIG" "${prefix}DPREVIEW_EXE=$stagedExe" "${prefix}DPREVIEW_SHA256=$expected" "${prefix}DOUTPUT_FILE=$stagedSetup" (Join-Path $PSScriptRoot 'preview.nsi')
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $stagedSetup -PathType Leaf)) { throw 'NSIS compilation failed' }
     $setupHash = (Get-FileHash -LiteralPath $stagedSetup -Algorithm SHA256).Hash.ToLowerInvariant()
     [ordered]@{
