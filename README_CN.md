@@ -25,7 +25,7 @@ OpenBrowser 是一款本地桌面指纹浏览器，用于管理多套互相隔�
 
 > 使用前请阅读 [免责声明](./DISCLAIMER.md)。OpenBrowser 不保证匿名、指纹唯一或对特定网站的兼容性。
 
-**想试这个重构分支？** [desktop/](desktop/) 才是 Wails + Go + React 预览，下面的 Electron 快速开始仍会启动旧版。可看[预览使用说明](docs/refactor-wails/USER-GUIDE.zh-CN.md)和[本轮改动及验收边界](docs/refactor-wails/RESUME-2027-01-01.zh-CN.md)。不要用预览覆盖生产安装或打开正在使用的数据目录。
+**想试这个重构分支？** [desktop/](desktop/) 才是 Wails + Go + React 预览，下面的 Electron 快速开始仍会启动旧版。日常预览数据会保存在独立的应用目录；只有验收脚本的合成资料是临时的。卸载不是清除预览数据。可看[预览使用说明](docs/refactor-wails/USER-GUIDE.zh-CN.md)和[本轮改动及验收边界](docs/refactor-wails/RESUME-2027-01-01.zh-CN.md)。不要用预览覆盖生产安装或打开正在使用的数据目录。
 
 ## 目录
 
