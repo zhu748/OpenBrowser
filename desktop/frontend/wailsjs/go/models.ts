@@ -838,6 +838,7 @@ export namespace main {
 	    kernelDigest: string;
 	    revision: number;
 	    favorite: boolean;
+	    remark: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new ProfileView(source);
@@ -853,6 +854,7 @@ export namespace main {
 	        this.kernelDigest = source["kernelDigest"];
 	        this.revision = source["revision"];
 	        this.favorite = source["favorite"];
+	        this.remark = source["remark"];
 	    }
 	}
 	export class PreviewVersionReceipt {

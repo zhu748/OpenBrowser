@@ -4,6 +4,8 @@ import {parseFavoriteResult,confirmedFavoriteObservation,knowsFavorites,canSetFa
 import {parseProfile} from '../data';
 import {saveDraft} from '../mutation';
 import {parseVersionReceipt} from '../versionData';
+import {validRemarkText} from '../remarkText';
+import {parseRemarkResult,confirmedRemarkObservation,canSetRemark,knowsRemarks} from '../remark';
 import css from '../profiles.css?inline';
 const host=document.getElementById('app')!;
 host.dataset.theme='dark';
@@ -13,4 +15,4 @@ style.textContent=css;
 const mount=document.createElement('div');
 root.append(style,mount);
 const react=createRoot(mount);
-Object.assign(window,{renderProfileFixture:(props:ProfileGroupPageProps)=>react.render(<ProfileGroupPage {...props}/>),unmountProfileFixture:()=>react.unmount(),favoriteModelFixture:{parseFavoriteResult,confirmedFavoriteObservation,knowsFavorites,canSetFavorite,parseProfile,saveDraft,parseVersionReceipt}});
+Object.assign(window,{renderProfileFixture:(props:ProfileGroupPageProps)=>react.render(<ProfileGroupPage {...props}/>),unmountProfileFixture:()=>react.unmount(),favoriteModelFixture:{parseFavoriteResult,confirmedFavoriteObservation,knowsFavorites,canSetFavorite,parseProfile,saveDraft,parseVersionReceipt},remarkModelFixture:{validRemarkText,parseRemarkResult,confirmedRemarkObservation,canSetRemark,knowsRemarks,parseProfile,parseFavoriteResult,saveDraft,parseVersionReceipt}});

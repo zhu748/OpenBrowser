@@ -14,7 +14,7 @@ export async function listVerifiedGenerations(binding:ProfileBinding|undefined):
   if(!binding?.ListInstalledKernels)throw new Error('Installed kernel service unavailable');
   return parseInventory(await binding.ListInstalledKernels()).filter((r):r is Generation=>r.state==='verified'&&r.kernel!==null&&!!r.tag&&!!r.sha256);
 }
-function result(raw:unknown,kind:DraftKind,draft:MutationDraft):Outcome{
+function result(raw:unknown,kind:DraftKind,draft:MutationDraft,binding:ProfileBinding):Outcome{
   if(typeof raw!=='object'||raw===null)throw new Error('Cannot confirm mutation result');
   const r=raw as Record<string,unknown>;
   if(typeof r.durabilityUncertain!=='boolean')throw new Error('Cannot confirm durability');
@@ -25,9 +25,9 @@ function result(raw:unknown,kind:DraftKind,draft:MutationDraft):Outcome{
   } else {
     const row=parseProfile(r.profile);
     if(row.name!==expected||row.groupId!==draft.groupId||(kind.row&&(
-      row.id!==kind.row.id||row.revision<=kind.row.revision||row.version!==kind.row.version||row.family!==kind.row.family||row.favorite!==kind.row.favorite||(kind.row.kernelDigest!==undefined&&row.kernelDigest!==kind.row.kernelDigest)
+      row.id!==kind.row.id||row.revision<=kind.row.revision||row.version!==kind.row.version||row.family!==kind.row.family||row.favorite!==kind.row.favorite||row.remark!==kind.row.remark||(kind.row.kernelDigest!==undefined&&row.kernelDigest!==kind.row.kernelDigest)
     )))throw new Error('Cannot confirm profile mutation');
-    if(!kind.row&&draft.generation&&(row.favorite===true||(row.kernelDigest!==undefined&&row.kernelDigest!==draft.generation.sha256)||row.version!==draft.generation.tag||row.family!==(draft.generation.kernel==='fingerprint-chromium'?'chromium':'firefox')))throw new Error('Cannot confirm profile generation');
+    if(!kind.row&&draft.generation&&(row.favorite===true||(typeof binding.SetPreviewProfileFavorite==='function'&&row.favorite!==false)||(row.remark!==undefined&&row.remark!=='')||(typeof binding.SetPreviewProfileRemark==='function'&&row.remark!=='')||(row.kernelDigest!==undefined&&row.kernelDigest!==draft.generation.sha256)||row.version!==draft.generation.tag||row.family!==(draft.generation.kernel==='fingerprint-chromium'?'chromium':'firefox')))throw new Error('Cannot confirm profile generation');
   }
   return r.durabilityUncertain?'uncertain':'saved';
 }
@@ -45,7 +45,7 @@ export async function saveDraft(binding:ProfileBinding|undefined,kind:DraftKind,
       if(!g||g.state!=='verified'||!g.tag||!/^[a-f0-9]{64}$/.test(g.sha256))return 'failed';
       raw=await binding.CreatePreviewProfile!(name,draft.groupId,g.kernel==='fingerprint-chromium'?'chromium':'firefox',g.tag,g.sha256);
     }
-    return result(raw,kind,draft);
+    return result(raw,kind,draft,binding);
   } catch(e){
     // Wails may reject with a string or Error. Match only a known public error,
     // not arbitrary backend diagnostic text (which may contain private paths).

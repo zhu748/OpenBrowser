@@ -134,6 +134,10 @@ export function SetPreviewProfileFavorite(arg1, arg2, arg3) {
   return window['go']['main']['App']['SetPreviewProfileFavorite'](arg1, arg2, arg3);
 }
 
+export function SetPreviewProfileRemark(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SetPreviewProfileRemark'](arg1, arg2, arg3);
+}
+
 export function StagePreviewProfileRollback(arg1, arg2, arg3, arg4, arg5, arg6) {
   return window['go']['main']['App']['StagePreviewProfileRollback'](arg1, arg2, arg3, arg4, arg5, arg6);
 }
