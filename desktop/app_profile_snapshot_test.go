@@ -159,11 +159,11 @@ func TestGetPreviewProfileSnapshotMetadataOnly(t *testing.T) {
 	}
 	var profileFields, groupFields []map[string]json.RawMessage
 	if e = json.Unmarshal(shape["profiles"], &profileFields); e != nil || len(profileFields) != 1 ||
-		len(profileFields[0]) != 11 || string(profileFields[0]["archived"]) != "false" || string(profileFields[0]["openBlankPage"]) != "false" ||
+		len(profileFields[0]) != 12 || string(profileFields[0]["previewNumber"]) != "1" || string(profileFields[0]["archived"]) != "false" || string(profileFields[0]["openBlankPage"]) != "false" ||
 		string(profileFields[0]["favorite"]) != "true" || string(profileFields[0]["remark"]) != `"Local display note"` {
 		t.Fatal("active DTO omitted explicit display/partition metadata", e)
 	}
-	for _, name := range []string{"id", "name", "groupId", "family", "version", "kernelDigest", "revision", "favorite", "remark", "archived", "openBlankPage"} {
+	for _, name := range []string{"id", "name", "groupId", "family", "version", "kernelDigest", "revision", "previewNumber", "favorite", "remark", "archived", "openBlankPage"} {
 		if _, ok := profileFields[0][name]; !ok {
 			t.Fatal("active DTO missing expected field", name)
 		}

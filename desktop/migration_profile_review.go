@@ -78,6 +78,7 @@ type MigrationProfileApplyResult struct {
 	PlanSHA256          string `json:"planSHA256"`
 	SourceRow           string `json:"sourceRow"`
 	TargetProfileID     string `json:"targetProfileId"`
+	PreviewNumber       uint64 `json:"previewNumber,omitempty"`
 	Status              string `json:"status"`
 	PreviouslyImported  bool   `json:"previouslyImported"`
 	ExactSource         bool   `json:"exactSource"`
@@ -230,7 +231,7 @@ func migrationProfileReceipt(r profiledb.ProfileImportResult, wantedSource, want
 	status := string(r.Status)
 	row, rowErr := strconv.ParseInt(r.SourceRow, 10, 64)
 	if !migrationProfileDigestPattern.MatchString(r.SourceSHA256) || !migrationProfileDigestPattern.MatchString(r.PlanSHA256) ||
-		!migrationProfileIDPattern.MatchString(r.TargetProfileID) || rowErr != nil || strconv.FormatInt(row, 10) != r.SourceRow {
+		!migrationProfileIDPattern.MatchString(r.TargetProfileID) || r.PreviewNumber > 1<<53-1 || rowErr != nil || strconv.FormatInt(row, 10) != r.SourceRow {
 		return MigrationProfileApplyResult{}, errMigrationProfileUnconfirmed
 	}
 	exact := r.SourceSHA256 == wantedSource && r.PlanSHA256 == wantedPlan && r.SourceRow == wantedRow
@@ -241,11 +242,11 @@ func migrationProfileReceipt(r profiledb.ProfileImportResult, wantedSource, want
 		if uncertain || status != "present_unchanged" && status != "modified" && status != "archived" && status != "missing" {
 			return MigrationProfileApplyResult{}, errMigrationProfileUnconfirmed
 		}
-	} else if status != "created" || !exact {
+	} else if status != "created" || !exact || r.PreviewNumber == 0 {
 		return MigrationProfileApplyResult{}, errMigrationProfileUnconfirmed
 	}
 	return MigrationProfileApplyResult{SourceSHA256: r.SourceSHA256, PlanSHA256: r.PlanSHA256, SourceRow: r.SourceRow,
-		TargetProfileID: r.TargetProfileID, Status: status, PreviouslyImported: r.PreviouslyImported,
+		TargetProfileID: r.TargetProfileID, PreviewNumber: r.PreviewNumber, Status: status, PreviouslyImported: r.PreviouslyImported,
 		ExactSource: r.ExactSource, DurabilityUncertain: uncertain}, nil
 }
 

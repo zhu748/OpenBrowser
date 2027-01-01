@@ -71,6 +71,8 @@ type Profile struct {
 	ProfileDraft
 	DataDirID string   `json:"dataDirId"`
 	Revision  Revision `json:"revision"`
+	// PreviewNumber is generated only by this store; zero means unknown legacy preview metadata.
+	PreviewNumber uint64 `json:"previewNumber,omitempty"`
 	// Favorite is local display metadata, never a browser setting or pin.
 	// Omission in existing schema-2 snapshots means false.
 	Favorite bool `json:"favorite,omitempty"`
@@ -98,6 +100,9 @@ type snapshot struct {
 	// Immutable deduplication and original receipt for explicitly reviewed
 	// imported metadata-only profiles; no original source ID or payload.
 	ProfileImports profileImportLedger `json:"profileImports,omitempty"`
+	// Monotone high-water mark for the new preview sequence, not an old
+	// profile number. Never reduced by edits, retirements or browser rollback.
+	PreviewNumberHighWater uint64 `json:"previewNumberHighWater,omitempty"`
 }
 
 func emptySnapshot() snapshot {
@@ -116,6 +121,7 @@ func (s snapshot) copy() snapshot {
 	}
 	n.GroupImports = copyGroupImports(s.GroupImports)
 	n.ProfileImports = copyProfileImports(s.ProfileImports)
+	n.PreviewNumberHighWater = s.PreviewNumberHighWater
 	return n
 }
 func validName(name string) bool {
@@ -182,5 +188,5 @@ func (s snapshot) validate() bool {
 		}
 		dirs[p.DataDirID] = true
 	}
-	return s.validateGroupImports() && s.validateProfileImports()
+	return s.validatePreviewNumbers() && s.validateGroupImports() && s.validateProfileImports()
 }

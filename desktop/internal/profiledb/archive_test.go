@@ -98,21 +98,24 @@ func TestArchiveAndRestorePreserveProfileAndDataAcrossReopen(t *testing.T) {
 	if got, e := s2.GetProfile(p.ID); e != nil || got != expected {
 		t.Fatal(got, e)
 	}
-	// Older strict binaries fail closed while a new archival field exists;
-	// they must not silently discard it and reactivate a profile.
+	// Strict decoders that understand all current non-archive fields but
+	// not the archive field must not silently reactivate a profile.
+	// Separately, genuinely older binaries also reject preview numbering.
 	type oldProfile struct {
 		ID string
 		ProfileDraft
-		DataDirID string
-		Revision  Revision
-		Favorite  bool
-		Remark    string
+		DataDirID     string
+		Revision      Revision
+		Favorite      bool
+		Remark        string
+		PreviewNumber uint64
 	}
 	type oldSnapshot struct {
-		Schema          int
-		Groups          map[string]Group
-		Profiles        map[string]oldProfile
-		RetiredDataDirs map[string]bool
+		Schema                 int
+		Groups                 map[string]Group
+		Profiles               map[string]oldProfile
+		RetiredDataDirs        map[string]bool
+		PreviewNumberHighWater uint64
 	}
 	oldDecode := func() error {
 		d := json.NewDecoder(bytes.NewReader(content(t, path)))

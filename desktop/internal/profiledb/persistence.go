@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -143,6 +144,7 @@ func uniqueJSONKeys(body []byte) bool {
 				k, e := d.Token()
 				name, ok := k.(string)
 				// encoding/json matches struct fields case-insensitively.
+				original := name
 				name = strings.ToLower(name)
 				if e != nil || !ok || keys[name] {
 					return false
@@ -151,7 +153,20 @@ func uniqueJSONKeys(body []byte) bool {
 				// Unlike an omitted legacy archive flag (false), an explicit
 				// null/malformed value is not permission to treat a profile
 				// as active. JSON's bool decoder otherwise accepts null.
-				if name == "archived" {
+				if name == "previewnumber" || name == "previewnumberhighwater" {
+					if name == "previewnumber" && original != "previewNumber" || name == "previewnumberhighwater" && original != "previewNumberHighWater" {
+						return false
+					}
+					value, e := d.Token()
+					n, ok := value.(json.Number)
+					if e != nil || !ok {
+						return false
+					}
+					parsed, e := strconv.ParseUint(n.String(), 10, 64)
+					if e != nil || parsed == 0 || parsed > maxRevisions || strconv.FormatUint(parsed, 10) != n.String() {
+						return false
+					}
+				} else if name == "archived" {
 					value, e := d.Token()
 					if _, ok := value.(bool); e != nil || !ok {
 						return false
@@ -201,7 +216,7 @@ func (s *Store) commitContext(ctx context.Context, next snapshot, validate func(
 	if e := ctx.Err(); e != nil {
 		return e
 	}
-	if !next.validate() {
+	if !next.validate() || !s.state.validPreviewNumberTransition(next) {
 		return ErrInvalid
 	}
 	if e := s.checkState(); e != nil {

@@ -50,6 +50,7 @@ type ProfileImportResult struct {
 	PlanSHA256         string              `json:"planSHA256"`
 	SourceRow          string              `json:"sourceRow"`
 	TargetProfileID    string              `json:"targetProfileID"`
+	PreviewNumber      uint64              `json:"previewNumber,omitempty"`
 	Status             ProfileImportStatus `json:"status"`
 	PreviouslyImported bool                `json:"previouslyImported"`
 	ExactSource        bool                `json:"exactSource"`
@@ -67,12 +68,17 @@ func (l *profileImportLedger) UnmarshalJSON(body []byte) error {
 	// Unknown, missing, null and case-variant keys are never normalized.
 	for key, raw := range entries {
 		var fields map[string]json.RawMessage
-		if e := json.Unmarshal(raw, &fields); e != nil || len(fields) != 9 {
+		if e := json.Unmarshal(raw, &fields); e != nil || (len(fields) != 9 && len(fields) != 10) {
 			return ErrCorrupt
 		}
 		for _, name := range []string{"sourceSHA256", "planSHA256", "sourceRow", "reviewSHA256", "targetTreeSHA256", "targetProfileID", "initialDataDirID", "initialDraftSHA256", "targetGroupRevision"} {
 			v, ok := fields[name]
 			if !ok || bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
+				return ErrCorrupt
+			}
+		}
+		if len(fields) == 10 {
+			if _, ok := fields["previewNumber"]; !ok {
 				return ErrCorrupt
 			}
 		}
@@ -96,6 +102,7 @@ type profileImportProof struct {
 	InitialDataDirID    string   `json:"initialDataDirID"`
 	InitialDraftSHA256  string   `json:"initialDraftSHA256"`
 	TargetGroupRevision Revision `json:"targetGroupRevision"`
+	PreviewNumber       uint64   `json:"previewNumber,omitempty"`
 }
 
 func validImportSource(key, source, plan, row string) bool {
@@ -110,7 +117,7 @@ func profileImportDraftSHA(d ProfileDraft) string {
 	return hex.EncodeToString(hash[:])
 }
 func profileImportProofFor(v ReviewedProfileImport, p Profile) profileImportProof {
-	return profileImportProof{SourceSHA256: v.SourceSHA256, PlanSHA256: v.PlanSHA256, SourceRow: v.SourceRow, ReviewSHA256: v.ReviewSHA256, TargetTreeSHA256: v.TargetTreeSHA256, TargetProfileID: p.ID, InitialDataDirID: p.DataDirID, InitialDraftSHA256: profileImportDraftSHA(p.ProfileDraft), TargetGroupRevision: v.TargetGroupRevision}
+	return profileImportProof{SourceSHA256: v.SourceSHA256, PlanSHA256: v.PlanSHA256, SourceRow: v.SourceRow, ReviewSHA256: v.ReviewSHA256, TargetTreeSHA256: v.TargetTreeSHA256, TargetProfileID: p.ID, InitialDataDirID: p.DataDirID, InitialDraftSHA256: profileImportDraftSHA(p.ProfileDraft), TargetGroupRevision: v.TargetGroupRevision, PreviewNumber: p.PreviewNumber}
 }
 func copyProfileImports(old profileImportLedger) profileImportLedger {
 	if len(old) == 0 {
@@ -179,7 +186,7 @@ func (s snapshot) validateProfileImports() bool {
 	return true
 }
 func (s snapshot) profileImportResult(proof profileImportProof, source, plan, row string, previous bool) ProfileImportResult {
-	r := ProfileImportResult{SourceSHA256: proof.SourceSHA256, PlanSHA256: proof.PlanSHA256, SourceRow: proof.SourceRow, TargetProfileID: proof.TargetProfileID, PreviouslyImported: previous, ExactSource: proof.SourceSHA256 == source && proof.PlanSHA256 == plan && proof.SourceRow == row}
+	r := ProfileImportResult{SourceSHA256: proof.SourceSHA256, PlanSHA256: proof.PlanSHA256, SourceRow: proof.SourceRow, TargetProfileID: proof.TargetProfileID, PreviewNumber: proof.PreviewNumber, PreviouslyImported: previous, ExactSource: proof.SourceSHA256 == source && proof.PlanSHA256 == plan && proof.SourceRow == row}
 	p, exists := s.Profiles[proof.TargetProfileID]
 	switch {
 	case !exists:

@@ -485,7 +485,7 @@ func (s *Store) createProfileLocked(ctx context.Context, d ProfileDraft, reviewe
 	if e := s.validateDraft(d); e != nil {
 		return Profile{}, e
 	}
-	if len(s.state.Profiles)+len(s.state.RetiredDataDirs) >= maxRows {
+	if len(s.state.Profiles)+len(s.state.RetiredDataDirs) >= maxRows || s.state.PreviewNumberHighWater >= maxRevisions {
 		return Profile{}, ErrCapacity
 	}
 	id, e := s.newID()
@@ -544,8 +544,9 @@ func (s *Store) createProfileLocked(ctx context.Context, d ProfileDraft, reviewe
 			active.release()
 		}
 	}()
-	p := Profile{ID: id, ProfileDraft: d, DataDirID: dataID, Revision: 1}
 	next := s.state.copy()
+	next.PreviewNumberHighWater++
+	p := Profile{ID: id, ProfileDraft: d, DataDirID: dataID, Revision: 1, PreviewNumber: next.PreviewNumberHighWater}
 	next.Profiles[id] = p
 	if reviewed != nil {
 		if next.ProfileImports == nil {
