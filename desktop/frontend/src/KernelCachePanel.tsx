@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState} from 'react';
+import {useLayoutEffect,useRef,useState} from 'react';
 import type {KernelBinding,InstalledKernel} from './kernelInstall';
 import {readCacheReport,type CacheReport} from './kernelCacheStats';
 import {formatMiB} from './kernelFootprint';
@@ -13,7 +13,10 @@ export function KernelCachePanel({binding,rows,available,t}:{binding?:KernelBind
   type View={binding:KernelBinding;rows:InstalledKernel[];report?:CacheReport;waiting?:true};
   const [view,setView]=useState<View>();
   const epoch=useRef(0),pending=useRef(false);
-  useEffect(()=>{++epoch.current;pending.current=false;setView(undefined);return()=>{++epoch.current;pending.current=false}},[binding,available,rows]);
+  // Install the observation epoch during commit, before this newly enabled
+  // button can receive its first interaction. A late passive reset could
+  // otherwise abandon that real request and erase its pending feedback.
+  useLayoutEffect(()=>{++epoch.current;pending.current=false;setView(undefined);return()=>{++epoch.current;pending.current=false}},[binding,available,rows]);
   if(typeof binding?.GetKernelCacheStats!=='function')return null;
   const shown=available&&view?.binding===binding&&view.rows===rows?view:undefined;
   const check=async()=>{

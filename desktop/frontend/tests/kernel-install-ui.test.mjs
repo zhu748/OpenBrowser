@@ -214,3 +214,20 @@ test('cache statistics are read-only and opt-in; stale, malformed or failed scan
   }
   assert.equal(call,7);
 });
+
+test('A first cache click delivered at inventory commit stays pending through effects, then displays its one exact result',async t=>{
+ let releaseInventory,finish,calls=0,clicks=0;
+ const rows=new Promise(r=>releaseInventory=r);
+ const u=await open(t,{ListKernelVersions:async()=>[],ListInstalledKernels:()=>rows,GetKernelCacheStats:()=>{++calls;return new Promise(r=>finish=r)}});
+ const w=u.root.ownerDocument.defaultView;
+ const observer=new w.MutationObserver(()=>{
+   const b=u.button('Check download cache');if(!b||b.disabled||clicks)return;
+   ++clicks;observer.disconnect();b.click();b.click();
+ });
+ observer.observe(u.root,{childList:true,subtree:true,attributes:true});t.after(()=>observer.disconnect());
+ releaseInventory([history('1','verified')]);
+ await until(()=>clicks===1&&calls===1&&!!finish&&u.button('Checking local cache…')?.disabled);
+ await delay(50);assert(u.button('Checking local cache…')?.disabled);assert.equal(calls,1);
+ finish({status:'ready',totals:{archiveCount:1,archiveBytes:1536,partialCount:0,partialBytes:0,lockCount:0,unknownCount:0,unprovenCount:0}});
+ await until(()=>u.find('.km-cache-report [title="1536 B"]'));assert.equal(calls,1);
+});
