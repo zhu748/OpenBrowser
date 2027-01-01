@@ -4,15 +4,15 @@
 
 | 原编号 / 验收 | 当前证据 | 尚缺或边界 |
 |---|---|---|
-| 1、4、5 前端、原版外观/流程、全业务 | 部分。React/TS/Vite 预览可操作窗口、分组、内核和安全的本地元数据；[两平台原生视觉证据](evidence/native-visual-2ca06b58.json)覆盖两种主题下 40 张空状态，28 组可比较 | 多语言、有数据页面、表单和弹窗未全部对齐；12 个实测视图没有合适的原版配对。现有插画授权不能从代码可读推出，不能宣称像素一致或全功能 |
+| 1、4、5 前端、原版外观/流程、全业务 | 部分。React/TS/Vite 预览可操作窗口、分组、内核和安全的本地元数据；[两平台原生视觉证据](evidence/native-visual-2ca06b58.json)覆盖两种主题下 40 张真实 Wails 窗口空状态，28 组可和旧版页面截图比较。两侧截图取得方法不同：原版[基线脚本](../../desktop/frontend/scripts/baseline-legacy.mjs)读取 Electron 渲染页面，不证明旧版通过普通 X11 窗口/进程验收 | 多语言、有数据页面、表单和弹窗未全部对齐；12 个实测视图没有合适的原版配对。现有插画授权不能从代码可读推出，不能宣称像素一致或全功能 |
 | 2、3 桌面运行、Go 核心 | 部分。原生 Windows 和 Linux 窗口实测；已有 Go 负责安装、进程、环境存储和 SQLite 标签等，见[架构](ARCHITECTURE.zh-CN.md) | Go/WEBVIEW 的部分功能能运行不等于旧应用所有业务已接管。活动环境仍有修订式文件存储，未声称全改 SQLite |
-| 6、7、8、19 两内核接入、可启动停止及真实运行 | 已在不同合格平台实测：Windows Fingerprint Chromium 和隔离 Ubuntu Camoucat，分别见[Windows](evidence/native-loopback-d1c53618.json)、[Ubuntu](evidence/camoucat-summary-d1c53618.json) | 不是同机、全平台或全版本通过。Linux Chromium 需要正常沙箱；Windows Camoucat 需要非管理员 |
+| 6、7、8、19 两内核接入、可启动停止及真实运行 | 已在不同合格平台实测：Windows Fingerprint Chromium 和隔离 Ubuntu Camoucat，分别见[Windows](evidence/native-loopback-d1c53618.json)、[Ubuntu](evidence/camoucat-summary-d1c53618.json) | 不是同机、全平台或全版本通过。正常沙箱下[Ubuntu 22.04 Chromium](evidence/chromium-jammy-runtime-88765b88.json)第一轮启动、存活和停止已证实；第二轮被安装完整性核验拒绝，尚未调用启动。Windows Camoucat 需要普通账户环境 |
 | 9、10、11、12、23 随机 UA、自定义能力、持久性、不支持项、配置恢复 | 部分。环境精确绑定、显式本地启动页偏好、数据库标签等有核对，未证实的运行时能力不冒充已应用。Ubuntu 两次同环境启动仅测得[默认 HTTP/JS UA](evidence/native-loopback-bdab52c6.json) | 两种内核的随机/自定义 UA 未通过验收。保存字段或原生帮助信息不证明网页生效；不能用默认 UA、纯单测或重复启动替代完整的重启系统、异常恢复和升级后的配置观察 |
-| 13、14、15、16 最新十个、下载、更新回退、多版本 | 部分。按当前平台最多十个适配版本，显式 beta，不用无效项补满；[四格官方版本安装/绑定测试](evidence/version-pair-d1c53618.json)覆盖两个平台、两个内核、不同版本共存、回退并重开元数据 | 这四格不启动内核、不证明降级后的浏览数据兼容；Camoucat 测试版不能当成稳定版。安装逻辑字节、缓存逻辑字节、物理占用和可回收空间不同 |
-| 17 数据迁移 | 部分。离线冻结 SQLite 快照和选定分组名称；显式选择单条合格旧元数据时，只创建全新、空、独立的预览环境并保留幂等回执，见[实际使用边界](USER-GUIDE.zh-CN.md) | 不传旧 Cookie、登录凭据、历史和浏览器目录，不等于全量无损迁移。真实 GTK 选择器端到端需单列，不用 DOM 测试代替 |
-| 18、20、21 崩溃隔离、连续启停、短并发 | 两个确切内核各有 **50 次实际启停**。Ubuntu Camoucat 有[5/10 同时运行和独立停止](evidence/camoucat-concurrency-summary-32eb1db9.json)；20 档资源门拒绝；[Windows 容量检查](evidence/windows-capacity-33604adc.json)没有启动浏览器 | 启停不是异常崩溃。Windows Chromium 短并发及双方多标签、下载、异常退出恢复、代理断开重连没有对应的完整通过证据 |
+| 13、14、15、16 最新十个、下载、更新回退、多版本 | 部分。按当前平台最多十个适配版本，显式 beta，不用无效项补满；[四格官方版本安装/绑定测试](evidence/version-pair-d1c53618.json)覆盖两个平台、两个内核、不同版本共存、回退并重开元数据 | 精确安装代已可查询当前活动/归档窗口引用数，但这不检查备份、模板或进程，零引用不代表可删除。这四格不启动内核、不证明降级后的浏览数据兼容；Camoucat 测试版不能当成稳定版。安装逻辑字节、缓存逻辑字节、物理占用和可回收空间不同 |
+| 17 数据迁移 | 部分。离线冻结 SQLite 快照和选定分组名称；显式选择单条合格旧元数据时，只创建全新、空、独立的预览环境并保留幂等回执，见[实际使用边界](USER-GUIDE.zh-CN.md) | 不传旧 Cookie、登录凭据、历史和浏览器目录，不等于全量无损迁移。[88765b88 的真实 GTK 选择器](evidence/native-migration-chooser-88765b88-evidence.json)证实选中正确的原生目录行，但未获确认 Open、读取或重开。另有独立合成预览库的 SQLite 编码/回读试验；两者都不是生产库全面切换 |
+| 18、20、21 崩溃隔离、连续启停、短并发 | 两个确切内核各有 **50 次实际启停**。Ubuntu Camoucat 有[5/10 同时运行和独立停止](evidence/camoucat-concurrency-summary-32eb1db9.json)；20 档资源门拒绝；[Windows 容量检查](evidence/windows-capacity-33604adc.json)没有启动浏览器 | [Ubuntu Camoucat 一次受控异常退出及同环境重开](evidence/abnormal-exit-eacd88f6.json)已实测，不能外推到偶发崩溃或别的平台。Windows Chromium 短并发以及双方多标签、下载、代理断开重连没有完整通过证据 |
 | 22 8/24 小时连续运行 | **按用户指示暂缓**，不等待、不执行、不标记通过；短并发和 50 次启动不是时长替代品 | 专机验收程序保留。恢复此项需要单独的真实连续运行记录 |
-| 24 新旧同条件性能 | [Ubuntu Jammy 相同条件的实际尝试](evidence/native-performance-linux-jammy-attempt3-33604adc.json)中旧程序启动尝试 1 次，未证实可操作原生窗口；有效配对 0 | 没有可发布的启动/RSS/CPU 加速比。不能把另一次 Wails 单方数据与失败旧程序相除 |
+| 24 新旧同条件性能 | [Ubuntu Jammy 相同条件的实际尝试](evidence/native-performance-linux-jammy-attempt3-33604adc.json)中旧程序启动尝试 1 次，未证实可操作原生窗口；有效配对 0 | 没有可发布的启动/RSS/CPU 加速比。不能把另一次 Wails 单方数据与失败旧程序相除。[SQLite 读取分配量优化](../../desktop/internal/workspacecatalog/READ-PROOF-BENCHMARK.md)有同机前后结果，但不是整应用的启动、CPU 或 RSS 对比 |
 | 25、26、27 多轮审查/优化、清理旧依赖 | 多轮修复和重复回归已进行；开发预览不依赖旧 Electron/Node 后端；[接续记录](RESUME-2027-01-01.zh-CN.md)含修复和剩余问题 | 未达业务并行验收与切换门槛，保留原入口和用户数据。不能为了“清理”删除仍被旧版依赖的模块 |
 | 28、29、30 Windows 安装、其他平台和文档 | [可核对的 Windows 包和使用说明](USER-GUIDE.zh-CN.md)、[架构](ARCHITECTURE.zh-CN.md)、[恢复点工具](../../desktop/cmd/legacy-snapshot/README.md)、[逐阶段证据](RESUME-2027-01-01.zh-CN.md) | 实际 Windows 安装包验证按具体版本列示；不是签名、正式 Release 或目标实机全验。其余平台与两内核需分别验，交叉构建不等于运行；整体文档及验收仍随迁移更新 |
 
