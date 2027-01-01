@@ -39,6 +39,7 @@ jobs:
       - run: go build -tags desktop,production -ldflags "-s -w -H windowsgui" -o OpenBrowser-preview.exe .
       - name: Confirm standalone native preview window lifecycle
         run: |
+          $testedHash=(Get-FileHash -LiteralPath OpenBrowser-preview.exe -Algorithm SHA256).Hash.ToLowerInvariant()
           $p=Start-Process -FilePath (Join-Path $PWD 'OpenBrowser-preview.exe') -PassThru
           try {
             $deadline=(Get-Date).AddSeconds(45)
@@ -46,15 +47,28 @@ jobs:
             if ($p.MainWindowHandle -eq 0 -or $p.MainWindowTitle -notlike '*OpenBrowser*') { throw 'Native preview window not observed' }
             if (-not $p.CloseMainWindow() -or -not $p.WaitForExit(15000)) { throw 'Preview did not close normally' }
           } finally { $p.Refresh(); if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force } }
+          if ((Get-FileHash -LiteralPath OpenBrowser-preview.exe -Algorithm SHA256).Hash.ToLowerInvariant() -cne $testedHash) { throw 'Preview changed during the native smoke' }
+          "PREVIEW_TESTED_SHA256=$testedHash" >> $env:GITHUB_ENV
+      - name: Bind and verify preview source provenance
+        run: |
+          $commit=(git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $commit -cne $env:GITHUB_SHA) { throw 'Unexpected source commit' }
+          $tree=(git rev-parse 'HEAD^{tree}').Trim()
+          if ($LASTEXITCODE -ne 0 -or $tree -notmatch '^[a-f0-9]{40}$') { throw 'Cannot verify source tree' }
+          $dirty=git status --porcelain --untracked-files=normal
+          if ($LASTEXITCODE -ne 0 -or $dirty) { throw 'Build changed the tracked checkout or introduced untracked files' }
+          "PREVIEW_SOURCE_COMMIT=$commit" >> $env:GITHUB_ENV
+          "PREVIEW_SOURCE_TREE=$tree" >> $env:GITHUB_ENV
       - name: Build unsigned per-user preview installer
         run: |
-          $hash=(Get-FileHash -LiteralPath OpenBrowser-preview.exe -Algorithm SHA256).Hash
           $out=Join-Path $env:RUNNER_TEMP 'openbrowser-preview-installer'
           $nsis = & ./packaging/windows/Provision-PreviewNsis.ps1
-          ./packaging/windows/Build-PreviewInstaller.ps1 -InputExe ./OpenBrowser-preview.exe -ExpectedSha256 $hash -OutputDirectory $out -MakeNsis $nsis
+          ./packaging/windows/Build-PreviewInstaller.ps1 -InputExe ./OpenBrowser-preview.exe -ExpectedSha256 $env:PREVIEW_TESTED_SHA256 -SourceCommit $env:PREVIEW_SOURCE_COMMIT -SourceTree $env:PREVIEW_SOURCE_TREE -OutputDirectory $out -MakeNsis $nsis
+      - name: Verify manifest integrity and source-provenance rejection
+        run: ./packaging/windows/Test-PreviewInstallerManifest.ps1
       - name: Native installer, installed window and data-preserving uninstall smoke
         timeout-minutes: 5
-        run: ./packaging/windows/Test-PreviewInstaller.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'openbrowser-preview-installer')
+        run: ./packaging/windows/Test-PreviewInstaller.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'openbrowser-preview-installer') -ExpectedSourceCommit $env:PREVIEW_SOURCE_COMMIT -ExpectedSourceTree $env:PREVIEW_SOURCE_TREE -ExpectedInputSha256 $env:PREVIEW_TESTED_SHA256
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: windows-x64-migration-preview-installer-unsigned

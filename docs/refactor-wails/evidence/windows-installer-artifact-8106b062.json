@@ -1,0 +1,45 @@
+{
+  "schema": "ob-verified-windows-installer-artifact-receipt-v1",
+  "sourceCommit": "8106b06239500c699366bc988cbd4f10a3ad428c",
+  "sourceTree": "f50d71bd57ce6ac8f4ec249af6c7470af60c0f75",
+  "branch": "refactor/wails-go-react",
+  "workflowRunId": 53178093256,
+  "workflowJobId": 164675265677,
+  "workflowConclusion": "success",
+  "artifactId": 18417376917,
+  "artifactURL": "https://github.com/zhu748/OpenBrowser/actions/runs/53178093256/artifacts/18417376917",
+  "expiresAt": "2027-01-15T18:10:01Z",
+  "archiveBytes": 6238375,
+  "archiveSha256": "2d41ce1c6e851d11c0f92347b31d7463a3b9d565b408ec7275e4c275d6581fcb",
+  "independentDownloadArchiveSha256": "2d41ce1c6e851d11c0f92347b31d7463a3b9d565b408ec7275e4c275d6581fcb",
+  "independentDownloadArchiveBytes": 6238375,
+  "archiveMembers": [
+    {
+      "name": "OpenBrowser-Migration-Preview-x64-Setup.exe",
+      "bytes": 6250365,
+      "sha256": "b6080e362517bc19731bd39c91e083756c7823553f7a3c660aacc208cca6a9be"
+    },
+    {
+      "name": "OpenBrowser-Migration-Preview-x64-Setup.json",
+      "bytes": 406,
+      "sha256": "9dd1acd97f1d6983849c4269f689962ac2ab460e15aceb4fc606cd94229e2163"
+    }
+  ],
+  "installerManifest": {
+    "schema": 1,
+    "artifact": "OpenBrowser-Migration-Preview-x64-Setup.exe",
+    "setupSha256": "b6080e362517bc19731bd39c91e083756c7823553f7a3c660aacc208cca6a9be",
+    "inputFile": "OpenBrowser-preview.exe",
+    "inputSha256": "60a58c493347ad1faf12d2108763294ad9ed54298a0963aa32df7bb30546f745",
+    "architecture": "windows-amd64",
+    "compilerVersion": "v3.11",
+    "signed": false,
+    "release": false
+  },
+  "workflowLogEvidence": [
+    "2027-01-01T18:09:54.4157847Z Setup SHA-256: b6080e362517bc19731bd39c91e083756c7823553f7a3c660aacc208cca6a9be",
+    "2027-01-01T18:10:01.1798661Z PASS: Windows install, verified executable, native window/close, silent uninstall, legacy/preview preservation.",
+    "2027-01-01T18:10:03.1300309Z SHA256 digest of uploaded artifact zip is 2d41ce1c6e851d11c0f92347b31d7463a3b9d565b408ec7275e4c275d6581fcb"
+  ],
+  "scope": "Historical preview artifact only: native Windows test was executed by the identified workflow, not locally rerun or asserted to belong to newer commits."
+}

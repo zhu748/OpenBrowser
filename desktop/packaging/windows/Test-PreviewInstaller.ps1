@@ -1,19 +1,24 @@
 # Actual GUI/install/uninstall gate. Restricted to disposable Windows CI.
 [CmdletBinding()]
-param([Parameter(Mandatory)] [string] $OutputDirectory)
+param(
+    [Parameter(Mandatory)] [string] $OutputDirectory,
+    [ValidatePattern('^[a-f0-9]{40}$')] [string] $ExpectedSourceCommit,
+    [ValidatePattern('^[a-f0-9]{40}$')] [string] $ExpectedSourceTree,
+    [ValidatePattern('^[a-fA-F0-9]{64}$')] [string] $ExpectedInputSha256
+)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if (-not $IsWindows -or $env:GITHUB_ACTIONS -ne 'true' -or -not $env:RUNNER_TEMP) {
     throw 'Native installer smoke test is only for a disposable GitHub Windows runner'
 }
 
-$artifact = Join-Path $OutputDirectory 'OpenBrowser-Migration-Preview-x64-Setup.exe'
-$manifest = Get-Content -Raw -LiteralPath (Join-Path $OutputDirectory 'OpenBrowser-Migration-Preview-x64-Setup.json') | ConvertFrom-Json
-if ($manifest.schema -ne 1 -or $manifest.architecture -ne 'windows-amd64' -or $manifest.signed -or $manifest.release -or
-    (Get-FileHash -Algorithm SHA256 -LiteralPath $artifact).Hash.ToLowerInvariant() -ne $manifest.setupSha256) {
-    throw 'Unsigned preview setup manifest/hash mismatch'
-}
-$artifact = (Get-Item -LiteralPath $artifact).FullName
+. (Join-Path $PSScriptRoot 'Read-PreviewInstallerManifest.ps1')
+$manifestArguments = @{ OutputDirectory = $OutputDirectory }
+if ($ExpectedSourceCommit) { $manifestArguments['ExpectedSourceCommit'] = $ExpectedSourceCommit }
+if ($ExpectedSourceTree) { $manifestArguments['ExpectedSourceTree'] = $ExpectedSourceTree }
+if ($ExpectedInputSha256) { $manifestArguments['ExpectedInputSha256'] = $ExpectedInputSha256 }
+$manifest = Read-VerifiedPreviewInstallerManifest @manifestArguments
+$artifact = (Get-Item -LiteralPath (Join-Path $OutputDirectory $manifest.artifact)).FullName
 $install = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs\OpenBrowser-Migration-Preview'
 $reg = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\OpenBrowser-Migration-Preview'
 if ((Test-Path -LiteralPath $install) -or (Test-Path -LiteralPath $reg)) {

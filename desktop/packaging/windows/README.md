@@ -43,9 +43,17 @@ credential data, network installer, or legacy installer are bundled.
 Use a fresh disposable Windows x64 runner, from `desktop`, with Go/Node
 dependencies and source verified by the existing migration workflow. Build
 the frontend and preview executable, and retain the existing process window
-startup/close step **before** packaging. Run the following PowerShell 7 steps
-after that successful gate; a build without native smoke validation is not
-sufficient. On a fresh GitHub-hosted Windows runner use the included pinned NSIS
+startup/close step **before** packaging. The workflow records the executable's
+SHA-256 before the smoke, checks it again afterward, verifies the checkout's
+commit/tree and clean source state, and passes the same tested digest to the
+build and installed executable smoke. This ties the package manifest's optional
+`sourceCommit` and `sourceTree` fields to the checked out CI source rather
+than labelling an older binary as a newer commit. Compare them against the
+GitHub Actions run's exact head commit and its Git tree. These values are
+provenance metadata, not signatures or a reproducible-build attestation.
+Run the following PowerShell 7 steps after that successful gate; a build
+without native smoke validation is not sufficient. On a fresh GitHub-hosted
+Windows runner use the included pinned NSIS
 provisioner, even if another version is preinstalled. It downloads the
 [official NSIS 3.11 portable ZIP](https://sourceforge.net/projects/nsis/files/NSIS%203/3.11/nsis-3.11.zip/download)
 from the project's SourceForge HTTPS download service, permits HTTPS-only
@@ -97,7 +105,11 @@ The build script accepts PowerShell 7 on Windows (official NSIS) or Linux
 (NSIS cross-compiler) with `-MakeNsis /absolute/path/to/makensis`. It verifies
 the input digest before and after private staging, checks PE machine and
 GUI subsystem, compiles with warnings treated as errors and disables external compiler config files, writes an artifact
-and JSON digest provenance, and refuses overwrite. The Windows smoke is
+and JSON digest provenance, and refuses overwrite. The manifest validator also runs without Windows using the synthetic fixture
+`pwsh -NoProfile -File Test-PreviewInstallerManifest.ps1` in this directory.
+It rejects stale/partial source fields, a changed setup, or a payload hash
+that differs from the executable tested before packaging; it never executes a
+setup. The Windows smoke is
 intentionally native-only and must not run on a user's own computer.
 
 Official references: [NSIS scripting reference](https://nsis.sourceforge.io/Docs/Chapter4.html),

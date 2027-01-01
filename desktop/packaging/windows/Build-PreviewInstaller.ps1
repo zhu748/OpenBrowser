@@ -4,10 +4,18 @@ param(
     [Parameter(Mandatory)] [string] $InputExe,
     [Parameter(Mandatory)] [ValidatePattern('^[a-fA-F0-9]{64}$')] [string] $ExpectedSha256,
     [Parameter(Mandatory)] [string] $OutputDirectory,
-    [string] $MakeNsis
+    [string] $MakeNsis,
+    [ValidatePattern('^[a-f0-9]{40}$')] [string] $SourceCommit,
+    [ValidatePattern('^[a-f0-9]{40}$')] [string] $SourceTree
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+
+# These optional fields describe the validated CI checkout, not an
+# Authenticode signature or proof of a reproducible local build.
+if ([string]::IsNullOrEmpty($SourceCommit) -ne [string]::IsNullOrEmpty($SourceTree)) {
+    throw 'Source commit and tree must be supplied together'
+}
 
 $inputFile = Get-Item -LiteralPath $InputExe
 if ($inputFile.PSIsContainer -or $inputFile.Name -cne 'OpenBrowser-preview.exe' -or
@@ -69,7 +77,7 @@ try {
     & $compiler.FullName "${prefix}V3" "${prefix}WX" "${prefix}NOCONFIG" "${prefix}DPREVIEW_EXE=$stagedExe" "${prefix}DPREVIEW_SHA256=$expected" "${prefix}DOUTPUT_FILE=$stagedSetup" (Join-Path $PSScriptRoot 'preview.nsi')
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $stagedSetup -PathType Leaf)) { throw 'NSIS compilation failed' }
     $setupHash = (Get-FileHash -LiteralPath $stagedSetup -Algorithm SHA256).Hash.ToLowerInvariant()
-    [ordered]@{
+    $manifestRecord = [ordered]@{
         schema = 1
         artifact = $artifactName
         setupSha256 = $setupHash
@@ -79,7 +87,12 @@ try {
         compilerVersion = ($version -join ' ').Trim()
         signed = $false
         release = $false
-    } | ConvertTo-Json | Set-Content -Encoding utf8NoBOM -LiteralPath $stagedManifest
+    }
+    if ($SourceCommit) {
+        $manifestRecord['sourceCommit'] = $SourceCommit
+        $manifestRecord['sourceTree'] = $SourceTree
+    }
+    $manifestRecord | ConvertTo-Json | Set-Content -Encoding utf8NoBOM -LiteralPath $stagedManifest
 
     $out = [IO.Path]::GetFullPath($OutputDirectory)
     $null = New-Item -ItemType Directory -Path $out -Force
