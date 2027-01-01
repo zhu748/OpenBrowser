@@ -10,10 +10,10 @@ header actions, rounded saved-template collection, 60px collection heading,
 and 69px empty area. Colors are sampled from the real legacy captures.
 Text, forms, errors and scope are localized to zh/en/ru. This preview is
 a local, inert browser-configuration reference catalog, never an automation
-or task template store. Import, automatic apply, delete and unimplemented actions are
+or task template store. Import, automatic apply and unimplemented actions are
 disabled, not wired to placeholders or dummy successes.
 
-The native API is strictly List / Get / Create / Update. Every record must
+The native API is strictly List / Get / Create / Update / exact single-reference Delete. Every record must
 carry `generationStatus: 'not-checked'` and explicit schema-1 unchanged UI
 language and theme. The list shows a stored family/tag/hash reference,
 not current availability, a verified launch, or an installed profile.
@@ -39,10 +39,36 @@ uncertain safeguard survives normal route remounts. The navigation busy
 callback covers opening, editing and mutation reconciliation, and form
 submission uses a synchronous guard against double-click.
 
+### Explicit single-template deletion
+
+The original Delete button remains disabled on an incomplete native bridge.
+On a supported host, click Delete next to one saved static local reference.
+The renderer first gets the actual record and rejects a changed or unavailable
+ID, revision, name, metadata or generation. The confirmation form shows the
+exact ID, revision, name and recorded kernel reference. A separate checkbox and
+click submit only (ID, revision, name, true), once. The native operation
+removes only that manually saved reference; installed kernels, browser data and
+previously created windows are not changed. The existing-window draft is not
+a template application; if the original reference is removed before a later
+draft save, the separate existing current-template check rejects that save.
+
+The renderer accepts ordinary success only after a matching native deletion
+receipt and an independent valid complete list in which that ID is absent.
+Conflict, missing/invalid receipt, failed readback or disk durability uncertainty
+are never normal deletion success and never replay a mutation. Unknown and
+durability-uncertain outcomes retain the manual refresh safeguard across route
+remounts. A fresh successful explicit refresh is required before a new mutation.
+A separate catalog read can show absence but cannot assert uncertain disk
+durability (including Windows). Cancellation, Escape, and unsupported hosts
+never submit a deletion. The production entry regressions verify the actual
+generated Wails bridge and synthetic unchanged window/other reference, not
+native browser launch or a deletion on the user’s own files.
+
 Verification from `desktop/frontend` (synthetic DOM/native mocks):
 `node --experimental-strip-types --test src/templates/tests/model.test.mjs`,
 `node --test src/templates/tests/template-ui.test.mjs`,
-and `npm run typecheck`. No native GUI, browser application, or visual parity
+and `npm run typecheck`. For the real production renderer fixture also run
+`npm run build && node --test tests/template-delete-entry.test.mjs tests/template-draft-entry.test.mjs`. No native GUI, browser application, or visual parity
 acceptance is implied by these tests.
 
 ### Explicit template to ordinary new-window draft

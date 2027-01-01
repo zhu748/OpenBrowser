@@ -1,12 +1,12 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
-import {canCreate,canUpdate,decodeMutation,decodeTemplate,decodeTemplates,normalizeDraft,sameDraft,sameRef,type Generation,type TemplateBinding,type TemplateDraft,type TemplateRecord} from './data';
+import {canCreate,canDelete,canUpdate,decodeDeletion,decodeMutation,decodeTemplate,decodeTemplates,normalizeDraft,sameDraft,sameRef,sameTemplate,type Generation,type TemplateBinding,type TemplateDraft,type TemplateRecord} from './data';
 
 import {canOpenTemplateDraft,resolveTemplateWindowDraft,type TemplateWindowDraft} from './handoff';
 
 type Phase='idle'|'loading'|'ready'|'error'|'unavailable';
-type Notice='savedResult'|'conflict'|'durability'|'unknown'|'editUnavailable'|'draftUnavailable'|'reconciled';
+type Notice='savedResult'|'conflict'|'durability'|'unknown'|'editUnavailable'|'draftUnavailable'|'reconciled'|'deleteResult'|'deleteChanged'|'deleteConflict'|'deleteDurability'|'deleteUnknown';
 export type Editor={kind:'create';owner:TemplateBinding}|{kind:'edit';owner:TemplateBinding;prior:TemplateRecord};
-type Operation={kind:'idle'}|{kind:'opening';owner:TemplateBinding}|{kind:'editing';editor:Editor}|{kind:'saving';editor:Editor};
+type Operation={kind:'idle'}|{kind:'opening';owner:TemplateBinding}|{kind:'editing';editor:Editor}|{kind:'saving';editor:Editor}|{kind:'confirmDelete'|'deleting';owner:TemplateBinding;prior:TemplateRecord};
 const IDLE:Operation={kind:'idle'};
 // Retain uncertain mutation safeguards across route remounts for the same
 // native list service. A deliberate successful list refresh may reconcile
@@ -31,21 +31,21 @@ export function useTemplateCatalog(binding?:TemplateBinding,onMutationBusyChange
     remember(owner,n);blockedRef.current=true;
     if(mounted.current){setBlocked(true);setNotice(n);}
   },[]);
-  const read=useCallback(async(manual=false):Promise<boolean>=>{
+  const read=useCallback(async(manual=false):Promise<TemplateRecord[]|null>=>{
     const owner=binding,seq=++readSeq.current;
     if(typeof owner?.ListPreviewTemplates!=='function'){
       if(mounted.current){setRows(undefined);setPhase('unavailable');}
-      return false;
+      return null;
     }
     if(mounted.current)setPhase('loading');
     try{
       const next=decodeTemplates(await owner.ListPreviewTemplates());
-      if(!mounted.current||seq!==readSeq.current||ownerRef.current!==owner)return false;
-      if(!next){setPhase('error');return false;}
+      if(!mounted.current||seq!==readSeq.current||ownerRef.current!==owner)return null;
+      if(!next){setPhase('error');return null;}
       setRows(next);setPhase('ready');
       if(manual&&blockedRef.current){clear(owner);blockedRef.current=false;setBlocked(false);setNotice('reconciled');}
-      return true;
-    }catch{if(mounted.current&&seq===readSeq.current&&ownerRef.current===owner)setPhase('error');return false;}
+      return next;
+    }catch{if(mounted.current&&seq===readSeq.current&&ownerRef.current===owner)setPhase('error');return null;}
   },[binding]);
   const previousOwner=useRef(binding);
   useEffect(()=>{
@@ -55,11 +55,12 @@ export function useTemplateCatalog(binding?:TemplateBinding,onMutationBusyChange
       // Native in-flight mutations may finish after forced route destruction.
       // Keep the unknown state, never start a second mutation from teardown.
       if(opRef.current.kind==='saving')remember(opRef.current.editor.owner,'unknown');
+      if(opRef.current.kind==='deleting')remember(opRef.current.owner,'deleteUnknown');
       opRef.current=IDLE;notify(false);
     };
   },[notify]);
   useEffect(()=>{
-    if(previousOwner.current!==binding){previousOwner.current=binding;setRows(undefined);if(opRef.current.kind==='editing')transition(IDLE);}
+    if(previousOwner.current!==binding){previousOwner.current=binding;setRows(undefined);if(opRef.current.kind==='editing'||opRef.current.kind==='confirmDelete')transition(IDLE);}
     const n=unresolved(binding);if(n){blockedRef.current=true;setBlocked(true);setNotice(n);}
     void read();
   },[binding,read,transition]);
@@ -92,6 +93,45 @@ export function useTemplateCatalog(binding?:TemplateBinding,onMutationBusyChange
     transition(IDLE);
     ready(seed);
   }
+  async function openDelete(row:TemplateRecord){
+    if(opRef.current.kind!=='idle'||blockedRef.current||phase!=='ready'||!binding||!canDelete(binding))return;
+    const owner=binding;mark(null);const request:Operation={kind:'opening',owner};transition(request);
+    const isCurrent=()=>mounted.current&&opRef.current===request;
+    const stillOpening=()=>isCurrent()&&ownerRef.current===owner;
+    try{
+      const current=decodeTemplate(await owner.GetPreviewTemplate!(row.id));
+      if(!stillOpening()){if(isCurrent())transition(IDLE);return;}
+      // Deletion is stronger than editing: never silently retarget the
+      // existing click to a changed revision/name or replacement record.
+      if(!current||!sameTemplate(current,row)){mark('deleteChanged');await read();if(isCurrent())transition(IDLE);return;}
+      transition({kind:'confirmDelete',owner,prior:current});
+    }catch{if(stillOpening()){mark('deleteChanged');await read();}if(isCurrent())transition(IDLE);}
+  }
+  function closeDelete(){if(opRef.current.kind==='confirmDelete')transition(IDLE);}
+  async function deleteConfirmed(confirmed:boolean){
+    const op=opRef.current;
+    if(confirmed!==true||op.kind!=='confirmDelete'||blockedRef.current||op.owner!==ownerRef.current||!canDelete(op.owner))return;
+    const owner=op.owner,prior=op.prior,request:Operation={kind:'deleting',owner,prior};transition(request);
+    const current=()=>mounted.current&&opRef.current===request&&ownerRef.current===owner;
+    const uncertain=()=>{if(current())markUncertain(owner,'deleteUnknown');else remember(owner,'deleteUnknown');};
+    try{
+      const raw=await owner.DeletePreviewTemplate!(prior.id,prior.revision,prior.name,true);
+      if(!current()){remember(owner,'deleteUnknown');return;}
+      const receipt=decodeDeletion(raw,prior);
+      if(!receipt){uncertain();await read();return;}
+      if(receipt.conflict){mark('deleteConflict');await read();return;}
+      // Native receipt is insufficient: independently read the complete list
+      // before asserting that this exact row is absent. Do not retry mutation.
+      const after=await read();
+      if(!current()){remember(owner,'deleteUnknown');return;}
+      if(!after||after.some(row=>row.id===prior.id)){uncertain();return;}
+      if(receipt.durabilityUncertain)markUncertain(owner,'deleteDurability');
+      else mark('deleteResult');
+    }catch{
+      uncertain();
+      if(current())await read();
+    }finally{if(mounted.current&&opRef.current===request)transition(IDLE);}
+  }
   function closeEditor(){if(opRef.current.kind==='editing')transition(IDLE);}
   async function save(draft:TemplateDraft,verifiedSelection?:Generation){
     const op=opRef.current;
@@ -119,8 +159,9 @@ export function useTemplateCatalog(binding?:TemplateBinding,onMutationBusyChange
     // optimistic insert/update and no repeat of Create/Update.
     try{await read();}finally{if(mounted.current)transition(IDLE);}
   }
-  return {rows,phase,operation,notice,blocked,refresh,openCreate,openEdit,openWindowDraft,closeEditor,save,
+  return {rows,phase,operation,notice,blocked,refresh,openCreate,openEdit,openWindowDraft,closeEditor,save,openDelete,closeDelete,deleteConfirmed,
     busy:operation.kind!=='idle',canCreate:phase==='ready'&&!blocked&&operation.kind==='idle'&&canCreate(binding),
     canUpdate:phase==='ready'&&!blocked&&operation.kind==='idle'&&canUpdate(binding),
+    canDelete:phase==='ready'&&!blocked&&operation.kind==='idle'&&canDelete(binding),
     canOpenWindowDraft:phase==='ready'&&!blocked&&operation.kind==='idle'&&canOpenTemplateDraft(binding)};
 }

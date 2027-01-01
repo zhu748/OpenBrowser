@@ -6,6 +6,7 @@ export type GenerationRef={family:Family;version:string;kernelDigest:string};
 export type TemplateDraft=GenerationRef&{name:string;remark:string};
 export type TemplateRecord=TemplateDraft&{id:string;revision:number;createdAt:string;updatedAt:string;preferences:Preferences;generationStatus:'not-checked'};
 export type Generation=GenerationRef&{key:string;channel:'stable'|'prerelease'|'unknown'};
+export type TemplateDeletion={id:string;revision:number;name:string;deleted:boolean;conflict:boolean;durabilityUncertain:boolean};
 export type TemplateMutation={template:TemplateRecord;conflict:boolean;durabilityUncertain:boolean};
 export type TemplateBinding={
   ListPreviewTemplates?:()=>Promise<unknown>;
@@ -13,8 +14,10 @@ export type TemplateBinding={
   ListInstalledKernels?:()=>Promise<unknown>;
   CreatePreviewTemplate?:(name:string,remark:string,family:string,version:string,digest:string)=>Promise<unknown>;
   UpdatePreviewTemplate?:(id:string,revision:number,name:string,remark:string,family:string,version:string,digest:string)=>Promise<unknown>;
+  DeletePreviewTemplate?:(id:string,revision:number,name:string,confirmed:boolean)=>Promise<unknown>;
 };
 export const canCreate=(b?:TemplateBinding)=>typeof b?.CreatePreviewTemplate==='function'&&typeof b.ListInstalledKernels==='function';
+export const canDelete=(b?:TemplateBinding)=>typeof b?.ListPreviewTemplates==='function'&&typeof b.GetPreviewTemplate==='function'&&typeof b.DeletePreviewTemplate==='function';
 export const canUpdate=(b?:TemplateBinding)=>typeof b?.GetPreviewTemplate==='function'&&typeof b.UpdatePreviewTemplate==='function';
 const record=(x:unknown):x is Record<string,unknown>=>typeof x==='object'&&x!==null&&!Array.isArray(x);
 const ID=/^[a-f0-9]{32}$/,DIGEST=/^[a-f0-9]{64}$/;
@@ -97,4 +100,14 @@ export function decodeMutation(x:unknown,draft:TemplateDraft,prior?:TemplateReco
   }else if(x.conflict||row.revision!==1||row.createdAt!==row.updatedAt)return null;
   if(!sameDraft(row,draft))return null;
   return {template:row,conflict:false,durabilityUncertain:x.durabilityUncertain};
+}
+
+export function sameTemplate(a:TemplateRecord,b:TemplateRecord):boolean {
+  return a.id===b.id&&a.revision===b.revision&&a.createdAt===b.createdAt&&a.updatedAt===b.updatedAt&&sameDraft(a,b);
+}
+export function decodeDeletion(x:unknown,prior:TemplateRecord):TemplateDeletion|null{
+  if(!record(x)||x.id!==prior.id||x.revision!==prior.revision||x.name!==prior.name||
+     typeof x.deleted!=='boolean'||typeof x.conflict!=='boolean'||typeof x.durabilityUncertain!=='boolean'||
+     x.deleted===x.conflict||x.conflict&&x.durabilityUncertain)return null;
+  return {id:prior.id,revision:prior.revision,name:prior.name,deleted:x.deleted,conflict:x.conflict,durabilityUncertain:x.durabilityUncertain};
 }
