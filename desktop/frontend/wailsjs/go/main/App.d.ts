@@ -11,6 +11,10 @@ export function BeginKernelInstall(arg1:string,arg2:string,arg3:string,arg4:bool
 
 export function CancelKernelInstall(arg1:string):Promise<main.KernelInstallStatus>;
 
+export function CancelPreviewExtensionImport(arg1:string):Promise<void>;
+
+export function CommitPreviewExtensionImport(arg1:string):Promise<main.ExtensionImportResult>;
+
 export function CreatePreviewGroup(arg1:string):Promise<main.GroupMutation>;
 
 export function CreatePreviewProfile(arg1:string,arg2:string,arg3:string,arg4:string,arg5:string):Promise<main.ProfileMutation>;
@@ -35,6 +39,8 @@ export function ListKernelVersions(arg1:string):Promise<Array<main.KernelVersion
 
 export function ListPreviewBackups(arg1:string):Promise<main.PreviewBackupList>;
 
+export function ListPreviewExtensions():Promise<Array<main.ExtensionView>>;
+
 export function ListPreviewProcesses():Promise<Array<main.ProfileProcessView>>;
 
 export function ListPreviewProxies():Promise<Array<proxies.View>>;
@@ -46,6 +52,10 @@ export function ListProfiles():Promise<Array<main.ProfileView>>;
 export function RenamePreviewGroup(arg1:string,arg2:number,arg3:string):Promise<main.GroupMutation>;
 
 export function RenamePreviewProfile(arg1:string,arg2:number,arg3:string,arg4:string):Promise<main.ProfileMutation>;
+
+export function SelectPreviewExtension(arg1:string):Promise<main.ExtensionSelection>;
+
+export function SelectPreviewMigrationPlan(arg1:boolean):Promise<main.MigrationSelection>;
 
 export function StagePreviewProfileRollback(arg1:string,arg2:number,arg3:string,arg4:string,arg5:string,arg6:boolean):Promise<main.PreviewRollbackStage>;
 

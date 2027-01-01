@@ -14,6 +14,14 @@ export function CancelKernelInstall(arg1) {
   return window['go']['main']['App']['CancelKernelInstall'](arg1);
 }
 
+export function CancelPreviewExtensionImport(arg1) {
+  return window['go']['main']['App']['CancelPreviewExtensionImport'](arg1);
+}
+
+export function CommitPreviewExtensionImport(arg1) {
+  return window['go']['main']['App']['CommitPreviewExtensionImport'](arg1);
+}
+
 export function CreatePreviewGroup(arg1) {
   return window['go']['main']['App']['CreatePreviewGroup'](arg1);
 }
@@ -62,6 +70,10 @@ export function ListPreviewBackups(arg1) {
   return window['go']['main']['App']['ListPreviewBackups'](arg1);
 }
 
+export function ListPreviewExtensions() {
+  return window['go']['main']['App']['ListPreviewExtensions']();
+}
+
 export function ListPreviewProcesses() {
   return window['go']['main']['App']['ListPreviewProcesses']();
 }
@@ -84,6 +96,14 @@ export function RenamePreviewGroup(arg1, arg2, arg3) {
 
 export function RenamePreviewProfile(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['RenamePreviewProfile'](arg1, arg2, arg3, arg4);
+}
+
+export function SelectPreviewExtension(arg1) {
+  return window['go']['main']['App']['SelectPreviewExtension'](arg1);
+}
+
+export function SelectPreviewMigrationPlan(arg1) {
+  return window['go']['main']['App']['SelectPreviewMigrationPlan'](arg1);
 }
 
 export function StagePreviewProfileRollback(arg1, arg2, arg3, arg4, arg5, arg6) {

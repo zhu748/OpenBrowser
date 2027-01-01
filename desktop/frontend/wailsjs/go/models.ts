@@ -1,3 +1,70 @@
+export namespace extensions {
+	
+	export class PermissionSummary {
+	    permissions: string[];
+	    optionalPermissions: string[];
+	    hostPermissions: string[];
+	    optionalHostPermissions: string[];
+	    contentScriptMatches: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new PermissionSummary(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.permissions = source["permissions"];
+	        this.optionalPermissions = source["optionalPermissions"];
+	        this.hostPermissions = source["hostPermissions"];
+	        this.optionalHostPermissions = source["optionalHostPermissions"];
+	        this.contentScriptMatches = source["contentScriptMatches"];
+	    }
+	}
+	export class Metadata {
+	    name: string;
+	    version: string;
+	    versionName?: string;
+	    description?: string;
+	    manifestVersion: number;
+	    localizationUnresolved?: boolean;
+	    declaredPermissions: PermissionSummary;
+	
+	    static createFrom(source: any = {}) {
+	        return new Metadata(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.version = source["version"];
+	        this.versionName = source["versionName"];
+	        this.description = source["description"];
+	        this.manifestVersion = source["manifestVersion"];
+	        this.localizationUnresolved = source["localizationUnresolved"];
+	        this.declaredPermissions = this.convertValues(source["declaredPermissions"], PermissionSummary);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+
+}
+
 export namespace kernels {
 	
 	export class Asset {
@@ -25,7 +92,365 @@ export namespace kernels {
 
 }
 
+export namespace legacymigration {
+	
+	export class AssignmentPlan {
+	    sourceRow: string;
+	    legacyProfileId?: string;
+	    legacyExtensionId?: string;
+	    link: string;
+	    disposition: string;
+	    issues: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new AssignmentPlan(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.sourceRow = source["sourceRow"];
+	        this.legacyProfileId = source["legacyProfileId"];
+	        this.legacyExtensionId = source["legacyExtensionId"];
+	        this.link = source["link"];
+	        this.disposition = source["disposition"];
+	        this.issues = source["issues"];
+	    }
+	}
+	export class ExtensionPlan {
+	    sourceRow: string;
+	    legacyId?: string;
+	    payload: string;
+	    disposition: string;
+	    issues: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new ExtensionPlan(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.sourceRow = source["sourceRow"];
+	        this.legacyId = source["legacyId"];
+	        this.payload = source["payload"];
+	        this.disposition = source["disposition"];
+	        this.issues = source["issues"];
+	    }
+	}
+	export class GroupPlan {
+	    sourceRow: string;
+	    legacyId?: string;
+	    name?: string;
+	    payload: string;
+	    disposition: string;
+	    issues: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new GroupPlan(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.sourceRow = source["sourceRow"];
+	        this.legacyId = source["legacyId"];
+	        this.name = source["name"];
+	        this.payload = source["payload"];
+	        this.disposition = source["disposition"];
+	        this.issues = source["issues"];
+	    }
+	}
+	export class ProfilePlan {
+	    sourceRow: string;
+	    legacyId?: string;
+	    name?: string;
+	    legacyGroupId?: string;
+	    groupLink: string;
+	    legacyNumber?: number;
+	    status: string;
+	    payload: string;
+	    familyHint?: string;
+	    versionHint?: string;
+	    versionRequest: string;
+	    requiresInstalledGenerationMapping: boolean;
+	    requiresBrowserDataCompatibilityReview: boolean;
+	    disposition: string;
+	    issues: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new ProfilePlan(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.sourceRow = source["sourceRow"];
+	        this.legacyId = source["legacyId"];
+	        this.name = source["name"];
+	        this.legacyGroupId = source["legacyGroupId"];
+	        this.groupLink = source["groupLink"];
+	        this.legacyNumber = source["legacyNumber"];
+	        this.status = source["status"];
+	        this.payload = source["payload"];
+	        this.familyHint = source["familyHint"];
+	        this.versionHint = source["versionHint"];
+	        this.versionRequest = source["versionRequest"];
+	        this.requiresInstalledGenerationMapping = source["requiresInstalledGenerationMapping"];
+	        this.requiresBrowserDataCompatibilityReview = source["requiresBrowserDataCompatibilityReview"];
+	        this.disposition = source["disposition"];
+	        this.issues = source["issues"];
+	    }
+	}
+	export class PlanSummary {
+	    groupCandidates: number;
+	    groupBlocked: number;
+	    profileCandidates: number;
+	    profileBlocked: number;
+	    profileArchived: number;
+	    opaqueProfiles: number;
+	    danglingGroupLinks: number;
+	    archivedExtensions: number;
+	    archivedAssignments: number;
+	    danglingAssignments: number;
+	    invalidAssignments: number;
+	    additionalColumns: number;
+	    additionalSchemaObjects: number;
+	    activeRows: number;
+	    recycledRows: number;
+	    unknownStatusRows: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new PlanSummary(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.groupCandidates = source["groupCandidates"];
+	        this.groupBlocked = source["groupBlocked"];
+	        this.profileCandidates = source["profileCandidates"];
+	        this.profileBlocked = source["profileBlocked"];
+	        this.profileArchived = source["profileArchived"];
+	        this.opaqueProfiles = source["opaqueProfiles"];
+	        this.danglingGroupLinks = source["danglingGroupLinks"];
+	        this.archivedExtensions = source["archivedExtensions"];
+	        this.archivedAssignments = source["archivedAssignments"];
+	        this.danglingAssignments = source["danglingAssignments"];
+	        this.invalidAssignments = source["invalidAssignments"];
+	        this.additionalColumns = source["additionalColumns"];
+	        this.additionalSchemaObjects = source["additionalSchemaObjects"];
+	        this.activeRows = source["activeRows"];
+	        this.recycledRows = source["recycledRows"];
+	        this.unknownStatusRows = source["unknownStatusRows"];
+	    }
+	}
+	export class Report {
+	    profiles: number;
+	    activeProfiles: number;
+	    trashedProfiles: number;
+	    unclassifiedTrashStatus: number;
+	    groups: number;
+	    extensions: number;
+	    assignments: number;
+	    metaRows: number;
+	    profileDecodeFailures: number;
+	    recordDecodeFailures: number;
+	    safeStorageHeaders: number;
+	    aesHeaders: number;
+	    otherPayload: number;
+	    extraTables: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new Report(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.profiles = source["profiles"];
+	        this.activeProfiles = source["activeProfiles"];
+	        this.trashedProfiles = source["trashedProfiles"];
+	        this.unclassifiedTrashStatus = source["unclassifiedTrashStatus"];
+	        this.groups = source["groups"];
+	        this.extensions = source["extensions"];
+	        this.assignments = source["assignments"];
+	        this.metaRows = source["metaRows"];
+	        this.profileDecodeFailures = source["profileDecodeFailures"];
+	        this.recordDecodeFailures = source["recordDecodeFailures"];
+	        this.safeStorageHeaders = source["safeStorageHeaders"];
+	        this.aesHeaders = source["aesHeaders"];
+	        this.otherPayload = source["otherPayload"];
+	        this.extraTables = source["extraTables"];
+	    }
+	}
+	export class MigrationPlan {
+	    schema: number;
+	    sourceSHA256: string;
+	    sourceBytes: number;
+	    planSHA256: string;
+	    sourceReport: Report;
+	    summary: PlanSummary;
+	    groups: GroupPlan[];
+	    profiles: ProfilePlan[];
+	    extensions: ExtensionPlan[];
+	    assignments: AssignmentPlan[];
+	    globalIssues: string[];
+	    requiresUserApproval: boolean;
+	    requiresExplicitKernelMappings: boolean;
+	    applyAllowed: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new MigrationPlan(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.schema = source["schema"];
+	        this.sourceSHA256 = source["sourceSHA256"];
+	        this.sourceBytes = source["sourceBytes"];
+	        this.planSHA256 = source["planSHA256"];
+	        this.sourceReport = this.convertValues(source["sourceReport"], Report);
+	        this.summary = this.convertValues(source["summary"], PlanSummary);
+	        this.groups = this.convertValues(source["groups"], GroupPlan);
+	        this.profiles = this.convertValues(source["profiles"], ProfilePlan);
+	        this.extensions = this.convertValues(source["extensions"], ExtensionPlan);
+	        this.assignments = this.convertValues(source["assignments"], AssignmentPlan);
+	        this.globalIssues = source["globalIssues"];
+	        this.requiresUserApproval = source["requiresUserApproval"];
+	        this.requiresExplicitKernelMappings = source["requiresExplicitKernelMappings"];
+	        this.applyAllowed = source["applyAllowed"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
+	
+
+}
+
 export namespace main {
+	
+	export class ExtensionView {
+	    id: string;
+	    sha256: string;
+	    source: string;
+	    metadata: extensions.Metadata;
+	    fileCount: number;
+	    sizeBytes: number;
+	    importedAt: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ExtensionView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.sha256 = source["sha256"];
+	        this.source = source["source"];
+	        this.metadata = this.convertValues(source["metadata"], extensions.Metadata);
+	        this.fileCount = source["fileCount"];
+	        this.sizeBytes = source["sizeBytes"];
+	        this.importedAt = source["importedAt"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class ExtensionImportResult {
+	    extension: ExtensionView;
+	    duplicate: boolean;
+	    durabilityUncertain: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new ExtensionImportResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.extension = this.convertValues(source["extension"], ExtensionView);
+	        this.duplicate = source["duplicate"];
+	        this.durabilityUncertain = source["durabilityUncertain"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class ExtensionSelection {
+	    token?: string;
+	    extension?: ExtensionView;
+	    cancelled: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new ExtensionSelection(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.token = source["token"];
+	        this.extension = this.convertValues(source["extension"], ExtensionView);
+	        this.cancelled = source["cancelled"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	
 	export class GroupMutation {
 	    group: profiledb.Group;
@@ -194,6 +619,38 @@ export namespace main {
 		}
 	}
 	
+	export class MigrationSelection {
+	    cancelled: boolean;
+	    plan?: legacymigration.MigrationPlan;
+	
+	    static createFrom(source: any = {}) {
+	        return new MigrationSelection(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.cancelled = source["cancelled"];
+	        this.plan = this.convertValues(source["plan"], legacymigration.MigrationPlan);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class PreviewBackup {
 	    id: string;
 	    profileId: string;
