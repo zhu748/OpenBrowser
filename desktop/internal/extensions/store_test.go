@@ -485,3 +485,39 @@ func TestArchiveSizeAndChecksumNeverPublishPartialTree(t *testing.T) {
 	}
 	cleanInventory(t, s, inventory)
 }
+
+func TestPublishedCommitGuardClosePreservesReceipt(t *testing.T) {
+	s, inventory, src := setup(t)
+	fixtureDir(t, src)
+	c, err := s.PrepareImport(t.Context(), src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.closeCommitGuard = func(f *os.File) error { return errors.Join(f.Close(), errors.New("synthetic close uncertainty")) }
+	result, err := s.CommitImport(t.Context(), c)
+	if !errors.Is(err, ErrCommitDurability) || result.Duplicate || result.Record.ID != c.Record().ID || result.Record.ImportedAt.IsZero() {
+		t.Fatal("published receipt lost after guard close", err)
+	}
+	rows, err := s.List(t.Context())
+	if err != nil || len(rows) != 1 || rows[0].ID != result.Record.ID {
+		t.Fatal("published record not visible", err)
+	}
+	if _, err = s.CommitImport(t.Context(), c); !errors.Is(err, ErrInvalidCandidate) {
+		t.Fatal("candidate became reusable", err)
+	}
+	c, err = s.PrepareImport(t.Context(), src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Tamper only with the synthetic staging fixture before publishing; a
+	// subsequent guard close failure must not claim this attempt published.
+	put(t, filepath.Join(inventory, c.stage, "content"), "script.js", []byte("changed synthetic inert bytes"))
+	result, err = s.CommitImport(t.Context(), c)
+	if err == nil || errors.Is(err, ErrCommitDurability) || result.Record.ID != "" {
+		t.Fatal("unpublished attempt reported as published", err)
+	}
+	rows, err = s.List(t.Context())
+	if err != nil || len(rows) != 1 {
+		t.Fatal("unpublished attempt altered inventory", err)
+	}
+}

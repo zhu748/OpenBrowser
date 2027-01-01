@@ -343,3 +343,59 @@ func TestBoundedSnapshot(t *testing.T) {
 		t.Fatal("size cap not applied", e)
 	}
 }
+
+func TestExternalStateReplacementRefusesStalePublication(t *testing.T) {
+	s, dir := fresh(t)
+	if _, e := s.Create(draft()); e != nil {
+		t.Fatal(e)
+	}
+	old, proof, e := s.read()
+	if e != nil {
+		t.Fatal(e)
+	}
+	next := old
+	next.Records = append([]Record{}, old.Records...)
+	next.Records[0].Name = "candidate"
+	next.Records[0].Revision++
+	changed := old
+	changed.Records = append([]Record{}, old.Records...)
+	changed.Records[0].Name = "outside change"
+	changed.Records[0].Revision++
+	wire, e := json.Marshal(changed)
+	if e != nil {
+		t.Fatal(e)
+	}
+	put(t, dir, wire)
+	if published, e := s.write(next, &proof); published || !errors.Is(e, ErrCorrupt) {
+		t.Fatal("stale snapshot overwritten", published, e)
+	}
+	if !bytes.Equal(wire, body(t, dir)) {
+		t.Fatal("external state not preserved")
+	}
+	if _, e = os.Stat(filepath.Join(dir, stageName)); !errors.Is(e, os.ErrNotExist) {
+		t.Fatal("owned stage not cleaned", e)
+	}
+}
+func TestUnicodeTemplateMetadataParity(t *testing.T) {
+	s, _ := fresh(t)
+	d := draft()
+	d.Name = "\u0085 Local \u0085"
+	d.Remark = "\u2002Review\u0085"
+	p, e := s.Create(d)
+	if e != nil || p.Name != "Local" || p.Remark != "Review" {
+		t.Fatal("Unicode whitespace not normalized", e)
+	}
+	for _, value := range []string{"before\u202eafter", "\uFEFFname", "name\uFEFF", "\u2066isolate", "\u061Ccontrol"} {
+		for _, field := range []string{"name", "remark"} {
+			d := draft()
+			if field == "name" {
+				d.Name = value
+			} else {
+				d.Remark = value
+			}
+			if _, e := s.Create(d); !errors.Is(e, ErrInvalid) {
+				t.Fatal("BOM/bidi control accepted", field, e)
+			}
+		}
+	}
+}

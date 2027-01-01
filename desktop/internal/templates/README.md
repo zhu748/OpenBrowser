@@ -45,8 +45,9 @@ must independently enforce installed generation and existing profile safety.
 Only `browserconfig.Default()` (explicit unchanged UI language and theme)
 is supported by the current capabilities matrix. Recognized non-default
 values are rejected with `ErrUnsupportedPreference`; malformed values are
-invalid. No fake support or hidden fallback. Labels and remarks are public
-metadata to the local owner; do not put credentials in free text.
+invalid. No fake support or hidden fallback. Labels and remarks reject direction controls and BOM and normalize
+Unicode whitespace consistently with the renderer. They are public metadata
+to the local owner; do not put credentials in free text.
 
 Each record has an independent random ID, UTC timestamps, and a safe integer
 revision. Lists are sorted by ID. A no-op does not change timestamps, revision
@@ -82,9 +83,10 @@ after either result.
 The catalog uses a fixed, versioned canonical JSON snapshot, bounded to
 1,000 rows and 4 MiB. The same isolated preview persistence pattern as the
 metadata stores is used: owner-only Unix directory/files, Windows access
-inherited from the trusted user's parent ACL, pinned root and exclusive
-OS lock, regular/single-link file checks, exclusive stage, file sync and
-same-directory replacement. Unix syncs the directory; Windows does not
+inherited from the trusted user's parent ACL, pinned root, checked visible directory identity and exclusive
+OS lock, regular/single-link file checks, exclusive stage, verified prior
+snapshot and stage identities/content before file sync and same-directory
+replacement. Newly created catalog directories are synced in their parent. Unix syncs the directory; Windows does not
 promise power-loss directory durability. Unknown directories and corrupt
 main snapshots are not overwritten or inspected beyond permitted names and
 format validation; interrupted stages are not replayed.

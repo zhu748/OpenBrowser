@@ -8,6 +8,13 @@ import (
 	"syscall"
 )
 
+func trustedParent(i os.FileInfo) bool {
+	st, ok := i.Sys().(*syscall.Stat_t)
+	return i.IsDir() && ok && st.Uid == uint32(os.Geteuid()) && i.Mode().Perm()&0022 == 0
+}
+func regularOpen(r *os.Root, name string, flags int) (*os.File, error) {
+	return r.OpenFile(name, flags|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+}
 func privateOwner(i os.FileInfo) bool {
 	st, ok := i.Sys().(*syscall.Stat_t)
 	return ok && st.Uid == uint32(os.Geteuid()) && i.Mode().Perm()&0077 == 0

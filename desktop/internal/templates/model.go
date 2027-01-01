@@ -104,7 +104,7 @@ func normalize(d Draft) (Draft, error) {
 	return d, nil
 }
 func validText(s string, max int, optional bool) bool {
-	return len(s) <= max*4 && utf8.ValidString(s) && (optional || s != "") && utf8.RuneCountInString(s) <= max && strings.IndexFunc(s, unicode.IsControl) < 0 && !strings.Contains(s, "://")
+	return len(s) <= max*4 && utf8.ValidString(s) && (optional || s != "") && utf8.RuneCountInString(s) <= max && strings.IndexFunc(s, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) || r == '\uFEFF' }) < 0 && !strings.Contains(s, "://")
 }
 func validTime(s string) bool {
 	v, e := time.Parse(time.RFC3339Nano, s)

@@ -28,7 +28,7 @@ var (
 	ErrInvalidCandidate  = errors.New("extension import candidate is invalid or already consumed")
 	ErrStoreCorrupt      = errors.New("extension inventory is corrupt; existing files were preserved")
 	ErrClosed            = errors.New("extension inventory is closed")
-	ErrCommitDurability  = errors.New("extension committed but inventory directory sync could not be confirmed")
+	ErrCommitDurability  = errors.New("extension committed but inventory durability or cleanup could not be confirmed")
 )
 
 const maxPackages = 512
@@ -86,6 +86,8 @@ type Store struct {
 	path    string
 	pending map[*Candidate]struct{}
 	closed  bool
+	// Injectable only for verifying post-publication close receipts.
+	closeCommitGuard func(*os.File) error
 }
 
 func New(rootPath string) (*Store, error) {
@@ -127,7 +129,7 @@ func New(rootPath string) (*Store, error) {
 			return abort(errors.Join(ErrStoreCorrupt, err))
 		}
 	}
-	return &Store{root: root, path: canonical, pending: map[*Candidate]struct{}{}}, nil
+	return &Store{root: root, path: canonical, pending: map[*Candidate]struct{}{}, closeCommitGuard: func(f *os.File) error { return f.Close() }}, nil
 }
 func withinOrSame(root, name string) bool {
 	rel, err := filepath.Rel(root, name)
@@ -499,7 +501,18 @@ func (s *Store) CommitImport(ctx context.Context, c *Candidate) (result CommitRe
 	if e != nil {
 		return result, e
 	}
-	defer func() { err = errors.Join(err, guard.Close()) }()
+	defer func() {
+		if closeErr := s.closeCommitGuard(guard); closeErr != nil {
+			// Rename succeeded before this defer: preserve the authoritative
+			// record and use the existing uncertainty receipt instead of
+			// turning a published operation into an unspecified failure.
+			if published {
+				err = errors.Join(err, ErrCommitDurability, closeErr)
+			} else {
+				err = errors.Join(err, closeErr)
+			}
+		}
+	}()
 	if err := s.verifyStage(c); err != nil {
 		return result, err
 	}

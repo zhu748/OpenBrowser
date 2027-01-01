@@ -11,6 +11,10 @@ import (
 )
 
 // ACL isolation is inherited from the trusted, per-user preview parent.
+func trustedParent(i os.FileInfo) bool { return i.IsDir() && i.Mode()&os.ModeSymlink == 0 }
+func regularOpen(r *os.Root, name string, flags int) (*os.File, error) {
+	return r.OpenFile(name, flags, 0)
+}
 func privateOwner(os.FileInfo) bool { return true }
 func singleLink(f *os.File, _ os.FileInfo) bool {
 	var info syscall.ByHandleFileInformation

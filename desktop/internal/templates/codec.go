@@ -2,6 +2,7 @@ package templates
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"io"
@@ -40,60 +41,76 @@ func validate(p snapshot) error {
 	}
 	return nil
 }
-func (s *Store) read() (snapshot, error) {
+
+type stateProof struct {
+	info   os.FileInfo
+	digest [32]byte
+}
+
+func (s *Store) read() (snapshot, stateProof, error) {
 	if s.root == nil {
-		return snapshot{}, ErrClosed
+		return snapshot{}, stateProof{}, ErrClosed
 	}
 	var p snapshot
-	e := retrySharing(func() error { var e error; p, e = s.readOnce(); return e })
-	if e != nil && !errors.Is(e, ErrCorrupt) && !errors.Is(e, ErrClosed) {
-		e = ErrIO
-	}
-	return p, e
+	var proof stateProof
+	e := retrySharing(func() error { var e error; p, proof, e = s.readOnce(); return e })
+	return p, proof, classify(e)
 }
-func (s *Store) readOnce() (snapshot, error) {
+func (s *Store) readOnce() (snapshot, stateProof, error) {
 	if _, e := inspectDir(s.root); e != nil {
-		return snapshot{}, e
+		return snapshot{}, stateProof{}, e
 	}
 	if e := s.verifyLock(); e != nil {
-		return snapshot{}, e
+		return snapshot{}, stateProof{}, e
 	}
-	f, e := openPrivate(s.root, stateName, os.O_RDONLY)
+	p, proof, e := readStateFile(s.root)
 	if errors.Is(e, os.ErrNotExist) {
-		return snapshot{}, ErrCorrupt
+		e = ErrCorrupt
 	}
 	if e != nil {
-		return snapshot{}, e
+		return snapshot{}, stateProof{}, e
+	}
+	if e = s.verifyLock(); e != nil {
+		return snapshot{}, stateProof{}, e
+	}
+	return p, proof, nil
+}
+func readStateFile(root *os.Root) (snapshot, stateProof, error) {
+	f, e := openPrivate(root, stateName, os.O_RDONLY)
+	if e != nil {
+		return snapshot{}, stateProof{}, e
 	}
 	defer f.Close()
-	info, e := f.Stat()
-	if e != nil {
-		return snapshot{}, ErrIO
-	}
-	if info.Size() > maxStateSize {
-		return snapshot{}, ErrCorrupt
+	before, e := f.Stat()
+	if e != nil || before.Size() < 0 || before.Size() > maxStateSize {
+		return snapshot{}, stateProof{}, ErrCorrupt
 	}
 	b, e := io.ReadAll(io.LimitReader(f, maxStateSize+1))
 	if e != nil {
-		return snapshot{}, e
+		return snapshot{}, stateProof{}, e
 	}
-	if len(b) > maxStateSize {
-		return snapshot{}, ErrCorrupt
+	after, e := f.Stat()
+	if e != nil || !os.SameFile(before, after) || before.Size() != int64(len(b)) || after.Size() != before.Size() || !before.ModTime().Equal(after.ModTime()) {
+		return snapshot{}, stateProof{}, ErrCorrupt
+	}
+	visible, e := root.Lstat(stateName)
+	if e != nil || !os.SameFile(after, visible) || visible.Size() != after.Size() || !visible.ModTime().Equal(after.ModTime()) || !privateOwner(visible) || !singleLink(f, after) {
+		return snapshot{}, stateProof{}, ErrCorrupt
 	}
 	p, e := decodeSnapshot(b)
 	if e != nil {
-		return snapshot{}, e
+		return snapshot{}, stateProof{}, e
 	}
-	// Only the canonical encoding produced by this package is recognized.
-	// No unknown/duplicate/case-variant/omitted fields or arbitrary content.
+	// Only canonical package encoding is recognized; unknown/duplicate/case
+	// variant/omitted fields or arbitrary content are not interpreted.
 	canonical, e := json.Marshal(p)
 	if e != nil || !bytes.Equal(canonical, b) {
-		return snapshot{}, ErrCorrupt
+		return snapshot{}, stateProof{}, ErrCorrupt
 	}
 	if e = validate(p); e != nil {
-		return snapshot{}, e
+		return snapshot{}, stateProof{}, e
 	}
-	return p, nil
+	return p, stateProof{after, sha256.Sum256(b)}, nil
 }
 
 // Bound row count before allocation and require the exact top-level sequence.
@@ -123,7 +140,19 @@ func decodeSnapshot(b []byte) (snapshot, error) {
 	}
 	return p, nil
 }
-func (s *Store) write(p snapshot) (published bool, err error) {
+func classify(e error) error {
+	if e == nil {
+		return nil
+	}
+	for _, known := range []error{ErrClosed, ErrCorrupt, ErrLocked, ErrInvalid, ErrStale, ErrNotFound, ErrCapacity, ErrDurability} {
+		if errors.Is(e, known) {
+			return known
+		}
+	}
+	return ErrIO
+}
+
+func (s *Store) write(p snapshot, prior *stateProof) (published bool, err error) {
 	if e := validate(p); e != nil {
 		return false, e
 	}
@@ -139,13 +168,14 @@ func (s *Store) write(p snapshot) (published bool, err error) {
 	}
 	f, e := s.root.OpenFile(stageName, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if e != nil {
-		return false, ErrIO
+		return false, classify(e)
 	}
-	defer func() {
-		if !published {
-			_ = s.root.Remove(stageName)
-		}
-	}()
+	identity, e := f.Stat()
+	if e != nil || !identity.Mode().IsRegular() || !privateOwner(identity) || !singleLink(f, identity) {
+		f.Close()
+		return false, ErrCorrupt
+	}
+	defer func() { _ = s.removeStageIfMatching(identity) }()
 	n, e := f.Write(b)
 	if e == nil && n != len(b) {
 		e = io.ErrShortWrite
@@ -156,12 +186,70 @@ func (s *Store) write(p snapshot) (published bool, err error) {
 	if e = errors.Join(e, f.Close()); e != nil {
 		return false, ErrIO
 	}
-	if e = retrySharing(func() error { return s.rename(s.root, stageName, stateName) }); e != nil {
-		return false, ErrIO
+	e = retrySharing(func() error {
+		if e := s.verifyLock(); e != nil {
+			return e
+		}
+		if _, e := inspectDir(s.root); e != nil {
+			return e
+		}
+		if e := s.verifyStage(identity, b); e != nil {
+			return e
+		}
+		if prior == nil {
+			if _, e := s.root.Lstat(stateName); !errors.Is(e, os.ErrNotExist) {
+				return ErrCorrupt
+			}
+		} else {
+			_, actual, e := readStateFile(s.root)
+			if e != nil {
+				return e
+			}
+			if !os.SameFile(prior.info, actual.info) || prior.digest != actual.digest {
+				return ErrCorrupt
+			}
+		}
+		if e := s.verifyStage(identity, b); e != nil {
+			return e
+		}
+		if e := s.verifyLock(); e != nil {
+			return e
+		}
+		return s.rename(s.root, stageName, stateName)
+	})
+	if e != nil {
+		return false, classify(e)
 	}
 	published = true
-	if e = s.sync(s.root); e != nil {
+	// A detected post-publication root detachment is also an uncertain
+	// outcome: a write may have reached the originally held catalog only.
+	if e = errors.Join(s.sync(s.root), s.verifyLock()); e != nil {
 		return true, ErrDurability
 	}
 	return true, nil
+}
+
+func (s *Store) verifyStage(identity os.FileInfo, want []byte) error {
+	f, e := openPrivate(s.root, stageName, os.O_RDONLY)
+	if e != nil {
+		return e
+	}
+	defer f.Close()
+	before, e := f.Stat()
+	if e != nil || !os.SameFile(identity, before) || before.Size() != int64(len(want)) {
+		return ErrCorrupt
+	}
+	b, e := io.ReadAll(io.LimitReader(f, int64(len(want))+1))
+	if e != nil || !bytes.Equal(want, b) {
+		return ErrCorrupt
+	}
+	after, e := f.Stat()
+	if e != nil || !os.SameFile(before, after) || before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) {
+		return ErrCorrupt
+	}
+	visible, e := s.root.Lstat(stageName)
+	if e != nil || !os.SameFile(after, visible) || after.Size() != visible.Size() || !after.ModTime().Equal(visible.ModTime()) || !privateOwner(visible) || !singleLink(f, after) {
+		return ErrCorrupt
+	}
+	return nil
 }
