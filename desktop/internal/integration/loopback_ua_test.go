@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -233,6 +234,21 @@ func (s *loopbackUAServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func seedLoopbackUAProfile(family processes.Family, dir string, s *loopbackUAServer) error {
+	// Guard the fixture boundary as well as the HTTP handler: even an
+	// incorrectly constructed test server cannot seed a non-local URL.
+	if s == nil {
+		return errors.New("missing UA loopback fixture")
+	}
+	host, port, err := net.SplitHostPort(s.host)
+	n, portErr := strconv.Atoi(port)
+	token := strings.TrimPrefix(s.pagePath, "/ua/")
+	decoded, tokenErr := hex.DecodeString(token)
+	if err != nil || host != "127.0.0.1" || portErr != nil || n < 1 || n > 65535 ||
+		port != strconv.Itoa(n) || s.origin != "http://"+s.host || s.pagePath != "/ua/"+token ||
+		len(decoded) != 24 || tokenErr != nil || token != strings.ToLower(token) ||
+		s.receiptPath != s.pagePath+"/receipt" {
+		return errors.New("UA startup fixture must be the generated loopback route")
+	}
 	entries, err := os.ReadDir(dir)
 	if err != nil || len(entries) != 0 {
 		return errors.New("UA test requires a fresh empty profile")

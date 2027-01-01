@@ -164,7 +164,16 @@ func TestLoopbackDefaultUAReceiptProtocol(t *testing.T) {
 }
 
 func TestLoopbackDefaultUASeedProfile(t *testing.T) {
-	s := &loopbackUAServer{host: "127.0.0.1:12345", origin: "http://127.0.0.1:12345", pagePath: "/owned"}
+	s := &loopbackUAServer{host: "127.0.0.1:12345", origin: "http://127.0.0.1:12345", pagePath: "/ua/" + strings.Repeat("a", 48)}
+	s.receiptPath = s.pagePath + "/receipt"
+	wrong := &loopbackUAServer{host: s.host, origin: "https://example.invalid", pagePath: s.pagePath, receiptPath: s.receiptPath}
+	empty := t.TempDir()
+	if err := seedLoopbackUAProfile(processes.Chromium, empty, wrong); err == nil {
+		t.Fatal("non-loopback fixture was accepted")
+	}
+	if files, err := os.ReadDir(empty); err != nil || len(files) != 0 {
+		t.Fatal("rejected fixture modified profile")
+	}
 	chrome := t.TempDir()
 	if err := seedLoopbackUAProfile(processes.Chromium, chrome, s); err != nil {
 		t.Fatal(err)
