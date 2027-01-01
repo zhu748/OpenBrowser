@@ -104,3 +104,24 @@ test('Terminal installation refresh is not replaced by a late initial verificati
   firstResolve([]);await delay(30);
   assert.match(u.find('.km-list').textContent,/Verified/);assert.equal(reads,2);
 });
+
+test('Unconfirmed publication is distinct and cannot be repeated after selecting another generation',async t=>{
+  const v=row('150.0.1.0'), other={...row('150.0.2.0'),asset:{...row().asset,sha256:'e'.repeat(64)}};
+  let starts=[], inventory=[], reads=0;
+  const u=await open(t,{ListKernelVersions:async()=>[v,other],ListInstalledKernels:async()=>{reads++;return inventory},
+    BeginKernelInstall:async(k,tag,digest,beta)=>{starts.push({k,tag,digest,beta});return status(tag===v.tag?v:other,tag===v.tag?'publication_unconfirmed':'failed')},
+    GetKernelInstallStatus(){throw Error('Unexpected terminal poll')},CancelKernelInstall(){throw Error('Unexpected terminal cancel')}});
+  u.button('Get available versions').click();await until(()=>!u.button('Install selected version').disabled);
+  u.choose(u.find('#km-version-select'),v.tag);u.button('Install selected version').click();
+  await until(()=>u.find('.km-banner')?.textContent.includes('visible installed generation could not be confirmed'));
+  assert(u.button('Status unavailable').disabled);assert.equal(starts.length,1);
+  u.choose(u.find('#km-version-select'),other.tag);await until(()=>!u.button('Install selected version').disabled);
+  u.button('Install selected version').click();await until(()=>u.find('.km-banner')?.textContent.includes('Installation failed'));
+  u.choose(u.find('#km-version-select'),v.tag);await until(()=>u.button('Status unavailable'));
+  assert(u.button('Status unavailable').disabled);assert.equal(starts.length,2);
+  await until(()=>!u.button('Refresh').disabled);const expectedReads=reads+1;u.button('Refresh').click();await until(()=>reads===expectedReads&&!u.button('Refresh').disabled);
+  assert(u.button('Status unavailable').disabled);assert.equal(starts.length,2);
+  inventory=[{kernel,tag:v.tag,sha256:sha,state:'verified'}];u.button('Refresh').click();
+  await until(()=>u.button('Installed'));assert(u.button('Installed').disabled);
+  assert.equal(starts.length,2);assert.doesNotMatch(u.root.innerHTML,/private\/job-error/);
+});

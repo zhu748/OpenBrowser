@@ -6,7 +6,7 @@ export type InstallBinding = {
   CancelKernelInstall(id:string):Promise<unknown>;
 };
 export type KernelBinding=CatalogBinding&Partial<InstallBinding>;
-export type InstallState='downloading'|'installing'|'cancelling'|'installed'|'cancelled'|'failed'|'published_unconfirmed';
+export type InstallState='downloading'|'installing'|'cancelling'|'installed'|'cancelled'|'failed'|'published_unconfirmed'|'publication_unconfirmed';
 export type InstallStatus={id:string;kernel:Kernel;tag:string;state:InstallState;received:number;total:number};
 export type Integrity='verified'|'corrupt'|'unverified'|'unknown';
 export type InstalledKernel={key:string;kernel:Kernel|null;tag:string;sha256:string;state:Integrity};
@@ -16,7 +16,7 @@ const digest=(x:unknown):x is string=>typeof x==='string'&&/^[0-9a-f]{64}$/.test
 const validTag=(x:unknown):x is string=>typeof x==='string'&&x.length>0&&x.length<=128&&/^[a-zA-Z0-9][a-zA-Z0-9._+-]*$/.test(x)&&!x.includes('..');
 const statusID=(x:unknown):x is string=>typeof x==='string'&&/^[0-9a-f]{32}$/.test(x);
 const int=(x:unknown):x is number=>typeof x==='number'&&Number.isSafeInteger(x)&&x>=0;
-const states:InstallState[]=['downloading','installing','cancelling','installed','cancelled','failed','published_unconfirmed'];
+const states:InstallState[]=['downloading','installing','cancelling','installed','cancelled','failed','published_unconfirmed','publication_unconfirmed'];
 const isState=(x:unknown):x is InstallState=>states.some(s=>s===x);
 function integrity(x:unknown):Integrity{return x==='verified'||x==='corrupt'||x==='unverified'?x:'unknown'}
 export const isActive=(s:InstallStatus|undefined)=>!!s&&(s.state==='downloading'||s.state==='installing'||s.state==='cancelling');

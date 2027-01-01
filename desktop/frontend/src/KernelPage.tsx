@@ -32,11 +32,11 @@ export function KernelPage({binding,t}:{binding?:KernelBinding;t:Strings}) {
   const selected=m.rows.find(row=>row.tag===m.selected);
   const selectedInstalled=isVerified(inventory.rows,selected);
   const sameJob=selected&&job.version&&selected.tag===job.version.tag&&selected.kernel===job.version.kernel&&selected.asset.sha256===job.version.asset.sha256;
-  const uncertain=!!sameJob&&job.status?.state==='published_unconfirmed';
+  const uncertain=inst.isUnresolved(selected);
   const canInstall=!!selected&&installerAvailable&&!occupied&&!busy&&!selectedInstalled&&!uncertain;
   const begin=()=>{if(!canInstall||!selected)return;if(selected.prerelease)setConfirmation(selected);else void inst.begin(selected,false);};
   const confirm=()=>{if(!canInstall||!selected||confirmation!==selected)return;setConfirmation(null);void inst.begin(selected,true);};
-  const installLabel=uncertain?k.unknown:selectedInstalled?k.installedMatch:sameJob&&job.status?.state==='cancelled'?k.resume:sameJob&&job.status?.state==='failed'?k.retry:t.install;
+  const installLabel=selectedInstalled?k.installedMatch:uncertain?k.unknown:sameJob&&job.status?.state==='cancelled'?k.resume:sameJob&&job.status?.state==='failed'?k.retry:t.install;
   const all=inventory.rows,counts=kernelIDs.map(id=>all?.filter(r=>r.kernel===id).length);
   const verifiedCounts=kernelIDs.map(id=>all?.filter(r=>r.kernel===id&&r.state==='verified').length);
   const installStatus=job.status;
@@ -64,7 +64,7 @@ export function KernelPage({binding,t}:{binding?:KernelBinding;t:Strings}) {
           <button className="km-btn km-btn-ghost-danger km-btn-sm" disabled={job.cancelPending||installStatus.state==='cancelling'||!installerAvailable} onClick={()=>void inst.cancel()}>{k.cancel}</button></div></div>
       <div className="km-progress-track" role="progressbar" aria-label={k[installStatus.state]} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent??undefined}><div className="km-progress-fill" style={{width:percent+'%'}}/></div>
     </section>}
-    {installStatus&&!active&&<div className={'km-banner '+(installStatus.state==='failed'||installStatus.state==='published_unconfirmed'?'km-banner-error':'km-banner-status')} role={installStatus.state==='failed'||installStatus.state==='published_unconfirmed'?'alert':'status'}><span className="km-banner-text">{k[installStatus.state]} ({label(installStatus.kernel)} {installStatus.tag})</span></div>}
+    {installStatus&&!active&&<div className={'km-banner '+(installStatus.state==='failed'||installStatus.state==='published_unconfirmed'||installStatus.state==='publication_unconfirmed'?'km-banner-error':'km-banner-status')} role={installStatus.state==='failed'||installStatus.state==='published_unconfirmed'||installStatus.state==='publication_unconfirmed'?'alert':'status'}><span className="km-banner-text">{k[installStatus.state]} ({label(installStatus.kernel)} {installStatus.tag})</span></div>}
     {job.warning&&<p className="km-inline-alert" role="alert">{job.warning==='begin'?k.beginError:job.warning==='cancel'?k.cancelError:k.monitorError}</p>}
     <section className={'km-card km-installed-section'+(emptyInventory?' km-installed-section-empty':'')} aria-labelledby="installed-title" aria-busy={inventory.pending}>
       <div className="km-card-header"><div className="km-card-title-group"><h2 id="installed-title">{t.installed}</h2>{all&&<span className="km-count-badge">{all.length}</span>}</div>

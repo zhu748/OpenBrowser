@@ -5,10 +5,12 @@ import {hasInstall,isActive,parseInstallStatus,parseInventory,type KernelBinding
 type Inventory={rows?:InstalledKernel[];pending:boolean;failed:boolean};
 type Job={status?:InstallStatus;version?:Version;beginning:boolean;cancelPending:boolean;warning:'begin'|'monitor'|'cancel'|null};
 const emptyJob:Job={beginning:false,cancelPending:false,warning:null};
+const generationKey=(version:Version)=>version.kernel+":"+version.asset.sha256;
 
 export function useKernelInstall(binding:KernelBinding|undefined) {
   const [inventory,setInventory]=useState<Inventory>({pending:false,failed:false});
   const [job,setJob]=useState<Job>(emptyJob);
+  const unresolved=useRef(new Set<string>());
   const inventoryFlight=useRef<{binding:KernelBinding;promise:Promise<InstalledKernel[]>}|null>(null);
   const jobRef=useRef<Job>(emptyJob),active=useRef(false),inventoryTicket=useRef(0),jobTicket=useRef(0),mounted=useRef(false);
   const publish=useCallback((next:Job)=>{jobRef.current=next;if(mounted.current)setJob(next)},[]);
@@ -40,11 +42,12 @@ export function useKernelInstall(binding:KernelBinding|undefined) {
   },[refreshInventory]);
 
   const accept=useCallback((status:InstallStatus,version:Version)=>{
+    if(status.state==='published_unconfirmed'||status.state==='publication_unconfirmed')unresolved.current.add(generationKey(version));
     publish({status,version,beginning:false,cancelPending:false,warning:null});
     if(!isActive(status)){active.current=false;void refreshInventory(true);}
   },[publish,refreshInventory]);
   const begin=useCallback(async(version:Version,acceptPrerelease:boolean)=>{
-    if(!hasInstall(binding)||active.current||version.prerelease&&!acceptPrerelease)return;
+    if(!hasInstall(binding)||active.current||unresolved.current.has(generationKey(version))||unresolved.current.size>=64||version.prerelease&&!acceptPrerelease)return;
     active.current=true; const ticket=++jobTicket.current;
     publish({version,beginning:true,cancelPending:false,warning:null});
     try {
@@ -54,6 +57,7 @@ export function useKernelInstall(binding:KernelBinding|undefined) {
     } catch {
       if(ticket!==jobTicket.current)return;
       // Do not retry transport errors. Begin may have been accepted but its response lost.
+      unresolved.current.add(generationKey(version));
       active.current=false;publish({version,beginning:false,cancelPending:false,warning:'begin'});
       void refreshInventory(true);
     }
@@ -97,5 +101,5 @@ export function useKernelInstall(binding:KernelBinding|undefined) {
     // Re-enter on a new task or cancel state, not on every progress increment.
   },[binding,job.status?.id,job.status?isActive(job.status):false,job.cancelPending,accept,publish]);
   return {inventory,inventoryAvailable,installerAvailable,refreshInventory,job,begin,cancel,
-    occupied:job.beginning||isActive(job.status)};
+    occupied:job.beginning||isActive(job.status),isUnresolved:(v:Version|undefined)=>!!v&&(unresolved.current.has(generationKey(v))||unresolved.current.size>=64)};
 }
