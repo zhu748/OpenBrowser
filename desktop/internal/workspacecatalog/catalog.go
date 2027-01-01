@@ -142,7 +142,7 @@ func openCatalog(dir string, hooks diskHooks) (*Catalog, error) {
 			return fail(e)
 		}
 	}
-	if _, e = d.checkState(""); e != nil {
+	if e = d.checkStateOnly(""); e != nil {
 		return fail(e)
 	}
 	return c, nil
@@ -164,15 +164,18 @@ func (c *Catalog) Close() error {
 	return c.disk.close()
 }
 
-func (c *Catalog) state() ([]byte, error) {
+func (c *Catalog) checkedState(retainBody bool) ([]byte, error) {
 	if c.closed || c.disk == nil {
 		return nil, ErrClosed
 	}
 	if c.invalid {
 		return nil, ErrCorrupt
 	}
-	return c.disk.checkState("")
+	return c.disk.checkState("", retainBody)
 }
+
+// state retains verified prior bytes for actual SQLite write transactions.
+func (c *Catalog) state() ([]byte, error) { return c.checkedState(true) }
 
 func (c *Catalog) Read(ids []string) (map[string]Entry, error) {
 	if c == nil {
@@ -190,7 +193,7 @@ func (c *Catalog) Read(ids []string) (map[string]Entry, error) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if _, e := c.state(); e != nil {
+	if _, e := c.checkedState(false); e != nil {
 		return nil, e
 	}
 	result := make(map[string]Entry, len(ids))

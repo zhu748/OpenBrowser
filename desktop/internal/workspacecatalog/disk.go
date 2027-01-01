@@ -126,7 +126,7 @@ func openDisk(dir string, hooks diskHooks) (*diskState, bool, []byte, error) {
 	if e = d.checkLayout("", true); e != nil {
 		return fail(e)
 	}
-	body, proof, e := d.readProof(stateName)
+	body, proof, e := d.readProof(stateName, true)
 	if e != nil {
 		return fail(ErrCorrupt)
 	}
@@ -249,7 +249,12 @@ func (d *diskState) checkLayout(stage string, hasState bool) error {
 	}
 	return nil
 }
-func (d *diskState) readProof(name string) ([]byte, stateProof, error) {
+
+// readProof always reads and hashes every authoritative byte. Only actual
+// SQLite deserialization requires a retained image; identity-only proof
+// paths use a fixed-size streaming buffer, with the same before/after
+// size, identity, private permissions and visible-entry checks.
+func (d *diskState) readProof(name string, retainBody bool) ([]byte, stateProof, error) {
 	f, e := d.openFile(name, os.O_RDONLY)
 	if e != nil {
 		return nil, stateProof{}, e
@@ -259,20 +264,32 @@ func (d *diskState) readProof(name string) ([]byte, stateProof, error) {
 	if e != nil || before.Size() < pageSize || before.Size() > maxDatabaseBytes {
 		return fail(ErrCorrupt)
 	}
-	b, e := io.ReadAll(io.LimitReader(f, maxDatabaseBytes+1))
+	var body []byte
+	var n int64
+	var digest [sha256.Size]byte
+	limited := io.LimitReader(f, maxDatabaseBytes+1)
+	if retainBody {
+		body, e = io.ReadAll(limited)
+		n = int64(len(body))
+		digest = sha256.Sum256(body)
+	} else {
+		h := sha256.New()
+		n, e = io.CopyBuffer(h, limited, make([]byte, 32<<10))
+		copy(digest[:], h.Sum(nil))
+	}
 	if e != nil {
 		return fail(ErrCorrupt)
 	}
 	after, e := f.Stat()
 	named, ne := d.root.Lstat(name)
 	if e != nil || ne != nil || !named.Mode().IsRegular() || !os.SameFile(before, after) || !os.SameFile(after, named) ||
-		int64(len(b)) != before.Size() || after.Size() != before.Size() || named.Size() != after.Size() ||
+		n != before.Size() || after.Size() != before.Size() || named.Size() != after.Size() ||
 		!after.ModTime().Equal(before.ModTime()) || !named.ModTime().Equal(after.ModTime()) || !safeFile(f, after, d.root, d.rootID) {
 		return fail(ErrCorrupt)
 	}
-	return b, stateProof{after, sha256.Sum256(b), f}, nil
+	return body, stateProof{after, digest, f}, nil
 }
-func (d *diskState) checkState(stage string) ([]byte, error) {
+func (d *diskState) checkState(stage string, retainBody bool) ([]byte, error) {
 	if e := d.verifyLock(); e != nil {
 		return nil, e
 	}
@@ -283,7 +300,7 @@ func (d *diskState) checkState(stage string) ([]byte, error) {
 	if !hasState {
 		return nil, nil
 	}
-	body, proof, e := d.readProof(stateName)
+	body, proof, e := d.readProof(stateName, retainBody)
 	defer proof.release()
 	if e != nil || !d.proof.matches(proof) {
 		return nil, ErrCorrupt
@@ -296,8 +313,12 @@ func (d *diskState) checkState(stage string) ([]byte, error) {
 	}
 	return body, nil
 }
+func (d *diskState) checkStateOnly(stage string) error {
+	_, e := d.checkState(stage, false)
+	return e
+}
 func (d *diskState) stageMatches(name string, proof stateProof) bool {
-	_, actual, e := d.readProof(name)
+	_, actual, e := d.readProof(name, false)
 	defer actual.release()
 	return e == nil && proof.matches(actual)
 }
@@ -308,7 +329,7 @@ func (d *diskState) publish(ctx context.Context, body []byte) error {
 	if !validSQLiteHeader(body) {
 		return ErrCorrupt
 	}
-	if _, e := d.checkState(""); e != nil {
+	if e := d.checkStateOnly(""); e != nil {
 		return e
 	}
 	stage := ".workspace-stage-" + rand.Text()
@@ -326,7 +347,7 @@ func (d *diskState) publish(ctx context.Context, body []byte) error {
 		_ = f.Close()
 		return ErrCorrupt
 	}
-	_, proof, e := d.readProof(stage)
+	_, proof, e := d.readProof(stage, false)
 	ce := f.Close()
 	if e != nil || ce != nil || !os.SameFile(initial, proof.info) || proof.digest != sha256.Sum256(body) {
 		proof.release()
@@ -339,7 +360,7 @@ func (d *diskState) publish(ctx context.Context, body []byte) error {
 			// Only known private stage before an unambiguous publication
 			// attempt is eligible for cleanup. Unknown leftovers are retained.
 			if !attempted && d.verifyLock() == nil && d.stageMatches(stage, proof) {
-				if _, e := d.checkState(stage); e == nil {
+				if e := d.checkStateOnly(stage); e == nil {
 					_ = d.root.Remove(stage)
 				}
 			}
@@ -349,7 +370,7 @@ func (d *diskState) publish(ctx context.Context, body []byte) error {
 	if d.hooks.beforePublish != nil {
 		d.hooks.beforePublish(d, stage)
 	}
-	if _, e = d.checkState(stage); e != nil {
+	if e = d.checkStateOnly(stage); e != nil {
 		return e
 	}
 	if !d.stageMatches(stage, proof) {
@@ -365,7 +386,7 @@ func (d *diskState) publish(ctx context.Context, body []byte) error {
 	if d.proof.file == nil {
 		// The initial publication never replaces a newly appeared file.
 		if e = d.root.Link(stage, stateName); e != nil {
-			if _, e = d.checkState(stage); e == nil && d.stageMatches(stage, proof) {
+			if e = d.checkStateOnly(stage); e == nil && d.stageMatches(stage, proof) {
 				attempted = false
 				return ErrCorrupt
 			}
@@ -380,7 +401,7 @@ func (d *diskState) publish(ctx context.Context, body []byte) error {
 			return ErrPublicationUnconfirmed
 		}
 	} else if e = d.hooks.replace(d.root, stage, stateName); e != nil {
-		if _, e = d.checkState(stage); e == nil && d.stageMatches(stage, proof) {
+		if e = d.checkStateOnly(stage); e == nil && d.stageMatches(stage, proof) {
 			attempted = false
 			return ErrCorrupt
 		}
@@ -392,7 +413,7 @@ func (d *diskState) publish(ctx context.Context, body []byte) error {
 	syncErr := d.hooks.sync(d.root)
 	// A cancellation after the native publication cannot turn a verified
 	// visible new snapshot into a false refusal. Reconcile exact bytes.
-	if _, e = d.checkState(""); e != nil {
+	if e = d.checkStateOnly(""); e != nil {
 		return ErrPublicationUnconfirmed
 	}
 	if syncErr != nil {

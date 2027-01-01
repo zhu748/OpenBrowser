@@ -81,7 +81,7 @@ directory/file links and permissions, corrupt/future schemas, unknown or
 missing files, cancellation at publication and verified-vs-uncertain results.
 
 The database is capped at 32 MiB, 10,000 profile entries, 160,000 ordered tags;
-read copies are bounded and each mutation rewrites the whole serialized SQLite
+read proof streams every authoritative byte through a fixed 32 KiB buffer, while opening and write transactions retain verified image bytes. Each mutation rewrites the whole serialized SQLite
 image. This intentionally favors simple confined atomic publication over a
 direct path-based journal; it is **not** a high-throughput event or history
 store. Reads verify authoritative bytes even when using the admitted cache.
@@ -105,3 +105,5 @@ All other rows and their timestamps were compared after reopening. These are
 bounded local sample timings on the test host, not a performance comparison
 against the Electron/legacy architecture, or a Windows/macOS runtime claim.
 Cross-compilation alone is not native validation.
+
+See [exact read-proof benchmark](READ-PROOF-BENCHMARK.md) for reproducible same-host before/after allocation, incremental no-GC heap and time samples, including original fixture digests and raw results. This is a narrow Go read improvement, not a desktop-runtime or whole-application comparison.
