@@ -1,6 +1,6 @@
 # Native preview screenshots (isolated QA only)
 
-This harness drives the built Wails process, not a browser fallback or Vite fixture. Its target is **1448 × 960 physical web-document pixels**, at 100% OS scaling, locale **zh-CN**. Output: four sections × light/dark per OS. Three sections correspond to old routes: kernels → /kernels, profiles → /browser/list, groups → /projects/list. Appearance has no full-page old counterpart. The 17 other old routes and all modal/hover/edit states are outside this gate.
+This harness drives the built Wails process, not a browser fallback or Vite fixture. Its target is **1448 × 960 physical web-document pixels**, at 100% OS scaling, locale **zh-CN**. Output: four sections × light/dark per OS. If a runner cannot provide this viewport, a separately named run may request a smaller exact viewport. It requires a new matching legacy artifact; never use the original 1448 × 960 artifact for that run. Three sections correspond to old routes: kernels → /kernels, profiles → /browser/list, groups → /projects/list. Appearance has no full-page old counterpart. The 17 other old routes and all modal/hover/edit states are outside this gate.
 
 Use a disposable, interactive CI worker (not a personal desktop), a fresh output directory, and the production build from the same checkout. A separate Go test executable seeds only a **new** settings store for each theme. No real profiles, accounts, installed browsers, credentials, network-location lookup, external fetch, downloads, profile launch or browser automation are used. The only UI actions permitted are local section navigation and opening the workspace settings menu. The script never turns on a debug server. Dependency installation/builds below are preparation; an egress-blocked test desktop can perform the actual capture.
 
@@ -23,20 +23,35 @@ dbus-run-session -- xvfb-run -a -s '-screen 0 1920x1080x24 -dpi 96' sh -eu -c '
 '
 ```
 
-**Windows, interactive WebView2.** Use Python 3.12 (x64), a 100%/96 DPI desktop, ideally 1920×1080. Requires WebView2 Runtime and an interactive window station. Use the same runner image as the original comparison. Do not adjust anyone's display settings.
+**Windows, interactive WebView2.** Use Python 3.12 (x64), a 100%/96 DPI desktop, ideally 1920×1080. Requires WebView2 Runtime and an interactive window station. Use the same runner image as the original comparison. Do not adjust anyone's display settings. The optional temporary mode change is restricted to GitHub-hosted single-monitor Actions workers: it enumerates supported modes, tests them with Win32 before applying, does not persist to the registry, and restores the previous mode in a finally block. Leave that option off on all other machines.
 
 ```powershell
-python -m pip install pillow pywin32 pywinauto==0.6.9
+python -m pip install pillow pywin32 pywinauto==0.6.9 psutil
 go build -o "$env:RUNNER_TEMP/visual-fixture.exe" ./frontend/scripts/native_visual/fixture
-python frontend/scripts/native_visual/capture.py .\OpenBrowser-preview.exe "$env:RUNNER_TEMP/visual-fixture.exe" "$env:RUNNER_TEMP/native-windows"
+python frontend/scripts/native_visual/capture.py .\OpenBrowser-preview.exe "$env:RUNNER_TEMP/visual-fixture.exe" "$env:RUNNER_TEMP/native-windows" --allow-temporary-display-change
 ```
+
+## Exact-size fallback for constrained Windows CI
+
+The initial Windows runner exposes a maximum observed client/document size of 1028 × 749 at 96 DPI. If enlarging the display through a supported temporary mode fails, run a new capture at **1000 × 700** (or another explicitly selected size that fits) and preserve the failed 1448 × 960 manifest. Do not silently continue a canonical run with a smaller image.
+
+```powershell
+python frontend/scripts/native_visual/capture.py .\OpenBrowser-preview.exe "$env:RUNNER_TEMP/visual-fixture.exe" "$env:RUNNER_TEMP/native-windows-1000x700" --viewport 1000x700
+# On an identically configured runner, with the verified original old checkout and workbench build:
+node frontend/scripts/baseline-legacy.mjs "$env:GITHUB_WORKSPACE/legacy-baseline/Browserapp" "$env:RUNNER_TEMP/legacy-windows-1000x700" 1000x700
+# Artifact-consuming verification stage: inspect and verify artifact identity and pin its actual manifest bytes.
+$alternateHash="<verified SHA-256 of fresh legacy-windows-1000x700 manifest>"
+python frontend/scripts/native_visual/compare.py <same-size-legacy-directory> <same-size-native-directory> <new-report.json> --legacy-manifest-sha256 $alternateHash
+```
+
+The canonical manifest fingerprints remain mandatory for 1448 × 960. The alternate manifest pin cannot override them. The alternate artifact must come from the same old source commit, OS, architecture, locale, and dimensions; compare checks all of these. Its report is evidence for that viewport only. Retain the canonical baseline unchanged. CI artifact verification and comparison should use exact byte hashes, not a JSON file that was reserialized.
 
 ## What is measured
 
 * Windows: UI Automation inside the exact Wails process HWND; UIA Document bounds and Win32 client/outer sizes at 96 DPI; PrintWindow requests only that window's client pixels.
 * Linux: PID + title must match the X11 window and AT-SPI frame. X11 xwd captures only the owned drawable; crop uses AT-SPI WebKit document extents, excluding GTK client-side decoration. X11 window-manager frames are never captured.
 * On both, resize the window until the **document** fits; do not resize or synthesize pixels. Save the source geometry, crop, binary architecture/SHA, checkout commit, route marker, observed luma, and screenshot SHA in manifest.json. The chrome around the web document is excluded exactly as in the old Electron page screenshots. OS window title bars need another baseline.
-* Each page must expose a known visible Chinese marker; lists must finish loading and show the empty-state marker. The requested theme is seeded through the backend; reject blank, wrong-tone, unstable or wrongly sized surfaces. A luma check is not proof that every widget adapted its palette correctly. No fallback to a whole-screen image, DOM rendering, mocked host, guessed coordinates or scaled/partial match. Missing UIA/AT-SPI, clipped/blank accelerated WebView, unsupported scale, startup/teardown or other failures remain visible in the manifest and fail the run.
+* Each page must expose a known visible Chinese marker; lists must finish loading and show the empty-state marker. The requested theme is seeded through the backend; reject blank, wrong-tone, unstable or wrongly sized surfaces. A luma check is not proof that every widget adapted its palette correctly. No fallback to a whole-screen image, DOM rendering, mocked host, guessed coordinates or scaled/partial match. Missing UIA/AT-SPI, clipped/blank accelerated WebView, unsupported scale, startup or other failures remain visible in the manifest and fail the run. Shutdown waits up to 15 seconds, and on Windows psutil observes children of the launched process before requesting close, waits up to 25 seconds for release, then allows bounded retries of isolated workspace deletion. No process is killed by name or arbitrary PID. Only the directly launched Wails process is terminated if necessary. Residual locks or graceful-shutdown failures are recorded in a separate cleanupErrors field and fail the run without invalidating already collected pixels.
 
 ## Compare and review
 

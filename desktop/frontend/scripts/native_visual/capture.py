@@ -1,5 +1,7 @@
 """Capture the real production-tagged preview on an isolated CI desktop (no Vite/DOM mocks)."""
 import argparse
+from contextlib import nullcontext
+import shutil
 import os
 import platform
 import re
@@ -10,7 +12,7 @@ import time
 from pathlib import Path
 
 from PIL import ImageChops
-from evidence import PAGES, SCHEMA, SIZE, THEMES, check_image, digest, write_report
+from evidence import PAGES, SCHEMA, SIZE, THEMES, check_image, digest, write_report, parse_viewport
 
 REPO = Path(__file__).resolve().parents[4]
 
@@ -58,50 +60,56 @@ def expect(fn, description, seconds=18):
         except Exception as e:
             last = e
         time.sleep(.35)
-    raise RuntimeError(description + (": " + str(last) if last else ""))
+    raise RuntimeError(description + (f": {type(last).__name__}: {last!r}" if last else ""))
 
 
-def fit(ui):
+def fit(ui, size=SIZE):
     geom = expect(ui.geometry, "document bounds unavailable")
     for _ in range(5):
         x,y,w,h = geom["contentInClient"]
         cw,ch = geom["client"]
-        if (w,h) == SIZE and x>=0 and y>=0 and x+w<=cw and y+h<=ch and geom.get("gdkScale", 1)==1:
+        if (w,h) == size and x>=0 and y>=0 and x+w<=cw and y+h<=ch and geom.get("gdkScale", 1)==1:
             return geom
         if min(w,h) <= 0 or max(w,h,cw,ch)>8192:
             break
-        ui.resize(SIZE[0]-w, SIZE[1]-h)
+        ui.resize(size[0]-w, size[1]-h)
         time.sleep(.45)
         geom = ui.geometry()
-    raise RuntimeError(f"cannot prove a complete unscaled document of size {SIZE}: {geom}")
+    raise RuntimeError(f"cannot prove a complete unscaled document of size {size}: {geom}")
 
 
-def snap(ui, geom, theme):
+def snap(ui, geom, theme, size):
     img = ui.image(geom)
     if list(img.size) != geom["client"]:
         raise RuntimeError("window drawable and client geometry disagree")
     x,y,w,h = geom["contentInClient"]
     frame = img.crop((x,y,x+w,y+h)).convert("RGB")
-    check_image(frame, theme)
+    check_image(frame, theme, size)
     return frame
 
 
-def capture_one(ui, name, theme, out):
+def capture_one(ui, name, theme, out, size=SIZE):
     _, buttons, marker = PAGES[name]
-    if name == "appearance" and not ui.button(buttons):
-        expect(lambda: ui.button(("本地工作区菜单",)), "workspace menu not accessible")
-        expect(lambda: ui.button(("设置",)), "appearance settings menu item not accessible")
+    if name == "appearance":
+        # New shell's menu trigger can expose an ExpandCollapse pattern rather
+        # than Invoke. Once the menu opens, avoid toggling it shut on retries.
+        def navigate_appearance():
+            if ui.marker(marker) or ui.button(buttons) or ui.button(("设置",)):
+                return True
+            ui.button(("本地工作区菜单",), open_menu=True)
+            return ui.button(("设置",))
+        expect(navigate_appearance, "workspace appearance entry inaccessible")
     elif name != "appearance":
         expect(lambda: ui.button(buttons), f"navigation for {name} not accessible")
     expect(lambda: ui.marker(marker), f"visible page marker not confirmed: {marker}")
-    geom = fit(ui)
+    geom = fit(ui, size)
     # Only save stable window-owned pixels. No desktop screenshot fallback, letterboxing or resampling.
-    previous = snap(ui, geom, theme)
+    previous = snap(ui, geom, theme, size)
     for _ in range(10):
         time.sleep(.35)
         if ui.geometry() != geom:
             raise RuntimeError("document moved during capture")
-        frame = snap(ui, geom, theme)
+        frame = snap(ui, geom, theme, size)
         if ImageChops.difference(previous,frame).getbbox() is None:
             if not ui.marker(marker):
                 raise RuntimeError("page marker disappeared")
@@ -109,20 +117,62 @@ def capture_one(ui, name, theme, out):
             with path.open("xb") as f:
                 frame.save(f, format="PNG")
             return {"file":path.name, "sha256":digest(path), "geometry":geom,
-                    "marker":marker, **check_image(frame,theme)}
+                    "marker":marker, **check_image(frame,theme,size)}
         previous = frame
     raise RuntimeError("native content did not stabilize across consecutive frames")
 
 
+def cleanup_workspace(tmp, proc, ui, errors, theme):
+    """Never terminate WebView2 by name or arbitrary PID; wait only for private workspace release."""
+    if proc is not None:
+        try:
+            # Observe currently owned descendants before closing Wails. After
+            # PID reuse psutil's process identity check will report them gone.
+            children = []
+            if sys.platform == "win32":
+                import psutil
+                try:
+                    children = psutil.Process(proc.pid).children(recursive=True)
+                except psutil.NoSuchProcess:
+                    pass
+            if ui and proc.poll() is None:
+                ui.close()
+                proc.wait(timeout=15)
+                if proc.returncode != 0:
+                    raise RuntimeError(f"Wails exited with status {proc.returncode}")
+        except Exception as e:
+            errors.append(f"{theme} shutdown: {type(e).__name__}: {e!r}")
+        finally:
+            if proc.poll() is None:
+                proc.kill() # only the Popen handle that we directly created
+                proc.wait(timeout=10)
+        if sys.platform == "win32" and children:
+            _, remaining = psutil.wait_procs(children, timeout=25)
+            if remaining:
+                errors.append(f"{theme}: {len(remaining)} owned descendants still alive after bounded graceful wait")
+                return # never destroy files still being used or kill unrelated WebView2 processes
+    deadline = time.monotonic() + 30
+    while True:
+        try:
+            shutil.rmtree(tmp)
+            return
+        except OSError as e:
+            if time.monotonic() >= deadline:
+                errors.append(f"{theme} isolated workspace not released in 30s: {type(e).__name__} (errno={e.errno})")
+                return
+            time.sleep(.5)
+
+
 def capture(args):
+    size = args.viewport
     out, app, fixture = [p.resolve() for p in (args.out, args.app, args.fixture)]
     out.mkdir(mode=0o700)  # Never overwrite or reuse an output directory.
     report = {"schema": SCHEMA, "platform":sys.platform,
               "hostMachine":platform.machine(),
-              "osVersion":platform.platform(), "locale":"zh-CN","contentPixels":list(SIZE), "scale":1,
+              "osVersion":platform.platform(), "locale":"zh-CN","contentPixels":list(size), "scale":1,
               "data":"distinct disposable empty preview for each theme; explicit preferences",
               "method":"native accessibility navigation and document bounds, owned client pixels only",
-              "visualParity":"not assessed", "errors":[], "pages":[]}
+              "visualParity":"not assessed", "errors":[], "cleanupErrors":[], "pages":[]}
     manifest = out/"manifest.json"
     write_report(manifest, report)
     try:
@@ -130,44 +180,40 @@ def capture(args):
             if not os.environ.get("DISPLAY") or not os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
                 raise RuntimeError("requires isolated Xvfb + session DBus")
             from linux_native import Native
+            display = nullcontext()
         elif sys.platform == "win32":
-            from win_native import Native
+            from win_native import Native, disposable_display
+            display = disposable_display(size, report, args.allow_temporary_display_change)
         else:
             raise RuntimeError("only Windows and Linux/X11 are supported")
         report.update(arch=binary_arch(app), commit=git("rev-parse", "HEAD"), dirtyCheckout=bool(git("status", "--porcelain")),
                       executableSha256=digest(app), fixtureSha256=digest(fixture))
-        for theme in THEMES:
-            try:
-                with tempfile.TemporaryDirectory(prefix="ob-native-visual-") as d:
-                    tmp = Path(d).resolve()
+        with display:
+            for theme in THEMES:
+                tmp = Path(tempfile.mkdtemp(prefix="ob-native-visual-")).resolve()
+                proc = ui = None
+                try:
                     env = child_env(tmp)
                     subprocess.run([str(fixture), str(tmp/"config"), theme], env=env, cwd=tmp/"work", check=True, timeout=20)
                     proc = subprocess.Popen([str(app)], env=env, cwd=tmp/"work")
-                    ui = None
-                    try:
-                        ui = Native(proc)
-                        for name in PAGES:
-                            row = {"section":name, "theme":theme}
-                            try:
-                                row.update(capture_one(ui, name, theme, out))
-                            except Exception as e:
-                                row["error"] = str(e)
-                            report["pages"].append(row)
-                            write_report(manifest, report)
-                    finally:
+                    ui = Native(proc)
+                    # Size before navigation: menu visibility can depend on actual viewport.
+                    fit(ui, size)
+                    for name in PAGES:
+                        row = {"section":name, "theme":theme}
                         try:
-                            if ui and proc.poll() is None:
-                                ui.close()
-                            if ui:
-                                proc.wait(timeout=15)
-                                if proc.returncode != 0:
-                                    raise RuntimeError(f"Wails exited with status {proc.returncode}")
-                        finally:
-                            if proc.poll() is None:
-                                proc.kill()
-                                proc.wait(timeout=10)
-            except Exception as e:
-                report["errors"].append(f"{theme}: {e}")
+                            row.update(capture_one(ui, name, theme, out, size))
+                        except Exception as e:
+                            row["error"] = f"{type(e).__name__}: {e!r}"
+                        report["pages"].append(row)
+                        write_report(manifest, report)
+                except Exception as e:
+                    report["errors"].append(f"{theme}: {type(e).__name__}: {e!r}")
+                finally:
+                    try:
+                        cleanup_workspace(tmp, proc, ui, report["cleanupErrors"], theme)
+                    except Exception as e:
+                        report["cleanupErrors"].append(f"{theme}: {type(e).__name__}: {e!r}")
     except Exception as e:
         report["errors"].append(str(e))
     finally:
@@ -178,12 +224,15 @@ def capture(args):
                     report["pages"].append({"section":name,"theme":theme,"error":"native fixture or UI unavailable; see errors"})
         write_report(manifest, report)
     failed = sum("error" in r for r in report["pages"])
-    print(f"{manifest}: {len(report['pages'])-failed} captures, {failed} missing, {len(report['errors'])} run errors")
-    return int(bool(report["errors"] or failed))
+    print(f"{manifest}: {len(report['pages'])-failed} captures, {failed} missing, {len(report['errors'])} run errors, {len(report['cleanupErrors'])} cleanup errors")
+    return int(bool(report["errors"] or report["cleanupErrors"] or failed))
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     for name in ("app", "fixture", "out"):
         p.add_argument(name, type=Path)
+    p.add_argument("--viewport", type=parse_viewport, default=SIZE)
+    p.add_argument("--allow-temporary-display-change", action="store_true",
+                   help="Windows GitHub-hosted disposable runner only; restore prior display mode")
     raise SystemExit(capture(p.parse_args()))

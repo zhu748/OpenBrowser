@@ -1,17 +1,21 @@
 """Native UI Automation + PrintWindow. Never capture the desktop or send global input."""
 import ctypes as C
 from ctypes import wintypes as W
+import os
+import contextlib
 import time
 
 # Set physical-coordinate mode before importing pywinauto, which sets a default DPI context.
 u = C.WinDLL("user32", use_last_error=True)
 u.SetProcessDpiAwarenessContext.argtypes = [W.HANDLE]
 u.SetProcessDpiAwarenessContext(W.HANDLE(-4))
+import win32api
 import win32con
 import win32gui
 import win32process
 from PIL import Image
 from pywinauto import Desktop
+from pywinauto.uia_defines import NoPatternInterfaceError
 
 TITLE = "OpenBrowser (migration preview)"
 u.PrintWindow.argtypes = [W.HWND, W.HDC, W.UINT]
@@ -63,14 +67,28 @@ class Native:
     def _nodes(self, **criteria):
         return self.root.descendants(**criteria)
 
-    def button(self, names):
-        hits = [b for b in self._nodes(control_type="Button") if b.element_info.name in names
+    def button(self, names, open_menu=False):
+        # Chromium exposes aria-haspopup buttons through different native
+        # patterns. Menu entry roles may be MenuItem after the shell update.
+        seen = [b for b in self._nodes() if b.element_info.name in names]
+        hits = [b for b in seen if b.element_info.control_type in ("Button", "MenuItem", "SplitButton", "Custom")
                 and b.is_visible() and b.is_enabled()]
         if len(hits) == 1:
-            hits[0].invoke()
+            target = hits[0]
+            if open_menu:
+                try:
+                    expand = target.iface_expand_collapse
+                except NoPatternInterfaceError:
+                    expand = None
+                if expand is not None:
+                    expand.Expand()
+                    return True
+            target.iface_invoke.Invoke()
             return True
         if hits:
-            raise RuntimeError("ambiguous native button")
+            raise RuntimeError(f"ambiguous native action: {names!r}")
+        if seen:
+            raise RuntimeError(f"named control not actionable: {[(x.element_info.control_type, x.is_visible(), x.is_enabled()) for x in seen]}")
         return False
 
     def marker(self, text):
@@ -109,7 +127,7 @@ class Native:
             if not bmp or not bits.value:
                 raise C.WinError(C.get_last_error())
             previous = gdi.SelectObject(mem, bmp)
-            if not previous or not u.PrintWindow(self.hwnd, mem, 3):  # PW_CLIENTONLY | PW_RENDERFULLCONTENT
+            if not previous or previous == C.c_void_p(-1).value or not u.PrintWindow(self.hwnd, mem, 3):  # PW_CLIENTONLY | PW_RENDERFULLCONTENT
                 raise RuntimeError("Win32 PrintWindow rejected client capture")
             gdi.GdiFlush()
             return Image.frombytes("RGB", (w,h), C.string_at(bits, w*h*4), "raw", "BGRX")
@@ -122,3 +140,56 @@ class Native:
 
     def close(self):
         win32gui.PostMessage(self.hwnd, win32con.WM_CLOSE, 0, 0)
+
+
+@contextlib.contextmanager
+def disposable_display(size, report, enabled):
+    """Temporary supported mode change only in a disposable hosted Actions runner."""
+    current = win32api.EnumDisplaySettings(None, win32con.ENUM_CURRENT_SETTINGS)
+    resolution = lambda m: [m.PelsWidth, m.PelsHeight]
+    info = {"before":resolution(current), "requestedContent":list(size), "changed":False}
+    report["display"] = info
+    changed = False
+    try:
+        if not enabled:
+            info["reason"] = "display change not requested"
+        elif os.environ.get("GITHUB_ACTIONS")!="true" or os.environ.get("RUNNER_ENVIRONMENT")!="github-hosted":
+            raise RuntimeError("temporary display change restricted to GitHub-hosted disposable runners")
+        elif len(win32api.EnumDisplayMonitors()) != 1:
+            info["reason"] = "requires exactly one monitor"
+        elif current.PelsWidth >= size[0]+32 and current.PelsHeight >= size[1]+80:
+            info["reason"] = "current mode already sufficient"
+        else:
+            modes = []
+            for i in range(512):
+                try:
+                    m = win32api.EnumDisplaySettings(None, i)
+                except Exception:
+                    break
+                if m.PelsWidth >= size[0]+32 and m.PelsHeight >= size[1]+80 and (
+                        m.BitsPerPel == current.BitsPerPel and m.DisplayOrientation == current.DisplayOrientation):
+                    modes.append(m)
+            for m in sorted(modes, key=lambda m:(m.PelsWidth*m.PelsHeight, abs(m.DisplayFrequency-current.DisplayFrequency))):
+                if win32api.ChangeDisplaySettings(m, win32con.CDS_TEST) != 0:
+                    continue
+                if win32api.ChangeDisplaySettings(m, 0) == 0: # no CDS_UPDATEREGISTRY
+                    changed = True
+                    info["changed"] = True
+                    time.sleep(2)
+                    break
+            if not changed:
+                info["reason"] = "no larger supported mode; do not fake viewport"
+        info["during"] = resolution(win32api.EnumDisplaySettings(None,win32con.ENUM_CURRENT_SETTINGS))
+        yield
+    finally:
+        if changed:
+            try:
+                if win32api.ChangeDisplaySettings(current, 0) != 0:
+                    raise RuntimeError("display mode restore rejected")
+                time.sleep(1)
+                restored = resolution(win32api.EnumDisplaySettings(None,win32con.ENUM_CURRENT_SETTINGS))
+                info["restored"] = restored
+                if restored != info["before"]:
+                    raise RuntimeError("display mode restore mismatch")
+            except Exception as e:
+                report["cleanupErrors"].append(f"display restore: {type(e).__name__}: {e!r}")

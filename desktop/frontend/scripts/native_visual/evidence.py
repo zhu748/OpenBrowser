@@ -38,9 +38,18 @@ def write_report(path, report):
     Path(f.name).replace(path)
 
 
-def check_image(img, theme):
-    if img.size != SIZE:
-        raise ValueError(f"expected {SIZE} content, received {img.size}")
+def parse_viewport(value):
+    if not re.fullmatch(r"[0-9]{3,4}x[0-9]{3,4}", value):
+        raise ValueError("viewport must be WIDTHxHEIGHT")
+    w,h = map(int, value.split("x"))
+    if not (960 <= w <= 4096 and 640 <= h <= 2160):
+        raise ValueError("viewport outside supported native size range")
+    return (w,h)
+
+
+def check_image(img, theme, size=SIZE):
+    if img.size != size:
+        raise ValueError(f"expected {size} content, received {img.size}")
     gray = img.convert("L")
     stat = ImageStat.Stat(gray)
     median = stat.median[0]
@@ -51,7 +60,7 @@ def check_image(img, theme):
     return {"medianLuma": median, "stdDevLuma": round(stat.stddev[0], 3)}
 
 
-def verified_image(root, row):
+def verified_image(root, row, size=SIZE):
     name = row.get("file", "")
     if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9-]+\.png", name):
         raise ValueError("unsafe evidence filename")
@@ -59,8 +68,8 @@ def verified_image(root, row):
     if p.is_symlink() or digest(p) != row.get("sha256"):
         raise ValueError(f"invalid image hash/link: {name}")
     with Image.open(p) as img:
-        if img.format != "PNG" or img.size != SIZE:
-            raise ValueError(f"not an unscaled {SIZE} PNG: {name}")
+        if img.format != "PNG" or img.size != size:
+            raise ValueError(f"not an unscaled {size} PNG: {name}")
         return img.convert("RGB")
 
 
@@ -74,15 +83,18 @@ def unique(rows, key):
     return items
 
 
-def compare(base_dir, new_dir, *, trusted_baselines=BASE_MANIFEST_SHA256):
+def compare(base_dir, new_dir, *, trusted_baselines=BASE_MANIFEST_SHA256, legacy_manifest_sha256=None):
     old, new = [json.loads((p / "manifest.json").read_text(encoding="utf-8")) for p in (base_dir, new_dir)]
-    if digest(base_dir/"manifest.json") != trusted_baselines.get(old.get("platform")):
+    size = parse_viewport(f"{old['viewport']['width']}x{old['viewport']['height']}")
+    # The canonical evidence cannot be replaced by the caller. Other viewports
+    # require a separately produced artifact and explicit verified byte hash.
+    trusted_hash = trusted_baselines.get(old.get("platform")) if size == SIZE else legacy_manifest_sha256
+    if digest(base_dir/"manifest.json") != trusted_hash:
         raise ValueError("legacy manifest is not the verified capture for this platform")
     if (new.get("schema") != SCHEMA or old.get("commit") != BASE_COMMIT
             or old.get("platform") not in ("linux", "win32") or old["platform"] != new.get("platform")
             or old.get("arch") != new.get("arch") or old.get("locale") != "zh-CN" or new.get("locale") != "zh-CN"
-            or old.get("viewport") != {"width": SIZE[0], "height": SIZE[1]}
-            or new.get("contentPixels") != list(SIZE) or new.get("scale") != 1):
+            or new.get("contentPixels") != list(size) or new.get("scale") != 1):
         raise ValueError("baseline revision, native platform, architecture, locale, scale or viewport mismatch")
     if old.get("error") or any("error" in r for r in old["pages"]):
         raise ValueError("legacy baseline recorded failures")
@@ -97,22 +109,22 @@ def compare(base_dir, new_dir, *, trusted_baselines=BASE_MANIFEST_SHA256):
                     raise ValueError("native run failed or visible page marker was not confirmed")
                 geom = row.get("geometry", {})
                 rect, client = geom.get("contentInClient", []), geom.get("client", [])
-                if (len(rect)!=4 or len(client)!=2 or rect[2:]!=list(SIZE)
+                if (len(rect)!=4 or len(client)!=2 or rect[2:]!=list(size)
                         or not all(type(i) is int and i>=0 for i in [*rect,*client])
                         or rect[0]+rect[2]>client[0] or rect[1]+rect[3]>client[1]
                         or (new["platform"]=="win32" and geom.get("dpi")!=96)
                         or (new["platform"]=="linux" and geom.get("gdkScale")!=1)):
                     raise ValueError("content geometry or native scale not verified")
-                b = verified_image(new_dir, row)
-                check_image(b, theme)
+                b = verified_image(new_dir, row, size)
+                check_image(b, theme, size)
                 if route is None:
                     result.update(status="no-legacy-counterpart")
                 else:
-                    a = verified_image(base_dir, legacy[(route, theme)])
+                    a = verified_image(base_dir, legacy[(route, theme)], size)
                     delta = ImageChops.difference(a, b)
                     mean = ImageStat.Stat(delta).mean
                     mx = ImageChops.lighter(ImageChops.lighter(*delta.split()[:2]), delta.split()[2])
-                    n = SIZE[0] * SIZE[1]
+                    n = size[0] * size[1]
                     result.update(status="measured", legacyRoute=route,
                                   meanAbsoluteChannelDifference=round(sum(mean)/3, 4),
                                   fractionMaxChannelDifferenceAbove16=round(sum(mx.histogram()[17:])/n, 6))
@@ -120,6 +132,6 @@ def compare(base_dir, new_dir, *, trusted_baselines=BASE_MANIFEST_SHA256):
                 result.update(status="unverified", error=str(e))
             results.append(result)
     return {"baselineCommit": old["commit"], "baselineManifestSha256": digest(base_dir/"manifest.json"), "previewCommit": new.get("commit"),
-            "platform": new["platform"], "method": "unnormalized exact-size native content; diagnostics only",
-            "captureErrors":new.get("errors", []),
+            "platform": new["platform"], "contentPixels":list(size), "method": "unnormalized exact-size native content; diagnostics only",
+            "captureErrors":new.get("errors", []), "cleanupErrors":new.get("cleanupErrors", []),
             "visualParity": "not assessed; requires human review", "pages": results}

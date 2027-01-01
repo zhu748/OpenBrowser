@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from PIL import Image, ImageDraw
-from evidence import BASE_COMMIT, PAGES, SCHEMA, SIZE, THEMES, check_image, compare, digest, write_report
+from evidence import parse_viewport, BASE_COMMIT, PAGES, SCHEMA, SIZE, THEMES, check_image, compare, digest, write_report
 
 
 class Gate(unittest.TestCase):
@@ -69,6 +69,44 @@ class Gate(unittest.TestCase):
         self.new["pages"][0].pop("geometry")
         self.save()
         self.assertEqual(self.compare()["pages"][0]["status"], "unverified")
+
+    def test_alternate_viewport_requires_separate_pin(self):
+        size = (1000,700)
+        self.old["viewport"] = {"width":size[0],"height":size[1]}
+        self.new["contentPixels"] = list(size)
+        for root, report in ((self.a,self.old),(self.b,self.new)):
+            for row in report["pages"]:
+                path = root/row["file"]
+                with Image.open(path) as original:
+                    cropped = original.crop((0,0,*size))
+                cropped.save(path)
+                row["sha256"] = digest(path)
+                if root == self.b:
+                    row["geometry"] = {"client":list(size),"contentInClient":[0,0,*size],"dpi":96}
+        self.save()
+        with self.assertRaisesRegex(ValueError, "verified capture"):
+            self.compare()
+        pin = digest(self.a/"manifest.json")
+        measured = compare(self.a,self.b,legacy_manifest_sha256=pin)
+        self.assertEqual(measured["contentPixels"],list(size))
+        self.assertEqual(sum(r["status"]=="measured" for r in measured["pages"]),6)
+        self.new["contentPixels"] = list(SIZE)
+        self.save()
+        with self.assertRaisesRegex(ValueError, "mismatch"):
+            compare(self.a,self.b,legacy_manifest_sha256=pin)
+
+    def test_cleanup_errors_do_not_relabel_capture(self):
+        self.new["cleanupErrors"] = ["owned browser still closing"]
+        self.save()
+        report = self.compare()
+        self.assertEqual(report["cleanupErrors"],self.new["cleanupErrors"])
+        self.assertEqual(sum(r["status"]=="measured" for r in report["pages"]),6)
+
+    def test_viewport_bounds(self):
+        self.assertEqual(parse_viewport("1000x700"),(1000,700))
+        for value in ("900x700","960x639","3000x3000","1024","1000X700"):
+            with self.assertRaises(ValueError):
+                parse_viewport(value)
 
     def test_flat_and_wrong_size(self):
         with self.assertRaises(ValueError):

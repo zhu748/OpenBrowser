@@ -19,7 +19,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        include:
+          - os: ubuntu-latest
+            viewport: 1448x960
+            artifact: openbrowser-legacy-ubuntu-latest
+          - os: windows-latest
+            viewport: 1448x960
+            artifact: openbrowser-legacy-windows-latest
+          - os: windows-latest
+            viewport: 1000x700
+            artifact: openbrowser-legacy-windows-1000x700
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -43,14 +52,14 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y xvfb xauth
-          xvfb-run -a --server-args='-screen 0 1920x1080x24' node desktop/frontend/scripts/baseline-legacy.mjs "$GITHUB_WORKSPACE/legacy-baseline/Browserapp" "$RUNNER_TEMP/openbrowser-legacy-captures"
+          xvfb-run -a --server-args='-screen 0 1920x1080x24' node desktop/frontend/scripts/baseline-legacy.mjs "$GITHUB_WORKSPACE/legacy-baseline/Browserapp" "$RUNNER_TEMP/openbrowser-legacy-captures" "${{ matrix.viewport }}"
       - if: runner.os == 'Windows'
         shell: pwsh
-        run: node desktop/frontend/scripts/baseline-legacy.mjs "$env:GITHUB_WORKSPACE/legacy-baseline/Browserapp" "$env:RUNNER_TEMP/openbrowser-legacy-captures"
+        run: node desktop/frontend/scripts/baseline-legacy.mjs "$env:GITHUB_WORKSPACE/legacy-baseline/Browserapp" "$env:RUNNER_TEMP/openbrowser-legacy-captures" "${{ matrix.viewport }}"
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: openbrowser-legacy-${{ matrix.os }}
+          name: ${{ matrix.artifact }}
           path: ${{ runner.temp }}/openbrowser-legacy-captures/
           retention-days: 14
           if-no-files-found: warn

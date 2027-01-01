@@ -65,8 +65,8 @@ class Native:
     def _visible(self, n):
         return n.get_state_set().contains(Atspi.StateType.SHOWING)
 
-    def button(self, names):
-        hits = [n for n in self._nodes() if n.get_role() == Atspi.Role.PUSH_BUTTON and self._visible(n)
+    def button(self, names, open_menu=False):
+        hits = [n for n in self._nodes() if n.get_role() in (Atspi.Role.PUSH_BUTTON, Atspi.Role.TOGGLE_BUTTON, Atspi.Role.MENU_ITEM) and self._visible(n)
                 and n.get_name() in names and n.get_state_set().contains(Atspi.StateType.ENABLED)]
         if len(hits) == 1:
             action = hits[0].get_action_iface()
@@ -84,7 +84,11 @@ class Native:
             if n.get_name() == text:
                 return True
             ti = n.get_text_iface()
-            if ti and ti.get_character_count() == len(text) and ti.get_text(0, -1) == text:
+            # Accessible.get_text is the interface lookup, not Text.get_text.
+            # Resolve on the interface explicitly (GI exposes both names on
+            # AtspiAccessible as it implements AtspiText).
+            if (ti and Atspi.Text.get_character_count(ti) == len(text)
+                    and Atspi.Text.get_text(ti, 0, len(text)) == text):
                 return True
         return False
 

@@ -7,8 +7,11 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 
-const [oldApp, evidence] = process.argv.slice(2);
-if (!oldApp || !evidence) throw new Error('Usage: node scripts/baseline-legacy.mjs <old Browserapp path> <fresh output directory>');
+const [oldApp, evidence, viewportArg = '1448x960'] = process.argv.slice(2);
+if (!oldApp || !evidence || process.argv.length > 5) throw new Error('Usage: node scripts/baseline-legacy.mjs <old Browserapp path> <fresh output directory> [WIDTHxHEIGHT]');
+if (!/^[0-9]{3,4}x[0-9]{3,4}$/.test(viewportArg)) throw new Error('Invalid viewport');
+const [width, height] = viewportArg.split('x').map(Number);
+if (width < 960 || height < 640 || width > 4096 || height > 2160) throw new Error('Unsupported viewport');
 const appRoot = path.resolve(oldApp), out = path.resolve(evidence);
 await fs.mkdir(out, { recursive: false }); // never overwrite a previous baseline
 const require = createRequire(path.join(appRoot, 'package.json'));
@@ -20,7 +23,7 @@ const routes = {
   main: ['/browser/list','/kernels','/templates','/projects/list','/projects/local-default','/agent','/agent/create','/account/list','/account/create','/extensions','/browser/create','/synchronizer'],
   workspace: ['/api-keys','/agent-console','/agent-console/task-manager','/agent-console/templates','/agent-console/template-store','/agent-console/mcp','/agent-console/settings','/agent-console/skills'],
 };
-const report = { commit:rev, electron:require('electron/package.json').version, platform:process.platform, arch:process.arch, data:'new isolated, empty local workspace', locale:'zh-CN', viewport:{width:1448,height:960}, limitations:['Page-level captures only. Modal, focus, hover, seeded edit states, Windows native title bars and other locales require separate baselines.','Views are captured after visible text and fonts stabilize, not a guarantee that all asynchronous resources have completed.'], pages:[] };
+const report = { commit:rev, electron:require('electron/package.json').version, platform:process.platform, arch:process.arch, data:'new isolated, empty local workspace', locale:'zh-CN', viewport:{width,height}, limitations:['Page-level captures only. Modal, focus, hover, seeded edit states, Windows native title bars and other locales require separate baselines.','Views are captured after visible text and fonts stabilize, not a guarantee that all asynchronous resources have completed.'], pages:[] };
 let app;
 try {
   app = await launchVisualApp(appRoot, data, 'workbench');
