@@ -53,7 +53,7 @@ jobs:
         working-directory: desktop/frontend
       - run: node --test tests/*.test.mjs src/profiles/tests/*.test.mjs src/shell/tests/*.test.mjs
         working-directory: desktop/frontend
-      - run: node --experimental-strip-types --test src/appearance/tests/*.test.mjs
+      - run: node --experimental-strip-types --test src/appearance/tests/*.test.mjs src/localapi/tests/*.test.mjs
         working-directory: desktop/frontend
       - run: go test -tags legacyinterop ./internal/profiles
       - if: runner.os == 'Windows'
