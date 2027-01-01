@@ -4,7 +4,7 @@
   "jobId": 164736070982,
   "artifactId": 18424467343,
   "artifactURL": "https://github.com/zhu748/OpenBrowser/actions/runs/53197276107/artifacts/18424467343",
-  "expiredAt": "2027-01-15T20:47:27Z",
+  "expiresAt": "2027-01-15T20:47:27Z",
   "sourceCommit": "17384c9eeea7c8b6ef01caeef1a6d757fefed018",
   "sourceTree": "bfadc23157866dd48824b6de25cda3a0f118bd8d",
   "localEquivalentCommit": "d1722a6361111ae4f1dca326ac9b64b3bec2985e",
