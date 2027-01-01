@@ -1,6 +1,7 @@
 // Immutable, content-addressed cache for verified upstream archives.
 // Fetch is a backend API, not a Wails method: pass an exact catalog Version,
-// never deserialized frontend metadata. It does not execute any downloaded file.
+// never deserialized frontend metadata. Its returned location is not a capability
+// to reopen verified bytes; installers use the pinned descriptor instead.
 package kernels
 
 import (
@@ -22,8 +23,9 @@ const maxAssetBytes int64 = 4 << 30
 var ErrIntegrity = errors.New("kernel archive integrity check failed")
 
 type Cache struct {
-	dir    string
-	client *http.Client
+	dir         string
+	client      *http.Client
+	syncArchive func(*os.File) error // pre-publication file flush; injectable for fault tests
 }
 type Progress func(downloaded, total int64)
 
@@ -41,7 +43,7 @@ func NewCache(dir string) (*Cache, error) {
 	if !fi.IsDir() || fi.Mode()&os.ModeSymlink != 0 || !privateRoot(fi) {
 		return nil, errors.New("invalid cache directory")
 	}
-	return &Cache{dir: dir, client: &http.Client{Timeout: 2 * time.Hour, CheckRedirect: downloadRedirect}}, nil
+	return &Cache{dir: dir, syncArchive: (*os.File).Sync, client: &http.Client{Timeout: 2 * time.Hour, CheckRedirect: downloadRedirect}}, nil
 }
 func downloadRedirect(r *http.Request, via []*http.Request) error {
 	if len(via) > 5 || r.URL.Scheme != "https" || r.URL.User != nil || (r.URL.Host != "release-assets.githubusercontent.com" && r.URL.Host != "objects.githubusercontent.com") {
@@ -63,28 +65,87 @@ func (cr contextReader) Read(p []byte) (int, error) {
 	}
 	return cr.r.Read(p)
 }
-func checkArchive(ctx context.Context, root *os.Root, name string, a Asset) error {
-	fi, err := root.Lstat(name)
-	if err != nil {
-		return err
-	}
-	if !fi.Mode().IsRegular() || fi.Size() != a.Size {
+
+// archiveInfoMatches checks a stable opened regular-file identity. The digest
+// below remains authoritative; timestamps and size are extra change detection.
+func archiveInfoMatches(a, b os.FileInfo, size int64) bool {
+	return a.Mode().IsRegular() && b.Mode().IsRegular() &&
+		a.Size() == size && b.Size() == size && os.SameFile(a, b) &&
+		a.ModTime().Equal(b.ModTime())
+}
+
+// verifyArchiveFile reads exactly the declared object through its descriptor,
+// independent of the caller's file offset. It never re-opens a pathname.
+func verifyArchiveFile(ctx context.Context, f *os.File, a Asset) error {
+	if a.Size <= 0 || a.Size > maxAssetBytes {
 		return ErrIntegrity
 	}
-	f, err := root.Open(name)
+	before, err := f.Stat()
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	if !before.Mode().IsRegular() || before.Size() != a.Size {
+		return ErrIntegrity
+	}
 	h := sha256.New()
-	n, err := io.Copy(h, contextReader{ctx, io.LimitReader(f, a.Size+1)})
+	n, err := io.Copy(h, contextReader{ctx, io.NewSectionReader(f, 0, a.Size+1)})
 	if err != nil {
 		return err
 	}
-	if n != a.Size || hex.EncodeToString(h.Sum(nil)) != a.SHA256 {
+	after, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if n != a.Size || hex.EncodeToString(h.Sum(nil)) != a.SHA256 || !archiveInfoMatches(before, after, a.Size) {
+		return ErrIntegrity
+	}
+	return ctx.Err()
+}
+
+// archiveNamedAs verifies that a directory entry is still the same regular
+// object as the descriptor. This is never used to choose bytes to extract.
+func archiveNamedAs(root *os.Root, name string, f *os.File, size int64) error {
+	named, err := root.Lstat(name)
+	if err != nil {
+		return err
+	}
+	pinned, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !archiveInfoMatches(named, pinned, size) {
 		return ErrIntegrity
 	}
 	return nil
+}
+
+func openVerifiedArchive(ctx context.Context, root *os.Root, name string, a Asset, flags int) (*os.File, error) {
+	before, err := root.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if !before.Mode().IsRegular() || before.Size() != a.Size {
+		return nil, ErrIntegrity
+	}
+	f, err := root.OpenFile(name, flags, 0)
+	if err != nil {
+		return nil, err
+	}
+	fail := func(err error) (*os.File, error) { return nil, errors.Join(err, f.Close()) }
+	pinned, err := f.Stat()
+	if err != nil {
+		return fail(err)
+	}
+	if !archiveInfoMatches(before, pinned, a.Size) {
+		return fail(ErrIntegrity)
+	}
+	if err := verifyArchiveFile(ctx, f, a); err != nil {
+		return fail(err)
+	}
+	if err := archiveNamedAs(root, name, f, a.Size); err != nil {
+		return fail(err)
+	}
+	return f, nil
 }
 func waitContext(ctx context.Context, d time.Duration) error {
 	timer := time.NewTimer(d)
@@ -100,88 +161,127 @@ func retryHTTP(status int) bool {
 	return status == 408 || status == 500 || status == 502 || status == 503 || status == 504
 }
 
-// Fetch returns a verified archive in the local cache. Cancellation preserves
-// a partial transfer for the next invocation; errors never publish partial data.
-// Concurrent processes coordinate without stale PID files (OS releases locks).
+// Fetch populates the cache and returns its location for downloader callers.
+// The pathname was verified at observation time, not after this method returns.
+// Install must use fetchVerified and consume its pinned, reverified bytes.
+// Cancellation preserves a partial transfer; errors never publish partial data.
 func (c *Cache) Fetch(ctx context.Context, v Version, notify Progress) (string, error) {
+	f, err := c.fetchVerified(ctx, v, notify)
+	if err != nil {
+		return "", err
+	}
+	if err := f.Close(); err != nil {
+		return "", err
+	}
+	return filepath.Join(c.dir, v.Asset.SHA256+".archive"), nil
+}
+
+// fetchVerified opens the actual verified object under the cache's per-digest
+// OS lock. The caller owns the descriptor, even if a later pathname is changed.
+// This pins identity, not immutable bytes: Install copies and rehashes into a
+// private scratch descriptor before any archive parser sees the content.
+func (c *Cache) fetchVerified(ctx context.Context, v Version, notify Progress) (*os.File, error) {
 	a := v.Asset
 	repo, err := repository(v.Kernel)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if v.publishedAsset == nil || *v.publishedAsset != a || !validTag(v.Kernel, v.Tag) || a.Size <= 0 || a.Size > maxAssetBytes || !shaDigest.MatchString("sha256:"+a.SHA256) || a.URL != expectedURL(repo, v.Tag, a.Name) {
-		return "", errors.New("expected an unaltered catalog release within download limits")
+		return nil, errors.New("expected an unaltered catalog release within download limits")
 	}
 	if err := ctx.Err(); err != nil {
-		return "", err
+		return nil, err
 	}
 	root, err := os.OpenRoot(c.dir)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer root.Close()
 	lock, err := root.OpenFile(a.SHA256+".lock", os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer lock.Close()
 	for {
 		ok, err := tryLock(lock)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		if ok {
 			break
 		}
 		if err := waitContext(ctx, 150*time.Millisecond); err != nil {
-			return "", err
+			return nil, err
 		}
 	}
 	name := a.SHA256 + ".archive"
 	part := a.SHA256 + ".part"
-	if err := checkArchive(ctx, root, name, a); err == nil {
+	if f, err := openVerifiedArchive(ctx, root, name, a, os.O_RDONLY); err == nil {
 		if notify != nil {
 			notify(a.Size, a.Size)
 		}
-		return filepath.Join(c.dir, name), nil
+		if err := ctx.Err(); err != nil {
+			return nil, errors.Join(err, f.Close())
+		}
+		return f, nil
 	} else if errors.Is(err, ErrIntegrity) {
 		if err := root.Remove(name); err != nil {
-			return "", err
+			return nil, err
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return "", err
+		return nil, err
 	}
 	for attempt := 0; attempt < 3; attempt++ {
 		retry, err := c.transfer(ctx, root, part, a, notify)
 		if err != nil {
 			if !retry || attempt == 2 || ctx.Err() != nil {
-				return "", err
+				return nil, err
 			}
 			if err := waitContext(ctx, time.Duration(attempt+1)*500*time.Millisecond); err != nil {
-				return "", err
+				return nil, err
 			}
 			continue
 		}
-		if err := checkArchive(ctx, root, part, a); err != nil {
+		// Even a previous fully-downloaded .part may never have been flushed.
+		// Verify its opened object and sync that same writable descriptor before
+		// renaming it. os.Root.OpenFile supports delete sharing on Windows.
+		f, err := openVerifiedArchive(ctx, root, part, a, os.O_RDWR)
+		if err != nil {
 			if errors.Is(err, ErrIntegrity) {
 				if e := root.Remove(part); e != nil {
-					return "", errors.Join(err, e)
+					return nil, errors.Join(err, e)
 				}
 			}
-			return "", err
+			return nil, err
+		}
+		fail := func(err error) (*os.File, error) { return nil, errors.Join(err, f.Close()) }
+		if err := c.syncArchive(f); err != nil {
+			return fail(err)
+		}
+		if err := ctx.Err(); err != nil {
+			return fail(err)
+		}
+		if err := archiveNamedAs(root, part, f, a.Size); err != nil {
+			return fail(err)
 		}
 		if err := root.Rename(part, name); err != nil {
-			return "", err
+			return fail(err)
+		}
+		if err := archiveNamedAs(root, name, f, a.Size); err != nil {
+			return fail(err)
 		}
 		if err := syncDir(c.dir); err != nil {
-			return "", err
+			return fail(err)
 		}
 		if notify != nil {
 			notify(a.Size, a.Size)
 		}
-		return filepath.Join(c.dir, name), nil
+		if err := ctx.Err(); err != nil {
+			return fail(err)
+		}
+		return f, nil
 	}
-	return "", errors.New("download attempts exhausted")
+	return nil, errors.New("download attempts exhausted")
 }
 func (c *Cache) transfer(ctx context.Context, root *os.Root, part string, a Asset, notify Progress) (bool, error) {
 	offset := int64(0)
@@ -273,5 +373,7 @@ func (c *Cache) transfer(ctx context.Context, root *os.Root, part string, a Asse
 	if n != a.Size {
 		return true, io.ErrUnexpectedEOF
 	}
-	return false, out.Sync()
+	// Publication performs a verified descriptor flush, including resumed
+	// full-sized partials. A close error here must not be ignored.
+	return false, out.Close()
 }

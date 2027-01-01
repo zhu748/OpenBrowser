@@ -21,6 +21,8 @@ import (
 // InstallRef identifies immutable installed bytes. Neither a tag nor a profile
 // may supersede an installed generation in place.
 var ErrDurabilityUncertain = errors.New("change published; disk durability could not be confirmed")
+var ErrReleaseIdentityConflict = errors.New("archive already installed under a different release identity")
+var ErrInstallPublicationUnconfirmed = errors.New("kernel generation publication could not be confirmed")
 
 type InstallRef struct {
 	Kernel KernelID `json:"kernel"`
@@ -44,9 +46,11 @@ type Pin struct {
 	Previous *InstallRef `json:"previous,omitempty"`
 }
 type Store struct {
-	commitSync func(string) error // final parent-directory flush; injectable for fault testing
-	dir        string
-	cache      *Cache
+	commitSync             func(string) error // optional final flush fault hook
+	beforePublish          func(string) error // optional stage substitution fault hook
+	dir                    string
+	cache                  *Cache
+	rootInfo, versionsInfo os.FileInfo
 }
 
 func NewStore(dir string, cache *Cache) (*Store, error) {
@@ -68,6 +72,13 @@ func NewStore(dir string, cache *Cache) (*Store, error) {
 		return nil, e
 	}
 	defer root.Close()
+	rootInfo, e := root.Stat(".")
+	if e != nil {
+		return nil, e
+	}
+	if e := exactStoreRoot(dir, root, rootInfo); e != nil {
+		return nil, e
+	}
 	for _, sub := range []string{"versions", "pins", "locks"} {
 		if e := root.MkdirAll(sub, 0700); e != nil {
 			return nil, e
@@ -81,10 +92,20 @@ func NewStore(dir string, cache *Cache) (*Store, error) {
 		}
 
 	}
-	if err := syncDir(dir); err != nil {
+	versionsInfo, e := root.Lstat("versions")
+	if e != nil {
+		return nil, e
+	}
+	if !privateDirectory(versionsInfo) {
+		return nil, errStageOwnership
+	}
+	if err := syncOwnedDir(root, "."); err != nil {
 		return nil, err
 	}
-	return &Store{dir: dir, cache: cache, commitSync: syncDir}, nil
+	if err := exactStoreRoot(dir, root, rootInfo); err != nil {
+		return nil, err
+	}
+	return &Store{dir: dir, cache: cache, rootInfo: rootInfo, versionsInfo: versionsInfo}, nil
 }
 func refName(ref InstallRef) (string, error) {
 	if _, e := repository(ref.Kernel); e != nil {
@@ -301,9 +322,67 @@ func (s *Store) CheckedExecutable(ctx context.Context, ref InstallRef) (string, 
 	return filepath.Join(s.dir, "versions", name, "payload", filepath.FromSlash(m.Executable)), nil
 }
 
+const archiveSnapshotName = ".archive-snapshot"
+
+// snapshotArchive isolates the parser from the mutable cache even when someone
+// changes an existing cache inode after verification. The scratch object is
+// created exclusively in the new private staging directory, then immediately
+// unlinked (Windows may defer deletion until the last handle closes). The
+// parser only receives this descriptor, never any cache or scratch pathname.
+//
+// One extra compressed-asset-sized file is the maximum scratch allocation per
+// install. The byte limit applies even to a concurrently growing source;
+// failed writes/flushes (including disk-full or quota errors) are fatal before
+// publication, not a reason to use unverified bytes instead.
+func snapshotArchive(ctx context.Context, stage *os.Root, source *os.File, a Asset) (*os.File, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if a.Size <= 0 || a.Size > maxAssetBytes {
+		return nil, ErrIntegrity
+	}
+	before, err := source.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !before.Mode().IsRegular() || before.Size() != a.Size {
+		return nil, ErrIntegrity
+	}
+	scratch, err := stage.OpenFile(archiveSnapshotName, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, err
+	}
+	fail := func(err error) (*os.File, error) { return nil, errors.Join(err, scratch.Close()) }
+	if err := stage.Remove(archiveSnapshotName); err != nil {
+		return fail(err)
+	}
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(scratch, h), contextReader{ctx, io.NewSectionReader(source, 0, a.Size)})
+	if err != nil {
+		return fail(err)
+	}
+	after, err := source.Stat()
+	if err != nil {
+		return fail(err)
+	}
+	if n != a.Size || hex.EncodeToString(h.Sum(nil)) != a.SHA256 || !archiveInfoMatches(before, after, a.Size) {
+		return fail(ErrIntegrity)
+	}
+	// A digest over copied bytes establishes the source; flush any delayed
+	// allocation/write errors, then independently verify the descriptor before
+	// the parser and again after it finishes. The scratch is never published.
+	if err := scratch.Sync(); err != nil {
+		return fail(err)
+	}
+	if err := verifyArchiveFile(ctx, scratch, a); err != nil {
+		return fail(err)
+	}
+	return scratch, nil
+}
+
 // Install unpacks beside existing generations and publishes one complete
 // generation by same-filesystem rename. It does not change any profile pin.
-func (s *Store) Install(ctx context.Context, v Version, notify Progress) (Installed, error) {
+func (s *Store) Install(ctx context.Context, v Version, notify Progress) (installed Installed, retErr error) {
 	p := HostPlatform()
 	ref := InstallRef{v.Kernel, v.Asset.SHA256}
 	name, e := refName(ref)
@@ -318,63 +397,89 @@ func (s *Store) Install(ctx context.Context, v Version, notify Progress) (Instal
 		return Installed{}, e
 	}
 	defer root.Close()
+	versions, e := s.openInstallVersions(root)
+	if e != nil {
+		return Installed{}, e
+	}
+	defer versions.Close()
 	lock, e := lockAt(ctx, root, filepath.Join("locks", name))
 	if e != nil {
 		return Installed{}, e
 	}
 	defer lock.Close()
+	if e := s.checkInstallRoots(root, versions); e != nil {
+		return Installed{}, e
+	}
 	if m, e := inspect(root, ref); e == nil {
 		if m.Tag != v.Tag || m.AssetName != v.Asset.Name {
-			return Installed{}, errors.New("archive already installed under a different release identity")
+			return Installed{}, ErrReleaseIdentityConflict
 		}
 		if err := verify(ctx, root, m); err != nil {
 			return Installed{}, err
+		}
+		if e := s.checkInstallRoots(root, versions); e != nil {
+			return Installed{}, e
 		}
 		m.Integrity = "verified"
 		return m, nil
 	} else if !errors.Is(e, os.ErrNotExist) {
 		return Installed{}, e
 	}
-	archive, e := s.cache.Fetch(ctx, v, notify)
+	source, e := s.cache.fetchVerified(ctx, v, notify)
 	if e != nil {
 		return Installed{}, e
 	}
-	// An interrupted installer may leave an unreachable .stage- directory, never
-	// a partially active version. No installed generation is deleted by this API.
-	stage, e := os.MkdirTemp(filepath.Join(s.dir, "versions"), ".stage-")
+	defer source.Close()
+	// All staging operations use opened root-relative directories. If their
+	// ownership becomes uncertain, retain the inaccessible stage instead of
+	// deleting by the old absolute path.
+	stage, e := newInstallStage(s, root, versions)
 	if e != nil {
 		return Installed{}, e
 	}
-	defer os.RemoveAll(stage)
-	staged, e := os.OpenRoot(stage)
+	defer func() {
+		if !stage.renamed {
+			retErr = errors.Join(retErr, stage.cleanup())
+		}
+		_ = stage.close()
+	}()
+	staged := stage.dir
+	archive, e := snapshotArchive(ctx, staged, source, v.Asset)
+	e = errors.Join(e, source.Close())
 	if e != nil {
+		if archive != nil {
+			e = errors.Join(e, archive.Close())
+		}
 		return Installed{}, e
 	}
-	defer staged.Close()
-	if e = staged.Mkdir("payload", 0700); e != nil {
-		return Installed{}, e
-	}
-	payload, e := staged.OpenRoot("payload")
+	defer archive.Close()
+	payload, e := stage.openPayload()
 	if e != nil {
 		return Installed{}, e
 	}
 	var entry, treeDigest string
 	func() {
-		defer payload.Close()
 		switch v.Asset.Format {
 		case "zip":
-			e = extractZIP(ctx, archive, payload)
+			e = extractZIPFile(ctx, archive, v.Asset.Size, payload)
 		case "tar.xz":
-			e = extractXZ(ctx, archive, payload)
+			e = extractXZFile(ctx, archive, v.Asset.Size, payload)
 		case "appimage":
-			var f *os.File
-			f, e = os.Open(archive)
-			if e == nil {
-				defer f.Close()
-				e = newTree(ctx, payload).file("kernel.AppImage", v.Asset.Size, 0755, f)
-			}
+			e = newTree(ctx, payload).file("kernel.AppImage", v.Asset.Size, 0755, io.NewSectionReader(archive, 0, v.Asset.Size))
 		default:
 			e = errors.New("unsupported package format")
+		}
+		if e == nil {
+			e = verifyArchiveFile(ctx, archive, v.Asset)
+		}
+		// A staged archive is strictly transient, never part of a generation.
+		// Check closure/deletion before discovery, hashing or publishing payload.
+		e = errors.Join(e, archive.Close())
+		if _, err := staged.Lstat(archiveSnapshotName); !errors.Is(err, os.ErrNotExist) {
+			if err == nil {
+				err = errors.New("temporary archive remained in staging directory")
+			}
+			e = errors.Join(e, err)
 		}
 		if e == nil {
 			entry, e = discover(ctx, payload, v.Kernel, p)
@@ -390,13 +495,16 @@ func (s *Store) Install(ctx context.Context, v Version, notify Progress) (Instal
 		return Installed{}, e
 	}
 	m := Installed{Prerelease: v.Prerelease, PrereleaseKnown: true, TreeSHA256: treeDigest, Ref: ref, Tag: v.Tag, Platform: p, Executable: entry, AssetName: v.Asset.Name, CreatedAt: time.Now().UTC()}
-	if e = writeNewJSON(staged, "install.json", m); e != nil {
+	if e = stage.check(stage.name); e != nil {
+		return Installed{}, e
+	}
+	if e = stage.writeManifest(m); e != nil {
 		return Installed{}, e
 	}
 	// The commit manifest is already synced. Flush directory entries leaf-first
 	// before publishing; every extracted regular file was flushed before close.
 	var dirs []string
-	if e = filepath.WalkDir(stage, func(name string, d fs.DirEntry, err error) error {
+	if e = fs.WalkDir(staged.FS(), ".", func(name string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -411,21 +519,49 @@ func (s *Store) Install(ctx context.Context, v Version, notify Progress) (Instal
 		return Installed{}, e
 	}
 	for i := len(dirs) - 1; i >= 0; i-- {
-		if e = syncDir(dirs[i]); e != nil {
+		if e = syncOwnedDir(staged, filepath.FromSlash(dirs[i])); e != nil {
 			return Installed{}, e
 		}
 	}
-	if e = staged.Close(); e != nil {
-		return Installed{}, e
+	if s.beforePublish != nil {
+		if e = s.beforePublish(stage.name); e != nil {
+			return Installed{}, e
+		}
 	}
 	if e = ctx.Err(); e != nil {
 		return Installed{}, e
 	}
-	if e = root.Rename(filepath.Join("versions", filepath.Base(stage)), filepath.Join("versions", name)); e != nil {
+	if e = stage.checkReady(stage.name); e != nil {
 		return Installed{}, e
 	}
+	if _, e = versions.Lstat(name); !errors.Is(e, os.ErrNotExist) {
+		if e == nil {
+			e = errors.New("install generation already exists")
+		}
+		return Installed{}, e
+	}
+	// Both stage and destination are direct names in the pinned versions root.
+	// Keep the stage and payload handles open through rename and verify that the
+	// published name refers to the exact same stage. A successful rename alone
+	// is not sufficient evidence of publication if a directory was substituted.
+	if e = versions.Rename(stage.name, name); e != nil {
+		return Installed{}, e
+	}
+	stage.renamed = true
+	if e = stage.checkReady(name); e != nil {
+		return Installed{}, errors.Join(ErrInstallPublicationUnconfirmed, e)
+	}
+	if s.commitSync != nil {
+		e = s.commitSync(filepath.Join(s.dir, "versions"))
+	}
+	if e == nil {
+		e = syncOwnedDir(versions, ".")
+	}
+	if err := stage.checkReady(name); err != nil {
+		return Installed{}, errors.Join(ErrInstallPublicationUnconfirmed, e, err)
+	}
 	m.Integrity = "verified"
-	if e = s.commitSync(filepath.Join(s.dir, "versions")); e != nil {
+	if e != nil {
 		return m, fmt.Errorf("%w: %v", ErrDurabilityUncertain, e)
 	}
 	return m, nil
@@ -533,7 +669,13 @@ func (s *Store) changePin(ctx context.Context, id string, ref *InstallRef) (Pin,
 	if e = root.Rename(filepath.Join("pins", filepath.Base(tmp)), path); e != nil {
 		return Pin{}, e
 	}
-	if e = s.commitSync(filepath.Join(s.dir, "pins")); e != nil {
+	if s.commitSync != nil {
+		e = s.commitSync(filepath.Join(s.dir, "pins"))
+	}
+	if e == nil {
+		e = syncOwnedDir(root, "pins")
+	}
+	if e != nil {
 		return next, fmt.Errorf("%w: %v", ErrDurabilityUncertain, e)
 	}
 	return next, nil
