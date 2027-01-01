@@ -29,6 +29,101 @@ export namespace accounts {
 
 export namespace browserconfig {
 	
+	export class Capability {
+	    supported: boolean;
+	    evidence: string;
+	    reason: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Capability(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.supported = source["supported"];
+	        this.evidence = source["evidence"];
+	        this.reason = source["reason"];
+	    }
+	}
+	export class Target {
+	    kernel: string;
+	    tag: string;
+	    platform: kernels.Platform;
+	    archiveSha256: string;
+	    treeSha256: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Target(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.kernel = source["kernel"];
+	        this.tag = source["tag"];
+	        this.platform = this.convertValues(source["platform"], kernels.Platform);
+	        this.archiveSha256 = source["archiveSha256"];
+	        this.treeSha256 = source["treeSha256"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class Capabilities {
+	    target: Target;
+	    artifactReviewed: boolean;
+	    versionObserved?: string;
+	    managedProfileDirectory: Capability;
+	    uiLanguage: Capability;
+	    uiTheme: Capability;
+	
+	    static createFrom(source: any = {}) {
+	        return new Capabilities(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.target = this.convertValues(source["target"], Target);
+	        this.artifactReviewed = source["artifactReviewed"];
+	        this.versionObserved = source["versionObserved"];
+	        this.managedProfileDirectory = this.convertValues(source["managedProfileDirectory"], Capability);
+	        this.uiLanguage = this.convertValues(source["uiLanguage"], Capability);
+	        this.uiTheme = this.convertValues(source["uiTheme"], Capability);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
 	export class Config {
 	    schema: number;
 	    uiLanguage: string;
@@ -137,6 +232,20 @@ export namespace kernels {
 	        this.size = source["size"];
 	        this.sha256 = source["sha256"];
 	        this.format = source["format"];
+	    }
+	}
+	export class Platform {
+	    os: string;
+	    arch: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Platform(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.os = source["os"];
+	        this.arch = source["arch"];
 	    }
 	}
 

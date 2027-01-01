@@ -3,7 +3,7 @@ import { StrictMode, useEffect, useState } from 'react';
 import css from '../../../Browserapp/frontend/src/kernels/kernels.css?inline';
 import kernelPreviewCss from './kernel-preview.css?inline';
 import type { CatalogBinding } from './catalog';
-import { ListKernelVersions, ListInstalledKernels, BeginKernelInstall, GetKernelInstallStatus, CancelKernelInstall, ListProfiles, ListGroups, GetPreviewProfileSnapshot, ListArchivedPreviewProfiles, ArchivePreviewProfile, RestoreArchivedPreviewProfile, CreatePreviewGroup, RenamePreviewGroup, DeleteEmptyPreviewGroup, CreatePreviewProfile, RenamePreviewProfile, SetPreviewProfileFavorite, SetPreviewProfileRemark, StartPreviewProfile, StopPreviewProfile, ListPreviewProcesses, ListPreviewRecoveries, GetPreviewSettings, UpdatePreviewSettings, ListPreviewBackups, CreatePreviewProfileBackup, VerifyPreviewProfileBackup, UpdatePreviewProfileKernel, StagePreviewProfileRollback, ApplyPreviewProfileRollback, EnablePreviewLocalAPI, GetPreviewLocalAPIStatus, DisablePreviewLocalAPI, ListPreviewProxies, CreatePreviewProxy, UpdatePreviewProxy, ListPreviewExtensions, SelectPreviewExtension, CommitPreviewExtensionImport, CancelPreviewExtensionImport, SelectPreviewMigrationPlan, ListPreviewAccounts, CreatePreviewAccount, UpdatePreviewAccount, ListPreviewTemplates, GetPreviewTemplate, CreatePreviewTemplate, UpdatePreviewTemplate } from '../wailsjs/go/main/App';
+import { ListKernelVersions, ListInstalledKernels, GetPreviewKernelCapabilities, BeginKernelInstall, GetKernelInstallStatus, CancelKernelInstall, ListProfiles, ListGroups, GetPreviewProfileSnapshot, ListArchivedPreviewProfiles, ArchivePreviewProfile, RestoreArchivedPreviewProfile, CreatePreviewGroup, RenamePreviewGroup, DeleteEmptyPreviewGroup, CreatePreviewProfile, RenamePreviewProfile, SetPreviewProfileFavorite, SetPreviewProfileRemark, StartPreviewProfile, StopPreviewProfile, ListPreviewProcesses, ListPreviewRecoveries, GetPreviewSettings, UpdatePreviewSettings, ListPreviewBackups, CreatePreviewProfileBackup, VerifyPreviewProfileBackup, UpdatePreviewProfileKernel, StagePreviewProfileRollback, ApplyPreviewProfileRollback, EnablePreviewLocalAPI, GetPreviewLocalAPIStatus, DisablePreviewLocalAPI, ListPreviewProxies, CreatePreviewProxy, UpdatePreviewProxy, ListPreviewExtensions, SelectPreviewExtension, CommitPreviewExtensionImport, CancelPreviewExtensionImport, SelectPreviewMigrationPlan, ListPreviewAccounts, CreatePreviewAccount, UpdatePreviewAccount, ListPreviewTemplates, GetPreviewTemplate, CreatePreviewTemplate, UpdatePreviewTemplate } from '../wailsjs/go/main/App';
 import { strings } from './strings';
 import { KernelPage } from './KernelPage';
 import { ProfileGroupPage } from './profiles/ProfileGroupPage';
@@ -33,7 +33,7 @@ import { TemplatePage } from './templates/TemplatePage';
 import type { TemplateBinding } from './templates/data';
 import templateCss from './templates/templates.css?inline';
 
-declare global { interface Window { go?:{main?:{App?:Partial<CatalogBinding & ProfileBinding & AppearanceBinding & LocalAPIBinding & ProxyBinding & ExtensionBinding & MigrationBinding & AccountBinding & TemplateBinding & { ListInstalledKernels:typeof ListInstalledKernels; BeginKernelInstall:typeof BeginKernelInstall; GetKernelInstallStatus:typeof GetKernelInstallStatus; CancelKernelInstall:typeof CancelKernelInstall; }>}} } }
+declare global { interface Window { go?:{main?:{App?:Partial<CatalogBinding & ProfileBinding & AppearanceBinding & LocalAPIBinding & ProxyBinding & ExtensionBinding & MigrationBinding & AccountBinding & TemplateBinding & { ListInstalledKernels:typeof ListInstalledKernels; GetPreviewKernelCapabilities:typeof GetPreviewKernelCapabilities; BeginKernelInstall:typeof BeginKernelInstall; GetKernelInstallStatus:typeof GetKernelInstallStatus; CancelKernelInstall:typeof CancelKernelInstall; }>}} } }
 const host = document.getElementById('app')!;
 const shadow = host.shadowRoot ?? host.attachShadow({mode:'open'});
 const style = document.createElement('style');
@@ -54,6 +54,7 @@ const root=createRoot(mount);
 const native=window.go?.main?.App;
 const binding = typeof native?.ListKernelVersions === 'function' ? {
   ListKernelVersions,
+  ...(typeof native.GetPreviewKernelCapabilities==='function'?{GetPreviewKernelCapabilities}:{}),
   ...(typeof native.ListInstalledKernels==='function'&&typeof native.BeginKernelInstall==='function'&&typeof native.GetKernelInstallStatus==='function'&&typeof native.CancelKernelInstall==='function' ? {ListInstalledKernels,BeginKernelInstall,GetKernelInstallStatus,CancelKernelInstall}:{}),
 } : undefined;
 const profileBinding:ProfileBinding|undefined=typeof native?.GetPreviewProfileSnapshot==='function'||(typeof native?.ListProfiles==='function'&&typeof native?.ListGroups==='function')?{

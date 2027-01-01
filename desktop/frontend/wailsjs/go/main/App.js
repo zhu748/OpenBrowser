@@ -70,6 +70,10 @@ export function GetPreviewAccount(arg1) {
   return window['go']['main']['App']['GetPreviewAccount'](arg1);
 }
 
+export function GetPreviewKernelCapabilities(arg1, arg2) {
+  return window['go']['main']['App']['GetPreviewKernelCapabilities'](arg1, arg2);
+}
+
 export function GetPreviewLocalAPIStatus() {
   return window['go']['main']['App']['GetPreviewLocalAPIStatus']();
 }
