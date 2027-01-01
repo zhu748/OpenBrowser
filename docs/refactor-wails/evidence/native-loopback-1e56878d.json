@@ -1,0 +1,206 @@
+{
+  "schema": "ob-native-run-sanitized-observation-v1",
+  "branch": "refactor/wails-go-react",
+  "headCommit": "1e56878d8d457e1441da0397084410d422a64911",
+  "workflowRunId": 53186329765,
+  "source": "https://github.com/zhu748/OpenBrowser/actions/runs/53186329765",
+  "runConclusion": "failure",
+  "cells": [
+    {
+      "os": "ubuntu-latest",
+      "kernel": "fingerprint-chromium",
+      "jobId": 164701335764,
+      "jobConclusion": "failure",
+      "tag": "158.0.8127.107",
+      "archiveSha256": "c2a1f0aae7e04b66a9e3603275399a15c56fc701658fd9a563e0e075c8050963",
+      "verifiedInstall": true,
+      "lifecycle": {
+        "planned": 1,
+        "attempted": 1,
+        "passed": 0,
+        "duration": "508ms"
+      },
+      "defaultLoopbackUA": {
+        "planned": 2,
+        "attempted": 1,
+        "passed": 0,
+        "completeReceipt": false,
+        "failureCode": "owned_browser_exited_before_receipt"
+      },
+      "failureCodes": [
+        "sandbox_unavailable",
+        "namespace_restricted",
+        "fatal_check"
+      ],
+      "classification": "native runtime sandbox prerequisites not satisfied; fixture saw no handled request",
+      "jobUrl": "https://github.com/zhu748/OpenBrowser/actions/runs/53186329765/job/164701335764",
+      "treeSha256": null,
+      "phaseDiagnostics": {
+        "schema": "ob-loopback-default-ua-diagnostics-v1",
+        "cycle": 1,
+        "counts": {
+          "getSeen": 0,
+          "postSeen": 0,
+          "otherMethodSeen": 0,
+          "navigationAccepted": 0,
+          "receiptAccepted": 0,
+          "rejectedRequestShape": 0,
+          "rejectedUAHeader": 0,
+          "rejectedNavigationMeta": 0,
+          "rejectedNavigationState": 0,
+          "rejectedReceiptMeta": 0,
+          "rejectedReceiptBody": 0,
+          "rejectedReceiptState": 0,
+          "rejectedReceiptUaHeaderMismatch": 0,
+          "rejectedReceiptChallengeMismatch": 0,
+          "rejectedOtherRoute": 0
+        }
+      }
+    },
+    {
+      "os": "ubuntu-latest",
+      "kernel": "camoucat",
+      "jobId": 164701335431,
+      "jobConclusion": "failure",
+      "tag": "v159.0-beta.54",
+      "archiveSha256": "120c0be0073fb6918fd4af8b0c643cc43454146e39546c59b9b2ae41881e4336",
+      "testOnlyPrerelease": true,
+      "verifiedInstall": true,
+      "lifecycle": {
+        "planned": 1,
+        "attempted": 1,
+        "passed": 1,
+        "duration": "9.222s"
+      },
+      "defaultLoopbackUA": {
+        "planned": 2,
+        "attempted": 1,
+        "passed": 0,
+        "completeReceipt": false,
+        "failureCode": "local_receipt_wait_timeout"
+      },
+      "failureCodes": [
+        "local_receipt_wait_timeout"
+      ],
+      "classification": "native lifecycle passed; GET accepted and POST reached fixture; strict receipt metadata rejected; exact metadata reason not emitted",
+      "jobUrl": "https://github.com/zhu748/OpenBrowser/actions/runs/53186329765/job/164701335431",
+      "treeSha256": null,
+      "phaseDiagnostics": {
+        "schema": "ob-loopback-default-ua-diagnostics-v1",
+        "cycle": 1,
+        "counts": {
+          "getSeen": 1,
+          "postSeen": 1,
+          "otherMethodSeen": 0,
+          "navigationAccepted": 1,
+          "receiptAccepted": 0,
+          "rejectedRequestShape": 0,
+          "rejectedUAHeader": 0,
+          "rejectedNavigationMeta": 0,
+          "rejectedNavigationState": 0,
+          "rejectedReceiptMeta": 1,
+          "rejectedReceiptBody": 0,
+          "rejectedReceiptState": 0,
+          "rejectedReceiptUaHeaderMismatch": 0,
+          "rejectedReceiptChallengeMismatch": 0,
+          "rejectedOtherRoute": 0
+        }
+      }
+    },
+    {
+      "os": "windows-latest",
+      "kernel": "camoucat",
+      "jobId": 164701335724,
+      "jobConclusion": "failure",
+      "tag": null,
+      "archiveSha256": null,
+      "verifiedInstall": false,
+      "lifecycle": {
+        "planned": 1,
+        "attempted": 0,
+        "passed": 0
+      },
+      "defaultLoopbackUA": {
+        "planned": 2,
+        "attempted": 0,
+        "passed": 0,
+        "completeReceipt": false,
+        "failureCode": "native_host_prerequisites"
+      },
+      "failureCodes": [
+        "native_host_prerequisites"
+      ],
+      "classification": "non-elevated Windows host prerequisite blocked execution before catalog selection",
+      "jobUrl": "https://github.com/zhu748/OpenBrowser/actions/runs/53186329765/job/164701335724",
+      "treeSha256": null,
+      "phaseDiagnostics": null
+    },
+    {
+      "os": "windows-latest",
+      "kernel": "fingerprint-chromium",
+      "jobId": 164701335719,
+      "jobConclusion": "failure",
+      "tag": "158.0.8127.107",
+      "archiveSha256": "c075b5a28cb07cf1729bd3d85768c8839b839b4202d70e50a030ac41b367056f",
+      "verifiedInstall": true,
+      "lifecycle": {
+        "planned": 1,
+        "attempted": 1,
+        "passed": 1,
+        "duration": "7.611s"
+      },
+      "defaultLoopbackUA": {
+        "planned": 2,
+        "attempted": 1,
+        "passed": 0,
+        "completeReceipt": false,
+        "failureCode": "local_receipt_wait_timeout"
+      },
+      "failureCodes": [
+        "local_receipt_wait_timeout"
+      ],
+      "classification": "single native cycle passed; fixture saw no handled request; startup-page behavior not established",
+      "jobUrl": "https://github.com/zhu748/OpenBrowser/actions/runs/53186329765/job/164701335719",
+      "treeSha256": null,
+      "phaseDiagnostics": {
+        "schema": "ob-loopback-default-ua-diagnostics-v1",
+        "cycle": 1,
+        "counts": {
+          "getSeen": 0,
+          "postSeen": 0,
+          "otherMethodSeen": 0,
+          "navigationAccepted": 0,
+          "receiptAccepted": 0,
+          "rejectedRequestShape": 0,
+          "rejectedUAHeader": 0,
+          "rejectedNavigationMeta": 0,
+          "rejectedNavigationState": 0,
+          "rejectedReceiptMeta": 0,
+          "rejectedReceiptBody": 0,
+          "rejectedReceiptState": 0,
+          "rejectedReceiptUaHeaderMismatch": 0,
+          "rejectedReceiptChallengeMismatch": 0,
+          "rejectedOtherRoute": 0
+        }
+      }
+    }
+  ],
+  "totals": {
+    "lifecycle": {
+      "planned": 4,
+      "attempted": 3,
+      "passed": 2
+    },
+    "defaultLoopbackUA": {
+      "planned": 8,
+      "attempted": 3,
+      "passed": 0
+    }
+  },
+  "limitations": [
+    "Camoucat phase counts establish accepted navigation and rejected receipt metadata, not the exact mismatching metadata value or default UA equality.",
+    "No complete native UA receipt emitted. No randomization, custom identity, or third-party targets.",
+    "Windows and Ubuntu Chromium zero request counts are not evidence of a browser preference or UA result.",
+    "Versions and archive digests only when explicitly logged; no tree digest emitted. No raw logs or request details retained."
+  ]
+}

@@ -4,7 +4,14 @@ Scope: isolated `refactor/wails-go-react` branch only. Existing production branc
 
 **Resumed checkpoint from `17114c3b`:** [current additions and separate evidence categories](RESUME-2027-01-01.zh-CN.md). Numbers and links in the historical baseline matrix below refer to their recorded commits, not to the new executable.
 
-| User gate | Current status / evidence | Required next evidence |
+**Measured since that baseline:** [four native install/pin/rollback cells](evidence/version-pair-d1c53618.json);
+[Windows Chromium 50 actual starts/stops and separate failed UA cases](evidence/native-loopback-d1c53618.json);
+[isolated Ubuntu Camoucat 50 actual cycles](evidence/camoucat-summary-d1c53618.json) (10 solo, 40 with one peer);
+[40 native empty-state screenshots and 28 comparable pairs](evidence/native-visual-d1c53618.json).
+These are distinct checks at d1c53618, not a 5/10/20-browser load, 8-hour soak, full UI match, data downgrade, or random-UA certification.
+The resumed group-name-only import and steps are documented in the [user guide](USER-GUIDE.zh-CN.md) and [offline CLI guide](../../desktop/cmd/legacy-snapshot/README.md).
+
+| User gate | Historical baseline evidence | Required next evidence |
 |---|---|---|
 | 1. React/TypeScript frontend | Preview routes and key safe actions implemented; 203 frontend tests pass at 130-commit checkpoint | Full original page/dialog/seeded-state parity not certified |
 | 2. Wails native desktop | Native Windows window start/close, Ubuntu native build and both actual renderer capture suites passed on 130-commit run 53178093260 / 53178093255 | macOS native application and real target machine still need verification |

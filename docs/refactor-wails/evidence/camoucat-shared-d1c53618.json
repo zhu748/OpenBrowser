@@ -1,0 +1,248 @@
+{
+  "schema": "ob-shared-generation-ci-v1",
+  "status": "succeeded",
+  "target": {
+    "kernel": "camoucat",
+    "tag": "v159.0-beta.54",
+    "os": "linux",
+    "arch": "amd64",
+    "assetName": "camoucat-159.0-beta.54-lin.x86_64.zip",
+    "assetBytes": 1736981392,
+    "archiveSha256": "120c0be0073fb6918fd4af8b0c643cc43454146e39546c59b9b2ae41881e4336",
+    "treeSha256": "714a52225b64f06c3728dca4e7ca0ce5fcfe737cb531b58f3f4852d1f2b2ef22",
+    "testOnlyPrerelease": true
+  },
+  "previewRequestedCommit": "d1c536185f875417118e74958ee8f669fd962d6b",
+  "testBinarySha256": "52cf642df791c5c77060c14ae6e077695f92ab8ac3958590042b1b89ee0ef44f",
+  "gates": {
+    "runner_gate": "success",
+    "checkout": "success",
+    "revisions": "success",
+    "go_setup": "success",
+    "prerequisites": "success",
+    "test_build": "success",
+    "disk_gate": "success",
+    "preparation": "success",
+    "runtime": "success"
+  },
+  "prepare": {
+    "schema": "ob-shared-generation-prep-v1",
+    "status": "verified",
+    "identity": {
+      "commit": "d1c536185f875417118e74958ee8f669fd962d6b",
+      "testBinarySha256": "52cf642df791c5c77060c14ae6e077695f92ab8ac3958590042b1b89ee0ef44f",
+      "target": {
+        "kernel": "camoucat",
+        "tag": "v159.0-beta.54",
+        "os": "linux",
+        "arch": "amd64",
+        "assetName": "camoucat-159.0-beta.54-lin.x86_64.zip",
+        "assetBytes": 1736981392,
+        "archiveSha256": "120c0be0073fb6918fd4af8b0c643cc43454146e39546c59b9b2ae41881e4336",
+        "treeSha256": "714a52225b64f06c3728dca4e7ca0ce5fcfe737cb531b58f3f4852d1f2b2ef22",
+        "testOnlyPrerelease": true
+      }
+    },
+    "phases": [
+      {
+        "name": "disposable_storage_and_capacity",
+        "passed": true,
+        "durationMs": 0
+      },
+      {
+        "name": "exact_official_release_selected",
+        "passed": true,
+        "durationMs": 381
+      },
+      {
+        "name": "verified_immutable_install",
+        "passed": true,
+        "durationMs": 59223
+      },
+      {
+        "name": "exact_tree_reverified",
+        "passed": true,
+        "durationMs": 4886
+      },
+      {
+        "name": "prepared_receipt_written",
+        "passed": true,
+        "durationMs": 0
+      }
+    ]
+  },
+  "runtime": {
+    "schema": "ob-shared-generation-runtime-v1",
+    "status": "succeeded",
+    "identity": {
+      "commit": "d1c536185f875417118e74958ee8f669fd962d6b",
+      "testBinarySha256": "52cf642df791c5c77060c14ae6e077695f92ab8ac3958590042b1b89ee0ef44f",
+      "target": {
+        "kernel": "camoucat",
+        "tag": "v159.0-beta.54",
+        "os": "linux",
+        "arch": "amd64",
+        "assetName": "camoucat-159.0-beta.54-lin.x86_64.zip",
+        "assetBytes": 1736981392,
+        "archiveSha256": "120c0be0073fb6918fd4af8b0c643cc43454146e39546c59b9b2ae41881e4336",
+        "treeSha256": "714a52225b64f06c3728dca4e7ca0ce5fcfe737cb531b58f3f4852d1f2b2ef22",
+        "testOnlyPrerelease": true
+      }
+    },
+    "phases": [
+      {
+        "name": "isolation_preflight",
+        "passed": true,
+        "durationMs": 3
+      },
+      {
+        "name": "artifact_and_profiles_verified",
+        "passed": true,
+        "durationMs": 4895
+      },
+      {
+        "name": "start_a",
+        "passed": true,
+        "durationMs": 2451
+      },
+      {
+        "name": "start_b",
+        "passed": true,
+        "durationMs": 2693
+      },
+      {
+        "name": "initial_distinct_owned_processes",
+        "passed": true,
+        "durationMs": 7
+      },
+      {
+        "name": "initial_both_live",
+        "passed": true,
+        "durationMs": 7018
+      },
+      {
+        "name": "initial_browser_directory_entries",
+        "passed": true,
+        "durationMs": 3
+      },
+      {
+        "name": "initial_active_leases",
+        "passed": true,
+        "durationMs": 3
+      },
+      {
+        "name": "stop_a",
+        "passed": true,
+        "durationMs": 35
+      },
+      {
+        "name": "a_stopped_lease_verified",
+        "passed": true,
+        "durationMs": 3
+      },
+      {
+        "name": "b_unaffected_by_a_stop",
+        "passed": true,
+        "durationMs": 2011
+      },
+      {
+        "name": "restart_a_same_pin_and_directory",
+        "passed": true,
+        "durationMs": 2456
+      },
+      {
+        "name": "restart_distinct_owned_processes",
+        "passed": true,
+        "durationMs": 4
+      },
+      {
+        "name": "restart_both_live",
+        "passed": true,
+        "durationMs": 7013
+      },
+      {
+        "name": "restart_browser_directory_entries",
+        "passed": true,
+        "durationMs": 3
+      },
+      {
+        "name": "restart_active_leases",
+        "passed": true,
+        "durationMs": 3
+      },
+      {
+        "name": "stop_b",
+        "passed": true,
+        "durationMs": 32
+      },
+      {
+        "name": "b_stopped_lease_verified",
+        "passed": true,
+        "durationMs": 3
+      },
+      {
+        "name": "a_unaffected_by_b_stop",
+        "passed": true,
+        "durationMs": 2011
+      },
+      {
+        "name": "stop_a_final",
+        "passed": true,
+        "durationMs": 42
+      },
+      {
+        "name": "both_stopped_leases_verified",
+        "passed": true,
+        "durationMs": 4
+      },
+      {
+        "name": "kernel_tree_and_profile_pins_unchanged",
+        "passed": true,
+        "durationMs": 2440
+      },
+      {
+        "name": "owned_shutdown",
+        "passed": true,
+        "durationMs": 0
+      },
+      {
+        "name": "isolation_postflight",
+        "passed": true,
+        "durationMs": 3
+      },
+      {
+        "name": "profile_store_closed",
+        "passed": true,
+        "durationMs": 0
+      }
+    ],
+    "profilesMaximum": 2,
+    "runtimeNetworkIsolated": true,
+    "diagnostics": [
+      {
+        "profile": "A",
+        "codes": null,
+        "stderrBytes": 129,
+        "signal": 15,
+        "truncated": false,
+        "drainIncomplete": false
+      },
+      {
+        "profile": "B",
+        "codes": null,
+        "stderrBytes": 129,
+        "signal": 15,
+        "truncated": false,
+        "drainIncomplete": false
+      }
+    ]
+  },
+  "runner": "github-hosted",
+  "runnerImage": "ubuntu24",
+  "runnerImageVersion": "20261129.29.1",
+  "limitations": [
+    "Local process/data-directory ownership and immutable generation only; no browser content, identity/session/cookie behavior, fingerprint, performance, UI parity or long-run guarantee.",
+    "Ordinary native sandbox preserved; no other engine/OS, no connected runtime fallback.",
+    "Normal bounded Stop API and confirmed owned cleanup; does not assert signal-only graceful exit."
+  ]
+}

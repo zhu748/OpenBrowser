@@ -1,0 +1,64 @@
+{
+  "schema": "ob-remote-camoucat-repeat-run-evidence-v1",
+  "commit": "d1c536185f875417118e74958ee8f669fd962d6b",
+  "workflowRunId": 53185412667,
+  "jobId": 164698410057,
+  "status": "passed",
+  "target": {
+    "kernel": "camoucat",
+    "tag": "v159.0-beta.54",
+    "os": "linux",
+    "arch": "amd64",
+    "assetName": "camoucat-159.0-beta.54-lin.x86_64.zip",
+    "assetBytes": 1736981392,
+    "archiveSha256": "120c0be0073fb6918fd4af8b0c643cc43454146e39546c59b9b2ae41881e4336",
+    "treeSha256": "714a52225b64f06c3728dca4e7ca0ce5fcfe737cb531b58f3f4852d1f2b2ef22",
+    "testOnlyPrerelease": true
+  },
+  "testBinarySha256": "52cf642df791c5c77060c14ae6e077695f92ab8ac3958590042b1b89ee0ef44f",
+  "ordinaryArtifact": {
+    "artifactId": 18421180214,
+    "artifactZipSha256": "ffb589577edae42fd5b4137ee88f81363832c23fd8eff705b8edc403135b8fe6",
+    "receiptSha256": "22b58241b00e1261b89cd351f2d9deebcaefa9fd11980a3200c88a93b64b821d",
+    "receiptBytes": 6610,
+    "fileName": "runtime-camoucat-shared-d1c53618.json"
+  },
+  "repeatedArtifact": {
+    "artifactId": 18420028211,
+    "artifactZipSha256": "6e13506203089aa64066e2e913b3b7b5679609791017997248de303180ea906c",
+    "receiptSha256": "02a2497b27c0cf3c5ad17e6bd5eefa689fe632290d6101e9a100830953f7c232",
+    "receiptBytes": 10552,
+    "fileName": "runtime-camoucat-repeat-d1c53618.json"
+  },
+  "ordinaryPhases": {
+    "preparationPassed": 5,
+    "runtimePassed": 25,
+    "runtimeNetworkIsolated": true,
+    "profilesMaximum": 2
+  },
+  "repeat": {
+    "completedCycles": 50,
+    "failedCycles": 0,
+    "solo": {
+      "count": 10,
+      "minimumMs": 9499,
+      "maximumMs": 9510,
+      "meanMs": 9503,
+      "sumMs": 95030
+    },
+    "withPeer": {
+      "count": 40,
+      "minimumMs": 11509,
+      "maximumMs": 11528,
+      "meanMs": 11514.425,
+      "sumMs": 460577
+    },
+    "passedPhases": 8,
+    "cycleDurationSumMs": 555607,
+    "phaseDurationSumMs": 16836,
+    "peerUnchangedAtLifecycleObservations": true,
+    "ownedShutdownConfirmed": true,
+    "pinsAndTreeUnchanged": true
+  },
+  "scope": "Runtime evidence only for exact Linux Camoucat beta, two synthetic profiles maximum. Cycle sums are NOT continuous soak duration. No 8h/24h soak, 5/10/20 concurrent profiles, content or browser identity assertion."
+}
