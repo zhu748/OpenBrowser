@@ -79,6 +79,7 @@ type sharedReport struct {
 	ProfilesMaximum        int                `json:"profilesMaximum,omitempty"`
 	RuntimeNetworkIsolated bool               `json:"runtimeNetworkIsolated,omitempty"`
 	FailurePhase           string             `json:"failurePhase,omitempty"`
+	FailureCode            string             `json:"failureCode,omitempty"`
 	Diagnostics            []sharedDiagnostic `json:"diagnostics,omitempty"`
 }
 type sharedReadyReceipt struct {
@@ -95,24 +96,74 @@ func matchesSharedInstalled(m kernels.Installed) bool {
 	return m.Ref == sharedRef && m.Tag == sharedTag && m.Platform == sharedPlatform && m.AssetName == sharedAssetName &&
 		m.TreeSHA256 == sharedTreeSHA && m.Executable == sharedExecutable && m.Integrity == "verified" && m.PrereleaseKnown && m.Prerelease
 }
+
+// sharedReleaseSelectionError preserves fail-closed artifact semantics while
+// separating a fixed reason from raw release metadata. Never emit a version row.
+type sharedReleaseSelectionError struct{ code string }
+
+func (e sharedReleaseSelectionError) Error() string { return errSharedArtifact.Error() }
+func (e sharedReleaseSelectionError) Unwrap() error { return errSharedArtifact }
+
 func selectSharedVersion(versions []kernels.Version) (kernels.Version, error) {
-	// Reject duplicate exact tag observations as ambiguous, and never use
-	// a different eligible/latest asset if this pinned one is unavailable.
+	// Count first: duplicate exact tag observations are ambiguous regardless of
+	// which of their distinct attributes might mismatch. No fallback is valid.
 	var selected kernels.Version
 	count := 0
 	for _, v := range versions {
 		if v.Tag == sharedTag {
 			count++
-			if !matchesSharedVersion(v) {
-				return kernels.Version{}, errSharedArtifact
-			}
 			selected = v
 		}
 	}
+	reject := func(code string) (kernels.Version, error) {
+		return kernels.Version{}, sharedReleaseSelectionError{code}
+	}
+	if count == 0 {
+		return reject("exact_tag_not_in_selected_catalog")
+	}
 	if count != 1 {
-		return kernels.Version{}, errSharedArtifact
+		return reject("exact_tag_ambiguous")
+	}
+	switch {
+	case selected.Kernel != kernels.Camoucat || !selected.Prerelease:
+		return reject("exact_release_identity_mismatch")
+	case selected.Asset.Name != sharedAssetName || selected.Asset.Format != "zip":
+		return reject("exact_asset_name_or_format_mismatch")
+	case selected.Asset.URL != sharedAssetURL:
+		return reject("exact_asset_url_mismatch")
+	case selected.Asset.Size != sharedAssetBytes:
+		return reject("exact_asset_size_mismatch")
+	case selected.Asset.SHA256 != sharedArchiveSHA:
+		return reject("exact_asset_sha256_mismatch")
+	}
+	if !matchesSharedVersion(selected) {
+		return reject("exact_asset_unclassified_mismatch")
 	}
 	return selected, nil
+}
+
+func observeSharedReleaseSelection(versions []kernels.Version, observation kernels.CatalogObservation, catalogErr error) (kernels.Version, string, error) {
+	if catalogErr != nil {
+		return kernels.Version{}, kernels.CatalogFailureCode(catalogErr), catalogErr
+	}
+	if observation.Pages < 1 || observation.Pages > 30 || observation.ReleaseRows < 0 || observation.ReleaseRows > observation.Pages*100 || observation.EligibleRows < 0 || observation.EligibleRows > observation.ReleaseRows || len(versions) > 10 || len(versions) > observation.EligibleRows || (len(versions) == 0 && observation.EligibleRows != 0) {
+		return kernels.Version{}, "catalog_observation_unconfirmed", errSharedArtifact
+	}
+	if len(versions) == 0 {
+		if observation.ReleaseRows == 0 {
+			return kernels.Version{}, "catalog_empty_release_pages", errSharedArtifact
+		}
+		return kernels.Version{}, "catalog_no_eligible_versions", errSharedArtifact
+	}
+	selected, err := selectSharedVersion(versions)
+	var selection sharedReleaseSelectionError
+	if errors.As(err, &selection) {
+		return kernels.Version{}, selection.code, err
+	}
+	if err != nil {
+		return kernels.Version{}, "exact_asset_unclassified_mismatch", err
+	}
+	return selected, "", nil
 }
 
 func outsideSharedIPC(path string) bool {
@@ -286,6 +337,9 @@ func TestPrepareSharedGeneration(t *testing.T) {
 	}()
 	run := func(name string, fn func() error) {
 		if err := sharedReportPhase(&report, name, fn); err != nil {
+			if report.FailureCode != "" {
+				t.Fatalf("shared generation preparation incomplete: %s (%s)", name, report.FailureCode)
+			}
 			t.Fatalf("shared generation preparation incomplete: %s", name)
 		}
 		if err := writeSharedJSON(reportDir, sharedPrepFile, report, false); err != nil {
@@ -308,11 +362,8 @@ func TestPrepareSharedGeneration(t *testing.T) {
 	})
 	var selected kernels.Version
 	run("exact_official_release_selected", func() error {
-		versions, err := kernels.NewCatalog().List(ctx, kernels.Camoucat, sharedPlatform)
-		if err != nil {
-			return err
-		}
-		selected, err = selectSharedVersion(versions)
+		versions, observation, err := kernels.NewCatalog().ListWithObservation(ctx, kernels.Camoucat, sharedPlatform)
+		selected, report.FailureCode, err = observeSharedReleaseSelection(versions, observation, err)
 		return err
 	})
 	var store *kernels.Store

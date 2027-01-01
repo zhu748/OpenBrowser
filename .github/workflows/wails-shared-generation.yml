@@ -237,7 +237,7 @@ jobs:
               # raw errors/paths/PIDs, or malformed data are never exported.
               path = root / 'reports' / name
               common = {'schema','status','identity','phases','failurePhase'}
-              extra = {'profilesMaximum','runtimeNetworkIsolated','diagnostics'} if runtime else set()
+              extra = {'profilesMaximum','runtimeNetworkIsolated','diagnostics'} if runtime else {'failureCode'}
               try:
                   if path.parent.is_symlink() or path.is_symlink() or not path.is_file() or path.stat().st_size > 128*1024:
                       return None
@@ -256,6 +256,20 @@ jobs:
                           return None
                   if 'failurePhase' in r and r['failurePhase'] not in phases:
                       return None
+                  if 'failureCode' in r:
+                      codes = {'catalog_rate_limited','catalog_canceled','catalog_deadline','catalog_transport',
+                               'catalog_http_unauthorized','catalog_http_forbidden','catalog_http_not_found',
+                               'catalog_http_client_error','catalog_http_server_error','catalog_http_unexpected_status',
+                               'catalog_metadata_read','catalog_metadata_too_large','catalog_metadata_json',
+                               'catalog_metadata_shape','catalog_pagination_limit','catalog_unclassified',
+                               'catalog_empty_release_pages','catalog_no_eligible_versions','catalog_observation_unconfirmed',
+                               'exact_tag_not_in_selected_catalog','exact_tag_ambiguous','exact_release_identity_mismatch',
+                               'exact_asset_name_or_format_mismatch','exact_asset_url_mismatch','exact_asset_size_mismatch',
+                               'exact_asset_sha256_mismatch','exact_asset_unclassified_mismatch'}
+                      if (runtime or r['status'] != 'incomplete' or r.get('failurePhase') != 'exact_official_release_selected'
+                              or type(r['failureCode']) is not str or r['failureCode'] not in codes
+                              or [p['name'] for p in rows] != prep_steps[:2] or rows[0]['passed'] is not True or rows[1]['passed'] is not False):
+                          return None
                   if runtime:
                       if type(r.get('profilesMaximum')) is not int or r['profilesMaximum']!=2 or type(r.get('runtimeNetworkIsolated',False)) is not bool:
                           return None

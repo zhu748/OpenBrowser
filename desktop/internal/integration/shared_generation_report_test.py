@@ -100,6 +100,29 @@ class ReceiptTests(unittest.TestCase):
         self.assertIsNone(report["runtime"])
         self.assertEqual(report["gates"]["preparation"], "failure")
 
+    def test_catalog_failure_code_only_on_failed_exact_selection(self):
+        def failure(p, code):
+            p.update(status="incomplete", failurePhase=PREP[1], failureCode=code)
+            p["phases"] = p["phases"][:2]
+            p["phases"][1]["passed"] = False
+        for safe in ("catalog_http_forbidden", "catalog_rate_limited", "catalog_metadata_json", "catalog_empty_release_pages", "exact_asset_sha256_mismatch"):
+            code, report = self.run_finalizer(lambda p,r: failure(p,safe), gate_failure="PREPARATION", omit_runtime=True)
+            self.assertEqual(code,0)
+            self.assertEqual(report['prepare']['failureCode'],safe)
+        for mutate in (
+            lambda p,r: failure(p,"https://private.invalid/token=secret"),
+            lambda p,r: (failure(p,"catalog_metadata_json"),p.update(failurePhase=PREP[0])),
+            lambda p,r: (failure(p,"catalog_metadata_json"),p['phases'][1].update(passed=True)),
+            lambda p,r: p.update(failureCode="catalog_metadata_json"),
+            lambda p,r: (failure(p,"catalog_metadata_json"),p['phases'].append({'name':PREP[2],'passed':True,'durationMs':1})),
+        ):
+            code, report = self.run_finalizer(mutate, gate_failure="PREPARATION", omit_runtime=True)
+            self.assertIsNone(report['prepare'])
+            self.assertNotIn('private.invalid',json.dumps(report))
+        code, report = self.run_finalizer(lambda p,r: r.update(failureCode="catalog_transport"))
+        self.assertNotEqual(code,0)
+        self.assertIsNone(report['runtime'])
+
 
 if __name__ == "__main__":
     unittest.main()

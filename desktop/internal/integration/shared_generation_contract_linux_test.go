@@ -342,3 +342,62 @@ func TestSharedGenerationDistinctPersistedProfilesAndBoundedDirectoryObservation
 		t.Fatal("replaced managed directory accepted")
 	}
 }
+
+func TestSharedGenerationReleaseSelectionFailureClassification(t *testing.T) {
+	v := syntheticSharedVersion()
+	cases := []struct {
+		name string
+		rows []kernels.Version
+		obs  kernels.CatalogObservation
+		err  error
+		want string
+	}{
+		{name: "invalid observation", want: "catalog_observation_unconfirmed"},
+		{name: "actual empty pages", obs: kernels.CatalogObservation{Pages: 1}, want: "catalog_empty_release_pages"},
+		{name: "filtered rows", obs: kernels.CatalogObservation{Pages: 1, ReleaseRows: 5}, want: "catalog_no_eligible_versions"},
+		{name: "rate limited", err: kernels.ErrCatalogRateLimited, want: "catalog_rate_limited"},
+		{name: "unclassified transport text", err: errors.New("catalog_rate_limited https://secret.invalid/token"), want: "catalog_unclassified"},
+		{name: "duplicate tag", rows: []kernels.Version{v, v}, want: "exact_tag_ambiguous"},
+		{name: "exact success", rows: []kernels.Version{v}, want: ""},
+	}
+	for _, m := range []struct {
+		code   string
+		mutate func(*kernels.Version)
+	}{
+		{"exact_tag_not_in_selected_catalog", func(v *kernels.Version) { v.Tag = "v159.0-beta.53" }},
+		{"exact_release_identity_mismatch", func(v *kernels.Version) { v.Prerelease = false }},
+		{"exact_asset_name_or_format_mismatch", func(v *kernels.Version) { v.Asset.Name = "private/secret.zip" }},
+		{"exact_asset_url_mismatch", func(v *kernels.Version) { v.Asset.URL = "https://secret.invalid/token" }},
+		{"exact_asset_size_mismatch", func(v *kernels.Version) { v.Asset.Size++ }},
+		{"exact_asset_sha256_mismatch", func(v *kernels.Version) { v.Asset.SHA256 = "invalid" }},
+	} {
+		changed := v
+		m.mutate(&changed)
+		cases = append(cases, struct {
+			name string
+			rows []kernels.Version
+			obs  kernels.CatalogObservation
+			err  error
+			want string
+		}{name: m.code, rows: []kernels.Version{changed}, want: m.code})
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			observation := tc.obs
+			if len(tc.rows) > 0 && observation.Pages == 0 {
+				observation = kernels.CatalogObservation{Pages: 1, ReleaseRows: len(tc.rows), EligibleRows: len(tc.rows)}
+			}
+			selected, code, err := observeSharedReleaseSelection(tc.rows, observation, tc.err)
+			if code != tc.want {
+				t.Fatalf("got %q, expected %q", code, tc.want)
+			}
+			if tc.want == "" {
+				if err != nil || !matchesSharedVersion(selected) {
+					t.Fatal("valid pinned release not selected")
+				}
+			} else if err == nil || selected != (kernels.Version{}) {
+				t.Fatal("failed selection was accepted")
+			}
+		})
+	}
+}

@@ -253,7 +253,7 @@ func (c *Catalog) page(ctx context.Context, path string) ([]release, error) {
 	}
 	res, err := c.client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, catalogFailure("catalog_transport", err)
 	}
 	defer res.Body.Close()
 	if res.StatusCode == 304 && ok && cached.etag != "" {
@@ -266,21 +266,21 @@ func (c *Catalog) page(ctx context.Context, path string) ([]release, error) {
 			}
 			return nil, ErrCatalogRateLimited
 		}
-		return nil, fmt.Errorf("GitHub releases: HTTP %d", res.StatusCode)
+		return nil, catalogFailure(catalogHTTPCode(res.StatusCode), fmt.Errorf("GitHub releases: HTTP %d", res.StatusCode))
 	}
 	b, err := io.ReadAll(io.LimitReader(res.Body, metadataLimit+1))
 	if err != nil {
-		return nil, err
+		return nil, catalogFailure("catalog_metadata_read", err)
 	}
 	if len(b) > metadataLimit {
-		return nil, errors.New("release metadata too large")
+		return nil, catalogFailure("catalog_metadata_too_large", errors.New("release metadata too large"))
 	}
 	var page []release
 	if err := json.Unmarshal(b, &page); err != nil {
-		return nil, err
+		return nil, catalogFailure("catalog_metadata_json", err)
 	}
 	if page == nil || len(page) > 100 {
-		return nil, errors.New("invalid release page")
+		return nil, catalogFailure("catalog_metadata_shape", errors.New("invalid release page"))
 	}
 	if etag := res.Header.Get("ETag"); etag != "" {
 		c.pages[path] = cachedPage{etag, page}
@@ -292,25 +292,37 @@ func (c *Catalog) page(ctx context.Context, path string) ([]release, error) {
 // time, regardless of where their tags occur in the API response. Installed
 // versions are deliberately not represented by this remote-only catalogue.
 func (c *Catalog) List(ctx context.Context, id KernelID, p Platform) ([]Version, error) {
+	versions, _, err := c.ListWithObservation(ctx, id, p)
+	return versions, err
+}
+
+// ListWithObservation applies the identical trusted List policy, while reporting
+// bounded aggregate counts (no release rows, URLs, headers, or raw metadata).
+// Counts are meaningful only on success. It does not make additional requests.
+func (c *Catalog) ListWithObservation(ctx context.Context, id KernelID, p Platform) ([]Version, CatalogObservation, error) {
+	var observed CatalogObservation
 	repo, err := repository(id)
 	if err != nil {
-		return nil, err
+		return nil, CatalogObservation{}, err
 	}
 	if p.OS == "" || p.Arch == "" {
-		return nil, errors.New("missing target platform")
+		return nil, CatalogObservation{}, errors.New("missing target platform")
 	}
 	versions := make([]Version, 0)
 	for n := 1; ; n++ {
 		if n > 30 {
-			return nil, errors.New("release pagination limit exceeded; catalog incomplete")
+			return nil, CatalogObservation{}, catalogFailure("catalog_pagination_limit", errors.New("release pagination limit exceeded; catalog incomplete"))
 		}
 		page, err := c.page(ctx, fmt.Sprintf("https://api.github.com/repos/%s/releases?per_page=100&page=%d", repo, n))
 		if err != nil {
-			return nil, err
+			return nil, CatalogObservation{}, err
 		}
+		observed.Pages++
+		observed.ReleaseRows += len(page)
 		for _, r := range page {
 			if v, ok := selectVersion(id, repo, p, r); ok {
 				versions = append(versions, v)
+				observed.EligibleRows++
 			}
 		}
 		if len(page) < 100 {
@@ -334,5 +346,5 @@ func (c *Catalog) List(ctx context.Context, id KernelID, p Platform) ([]Version,
 			break
 		}
 	}
-	return top, nil
+	return top, observed, nil
 }
