@@ -1,0 +1,1 @@
+{"schema":1,"commit":"76f4842d97620a08c2589cfe3b63d64cbc07129b","binarySha256":"f5409d0719081ef1548ff16e48077bbc3262cededd631820a2c210e9367c233e","architecture":"arm64","nativeGoTests":"passed","nativeGoVet":"passed","bindings":"unchanged","nativeBuild":"passed","linkedWebKit":true,"linkedUniformTypeIdentifiers":true,"explicitSigning":false,"notarization":false,"published":false}

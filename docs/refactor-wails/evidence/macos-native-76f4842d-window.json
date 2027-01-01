@@ -1,0 +1,20 @@
+{
+  "axTrusted" : 1,
+  "binarySha256" : "f5409d0719081ef1548ff16e48077bbc3262cededd631820a2c210e9367c233e",
+  "cleanupTerminateRequested" : false,
+  "closeMethod" : "exact_window_ax_close",
+  "commit" : "76f4842d97620a08c2589cfe3b63d64cbc07129b",
+  "launched" : true,
+  "normalExit" : true,
+  "processIdentityVerified" : true,
+  "quartzSession" : true,
+  "quartzWindowList" : true,
+  "schema" : 1,
+  "status" : "verified_exact_window_and_normal_close",
+  "webAreaObserved" : false,
+  "windowDisappeared" : 1,
+  "windowHeight" : 681,
+  "windowObserved" : true,
+  "windowTitleSource" : "exact_quartz_title",
+  "windowWidth" : 1024
+}

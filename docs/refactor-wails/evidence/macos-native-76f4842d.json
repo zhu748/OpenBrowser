@@ -1,0 +1,48 @@
+{
+  "schema": "ob-macos-native-evidence-v1",
+  "sourceCommit": "76f4842d97620a08c2589cfe3b63d64cbc07129b",
+  "sourceTree": "8d5127fb1c4943883fc0622d2976149f433a745e",
+  "workflowRunId": 53194792709,
+  "jobId": 164728242951,
+  "artifactId": 18424261646,
+  "workflowURL": "https://github.com/zhu748/OpenBrowser/actions/runs/53194792709/job/164728242951",
+  "artifactURL": "https://github.com/zhu748/OpenBrowser/actions/runs/53194792709/artifacts/18424261646",
+  "expiresAt": "2027-01-08T20:38:00Z",
+  "jobConclusion": "success",
+  "host": "macos-15-arm64",
+  "macOSVersion": "15.8.3",
+  "go": "go1.26.0 darwin/arm64",
+  "nativeGoPasses": 20,
+  "processesNativeSeconds": 1.246,
+  "zipBytes": 839,
+  "zipSha256": "73c20e2f36aa6ae6078b3f8b0a6b91791e18f4d8497b99f8e8a54f33673bec2f",
+  "receipts": [
+    {
+      "originalMember": "build.json",
+      "file": "macos-native-76f4842d-build.json",
+      "sha256": "1a91acbfc29d3511056dec27cc1470afd7be077ccbbccca472ef8f4e6230156e",
+      "bytes": 383
+    },
+    {
+      "originalMember": "window.json",
+      "file": "macos-native-76f4842d-window.json",
+      "sha256": "47c5532b77c3e1fafa9b7194c11a8ee90aa5bf69c19b36daed514b1b28d39f98",
+      "bytes": 630
+    }
+  ],
+  "binarySha256": "f5409d0719081ef1548ff16e48077bbc3262cededd631820a2c210e9367c233e",
+  "independentVerification": {
+    "zipDigestMatchesGitHub": true,
+    "zipCRCVerified": true,
+    "exactMembers": true,
+    "exactCommitInBoth": true,
+    "sameBinaryInBoth": true
+  },
+  "nativeBuild": "passed; actual ARM64 Wails executable, WebKit and UniformTypeIdentifiers dependency checks",
+  "nativeWindow": "verified_exact_window_and_normal_close; 1024x681, exact Quartz title/owned process, exact_window_ax_close, normal exit, window disappearance",
+  "webAreaObserved": false,
+  "explicitSigning": false,
+  "notarization": false,
+  "published": false,
+  "limits": "Exact native Apple Silicon preview build and window lifecycle only. No native WebArea observed; does not establish DOM/content/visual parity, browser kernel launch, user workflow, macOS Intel, installer, release signing or notarization. Prior failed and cancelled runs are not overwritten."
+}
