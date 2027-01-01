@@ -285,3 +285,30 @@ The production-entry integration test uses generated Wails wrappers
 with strictly synthetic native-shaped process states to verify running,
 stopping, terminal, pending, read failure, recovery, filter, and explicit
 stop/readback handling. It does not claim native browser runtime evidence.
+
+## Explicit multi-profile project move
+
+The original multi-row "Move to project" operation is available for an
+atomic active list host that exposes the existing RenamePreviewProfile
+CAS binding. Selection is bounded to 20 visible rows of the current
+page in the ordinary active/profile-project view; navigation, filtering,
+paging, or stale metadata discard hidden/changed selections. The review
+lists exact selected names, a user-selected existing destination and
+the number that would actually move; rows already in the destination
+are skipped. No automated launch, data migration, or other bulk action
+is added.
+
+The first operation validates every selected record and the reviewed
+destination against a fresh atomic snapshot. Each subsequent row is
+rechecked against another current snapshot and its original revision;
+the unchanged original name and chosen group are sent to the native
+CAS method. Native independently validates current record revision and
+destination existence. Exact receipts must preserve every other
+public profile field, including pin/remark/favorite/startup preference.
+On stale metadata, invalid receipt, transport failure or uncertain
+durability, remaining operations stop; no replay or automatic rollback.
+A forced atomic readback confirms only exact receipts that match current
+metadata. Result counts distinguish planned, attempted, confirmed and
+unrequested operations; this is not an atomic multi-row commit. Pending
+operations retain the navigation lock through the readback. Tests use
+only synthetic native-shaped records.

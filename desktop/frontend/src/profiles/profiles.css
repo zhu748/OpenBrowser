@@ -145,3 +145,8 @@
 .ob-rec-group-remove-btn{margin-inline-start:4px}
 .ob-group-removal-name{display:block;margin:12px 0 4px}
 .ob-rec-group-remove-confirm{border-color:var(--ob-error);color:var(--ob-error)!important}
+/* Existing number column and selection-only action; no additional table column. */
+.ob-rec-batch-column{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.ob-rec-batch-column input{margin:0;width:14px;height:14px;accent-color:var(--ob-blue)}
+.ob-rec-batch-names{padding-inline-start:22px;margin:0 0 12px;max-height:120px;overflow:auto;overflow-wrap:anywhere}
+.ob-rec-batch-move-dialog #ob-batch-project{margin-block-start:4px}

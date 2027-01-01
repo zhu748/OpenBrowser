@@ -976,3 +976,43 @@ test('The last observed start uses native UTC nanoseconds and rejects malformed 
   assert.equal(u.query('tbody time').getAttribute('datetime'),'2026-12-01T12:00:00.123456789Z');
   assert.match(u.query('tbody time').getAttribute('title'),/not historical records/);
 });
+
+test('Batch project move preflight, uncertain/durability/wrong receipt stop all remaining selected rows; no automatic replay',async t=>{
+  for(const mode of ['changed','durability','transport','wrongReceipt','readback'])await t.test(mode,async st=>{
+    const target={id:id(811),name:'Destination',revision:2},first=archiveProfile({id:id(8111),name:'First',groupId:group.id}),second=archiveProfile({id:id(8112),name:'Second',groupId:group.id});
+    let profiles=[first,second],groups=[group,target],calls=[],failReadback=false;
+    const b={GetPreviewProfileSnapshot:async()=>{if(failReadback)throw Error('/private/readback');return atomicView(profiles,groups)},
+      RenamePreviewProfile:async(idArg,revision,name,dest)=>{
+        calls.push([idArg,revision,name,dest]);const prior=profiles.find(p=>p.id===idArg);
+        const after={...prior,groupId:dest,revision:revision+1};profiles=profiles.map(p=>p.id===idArg?after:p);
+        if(mode==='transport')throw Error('/private/transport');
+        if(mode==='readback')failReadback=true;
+        return {profile:mode==='wrongReceipt'?{...after,remark:'Unreviewed change'}:after,durabilityUncertain:mode==='durability'};
+      }};
+    const u=setup(st,{section:'profiles',locale:'en',binding:b}),button=name=>u.buttons().find(x=>x.textContent.trim()===name);
+    await until(()=>u.query('[aria-label="Select profiles on this page"]')&&!u.query('[aria-label="Select profiles on this page"]').disabled);
+    u.query('[aria-label="Select profiles on this page"]').click();await until(()=>button('Move to project (2)'));
+    button('Move to project (2)').click();await until(()=>u.query('#ob-batch-project'));selectOption(u.query('#ob-batch-project'),target.id);
+    await until(()=>!button('Confirm move').disabled);
+    if(mode==='changed')groups=[group,{...target,name:'Renamed target',revision:3}];
+    button('Confirm move').click();await until(()=>!u.query('[role=dialog]')&&u.root.textContent.includes('Confirmed 0 / 2'));
+    const called=mode==='changed'?0:1;assert.equal(calls.length,called);assert.match(u.root.textContent,new RegExp('Not requested '+(2-called)));
+    if(called)assert.deepEqual(calls[0],[first.id,first.revision,first.name,target.id]);
+    assert.doesNotMatch(u.root.innerHTML,/\/private\/(transport|readback)/);await delay(20);assert.equal(calls.length,called);
+  });
+});
+
+test('Selection cap and duplicate project labels fail closed without any hidden bulk writes',async t=>{
+  const targets=[{id:id(830),name:'Same destination',revision:1},{id:id(831),name:'same destination',revision:2}],profiles=Array.from({length:23},(_,i)=>archiveProfile({id:id(9000+i),name:'Window '+i,groupId:group.id}));
+  let calls=0;
+  const b={GetPreviewProfileSnapshot:async()=>atomicView(profiles,[group,...targets]),RenamePreviewProfile:async()=>{calls++;throw Error('unexpected')}};
+  const u=setup(t,{section:'profiles',locale:'en',binding:b}),button=name=>u.buttons().find(x=>x.textContent.trim()===name),checkbox=i=>u.query('[aria-label="Select profile · Window '+i+'"]');
+  await until(()=>checkbox(0));selectOption(u.query('[aria-label="/page"]'),'50');await until(()=>checkbox(22));
+  assert(u.query('[aria-label="Select profiles on this page"]').disabled);
+  for(let i=0;i<20;i++){checkbox(i).click();await until(()=>checkbox(i).checked)}
+  assert(checkbox(20).disabled);assert(button('Move to project (20)'));assert.equal(calls,0);
+  button('Move to project (20)').click();await until(()=>u.query('#ob-batch-project'));
+  const select=u.query('#ob-batch-project');assert([...select.options].filter(option=>targets.some(target=>target.id===option.value)).every(option=>option.disabled));
+  selectOption(select,targets[0].id);await delay(20);assert(button('Confirm move').disabled);assert.equal(calls,0);
+  button('Cancel').click();await until(()=>!u.query('[role=dialog]'));selectOption(u.query('[aria-label="/page"]'),'10');await until(()=>!checkbox(20));assert.equal(calls,0);assert(!checkbox(0).checked);
+});

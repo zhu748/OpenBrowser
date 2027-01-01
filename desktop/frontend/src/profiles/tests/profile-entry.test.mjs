@@ -267,3 +267,47 @@ test('Built entry restores the Opened tab and running metric using verified curr
   assert.match(q('.ob-rec-footer').textContent,/Total 0/);assert.equal(running().querySelector('strong').textContent,'0');
   assert.deepEqual(calls,[['stop',rows[0].id]]);
 });
+
+test('Built entry restores explicit page selection and moves only reviewed projects with exact revision receipts; stops on changed remaining record',async t=>{
+  const dom=new JSDOM(html,{runScripts:'outside-only',pretendToBeVisual:true,url:'https://fixture.invalid'}),w=dom.window;
+  w.matchMedia=()=>({matches:false,addEventListener(){},removeEventListener(){}});Object.defineProperty(w.navigator,'language',{value:'en-US'});
+  const id=c=>c.repeat(32),source={id:id('a'),name:'Source project',revision:2},destination={id:id('b'),name:'Destination project',revision:3};
+  const row=(c,name,groupId=source.id)=>({id:id(c),name,groupId,family:'chromium',version:'158.0.1',kernelDigest:'f'.repeat(64),revision:7,favorite:false,remark:'Keep local note',archived:false,openBlankPage:false});
+  let profiles=[row('c','First window'),row('d','Second window'),row('e','Other window',destination.id)],calls=[],resolveFirst,holdFirst=true;
+  const snap=()=>({consistency:'atomic',profiles,groups:[source,destination]});
+  w.go={main:{App:{ListKernelVersions:async()=>[],GetPreviewProfileSnapshot:async()=>snap(),
+    RenamePreviewProfile(id,revision,name,groupId){
+      calls.push([id,revision,name,groupId]);
+      const move=()=>{const prior=profiles.find(p=>p.id===id);assert.equal(prior.revision,revision);assert.equal(prior.name,name);
+        const result={...prior,groupId,revision:revision+1};profiles=profiles.map(p=>p.id===id?result:p);return {profile:result,durabilityUncertain:false}};
+      if(holdFirst)return new Promise(resolve=>resolveFirst=()=>{const receipt=move();profiles=profiles.map(p=>p.id===id? p :p.id===profiles[1].id?{...p,revision:p.revision+1,remark:'Updated elsewhere'}:p);resolve(receipt)});
+      return Promise.resolve(move());
+    }
+  }}};
+  w.eval(js);t.after(()=>dom.window.close());
+  const root=w.document.getElementById('app').shadowRoot,q=s=>root.querySelector(s),button=name=>[...root.querySelectorAll('button')].find(b=>b.textContent.trim()===name);
+  const checkbox=name=>q('[aria-label="Select profile · '+name+'"]');
+  const setSelect=(element,value)=>{element.value=value;element.dispatchEvent(new w.Event('change',{bubbles:true}))};
+  await until(()=>q('[data-shell-route=profiles]'));q('[data-shell-route=profiles]').click();await until(()=>checkbox('First window')&&!checkbox('First window').disabled);
+  checkbox('First window').click();await until(()=>button('Move to project (1)'));
+  // A filtered-out selection must not silently return on another filter.
+  setSelect(q('[aria-label="Filter by project"]'),destination.id);await until(()=>!checkbox('First window'));assert(!button('Move to project (1)'));
+  setSelect(q('[aria-label="Filter by project"]'),'*');await until(()=>checkbox('First window'));assert(!checkbox('First window').checked);
+  checkbox('First window').click();await until(()=>button('Move to project (1)'));checkbox('Second window').click();await until(()=>button('Move to project (2)'));
+  button('Move to project (2)').click();await until(()=>q('#ob-batch-project'));assert.equal(calls.length,0);
+  assert.match(q('[role=dialog]').textContent,/First window.*Second window/s);assert(!q('[role=dialog]').textContent.includes('Other window'));
+  setSelect(q('#ob-batch-project'),source.id);await delay(20);assert(button('Confirm move').disabled);assert.equal(calls.length,0);
+  setSelect(q('#ob-batch-project'),destination.id);await until(()=>!button('Confirm move').disabled);button('Confirm move').click();button('Confirm move').click();
+  await until(()=>resolveFirst&&q('[data-shell-route=kernels]').disabled);assert.deepEqual(calls,[[id('c'),7,'First window',destination.id]]);
+  assert(button('Cancel').disabled);assert(q('.ob-shell-menu-trigger').disabled);resolveFirst();
+  await until(()=>!q('[role=dialog]')&&root.textContent.includes('Confirmed 1 / 2')&&root.textContent.includes('Not requested 1'));
+  assert.equal(calls.length,1);assert(!q('[data-shell-route=kernels]').disabled);
+  assert.equal(profiles[0].groupId,destination.id);assert.equal(profiles[0].remark,'Keep local note');assert.equal(profiles[1].groupId,source.id);assert.equal(profiles[2].groupId,destination.id);
+  assert.equal(profiles[1].revision,8);
+  // The changed row can move only on another deliberate selection after refresh.
+  holdFirst=false;checkbox('Second window').click();await until(()=>button('Move to project (1)'));button('Move to project (1)').click();await until(()=>q('#ob-batch-project'));
+  setSelect(q('#ob-batch-project'),destination.id);await until(()=>!button('Confirm move').disabled);button('Confirm move').click();
+  await until(()=>!q('[role=dialog]')&&root.textContent.includes('Project membership saved and read back.'));
+  assert.deepEqual(calls,[[id('c'),7,'First window',destination.id],[id('d'),8,'Second window',destination.id]]);
+  assert.equal(profiles[1].remark,'Updated elsewhere');assert.equal(profiles[1].groupId,destination.id);
+});
