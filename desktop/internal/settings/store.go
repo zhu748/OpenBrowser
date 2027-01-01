@@ -19,11 +19,12 @@ const (
 )
 
 var (
-	ErrInvalid    = errors.New("invalid preview settings")
-	ErrConflict   = errors.New("stale settings revision")
-	ErrCorrupt    = errors.New("unrecognized or damaged preview settings")
-	ErrBusy       = errors.New("preview settings are open elsewhere")
-	ErrDurability = errors.New("settings published, durability uncertain")
+	ErrInvalid                = errors.New("invalid preview settings")
+	ErrConflict               = errors.New("stale settings revision")
+	ErrCorrupt                = errors.New("unrecognized or damaged preview settings")
+	ErrBusy                   = errors.New("preview settings are open elsewhere")
+	ErrDurability             = errors.New("settings published, durability uncertain")
+	ErrPublicationUnconfirmed = errors.New("settings publication could not be confirmed; reconcile before retrying")
 )
 
 // Preferences contains user choices, not a resolved color scheme or language.
@@ -40,63 +41,88 @@ func (p Preferences) valid() bool {
 }
 
 type Store struct {
-	mu   sync.Mutex
-	root *os.Root
-	lock *os.File
+	mu                   sync.Mutex
+	root, parent         *os.Root
+	dir, parentDir, leaf string
+	rootID, parentID     os.FileInfo
+	lock                 *os.File
+	invalid              bool
+	rename               func(*os.Root, string, string) error
+	sync                 func(*os.Root) error
+	beforePublish        func(*Store) error // internal fault injection only
+	beforeDiscard        func(*Store) error // internal fault injection only
 }
 
 // Open accepts an absolute, dedicated directory within a trusted app-owned
 // preview parent. It creates only the final component; no implicit migration.
 // A cooperating process must hold the exclusive OS lock for all reads/writes.
 func Open(dir string) (*Store, error) {
-	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
+	return openWithHooks(dir, syncRoot, nil)
+}
+func openWithHooks(dir string, syncParent func(*os.Root) error, beforeDiscard func(*Store) error) (*Store, error) {
+	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || filepath.Dir(dir) == dir {
 		return nil, ErrInvalid
 	}
 	parentDir, leaf := filepath.Dir(dir), filepath.Base(dir)
-	if dir == parentDir {
-		return nil, ErrInvalid
-	}
 	pi, e := os.Lstat(parentDir)
 	if e != nil {
 		return nil, e
 	}
-	if !pi.IsDir() {
+	if !safeDirectory(pi, false) {
 		return nil, ErrInvalid
 	}
 	parent, e := os.OpenRoot(parentDir)
 	if e != nil {
 		return nil, e
 	}
-	defer parent.Close()
+	handedOff := false
+	defer func() {
+		if !handedOff {
+			_ = parent.Close()
+		}
+	}()
 	pinned, e := parent.Stat(".")
 	if e != nil {
 		return nil, e
 	}
-	if !os.SameFile(pi, pinned) {
+	if !safeDirectory(pinned, false) || !os.SameFile(pi, pinned) {
 		return nil, ErrInvalid
 	}
-	if e := parent.Mkdir(leaf, 0700); e != nil && !errors.Is(e, os.ErrExist) {
+	visible, e := os.Lstat(parentDir)
+	if e != nil {
+		return nil, e
+	}
+	if !safeDirectory(visible, false) || !os.SameFile(pinned, visible) {
+		return nil, ErrInvalid
+	}
+	created := false
+	if e = parent.Mkdir(leaf, 0700); e == nil {
+		created = true
+		// Persist the new leaf entry before the first lock or snapshot.
+		if e = syncParent(parent); e != nil {
+			return nil, e
+		}
+	} else if !errors.Is(e, os.ErrExist) {
 		return nil, e
 	}
 	info, e := parent.Lstat(leaf)
 	if e != nil {
 		return nil, e
 	}
-	if !info.IsDir() || !privateOwner(info) {
+	if !safeDirectory(info, true) {
 		return nil, ErrInvalid
 	}
 	r, e := parent.OpenRoot(leaf)
 	if e != nil {
 		return nil, e
 	}
-	s := &Store{root: r}
+	s := &Store{root: r, parent: parent, dir: dir, parentDir: parentDir, leaf: leaf, rootID: info, parentID: pinned,
+		rename: func(r *os.Root, a, b string) error { return r.Rename(a, b) },
+		sync:   syncRoot, beforeDiscard: beforeDiscard}
+	handedOff = true
 	fail := func(e error) (*Store, error) { _ = s.Close(); return nil, e }
-	id, e := r.Stat(".")
-	if e != nil {
+	if e = s.verifyRoot(); e != nil {
 		return fail(e)
-	}
-	if !os.SameFile(info, id) {
-		return fail(ErrInvalid)
 	}
 	empty, e := inspectDir(r)
 	if e != nil {
@@ -104,6 +130,15 @@ func Open(dir string) (*Store, error) {
 	}
 	fresh := false
 	if empty {
+		// An empty existing leaf can be from an earlier failed parent flush.
+		if !created {
+			if e = syncParent(parent); e != nil {
+				return fail(e)
+			}
+		}
+		if e = s.verifyRoot(); e != nil {
+			return fail(e)
+		}
 		s.lock, e = r.OpenFile(lockName, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
 		if e != nil && !errors.Is(e, os.ErrExist) {
 			return fail(e)
@@ -111,7 +146,7 @@ func Open(dir string) (*Store, error) {
 		fresh = e == nil
 	}
 	if !fresh {
-		s.lock, e = openPrivate(r, lockName, os.O_RDWR)
+		e = retrySharing(func() error { var e error; s.lock, e = openPrivate(r, lockName, os.O_RDWR); return e })
 		if errors.Is(e, os.ErrNotExist) {
 			return fail(fmt.Errorf("%w: lock missing", ErrCorrupt))
 		}
@@ -119,7 +154,13 @@ func Open(dir string) (*Store, error) {
 			return fail(e)
 		}
 	}
+	if e = s.verifyLock(); e != nil {
+		return fail(e)
+	}
 	if e = lockFile(s.lock, fresh); e != nil {
+		return fail(e)
+	}
+	if e = s.verifyLock(); e != nil {
 		return fail(e)
 	}
 	if _, e = inspectDir(r); e != nil {
@@ -128,25 +169,21 @@ func Open(dir string) (*Store, error) {
 	if fresh {
 		// Never bootstrap over an interrupted or externally supplied snapshot.
 		for _, name := range []string{stateName, stageName} {
-			if _, e = r.Lstat(name); e == nil {
-				return fail(ErrCorrupt)
-			} else if !errors.Is(e, os.ErrNotExist) {
+			if _, e = r.Lstat(name); !errors.Is(e, os.ErrNotExist) {
+				if e == nil {
+					return fail(ErrCorrupt)
+				}
 				return fail(e)
 			}
 		}
-		_, e = s.write(Preferences{Theme: "system", Locale: "system", Revision: 1})
+		_, e = s.write(Preferences{Theme: "system", Locale: "system", Revision: 1}, nil)
 	} else {
-		_, e = s.read()
+		var prior stateProof
+		_, prior, e = s.read()
 		if e == nil {
-			// A crash before rename may leave a stage, which is never replayed.
-			if f, err := openPrivate(r, stageName, os.O_RDONLY); err == nil {
-				if e = f.Close(); e == nil {
-					e = r.Remove(stageName)
-				}
-			} else if !errors.Is(err, os.ErrNotExist) {
-				e = err
-			}
+			e = s.removePending(prior)
 		}
+		prior.release()
 	}
 	if e != nil {
 		return fail(e)
@@ -173,15 +210,21 @@ func inspectDir(r *os.Root) (bool, error) {
 	return len(names) == 0, nil
 }
 
+func safeDirectory(i os.FileInfo, private bool) bool {
+	return i != nil && i.IsDir() && i.Mode()&os.ModeSymlink == 0 && owned(i, private)
+}
+func privateRegular(i os.FileInfo) bool {
+	return i != nil && i.Mode().IsRegular() && owned(i, true)
+}
 func openPrivate(r *os.Root, name string, flags int) (*os.File, error) {
 	i, e := r.Lstat(name)
 	if e != nil {
 		return nil, e
 	}
-	if !i.Mode().IsRegular() || !privateOwner(i) {
+	if !privateRegular(i) {
 		return nil, ErrCorrupt
 	}
-	f, e := r.OpenFile(name, flags, 0)
+	f, e := regularOpen(r, name, flags)
 	if e != nil {
 		return nil, e
 	}
@@ -190,11 +233,95 @@ func openPrivate(r *os.Root, name string, flags int) (*os.File, error) {
 		_ = f.Close()
 		return nil, e
 	}
-	if !os.SameFile(i, j) || !singleLink(f, j) {
+	if !privateRegular(j) || !os.SameFile(i, j) || !singleLink(f, j) {
 		_ = f.Close()
 		return nil, ErrCorrupt
 	}
 	return f, nil
+}
+
+// Preserve a precise sharing-violation error for bounded Windows retries,
+// while a missing/replaced ownership path is an integrity failure.
+func identityError(e error) error {
+	if errors.Is(e, os.ErrNotExist) {
+		return ErrCorrupt
+	}
+	return e
+}
+func (s *Store) verifyRoot() error {
+	if s.root == nil || s.parent == nil {
+		return os.ErrClosed
+	}
+	if s.invalid {
+		return ErrCorrupt
+	}
+	p, e := s.parent.Stat(".")
+	if e != nil {
+		return identityError(e)
+	}
+	if !safeDirectory(p, false) || !os.SameFile(s.parentID, p) {
+		return ErrCorrupt
+	}
+	v, e := os.Lstat(s.parentDir)
+	if e != nil {
+		return identityError(e)
+	}
+	if !safeDirectory(v, false) || !os.SameFile(p, v) {
+		return ErrCorrupt
+	}
+	r, e := s.root.Stat(".")
+	if e != nil {
+		return identityError(e)
+	}
+	if !safeDirectory(r, true) || !os.SameFile(s.rootID, r) {
+		return ErrCorrupt
+	}
+	child, e := s.parent.Lstat(s.leaf)
+	if e != nil {
+		return identityError(e)
+	}
+	if !safeDirectory(child, true) || !os.SameFile(r, child) {
+		return ErrCorrupt
+	}
+	v, e = os.Lstat(s.dir)
+	if e != nil {
+		return identityError(e)
+	}
+	if !safeDirectory(v, true) || !os.SameFile(r, v) {
+		return ErrCorrupt
+	}
+	return nil
+}
+func (s *Store) verifyLock() error {
+	if e := s.verifyRoot(); e != nil {
+		return e
+	}
+	if s.lock == nil {
+		return ErrCorrupt
+	}
+	held, e := s.lock.Stat()
+	if e != nil {
+		return identityError(e)
+	}
+	if !privateRegular(held) || !singleLink(s.lock, held) {
+		return ErrCorrupt
+	}
+	for _, name := range []string{lockName, filepath.Join(s.dir, lockName)} {
+		var i os.FileInfo
+		var e error
+		if name == lockName {
+			i, e = s.root.Lstat(name)
+		} else {
+			i, e = os.Lstat(name)
+		}
+		if e != nil {
+			return identityError(e)
+		}
+		if !privateRegular(i) || !os.SameFile(held, i) {
+			return ErrCorrupt
+		}
+	}
+	return nil
 }
 
 func (s *Store) Get() (Preferences, error) {
@@ -203,7 +330,9 @@ func (s *Store) Get() (Preferences, error) {
 	if s.root == nil {
 		return Preferences{}, os.ErrClosed
 	}
-	return s.read()
+	p, proof, e := s.read()
+	proof.release()
+	return p, e
 }
 
 // Update atomically replaces both preferences at expectedRevision. On a
@@ -216,7 +345,8 @@ func (s *Store) Update(expectedRevision uint64, theme, locale string) (Preferenc
 	if s.root == nil {
 		return Preferences{}, os.ErrClosed
 	}
-	p, e := s.read()
+	p, prior, e := s.read()
+	defer prior.release()
 	if e != nil {
 		return Preferences{}, e
 	}
@@ -234,9 +364,18 @@ func (s *Store) Update(expectedRevision uint64, theme, locale string) (Preferenc
 		return p, fmt.Errorf("%w: revision exhausted", ErrInvalid)
 	}
 	next.Revision++
-	published, e := s.write(next)
+	published, e := s.write(next, &prior)
 	if published {
 		return next, e
+	}
+	if errors.Is(e, ErrPublicationUnconfirmed) || errors.Is(e, ErrCorrupt) || errors.Is(e, os.ErrClosed) {
+		return Preferences{}, e
+	}
+	// An ordinary pre-publication failure returns the old snapshot only
+	// if it is still exactly visible; never assert that a substituted state
+	// is the authoritative previous revision.
+	if check := retrySharing(func() error { return s.verifyPrior(&prior) }); check != nil {
+		return Preferences{}, errors.Join(e, check)
 	}
 	return p, e
 }
@@ -252,6 +391,13 @@ func (s *Store) Close() error {
 		e = s.lock.Close()
 	}
 	e = errors.Join(e, s.root.Close())
+	if s.parent != nil {
+		e = errors.Join(e, s.parent.Close())
+	}
 	s.root = nil
+	s.parent = nil
+	s.lock = nil
+	s.rootID = nil
+	s.parentID = nil
 	return e
 }

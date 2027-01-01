@@ -70,3 +70,25 @@ func TestRejectRedirectedPreviewParent(t *testing.T) {
 		t.Fatal("redirect target modified", e)
 	}
 }
+
+func TestSettingsPrivateRootAndTrustedParentPermissionsRemainRequired(t *testing.T) {
+	for _, which := range []string{"root", "parent"} {
+		t.Run(which, func(t *testing.T) {
+			s, dir := openNew(t)
+			path := dir
+			if which == "parent" {
+				path = filepath.Dir(dir)
+			}
+			if e := os.Chmod(path, 0770); e != nil {
+				t.Fatal(e)
+			}
+			defer os.Chmod(path, 0700)
+			if _, e := s.Get(); !errors.Is(e, ErrCorrupt) {
+				t.Fatal(e)
+			}
+			if got, e := s.Update(1, "dark", "en"); got != (Preferences{}) || !errors.Is(e, ErrCorrupt) {
+				t.Fatal(got, e)
+			}
+		})
+	}
+}

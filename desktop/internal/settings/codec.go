@@ -2,6 +2,7 @@ package settings
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,52 +12,170 @@ import (
 
 const maxBytes = 1024
 
-// The versioned filename plus the four exact fields identify this store.
-// Token-level field checks also reject case variants and duplicate keys.
-func (s *Store) read() (p Preferences, e error) {
-	e = retrySharing(func() error {
-		p, e = s.readOnce()
-		return e
-	})
-	return p, e
+// Hold the exact file only for a read, CAS, or pending cleanup. Windows
+// observers may temporarily use incompatible sharing; no main-state handle
+// lives between operations. This proof binds a mutation to exact bytes and
+// identity, rather than to a revision alone.
+type stateProof struct {
+	info   os.FileInfo
+	digest [32]byte
+	file   *os.File
 }
 
-func (s *Store) readOnce() (Preferences, error) {
+func (p *stateProof) release() {
+	if p.file != nil {
+		_ = p.file.Close()
+	}
+	*p = stateProof{}
+}
+func (p stateProof) matches(other stateProof) bool {
+	return p.info != nil && other.info != nil && os.SameFile(p.info, other.info) && p.digest == other.digest
+}
+func readFileProof(r *os.Root, name string) ([]byte, stateProof, error) {
+	f, e := openPrivate(r, name, os.O_RDONLY)
+	if e != nil {
+		return nil, stateProof{}, e
+	}
+	fail := func(e error) ([]byte, stateProof, error) { _ = f.Close(); return nil, stateProof{}, e }
+	before, e := f.Stat()
+	if e != nil {
+		return fail(e)
+	}
+	if !privateRegular(before) || before.Size() < 0 || before.Size() > maxBytes {
+		return fail(ErrCorrupt)
+	}
+	body, e := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if e != nil {
+		return fail(e)
+	}
+	after, e := f.Stat()
+	if e != nil {
+		return fail(e)
+	}
+	if !privateRegular(after) || !os.SameFile(before, after) || before.Size() != int64(len(body)) || after.Size() != before.Size() || !before.ModTime().Equal(after.ModTime()) || !singleLink(f, after) {
+		return fail(ErrCorrupt)
+	}
+	visible, e := r.Lstat(name)
+	if e != nil {
+		return fail(identityError(e))
+	}
+	if !privateRegular(visible) || !os.SameFile(after, visible) || visible.Size() != after.Size() || !visible.ModTime().Equal(after.ModTime()) {
+		return fail(ErrCorrupt)
+	}
+	return body, stateProof{info: after, digest: sha256.Sum256(body), file: f}, nil
+}
+func (s *Store) read() (p Preferences, proof stateProof, e error) {
+	e = retrySharing(func() error {
+		p, proof, e = s.readOnce()
+		return e
+	})
+	return p, proof, e
+}
+func (s *Store) readOnce() (Preferences, stateProof, error) {
+	if e := s.verifyLock(); e != nil {
+		return Preferences{}, stateProof{}, e
+	}
 	if _, e := inspectDir(s.root); e != nil {
-		return Preferences{}, e
+		return Preferences{}, stateProof{}, e
 	}
-	// If someone has removed or replaced the lock, this handle can no longer
-	// serialize against other writers. Never write through the old store.
-	held, e := s.lock.Stat()
-	if e != nil {
-		return Preferences{}, e
-	}
-	visible, e := s.root.Lstat(lockName)
+	body, proof, e := readFileProof(s.root, stateName)
 	if errors.Is(e, os.ErrNotExist) {
-		return Preferences{}, ErrCorrupt
+		return Preferences{}, stateProof{}, fmt.Errorf("%w: snapshot missing", ErrCorrupt)
 	}
 	if e != nil {
-		return Preferences{}, e
+		return Preferences{}, stateProof{}, e
 	}
-	if !visible.Mode().IsRegular() || !os.SameFile(held, visible) || !privateOwner(held) || !singleLink(s.lock, held) {
-		return Preferences{}, ErrCorrupt
-	}
-	f, e := openPrivate(s.root, stateName, os.O_RDONLY)
-	if errors.Is(e, os.ErrNotExist) {
-		return Preferences{}, fmt.Errorf("%w: snapshot missing", ErrCorrupt)
-	}
+	fail := func(e error) (Preferences, stateProof, error) { proof.release(); return Preferences{}, stateProof{}, e }
+	p, e := decode(body)
 	if e != nil {
-		return Preferences{}, e
+		return fail(e)
 	}
-	defer f.Close()
-	b, e := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if e = s.verifyLock(); e != nil {
+		return fail(e)
+	}
+	if _, e = inspectDir(s.root); e != nil {
+		return fail(e)
+	}
+	return p, proof, nil
+}
+func (s *Store) verifyPrior(prior *stateProof) error {
+	if e := s.verifyLock(); e != nil {
+		return e
+	}
+	if _, e := inspectDir(s.root); e != nil {
+		return e
+	}
+	if prior == nil {
+		_, e := s.root.Lstat(stateName)
+		if e == nil {
+			return ErrCorrupt
+		}
+		if !errors.Is(e, os.ErrNotExist) {
+			return e
+		}
+	} else {
+		_, actual, e := readFileProof(s.root, stateName)
+		defer actual.release()
+		if e != nil {
+			return identityError(e)
+		}
+		if !prior.matches(actual) {
+			return ErrCorrupt
+		}
+	}
+	return s.verifyLock()
+}
+func (s *Store) verifyStage(stage stateProof) error {
+	_, actual, e := readFileProof(s.root, stageName)
+	defer actual.release()
 	if e != nil {
-		return Preferences{}, e
+		return identityError(e)
 	}
-	if len(b) > maxBytes {
-		return Preferences{}, ErrCorrupt
+	if !stage.matches(actual) {
+		return ErrCorrupt
 	}
-	return decode(b)
+	return nil
+}
+
+// Remove only a fully identified private pending file and only if the exact
+// authoritative snapshot has not changed. Never replay pending bytes.
+func (s *Store) removePending(prior stateProof) error {
+	var stage stateProof
+	e := retrySharing(func() error {
+		if e := s.verifyPrior(&prior); e != nil {
+			return e
+		}
+		_, p, e := readFileProof(s.root, stageName)
+		if errors.Is(e, os.ErrNotExist) {
+			return nil
+		}
+		if e != nil {
+			return e
+		}
+		stage = p
+		return nil
+	})
+	defer stage.release()
+	if e != nil || stage.file == nil {
+		return e
+	}
+	if s.beforeDiscard != nil {
+		if e = s.beforeDiscard(s); e != nil {
+			return e
+		}
+	}
+	return retrySharing(func() error {
+		if e := s.verifyPrior(&prior); e != nil {
+			return e
+		}
+		if e := s.verifyStage(stage); e != nil {
+			return e
+		}
+		if e := s.verifyLock(); e != nil {
+			return e
+		}
+		return s.root.Remove(stageName)
+	})
 }
 
 func decode(b []byte) (Preferences, error) {
@@ -104,7 +223,15 @@ func decode(b []byte) (Preferences, error) {
 	return p, nil
 }
 
-func (s *Store) write(p Preferences) (published bool, err error) {
+// The versioned filename plus the four exact fields identify this store.
+// The familiar v1 schema and newline encoding are unchanged.
+func (s *Store) write(p Preferences, prior *stateProof) (bool, error) {
+	if !p.valid() {
+		return false, ErrInvalid
+	}
+	if e := retrySharing(func() error { return s.verifyPrior(prior) }); e != nil {
+		return false, e
+	}
 	b, e := json.Marshal(struct {
 		Version int `json:"version"`
 		Preferences
@@ -112,29 +239,91 @@ func (s *Store) write(p Preferences) (published bool, err error) {
 	if e != nil {
 		return false, e
 	}
+	b = append(b, '\n')
 	f, e := s.root.OpenFile(stageName, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if e != nil {
 		return false, e
 	}
-	defer func() {
-		if !published {
-			_ = s.root.Remove(stageName)
-		}
-	}()
-	_, e = f.Write(append(b, '\n'))
+	initial, e := f.Stat()
+	if e != nil || !privateRegular(initial) || !singleLink(f, initial) {
+		_ = f.Close()
+		return false, ErrCorrupt
+	}
+	n, e := f.Write(b)
+	if e == nil && n != len(b) {
+		e = io.ErrShortWrite
+	}
 	if e == nil {
 		e = f.Sync()
 	}
+	if e != nil {
+		// Preserve an incomplete stage instead of deleting an unproven name.
+		_ = f.Close()
+		return false, e
+	}
+	var stage stateProof
+	e = retrySharing(func() error { var e error; _, stage, e = readFileProof(s.root, stageName); return e })
 	if e = errors.Join(e, f.Close()); e != nil {
+		stage.release()
 		return false, e
 	}
-	// Both names are single components of this pinned root. No copy/delete
-	// fallback: platforms that cannot replace an existing file must fail.
-	if e = retrySharing(func() error { return s.root.Rename(stageName, stateName) }); e != nil {
+	if !os.SameFile(initial, stage.info) || stage.digest != sha256.Sum256(b) {
+		stage.release()
+		return false, ErrCorrupt
+	}
+	renamed := false
+	defer func() {
+		if !renamed {
+			// Cleanup is conditional on exact owned bytes and identities.
+			// In particular a substituted path must be retained.
+			_ = retrySharing(func() error {
+				if e := s.verifyPrior(prior); e != nil {
+					return e
+				}
+				if e := s.verifyStage(stage); e != nil {
+					return e
+				}
+				if e := s.verifyLock(); e != nil {
+					return e
+				}
+				return s.root.Remove(stageName)
+			})
+		}
+		stage.release()
+	}()
+	if s.beforePublish != nil {
+		if e = s.beforePublish(s); e != nil {
+			return false, e
+		}
+	}
+	// The retry wraps *all* proofs, not just rename. Never repeat a
+	// replacement if the old snapshot or the stage changed during sharing.
+	if e = retrySharing(func() error {
+		if e := s.verifyPrior(prior); e != nil {
+			return e
+		}
+		if e := s.verifyStage(stage); e != nil {
+			return e
+		}
+		if e := s.verifyLock(); e != nil {
+			return e
+		}
+		return s.rename(s.root, stageName, stateName)
+	}); e != nil {
 		return false, e
 	}
-	if e = syncRoot(s.root); e != nil {
-		return true, errors.Join(ErrDurability, e)
+	renamed = true
+	syncErr := s.sync(s.root)
+	// Return the receipt only for the expected, still-visible exact file.
+	// A successful rename into a detached root or a replaced destination is
+	// not an authoritative visible revision.
+	e = retrySharing(func() error { return s.verifyPrior(&stage) })
+	if e != nil {
+		s.invalid = true
+		return false, fmt.Errorf("%w: %v", ErrPublicationUnconfirmed, errors.Join(e, syncErr))
+	}
+	if syncErr != nil {
+		return true, errors.Join(ErrDurability, syncErr)
 	}
 	return true, nil
 }

@@ -65,3 +65,44 @@ func TestReadSurvivesTransientSharingViolation(t *testing.T) {
 		t.Fatal(p, e)
 	}
 }
+
+func TestSettingsSharingRetryRevalidatesPriorAndStage(t *testing.T) {
+	for _, kind := range []string{"unchanged", "prior", "stage"} {
+		t.Run(kind, func(t *testing.T) {
+			s, dir := openNew(t)
+			realRename := s.rename
+			calls := 0
+			s.rename = func(r *os.Root, a, b string) error {
+				calls++
+				if calls == 1 {
+					if kind != "unchanged" {
+						name := stateName
+						if kind == "stage" {
+							name = stageName
+						}
+						path := filepath.Join(dir, name)
+						body, e := os.ReadFile(path)
+						if e != nil {
+							return e
+						}
+						// Whitespace changes the exact bytes without changing
+						// decoded revision/theme/locale.
+						if e = os.WriteFile(path, append(body, ' '), 0600); e != nil {
+							return e
+						}
+					}
+					return syscall.Errno(32)
+				}
+				return realRename(r, a, b)
+			}
+			got, e := s.Update(1, "dark", "ru")
+			if kind == "unchanged" {
+				if e != nil || calls != 2 || got.Revision != 2 {
+					t.Fatal(got, e, calls)
+				}
+			} else if got != (Preferences{}) || !errors.Is(e, ErrCorrupt) || calls != 1 {
+				t.Fatal("sharing retry did not revalidate identity and bytes", got, e, calls)
+			}
+		})
+	}
+}
