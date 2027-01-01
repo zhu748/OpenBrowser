@@ -19,6 +19,7 @@ const { acquireProfileLock, updateProfileLock, validateProfileRootSecure } = req
 const { removeSingletonFiles, writeBrowserStartupDiagnostic, formatBrowserStartupError, isChildExited } = require('./index');
 const { prepareLaunchProfile, createStartupResources, reportPlatformPreflight } = require('./launch-preparation');
 const { writeFirefoxLaunchPreferences } = require('./launch-preferences');
+const { firefoxLaunchEnvironment } = require('./firefox-locale');
 const { hostScreenSummary } = require('./launch-display');
 const { prepareLaunchFingerprintSeed, readKernelVersion } = require('./launch-profile');
 const { profileWriteGuard } = require('./profile-write-guard');
@@ -68,10 +69,10 @@ async function clearFirefoxProfileLaunchData(root, profile) {
  * mapped; anything else stays a declared gap (see the capability declaration
  * event) instead of silently pretending to work.
  */
-function firefoxExtraUserPrefs(profile, fingerprint = null) {
+function firefoxExtraUserPrefs(profile, fingerprint = null, useRegionalPrefs) {
   const advanced = profile?.advanced || {};
   const privacy = profile?.privacy || {};
-  const prefs = [];
+  const prefs = [['intl.regional_prefs.use_os_locales', useRegionalPrefs]];
   // First navigation is controlled by BiDi, after preload registration and verification.
   prefs.push(['browser.startup.page', 0], ['browser.startup.homepage', 'about:blank'],
     ['browser.sessionstore.resume_from_crash', false], ['browser.sessionstore.resume_session_once', false]);
@@ -249,6 +250,7 @@ module.exports = {
       const workerSource = buildWorkerInjectionScript(fingerprint);
       const { installFirefoxWorkerFilter, LOOPBACK_HOSTS } = require('../automation/firefox-local-workers');
       currentStage = 'configure'; this.emitStartProgress(profile.id, 'configure', 48, '正在写入 Firefox 配置…', lifecycleGeneration);
+      const { env: spawnEnv, useRegionalPrefs } = await firefoxLaunchEnvironment(profile, fingerprint);
       await writeFirefoxLaunchPreferences(root, {
         userAgent: fingerprint.userAgent,
         // Firefox uses the unweighted list for native navigator.languages as well as HTTP.
@@ -256,7 +258,7 @@ module.exports = {
         locale: fingerprint.languages[0],
         proxyEndpoint: proxyForwarder?.url || '',
         noProxyHosts: LOOPBACK_HOSTS.join(', '),
-        extraPrefs: firefoxExtraUserPrefs(launchOptions.blockImages ? { ...profile, advanced: { ...profile.advanced, blockImages: true } } : profile, fingerprint),
+        extraPrefs: firefoxExtraUserPrefs(launchOptions.blockImages ? { ...profile, advanced: { ...profile.advanced, blockImages: true } } : profile, fingerprint, useRegionalPrefs),
       }, { beforeReplace: () => {
         this.assertStartGenerationActive(profile.id, lifecycleGeneration);
         assertLaunchProfileCurrent();
@@ -266,8 +268,6 @@ module.exports = {
       this.assertStartGenerationActive(profile.id, lifecycleGeneration);
       const headless = launchOptions.headless === true || /^(1|true|new)$/i.test(String(process.env.OPENBROWSER_HEADLESS || '').trim());
       const args = firefoxStartupArgs({ root, startUrl: 'about:blank', headless, remoteDebugging: true });
-      const spawnEnv = { ...process.env };
-      if (fingerprint.timezone && process.platform !== 'win32') spawnEnv.TZ = fingerprint.timezone;
       assertLaunchProfileCurrent();
       const launchProfileSnapshot = captureProfileLaunchRevision(this, profile);
       const child = spawn(browser.path, args, {
@@ -378,7 +378,7 @@ module.exports = {
       try {
         await connection.open();
         delivered = await initializeFirefoxFingerprint(connection, fingerprint, profile, {
-          installWorkerFilter: () => installFirefoxWorkerFilter(connection, root, workerSource, { allHttpOrigins: true }),
+          installWorkerFilter: documentSource => installFirefoxWorkerFilter(connection, root, workerSource, { allHttpOrigins: true, documentSource }),
           onWorkerError: (error) => {
             item.workerFingerprintError = error.message;
             this.emit({ type: 'worker-fingerprint-injection-failed', id: profile.id, message: error.message });
@@ -431,7 +431,9 @@ module.exports = {
           workerFingerprint: delivered.capabilities.workerInjection,
           deviceMemory: '保留 Firefox 原生接口形态，不创建 Chromium 的 deviceMemory 接口。',
           frameFontSurface: '跨 OS persona 下，子帧内 document.fonts 为度量层代理，foreign check 门控与文本栅格可能与主文档存在残差（主文档已验证正确，Chromium 路径无此问题）。',
-          intlAppLocale: 'Intl 运行时 locale 跟随内核语言包（en-US 构建即 en-US）——与 persona 语言形成「英文界面 + 母语内容偏好」的真实用户形态；不再用 BiDi locale override（实测会将 Accept-Language 头重写为单条）。',
+          intlAppLocale: useRegionalPrefs
+            ? '界面语言取决于 Firefox 已安装的语言包。本次启动已为日期和数字格式选择匹配的系统地区。'
+            : '界面语言取决于 Firefox 已安装的语言包。日期和数字沿用浏览器的默认地区格式，可能与首选语言不同。',
           linuxWebglRendererFormat: 'Linux 声称的 WebGL renderer 沿用 ANGLE 包装格式；当前 Firefox(Linux) 走原生 GL 报 Mesa 形态，该残差未建模（Windows/macOS 已实测一致）。',
           extensions: '扩展热装/同步依赖 CDP Extensions 域，Firefox 下不可用。',
           zoomReconcile: 'Preferences 缩放重置依赖 Chromium Preferences 结构，Firefox 无此文件。',

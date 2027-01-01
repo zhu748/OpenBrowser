@@ -266,7 +266,21 @@ function trackStartupTabs(item) {
       if (item.fpAppliedTargets?.has(targetId)) return;
       const ready = Promise.withResolvers();
       waiting.set(targetId, ready);
-      const timer = setTimeout(() => ready.reject(notReady()), 10000);
+      // A completed installation may still be awaiting the acknowledgement
+      // of its final resume. Honor its original deadline once. A replacement
+      // session cannot renew that wait or make the target ready by itself.
+      const expire = () => ready.reject(notReady());
+      let timer = setTimeout(() => {
+        const now = performance.now();
+        for (const state of item.fingerprintSessionStates?.values() || []) {
+          if (state.targetId === targetId && !state.reason && state.connection === item.workerFingerprintConnection
+              && state.startupResumeDeadline > now) {
+            timer = setTimeout(expire, Math.ceil(state.startupResumeDeadline - now));
+            return;
+          }
+        }
+        expire();
+      }, 10000);
       try { await waitForLaunchProbe(ready.promise, signal); }
       finally {
         clearTimeout(timer);
@@ -324,7 +338,8 @@ async function openVerifiedStartupTabs(engine, item, urls, { signal } = {}) {
       let tab = first;
       if (index > 0) {
         assertActive();
-        const { targetId } = await waitForLaunchProbe(connection.command('Target.createTarget', { url: 'about:blank' }), navigationSignal);
+        const creating = connection.command('Target.createTarget', { url: 'about:blank' }, { signal: navigationSignal });
+        const { targetId } = await waitForLaunchProbe(creating, navigationSignal);
         if (typeof targetId !== 'string' || !targetId) throw new Error('内核未返回启动标签页标识');
         await readiness.wait(targetId, navigationSignal);
         navigationSignal.throwIfAborted();

@@ -1,6 +1,7 @@
 'use strict';
 
 const { compactRuntimeScript } = require('../compact-runtime-script');
+const createRealmPeers = require('./realm-peers');
 const stabilityRuntime = compactRuntimeScript(require('../noise-policy').runtimeSource);
 const canvasNoiseRuntime = compactRuntimeScript(require('./canvas-noise').runtimeSource);
 const bootstrapPreamble = compactRuntimeScript(`  const nativeTypeError = TypeError;
@@ -253,15 +254,9 @@ const bootstrapTail = compactRuntimeScript(`  const nativeSource = new WeakMap()
     if (desc && typeof desc.set === "function") desc.set = nativeSetter(key, desc.set);
     return desc;
   };
-  const peerToStrings = [];
-  const peerSet = new WeakSet();
+  const peers = (${createRealmPeers})(64);
+  const registerPeer = peers.register;
   const visitingPeers = new WeakSet();
-  const registerPeer = (fn) => {
-    if (typeof fn !== "function" || peerSet.has(fn)) return false;
-    try { peerSet.add(fn); } catch (_) { return false; }
-    if (peerToStrings.length < 64) peerToStrings.push(fn);
-    return true;
-  };
   let patchedToString;
   const queryLocalChain = (fn) => {
     if (typeof fn !== "function" || visitingPeers.has(fn)) return null;
@@ -299,9 +294,10 @@ const bootstrapTail = compactRuntimeScript(`  const nativeSource = new WeakMap()
     }
     visitingPeers.add(fn);
     try {
-      for (let i = 0; i < peerToStrings.length; i += 1) {
-        const peer = peerToStrings[i];
+      for (let i = 0; i < peers.length; i += 1) {
         try {
+          const peer = peers.at(i);
+          if (!peer) continue;
           const res = peer.call(fn, BRIDGE_TOKEN, "resolveNative");
           const text = typeof res === "string" ? res : (res && typeof res === "object" && res.nativeText);
           if (typeof text === "string" && text.includes("[native code]") && text !== "function () { [native code] }") {

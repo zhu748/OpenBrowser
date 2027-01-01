@@ -10,7 +10,7 @@ const { sanitizeProfile } = require('../../engine/profile-sanitizer');
 const { firefoxExtraUserPrefs } = require('../../engine/start-firefox');
 const { writeFirefoxLaunchPreferences } = require('../../engine/launch-preferences');
 const { firefoxStartupArgs } = require('../kernel-versions');
-const { buildFirefoxFingerprint, initializeFirefoxFingerprint, navigateFirefoxStartup } = require('../firefox-fingerprint');
+const { buildFirefoxFingerprint, initializeFirefoxFingerprint, navigateFirefoxContext, navigateFirefoxStartup } = require('../firefox-fingerprint');
 const { BidiConnection, waitForFirefoxEndpoint, evaluateBidi } = require('../../network/bidi-connection');
 const { openLaunch } = require('../../rebuild/host-actions');
 
@@ -21,6 +21,39 @@ const nativePreferences = `(async()=>({notification:Notification.permission, cor
   microphone:(await navigator.permissions.query({name:'microphone'})).state,
   camera:(await navigator.permissions.query({name:'camera'})).state,
   width:document.querySelector('span').getBoundingClientRect().width}))()`;
+
+async function checkContainerPermissions(connection, origin, otherOrigin) {
+  const { userContext } = await connection.command('browser.createUserContext', {});
+  assert.ok(userContext && userContext !== 'default');
+  const state = async context => (await evaluateBidi(connection, { context, sandbox: 'native-api-reference' }, permissionRead)).state;
+  try {
+    const { context } = await connection.command('browsingContext.create', { type: 'tab', userContext });
+    for (const site of [origin, otherOrigin]) {
+      await connection.command('permissions.setPermission', {
+        descriptor: { name: 'geolocation' }, state: 'denied', origin: site, userContext,
+      });
+    }
+    // The default tab has already visited origin. Its cached grant cannot
+    // substitute for applying the configured permission in this container.
+    await navigateFirefoxContext(connection, context, origin + '/container');
+    const cached = (await evaluateBidi(connection, { context }, 'globalThis.first')).permission.state;
+    const native = await state(context);
+    await navigateFirefoxContext(connection, context, otherOrigin + '/container');
+    const fresh = await state(context);
+    // Inspect the default container before managed navigation prepares it.
+    const control = await connection.command('browsingContext.create', { type: 'tab', userContext: 'default' });
+    try {
+      await connection.command('browsingContext.navigate', { context: control.context, url: otherOrigin, wait: 'complete' });
+      const untouched = await state(control.context);
+      assert.deepEqual({ cached, native, fresh, untouched },
+        { cached: 'granted', native: 'granted', fresh: 'granted', untouched: 'denied' });
+    } finally {
+      await connection.command('browsingContext.close', { context: control.context });
+    }
+  } finally {
+    if (!connection.closed) await connection.command('browser.removeUserContext', { userContext });
+  }
+}
 
 async function closeDuringEmulation(connection, keptContext) {
   const release = Promise.withResolvers();
@@ -133,6 +166,7 @@ async function main() {
             p=>resolve([p.coords.latitude,p.coords.longitude,p.coords.accuracy]),e=>reject(new Error('native position failure '+e.code)),{timeout:5000}))`);
           assert.deepEqual(position, [0, 0, 275], 'the same profile restores geolocation with the configured coordinates and accuracy');
           await connection.command('permissions.setPermission', { descriptor: { name: 'geolocation' }, state: 'denied', origin: otherOrigin });
+          if (Number.parseInt(version, 10) >= 159) await checkContainerPermissions(connection, origin, otherOrigin);
           const item = { engine: 'firefox', bidiConnection: connection, bidiContext: initialized.context };
           const host = { profiles: new Map([[profile.id, profile]]), profileForEdit: () => ({ profile }), async start() {},
             running: new Map([[profile.id, item]]) };

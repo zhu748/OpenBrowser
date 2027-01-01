@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const http = require('node:http');
 const h = require('./native-gate-harness');
+const { buildFontMetricsScript, loadFontSubsetPayload } = require('../font-metrics');
 const { buildFingerprint, buildInjectionScript, buildWorkerInjectionScript } = require('../fingerprint');
 const { buildWorkerFontPresenceSource } = require('../worker-font-presence-fallback');
 const { sanitizeProfile } = require('../../engine/profile-sanitizer');
@@ -129,6 +130,32 @@ function checkCommon(actual, expected, native, label) {
     for (const key of ['wrongReceiver', 'missingArgument', 'bigint']) assert.equal(gl[key], native.gl[index][key], label + ' ' + key);
   });
 }
+async function verifyFontBuffers(conn) {
+  for (const platform of ['windows', 'macos', 'android', 'linux']) {
+    const payload = loadFontSubsetPayload(platform);
+    assert.ok(payload.length > 0, platform + ' bundled fonts required');
+    const result = await h.evaluate(conn, `(async () => {
+      const frame = document.body.appendChild(document.createElement('iframe'));
+      try {
+        const w = frame.contentWindow;
+        const faces = [], sizes = [];
+        if (${platform === 'macos'}) delete w.Uint8Array.fromBase64;
+        w.FontFace = new Proxy(w.FontFace, { construct(target, args) {
+          const face = Reflect.construct(target, args);
+          sizes.push(args[1] instanceof w.ArrayBuffer ? args[1].byteLength : -1);
+          faces.push(face);
+          return face;
+        } });
+        w.eval(${JSON.stringify(buildFontMetricsScript(platform))});
+        await Promise.allSettled(faces.map(face => face.loaded));
+        return { sizes, failed: faces.filter(face => face.status !== 'loaded').map(face => face.family) };
+      } finally { frame.remove(); }
+    })()`);
+    assert.deepEqual(result.sizes, payload.map(item => Buffer.byteLength(item.base64, 'base64')), platform + ' uses exact-size buffers');
+    assert.deepEqual(result.failed, [], platform + ' native font decoder');
+  }
+}
+
 async function run() {
   const browser = h.chooseChromiumBinary();
   const headless = process.env.OPENBROWSER_CONTRACT_HEADFUL !== '1';
@@ -156,7 +183,10 @@ async function run() {
         conn = await h.openPage(session.port, `http://127.0.0.1:${server.address().port}`);
         for (let i = 0; i < 100 && !await h.evaluate(conn, 'globalThis.ready || false'); i++) await h.delay(30);
         const doc = await h.evaluate(conn, expression);
-        if (!spec.inject) native = doc;
+        if (!spec.inject) {
+          native = doc;
+          await verifyFontBuffers(conn);
+        }
         checkCommon(doc, spec.inject ? fp : null, native, spec.os + ' document');
         assert.deepEqual(doc.windows, native.windows, 'Window descriptor locations, setters and receivers');
         assert.deepEqual(doc.constructors, native.constructors, 'native constructor surface');
@@ -231,7 +261,9 @@ async function run() {
         }
         if (spec.inject && spec.os === 'Windows' && spec.version === 2) {
           await conn.command('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/csp` });
-          for (let i = 0; i < 100 && !await h.evaluate(conn, 'globalThis.ready || false'); i++) await h.delay(30);
+          const onCspPage = "location.pathname === '/csp' && globalThis.ready === true";
+          for (let i = 0; i < 100 && !await h.evaluate(conn, onCspPage).catch(() => false); i++) await h.delay(30);
+          assert.ok(await h.evaluate(conn, onCspPage));
           const blocked = await h.evaluate(conn, `new Promise(resolve=>{
             const url=URL.createObjectURL(new Blob(['postMessage(navigator.hardwareConcurrency)'],{type:'application/javascript'}));
             try{const w=new Worker(url);w.onmessage=e=>{w.terminate();URL.revokeObjectURL(url);resolve({cores:e.data})};w.onerror=()=>resolve({error:'load-error'})}

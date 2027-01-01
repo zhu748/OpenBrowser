@@ -24,6 +24,7 @@ import sys
 
 from fontTools.subset import Subsetter, Options
 from fontTools.ttLib import TTFont
+from fontTools.ttLib.tables._c_m_a_p import CmapSubtable
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -412,6 +413,21 @@ def sanitize_font_metadata(font: TTFont, target_family: str) -> None:
 
 
 
+def normalize_browser_tables(font: TTFont) -> bool:
+    """Keep only usable hint programs and expose existing Unicode glyph mappings."""
+    if "fpgm" in font and not font.getTableData("fpgm"):
+        del font["fpgm"]
+    tables = font["cmap"].tables
+    # Chromium rejects subsets with only a legacy Unicode platform id for
+    # format 12. Copy the existing mappings under the Windows UCS-4 id.
+    if len(tables) == 1 and tables[0].platformID == 0 and tables[0].format == 12 and tables[0].cmap:
+        ucs4 = CmapSubtable.newSubtable(12)
+        ucs4.platformID, ucs4.platEncID, ucs4.language = 3, 10, 0
+        ucs4.cmap = dict(tables[0].cmap)
+        tables.append(ucs4)
+    return any(table.cmap for table in tables)
+
+
 def build_one(src_path: str, dst_path: str, font_number: int = 0, target_family: str = "") -> dict:
     src = TTFont(src_path, fontNumber=font_number, lazy=False)
 
@@ -524,6 +540,8 @@ def build_one(src_path: str, dst_path: str, font_number: int = 0, target_family:
             pass
 
     os.makedirs(os.path.dirname(dst_path), exist_ok=True)
+    if not normalize_browser_tables(src):
+        raise ValueError("No mapped glyphs survived subsetting")
     src.flavor = "woff2"
     src.save(dst_path)
     return {
@@ -568,6 +586,10 @@ def sanitize_all_subsets(out_root: str = OUT_ROOT) -> int:
                 continue
             font = TTFont(fpath)
             sanitize_font_metadata(font, fam)
+            if normalize_browser_tables(font):
+                spec.pop("emptySubset", None)
+            else:
+                spec["emptySubset"] = True
             font.flavor = "woff2"
             font.save(fpath)
             new_size = os.path.getsize(fpath)

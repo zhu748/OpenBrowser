@@ -261,7 +261,19 @@ async function startServer() {
 
   check('getPlatformFontPayload retrieves on-demand assets filtered and full', () => {
     const fullPayload = getPlatformFontPayload('windows');
-    assert.strictEqual(Object.keys(fullPayload).length, 60, 'Full payload must contain 60 assets');
+    // All 60 family records remain available. Four subsets contain no mapped
+    // glyphs and must resolve to usable fallback bytes without extra transfers.
+    const metadata = getFontMetadataList('windows');
+    const aliases = ['Marlett', 'Symbol', 'Webdings', 'Wingdings'];
+    const required = new Set(metadata.filter(item => !aliases.includes(item.family)).map(item => item.assetId));
+    assert.strictEqual(required.size, 56);
+    assert.deepStrictEqual(new Set(Object.keys(fullPayload)), required);
+    for (const family of aliases) {
+      const { assetId } = metadata.find(item => item.family === family);
+      assert.ok(required.has(assetId), family + ' must use a valid subset');
+      assert.ok(!fullPayload[family.toLowerCase() + '.ttf'], family + ' has no mapped glyphs');
+      assert.ok(getPlatformFontPayload('windows', { wanted: [family] })[assetId]);
+    }
 
     const filteredPayload = getPlatformFontPayload('windows', { wanted: ['Arial', 'SegoeUI'] });
     assert.ok(filteredPayload['arial.ttf'], 'Must contain arial.ttf');
@@ -367,7 +379,7 @@ async function startServer() {
       payload
     );
     assert.strictEqual(bridgeResult.bridge, true, 'Bridge invocation must return bridge: true');
-    assert.strictEqual(bridgeResult.received, 60, 'Bridge must receive 60 assets');
+    assert.strictEqual(bridgeResult.received, Object.keys(payload).length, 'Bridge receives every unique asset');
 
     const lazyFonts = await lazyCtx.queryLocalFonts();
     const lazyHashes = {};
@@ -437,7 +449,8 @@ async function startServer() {
 
   if (process.platform !== 'darwin' || !fs.existsSync(launcher)) {
     console.log('  SKIP Live Chromium Kernel (Darwin launcher not found)');
-    console.log(`\nquery-local-font-blob-lazy-payload-selftest: OK ${results.length}/${results.length}`);
+    const passed = results.filter(result => result.ok).length;
+    console.log(`\nquery-local-font-blob-lazy-payload-selftest: ${passed === results.length ? 'PARTIAL' : 'FAIL'} ${passed}/${results.length}`);
     return;
   }
 

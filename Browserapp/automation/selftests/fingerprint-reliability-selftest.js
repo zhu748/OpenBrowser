@@ -8,6 +8,7 @@ const crypto = require('node:crypto');
 const path = require('node:path');
 const os = require('node:os');
 const cdp = require('../../cdp');
+const { PersistentConnection } = require('../../network/cdp-connection');
 const startPage = require('../../engine/start-page');
 const { readDeferredSessionUrls, saveDeferredSession, captureDeferredSessionUrls, observeSessionTab, preserveLegacySession, navigateStartupDocument, openVerifiedStartupTabs, startupNavigationUrl, runStartupNavigations } = require('../../engine/startup-session');
 const { buildFingerprint, buildInjectionScript, applyFingerprintToTab } = require('../fingerprint');
@@ -332,6 +333,84 @@ function documentScope() {
       assert.equal(item.startupTabReadiness, undefined);
     } finally { cdp.tabs = previousTabs; cdp.connect = previousConnect; }
   });
+  await test('startup cancellation retires the pending create command and ignores its late reply', async () => {
+    const previousConnect = cdp.connect;
+    const first = { id: 'first', webSocketDebuggerUrl: 'ws://127.0.0.1:1234/devtools/page/first' };
+    const wire = [], calls = [], stop = new AbortController();
+    const connection = new PersistentConnection('ws://test', { socket: { send(packet) { wire.push(JSON.parse(packet)); } } });
+    const item = { fpAppliedTargets: new Set([first.id]), workerFingerprintConnection: connection };
+    cdp.connect = async () => ({ close() {}, async command(method, params) {
+      if (method === 'Page.navigate') { calls.push(params.url); return { frameId: 'frame' }; }
+      return {};
+    } });
+    const startup = openVerifiedStartupTabs({ keepDefaultTab: async () => first }, item,
+      ['https://one.test', 'https://two.test'], { signal: stop.signal }).then(() => null, error => error);
+    try {
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(wire[0].method, 'Target.createTarget');
+      assert.equal(connection.pending.size, 1);
+      stop.abort();
+      assert.equal(await startup, stop.signal.reason);
+      assert.equal(connection.pending.size, 0);
+      connection.handleMessage({ data: JSON.stringify({ id: wire[0].id, result: { targetId: 'extra' } }) });
+      assert.equal(item.startupTabReadiness, undefined);
+      assert.equal(connection.closed, false);
+      assert.deepEqual(calls, ['https://one.test/']);
+    } finally { cdp.connect = previousConnect; connection.close(); await startup; }
+  });
+  await test('only an installed startup page awaiting its own resume can use the remaining command time', async () => {
+    const previousConnect = cdp.connect, timer = global.setTimeout, clock = global.performance;
+    const first = { id: 'first', webSocketDebuggerUrl: 'ws://127.0.0.1:1234/devtools/page/first' };
+    try {
+      for (const kind of ['ready', 'expired', 'wrong-target', 'replaced', 'cancelled', 'no-resume', 'late']) {
+        const calls = [], ticks = [];
+        let now = 0;
+        const connection = { command: async () => ({ targetId: 'extra' }) };
+        const state = { targetId: 'extra', connection, startupResumeDeadline: 11250 };
+        if (kind === 'wrong-target') state.targetId = 'sibling';
+        if (kind === 'replaced') state.connection = {};
+        if (kind === 'cancelled') state.reason = 'detached';
+        if (kind === 'no-resume') delete state.startupResumeDeadline;
+        if (kind === 'expired') state.startupResumeDeadline = 9500;
+        const item = { fpAppliedTargets: new Set([first.id]), workerFingerprintConnection: connection,
+          fingerprintSessionStates: new Map([['session', state]]) };
+        global.performance = { now: () => now };
+        global.setTimeout = (fn, ms, ...args) => {
+          if (ms !== 10000 && ms !== 1250) return timer(fn, ms, ...args);
+          ticks.push({ fn, ms });
+        };
+        cdp.connect = async () => ({ close() {}, async command(method, params) {
+          if (method === 'Page.navigate') { calls.push(params.url); return { frameId: 'frame' }; }
+          return {};
+        } });
+        const opened = openVerifiedStartupTabs({ keepDefaultTab: async () => first }, item,
+          ['https://one.test', 'https://two.test']).then(() => null, error => error);
+        await new Promise(resolve => setImmediate(resolve));
+        assert.deepEqual(ticks.map(t => t.ms), [10000]);
+        now = 10000;
+        ticks.shift().fn();
+        assert.deepEqual(calls, ['https://one.test/']);
+        if (kind === 'ready' || kind === 'late') {
+          assert.deepEqual(ticks.map(t => t.ms), [1250]);
+          if (kind === 'ready') {
+            item.fpAppliedTargets.add('extra');
+            item.startupTabReadiness.ready('extra');
+            assert.equal(await opened, null);
+            assert.deepEqual(calls, ['https://one.test/', 'https://two.test/']);
+            continue;
+          }
+          // A second session cannot keep extending the wait.
+          now = 11250;
+          state.startupResumeDeadline = 21000;
+          ticks.shift().fn();
+        }
+        assert.equal(ticks.length, 0);
+        assert.match((await opened).message, /新标签页指纹未就绪/);
+        assert.deepEqual(calls, ['https://one.test/']);
+        assert.equal(item.startupTabReadiness, undefined);
+      }
+    } finally { cdp.connect = previousConnect; global.setTimeout = timer; global.performance = clock; }
+  });
   await test('startup retires destroyed or disconnected targets without waiting for the readiness timeout', async () => {
     const previousConnect = cdp.connect;
     const first = { id: 'first', webSocketDebuggerUrl: 'ws://127.0.0.1:1234/devtools/page/first' };
@@ -540,6 +619,49 @@ function documentScope() {
       return {};
     } }, firefox, firefoxProfile), /preload failed/);
     await assert.rejects(evaluateBidi({ command: async () => ({ type: 'exception', exceptionDetails: { text: 'bad script' } }) }, { context: 'initial' }, 'bad'), /bad script/);
+  });
+  await test('BiDi isolates oversized command replies without dropping unrelated events or commands', async () => {
+    const socket = new EventTarget();
+    socket.readyState = 1;
+    socket.send = () => {};
+    const disconnects = [];
+    const opening = new BidiConnection('ws://127.0.0.1:12345', {
+      socketFactory: () => socket, onDisconnect: error => disconnects.push(error.message),
+    }).open();
+    socket.dispatchEvent(new Event('open'));
+    const connection = await opening;
+    const send = data => socket.dispatchEvent(new MessageEvent('message', { data }));
+    const huge = 'x'.repeat(16 * 1024 * 1024);
+    const first = connection.command('script.evaluate');
+    const other = connection.command('session.status');
+    const reply = '{"type":"success","id":1,"result":"' + huge + '"}';
+    send(reply);
+    await assert.rejects(first, { code: 'BIDI_RESPONSE_TOO_LARGE', method: 'script.evaluate' });
+    send(reply); // Late duplicate.
+    assert.equal(connection.successfulReplies, 0);
+    assert.equal(connection.pending.size, 1);
+    send('{"type":"success","id":2,"result":{"ready":false}}');
+    assert.deepEqual(await other, { ready: false });
+    const failed = connection.command('browsingContext.getTree');
+    send('{ "id": 3, "type": "error", "message": "' + huge + '" }');
+    await assert.rejects(failed, { code: 'BIDI_RESPONSE_TOO_LARGE', method: 'browsingContext.getTree' });
+    assert.equal(connection.pending.size, 0);
+    assert.deepEqual(disconnects, []);
+    const expired = connection.command('session.status');
+    connection.expireCommand(4);
+    await assert.rejects(expired, { code: 'BIDI_COMMAND_TIMEOUT' });
+    send('{"type":"success","id":4,"result":{"ready":false}}');
+    send('{"type":"event","method":"browsingContext.load","params":{}}');
+    const rejected = connection.command('session.status');
+    send('{"type":"error","id":5,"error":"unknown error","message":"not available"}');
+    await assert.rejects(rejected, /not available/);
+    assert.equal(connection.successfulReplies, 1, 'only the timely successful command proves progress');
+    const last = connection.command('session.status');
+    send('{"type":"event","params":{"type":"success","id":6,"data":"' + huge + '"}}');
+    await assert.rejects(last, /size limit/);
+    assert.equal(connection.closed, true);
+    assert.equal(disconnects.length, 1);
+    assert.equal(connection.pending.size, 0);
   });
   await test('BiDi transport bounds requests and rejects pending commands on disconnect', async () => {
     class Socket extends EventTarget {

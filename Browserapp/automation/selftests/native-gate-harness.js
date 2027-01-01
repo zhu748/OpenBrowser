@@ -82,15 +82,15 @@ function buildPersona(id, spec = {}) {
       fontListMode: spec.fontListMode || 'real',
       webrtc: spec.webrtc || 'disabled',
       stabilityMode: 'force',
-      fingerprint: { devicePixelRatio: spec.dpr || 1 },
       ...(spec.timezone ? { timezoneMode: 'custom', timezone: spec.timezone } : {}),
     },
-    // persona.js reads the pinned network persona from the profile's fingerprint
-    // sub-object (profile-sanitizer set("network", ...)); privacy.network is not
-    // a recognized field there.
+    // sanitizeProfile chooses the top-level fingerprint when present.
+    // Keep all explicit fixture values in the same object.
     // The WebRTC rewrite arms only with a concrete webrtcAddress (document-webrtc
     // reads CFG.webrtcAddress); without one, 'proxy' mode leaves gathering alone.
     fingerprint: {
+      devicePixelRatio: spec.dpr,
+      languages: spec.languages,
       network: spec.network || { rtt: 250, downlink: 2.3, effectiveType: '3g' },
       ...(spec.webrtcAddress ? { webrtcAddress: spec.webrtcAddress } : {}),
     },
@@ -138,6 +138,12 @@ async function launchPersonaBrowser(browser, persona, options = {}) {
   };
   try {
     if (options.profileRoot) await fsp.rm(path.join(root, 'DevToolsActivePort'), { force: true });
+    if (!options.profileRoot && options.injectFingerprint !== false && profile.privacy?.fingerprint?.languages?.length) {
+      const { syncProfileLanguagePreferences, syncProfileLocalState } = require('../profile-file-consistency');
+      await fsp.mkdir(path.join(root, 'Default'), { recursive: true });
+      await syncProfileLanguagePreferences(root, profile);
+      await syncProfileLocalState(root, profile);
+    }
     const initialArgs = buildBaseLaunchArguments({ root, fingerprint, profile, hostScaleFactor: options.hostDpr || 1 });
     const args = completeLaunchArguments(initialArgs, { profile, fingerprint, proxyConfig: null,
       proxyEndpoint: 'http://127.0.0.1:9' }).args.filter((arg) => arg !== 'about:blank');
@@ -148,7 +154,9 @@ async function launchPersonaBrowser(browser, persona, options = {}) {
     if (!args.some((arg) => arg.startsWith('--force-device-scale-factor='))) args.push('--force-device-scale-factor=' + (options.hostDpr || 1));
     if (process.env.OPENBROWSER_NATIVE_NO_SANDBOX === '1') args.push('--no-sandbox');
     args.push('about:blank');
-    child = spawn(browser.binary, args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+    const env = { ...process.env };
+    if (options.injectFingerprint !== false && fingerprint.timezone && process.platform !== 'win32') env.TZ = fingerprint.timezone;
+    child = spawn(browser.binary, args, { env, stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
     let stderr = '', spawnError;
     child.stderr?.on('data', (data) => { stderr = (stderr + data).slice(-12000); });
     child.on('error', (error) => { spawnError = error; });

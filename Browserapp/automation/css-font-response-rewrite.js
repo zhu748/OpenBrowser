@@ -11,7 +11,11 @@
  */
 
 const crypto = require('crypto');
-const { runCancellable } = require('../network/cdp-operation');
+const { isCommandTimeout } = require('../network/cdp-connection');
+const { BoundedWorkQueue } = require('../network/bounded-work-queue');
+const {
+  runCancellable, matchesFailedLoad, FrameLoads, requestKey, abortObsoleteResponse, ENDED_INTERCEPTION,
+} = require('../network/cdp-operation');
 const { deriveFontPlaceholder } = require('./font-placeholder');
 const { sanitizeFontCss } = require('./css-font-parser');
 const { rewriteHtmlStyles, MAX_HTML_BYTES } = require('./html-font-parser');
@@ -21,6 +25,17 @@ const {
   buildSandboxBootstrapScript,
   insertBootstrapBeforeScripts,
 } = require('./fingerprint/runtime/sbox-bootstrap');
+
+const PROTECTED_BODY_HEADERS = new Set(['content-md5', 'digest', 'content-digest', 'repr-digest', 'signature']);
+
+function preserveOriginalBytes(headers) {
+  return Array.isArray(headers) && headers.some(header => {
+    const key = header?.name?.toLowerCase();
+    if (key === 'content-disposition') return /^\s*attachment(?:\s*;|\s*$)/i.test(header.value);
+    if (key === 'cache-control') return /(?:^|,)\s*no-transform\s*(?:,|$)/i.test(header.value);
+    return PROTECTED_BODY_HEADERS.has(key);
+  });
+}
 
 const DEFAULT_BLOCKED_FONT = deriveFontPlaceholder('response-rewrite-default');
 // Static stylesheet transforms can be shared across tabs. Cache only CSS, not
@@ -311,6 +326,12 @@ class CssFontResponseRewriter {
     // bookkeeping instead of clearing ids that still belong to live tabs.
     this.inFlightBySession = new Map();
     this.operations = new Map();
+    this.stylesheetLoads = new FrameLoads('Stylesheet');
+    // A compressed Content-Length cannot bound the decoded CDP message.
+    // Limit concurrent reads through fulfillment, reserving independent
+    // capacity for navigations when another page has stalled stylesheets.
+    this.documents = new BoundedWorkQueue({ concurrency: 4, maxQueued: 256, waitMs: 8000 });
+    this.stylesheets = new BoundedWorkQueue({ concurrency: 6, maxQueued: 512, waitMs: 8000 });
     this.destroyed = false;
   }
 
@@ -392,17 +413,24 @@ class CssFontResponseRewriter {
    * @param {Object} connection - CDP connection object.
    */
   handleEvent(event, connection) {
-    if (!event || event.method !== 'Fetch.requestPaused' || !event.params) {
+    if (!event?.params || this.destroyed) return;
+    if (event.method !== 'Fetch.requestPaused') {
+      if (this.enabled && this.fontsEnabled) {
+        this.stylesheetLoads.observe(event, this.operations, (_key, state) => state.bodyReader?.abort());
+      }
       return;
     }
     const { requestId, request, resourceType, responseStatusCode, responseHeaders, responseStatusText } = event.params;
     const sessionId = event.sessionId;
 
-    if (!requestId || this.destroyed) return;
-    const key = JSON.stringify([sessionId || '', requestId]);
+    if (!requestId) return;
+    const key = requestKey(sessionId, requestId);
     const pending = this.operations.get(key);
     if (pending) return pending.promise;
-    const state = new AbortController();
+    const state = Object.assign(new AbortController(), {
+      sessionId, networkId: event.params.networkId, resourceType,
+      load: resourceType === 'Stylesheet' ? this.stylesheetLoads.take(event, key) : undefined,
+    });
     this.operations.set(key, state);
 
     this.inFlightRequests.add(key);
@@ -416,6 +444,7 @@ class CssFontResponseRewriter {
     }
 
     state.promise = (async () => {
+      let bodySlot;
       const forget = () => {
         if (this.operations.get(key) !== state) return;
         this.inFlightRequests.delete(key);
@@ -426,10 +455,10 @@ class CssFontResponseRewriter {
         }
       };
       const active = () => !state.signal.aborted && !this.destroyed;
-      const guardedSend = async (method, params = {}, options = {}) => {
+      const guardedSend = async (method, params = {}, options = {}, lifetime = state.signal) => {
         if (!active()) return null;
         const budget = Number(options.timeout) || 6000;
-        return runCancellable(state.signal, signal =>
+        return runCancellable(lifetime, signal =>
           this._sendCommand(connection, method, params, { ...options, signal }),
           budget + 2000, 'Font response command timed out: ' + method);
       };
@@ -460,7 +489,7 @@ class CssFontResponseRewriter {
         }
 
         // 2. Only handle responses (responseStatusCode is provided)
-        if (responseStatusCode == null) {
+        if (responseStatusCode == null || event.params.responseErrorReason != null) {
           return await doContinue();
         }
         if (request?.method === 'HEAD' || [204, 205, 304].includes(responseStatusCode)
@@ -471,16 +500,24 @@ class CssFontResponseRewriter {
           return await doContinue();
         }
 
-        // 4. Validate Content-Type / ResourceType whitelist (only HTML and CSS)
+        // 4. Browser-level Fetch pauses also include unrelated resources.
+        // An HTML fallback for a favicon must not consume a body slot.
         const contentType = (this._getHeaderValue(responseHeaders, 'content-type') || '').toLowerCase();
         const mime = contentType.split(';')[0].trim();
-        const isHtml = mime ? mime === 'text/html' || mime === 'application/xhtml+xml' : resourceType === 'Document';
-        const isCss = mime ? mime === 'text/css' : resourceType === 'Stylesheet';
+        const isHtml = resourceType === 'Document' && (!mime || mime === 'text/html' || mime === 'application/xhtml+xml');
+        const isCss = resourceType === 'Stylesheet' && (!mime || mime === 'text/css');
 
         if (!isHtml && (!isCss || !this.fontsEnabled)) {
           return await doContinue();
         }
         if (isHtml && !this.fontsEnabled && !this.hasSandbox) {
+          return await doContinue();
+        }
+
+        // Downloads, signed content and explicit no-transform responses must
+        // retain their original bytes, including their declared encoding.
+        if (preserveOriginalBytes(responseHeaders)) {
+          this._log('skip-protected-body', { resourceType });
           return await doContinue();
         }
 
@@ -494,13 +531,36 @@ class CssFontResponseRewriter {
           }
         }
 
-        // 6. Request response body from CDP
-        const bodyMessage = await guardedSend(
-          'Fetch.getResponseBody',
-          { requestId },
-          { sessionId, timeout: 8000 }
-        );
+        // 6. A committed navigation can abandon an already-paused stylesheet.
+        // Interrupt only its body read. Document pauses may belong to the
+        // incoming navigation and retain their independent lifecycle.
+        let bodyMessage;
+        if (state.load && !state.load.ended) state.bodyReader = new AbortController();
+        try {
+          if (!state.load?.ended) {
+            const lifetime = state.bodyReader ? AbortSignal.any([state.signal, state.bodyReader.signal]) : state.signal;
+            const queue = resourceType === 'Document' ? this.documents : this.stylesheets;
+            const waiting = queue.acquire(lifetime);
+            if (waiting) await waiting;
+            bodySlot = queue;
+            bodyMessage = await guardedSend('Fetch.getResponseBody', { requestId },
+              { sessionId, timeout: 8000, trackTimeouts: false, maxBodyBytes: this.maxBodySize }, lifetime);
+          }
+        } catch (error) {
+          if (!state.load?.ended) throw error;
+        } finally { state.bodyReader = null; }
         if (!active()) return;
+        if (state.load?.ended) {
+          // A missing abort reply must not reserve capacity for a body
+          // we no longer read. Keep the pause tracked until cleanup ends.
+          bodyMessage = null;
+          bodySlot?.release();
+          bodySlot = null;
+          await abortObsoleteResponse(state.signal, () => guardedSend('Fetch.failRequest',
+            { requestId, errorReason: 'Aborted' }, { sessionId, timeout: 2000, trackTimeouts: false }))
+            .catch(error => this._log('abort-error', { error: error.message }));
+          return;
+        }
 
         const bodyData = bodyMessage?.result || bodyMessage;
         if (!bodyData || bodyData.body == null) {
@@ -523,9 +583,12 @@ class CssFontResponseRewriter {
           const charset = /charset\s*=\s*["']?([^\s;"']+)/i.exec(contentType)?.[1] || 'utf-8';
           const rawBytes = Buffer.from(bodyData.body, 'base64');
           try {
-            bodyText = new TextDecoder(charset).decode(rawBytes);
+            bodyText = new TextDecoder(charset, { fatal: true }).decode(rawBytes);
           } catch (_) {
-            bodyText = new TextDecoder('utf-8').decode(rawBytes);
+            // Re-encoding replacement characters can corrupt scripts and text.
+            // Let Chromium perform its normal encoding detection instead.
+            this._log('skip-body-encoding', { resourceType });
+            return await doContinue();
           }
         } else {
           bodyText = String(bodyData.body);
@@ -578,7 +641,7 @@ class CssFontResponseRewriter {
         const newBodyBuffer = Buffer.from(rewritten, 'utf8');
         let fulfilledHeaders = (responseHeaders || []).filter((h) => {
           const lower = h.name.toLowerCase();
-          return lower !== 'content-length' && lower !== 'content-encoding' && lower !== 'transfer-encoding';
+          return !['content-length', 'content-encoding', 'transfer-encoding', 'etag', 'accept-ranges'].includes(lower);
         });
         fulfilledHeaders = fulfilledHeaders.map((header) => header.name.toLowerCase() === 'content-type'
           ? { name: header.name, value: header.value.replace(/;\s*charset\s*=\s*(?:"[^"]*"|'[^']*'|[^;\s]*)/ig, '') + '; charset=utf-8' }
@@ -605,7 +668,7 @@ class CssFontResponseRewriter {
             { sessionId, timeout: 8000 }
           );
         } catch (fulfillError) {
-          if (!active()) return;
+          if (!active() || ENDED_INTERCEPTION.test(fulfillError?.message)) return;
           this._log('fulfill-error', { error: fulfillError.message, url: request?.url });
           return await doContinue();
         }
@@ -619,10 +682,20 @@ class CssFontResponseRewriter {
         });
 
       } catch (err) {
-        if (!active()) return;
-        this._log('handle-error', { error: err.message, url: request?.url });
+        if (!active() || ENDED_INTERCEPTION.test(err?.message)) return;
+        if (err.code === 'CDP_BODY_TOO_LARGE') {
+          this._log('skip-decoded-oversized', { resourceType });
+        } else if (err.code === 'WORK_QUEUE_FULL' || err.code === 'WORK_QUEUE_TIMEOUT') {
+          this._log('skip-rewrite-queue', { resourceType });
+        } else if (isCommandTimeout(err, 'Fetch.getResponseBody')) {
+          this._log('skip-body-timeout', { resourceType });
+        } else {
+          this._log('handle-error', { error: err.message, url: request?.url });
+        }
         await doContinue();
       } finally {
+        this.stylesheetLoads.release(state.load);
+        bodySlot?.release();
         forget();
         if (this.operations.get(key) === state) this.operations.delete(key);
       }
@@ -636,6 +709,7 @@ class CssFontResponseRewriter {
    */
   cleanupSession(sessionId) {
     if (!sessionId) return;
+    this.stylesheetLoads.cleanupSession(sessionId);
     const tracked = this.inFlightBySession.get(sessionId);
     if (!tracked) return;
     // Only this session's ids are dropped. A detached iframe/worker must never clear bookkeeping
@@ -648,8 +722,22 @@ class CssFontResponseRewriter {
     this.inFlightBySession.delete(sessionId);
   }
 
+  cleanupFailedRequest(event) {
+    this.stylesheetLoads.forget(event.sessionId, event.params?.requestId);
+    for (const [key, state] of this.operations) {
+      if (!matchesFailedLoad(state, event)) continue;
+      this.operations.delete(key);
+      this.inFlightRequests.delete(key);
+      const requests = this.inFlightBySession.get(state.sessionId);
+      requests?.delete(key);
+      if (requests?.size === 0) this.inFlightBySession.delete(state.sessionId);
+      state.abort();
+    }
+  }
+
   destroy() {
     this.destroyed = true;
+    this.stylesheetLoads.clear();
     for (const state of this.operations.values()) { state.abort(); }
     this.operations.clear();
     this.inFlightRequests.clear();

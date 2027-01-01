@@ -27,14 +27,19 @@ const crypto = require('crypto');
 const { ServiceWorkerScriptGate } = require('../automation/service-worker-script-gate');
 const { OpenerlessPageGate } = require('../automation/openerless-page-gate');
 const { closePageFingerprintConnection } = require('./fingerprint-transport');
-const { FingerprintSession, isActiveFingerprintSession } = require('./fingerprint-session');
+const { isCommandTimeout } = require('../network/cdp-connection');
+const { BoundedWorkQueue } = require('../network/bounded-work-queue');
+const { FingerprintSession, isActiveFingerprintSession, SessionLocales } = require('./fingerprint-session');
 const { navigateStartupDocument, observeSessionTab, rememberSessionTabs } = require('./startup-session');
 const { waitForLaunchProbe } = require('./launch-preparation');
 const { applyNetworkConditions, applyNavigationNetworkConditions } = require('./network-conditions');
 const { hostScreenSummary } = require('./launch-display');
 const { readKernelVersion } = require('./launch-profile');
 const { profileWriteGuard } = require('./profile-write-guard');
+const INITIAL_TARGET_IDLE_MS = 8000;
+const TARGET_DETACH_BATCH_MS = 25;
 const TARGET_DETACH_GRACE_MS = 250;
+const RESUME_RETRY_MS = 2500;
 const pageLikeTypes = new Set(['page', 'iframe', 'popup', 'webview']);
 const workerTypes = new Set(['worker', 'shared_worker', 'service_worker']);
 const internalUrl = /^(chrome|chrome-untrusted|chrome-extension|chrome-search|edge|edge-untrusted|edge-extension|devtools):/i;
@@ -119,7 +124,13 @@ module.exports = {
     // stylesheet or sandboxed srcdoc iframe. It complements document hooks, which only see dynamic writes.
     // Keep Fetch interception gated on fontsEnabled so fontListMode="real" preserves incremental HTML streaming.
     const fontsEnabled = Boolean(fingerprint?.fonts && Array.isArray(fingerprint.fonts.list));
-    let reportedRewriteLimit = false;
+    const rewriteSkips = new Map([
+      ['skip-rewrite-budget', 'rewrite.budget-exceeded'],
+      ['skip-rewrite-queue', 'rewrite.queue-saturated'],
+      ['skip-body-timeout', 'rewrite.body-timeout'],
+      ['skip-protected-body', 'rewrite.protected-body'],
+      ['skip-body-encoding', 'rewrite.unsupported-encoding'],
+    ]);
     const fontResponseRewriter = createCssFontResponseRewriter({
       enabled: fontsEnabled,
       fontsEnabled,
@@ -128,9 +139,14 @@ module.exports = {
       sandboxConfig: fingerprint && typeof fingerprint === 'object' ? fingerprint : null,
       blockedFont: deriveFontPlaceholder(fingerprint),
       logger: (details) => {
-        if (details?.type === 'skip-rewrite-budget' && !reportedRewriteLimit) {
-          reportedRewriteLimit = true;
-          void fpLog('rewrite.budget-exceeded', { profileId: item.profile.id, resourceType: details.resourceType });
+        const reason = rewriteSkips.get(details?.type);
+        if (reason) {
+          // Report each cause once per browser, without storing page URLs.
+          rewriteSkips.delete(details.type);
+          void fpLog(reason, { profileId: item.profile.id, resourceType: details.resourceType });
+          const warning = '部分页面或样式表保留了原始响应，静态字体保护可能不完整';
+          item.fingerprintWarnings ||= [];
+          if (!item.fingerprintWarnings.includes(warning)) item.fingerprintWarnings.push(warning);
         }
         if (['handle-error', 'enable-error', 'fulfill-error', 'continue-error'].includes(details?.type)) {
           const errMsg = String(details?.error || '');
@@ -174,7 +190,30 @@ module.exports = {
       },
     });
     item.requestHeaderRewriter = requestHeaderRewriter;
+    const locales = new SessionLocales(error => {
+      const warning = '部分页面的区域格式恢复失败，日期或数字可能使用浏览器默认格式';
+      item.fingerprintWarnings ||= [];
+      if (item.fingerprintWarnings.includes(warning)) return;
+      item.fingerprintWarnings.push(warning);
+      return this.emit({ type: 'fingerprint-locale-warning', id: item.profile.id, message: error.message });
+    });
     // One owner for DedicatedWorker, SharedWorker and ServiceWorker delivery.
+    // A document preload can be several MiB. Keep a burst of paused tabs
+    // from serializing all of them and starting all install timers at once.
+    const pageInstalls = new BoundedWorkQueue({ concurrency: 4, maxQueued: 256, waitMs: 30000 });
+    // Share at most one encoded source while paused pages overlap. Nothing
+    // is retained by an idle profile, including after cancellation in the queue.
+    const preloadCache = new Map();
+    const runPageInstall = async (state, install) => {
+      if (pageInstalls.active) state.preloadCache = preloadCache;
+      if (pageInstalls.active >= pageInstalls.concurrency) locales.frameQueued(state);
+      try {
+        await pageInstalls.run(state.controller.signal, install);
+      } finally {
+        state.preloadCache = null;
+        if (!pageInstalls.active) preloadCache.clear();
+      }
+    };
     const targetSetup = new Map();
     const sessionStates = new Map();
     const openerlessTargets = new Map();
@@ -182,20 +221,22 @@ module.exports = {
     // This live map is cleared by cancellation/detach and never marks a
     // pending document as delivered.
     item.fingerprintSessionStates = sessionStates;
-    const report = (error, targetInfo = {}) => {
-      item.workerFingerprintError = error.message;
-      this.emit({
-        type: 'worker-fingerprint-injection-failed',
-        id: item.profile.id,
-        targetType: targetInfo.type || '',
-        message: error.message,
-      });
+    const report = (error, targetInfo = {}, stage) => {
+      const targetType = targetInfo.type || '';
+      const worker = workerTypes.has(targetType);
+      stage ||= worker ? 'worker-inject' : pageLikeTypes.has(targetType) ? targetType + '-inject' : 'target-inject';
+      if (worker) {
+        item.workerFingerprintError = error.message;
+        this.emit({
+          type: 'worker-fingerprint-injection-failed',
+          id: item.profile.id, targetType, message: error.message,
+        });
+      }
       this.emit({
         type: 'fingerprint-injection-failed',
-        id: item.profile?.id,
-        targetType: targetInfo.type || '',
-        stage: 'worker-inject',
-        operation: 'worker-inject',
+        id: item.profile?.id, targetType, stage,
+        operation: error.method || stage,
+        ...(error.setupTimeout && { setupTimeout: error.setupTimeout }),
         message: error.message,
       });
     };
@@ -205,6 +246,7 @@ module.exports = {
     const policySessions = new Map();
     item.fingerprintTargetSessions = policySessions;
     const pendingInitialTargets = new Set();
+    const initialProgress = new Map();
     const completedInitialTargets = new Set();
     // A discovery reply can describe a target destroyed while the request was in flight.
     let destroyedDuringDiscovery = new Set();
@@ -223,6 +265,7 @@ module.exports = {
     const settleBarrier = (err) => {
       if (barrierSettled) return;
       barrierSettled = true;
+      initialProgress.clear();
       if (barrierTimer) {
         clearTimeout(barrierTimer);
         barrierTimer = null;
@@ -252,6 +295,7 @@ module.exports = {
       controller?.abort();
     };
     const cancelAll = (connection) => {
+      preloadCache.clear();
       for (const controller of pendingDetachChecks.values()) controller.abort();
       pendingDetachChecks.clear();
       for (const state of sessionStates.values()) state.cancel('closed');
@@ -264,18 +308,26 @@ module.exports = {
         item.networkConditionsSessions?.clear();
       }
     };
+    const cleanupRequests = (sessionId, stillAttached = false) => {
+      requestHeaderRewriter.cleanupSession(sessionId);
+      workerScriptPrefixer.cleanupSession(sessionId);
+      fontResponseRewriter.cleanupSession(sessionId);
+      imageSizeFilter.cleanupSession(sessionId, { stillAttached });
+    };
     const releaseSession = (sessionId, reason) => {
       const state = sessionStates.get(sessionId);
-      state?.cancel(reason);
+      if (state) {
+        // A crash or deadline can have aborted setup in the same turn.
+        // Keep that original error, but honor any subsequent ownership loss.
+        state.releaseReason = reason;
+        state.cancel(reason);
+      }
       sessionStates.delete(sessionId);
       policySessions.delete(sessionId);
       workerSessionToTargetId.delete(sessionId);
       targetSetup.delete(sessionId);
       item.networkConditionsSessions?.delete(sessionId);
-      requestHeaderRewriter.cleanupSession(sessionId);
-      workerScriptPrefixer.cleanupSession(sessionId);
-      fontResponseRewriter.cleanupSession?.(sessionId);
-      imageSizeFilter.cleanupSession(sessionId);
+      cleanupRequests(sessionId);
       return state;
     };
     const readTargets = async (connection, signal) => {
@@ -299,15 +351,18 @@ module.exports = {
       return !(state.targetType === 'iframe' && target.type === 'iframe' && browserUiUrl.test(target.url));
     };
     let queuedDetachRead;
-    const readDetachedTargets = (connection, signal) => {
+    const readDetachedTargets = (connection, signal, firstRead) => {
       signal.throwIfAborted();
       if (!queuedDetachRead || queuedDetachRead.controller.signal.aborted) {
         const controller = new AbortController();
         const batch = { controller, consumers: 0 };
         queuedDetachRead = batch;
-        // Detach and destroy often arrive together. Share only a snapshot that
-        // hasn't been sent yet, so new targets never consume an older read.
-        batch.promise = nextTurn(undefined, { signal: controller.signal }).then(() => {
+        // Chromium can deliver destruction several poll cycles after detach.
+        // Batch initial checks briefly, without delaying the two confirmations.
+        // No consumer can join a snapshot once its command has been sent.
+        const options = { signal: controller.signal };
+        const dispatch = firstRead ? delay(TARGET_DETACH_BATCH_MS, undefined, options) : nextTurn(undefined, options);
+        batch.promise = dispatch.then(() => {
           if (queuedDetachRead === batch) queuedDetachRead = null;
           return !controller.signal.aborted && isActive(connection) ? readTargets(connection, controller.signal) : null;
         }, () => null);
@@ -329,9 +384,9 @@ module.exports = {
       const lifecycleSignal = item.watchController?.signal ?? signal;
       const checkSignal = lifecycleSignal ? AbortSignal.any([controller.signal, lifecycleSignal]) : controller.signal;
       const obsolete = () => checkSignal.aborted || !isActive(connection) || replacementFor(state);
-      const needsSession = async () => targetNeedsSession(await readDetachedTargets(connection, checkSignal), state);
+      const needsSession = async firstRead => targetNeedsSession(await readDetachedTargets(connection, checkSignal, firstRead), state);
       try {
-        const needed = await needsSession();
+        const needed = await needsSession(true);
         if (obsolete() || !needed) return false;
         // Renderer teardown can send the detach before the browser removes
         // the target from discovery, even across consecutive snapshots.
@@ -391,9 +446,36 @@ module.exports = {
       },
     );
 
+    const onRendererCrash = state => {
+      if (!state?.rendererCrashed()) return;
+      cleanupRequests(state.sessionId, true);
+      item.fpAppliedTargets?.delete(state.targetId);
+      item.fpTabFailures?.delete(state.targetId);
+      this.emit({ type: 'fingerprint-renderer-crashed', id: item.profile.id, targetId: state.targetId });
+    };
     const onAttached = (event, connection) => {
       if (!isActive(connection)) return;
+      // A crashed renderer may remain listed as a page with its original
+      // session. Both domains report the same crash on recent Chromium builds.
+      if (event?.method === 'Inspector.targetCrashed') {
+        onRendererCrash(sessionStates.get(event.sessionId));
+        return;
+      }
+      if (event?.method === 'Target.targetCrashed') {
+        const id = event.params?.targetId;
+        if (id) for (const state of sessionStates.values()) {
+          if (state.targetId === id) onRendererCrash(state);
+        }
+        return;
+      }
+      if (event?.method === 'Inspector.targetReloadedAfterCrash' || event?.method === 'Page.frameNavigated') {
+        const state = sessionStates.get(event.sessionId);
+        if (state && (event.method === 'Inspector.targetReloadedAfterCrash' || event.params?.frame?.id === state.targetId)) {
+          state.rendererReloaded(event.params?.frame?.loaderId);
+        }
+      }
       if (event?.method === 'Target.targetCreated' || event?.method === 'Target.targetInfoChanged') {
+        if (event.method === 'Target.targetCreated') workerScriptPrefixer.targetCreated(event.params?.targetInfo);
         observeSessionTab(item, event.params?.targetInfo);
         return;
       }
@@ -469,8 +551,16 @@ module.exports = {
           && hasSetCookieHeader(event.params?.headers)) {
         this.scheduleCookieChangeCapture?.(item);
       }
-      // Failed loads may never produce a response-stage pause.
-      if (event?.method === 'Network.loadingFailed') workerScriptPrefixer.cleanupFailedRequest(event);
+      if (imageSizeFilter.enabled && event) imageSizeFilter.observe(event);
+      // A removed frame can end a load before its Fetch acknowledgement.
+      // Retire the pending command now so it cannot expire on a live socket.
+      if (event?.method === 'Network.loadingFailed') {
+        requestHeaderRewriter.cleanupFailedRequest(event);
+        fontResponseRewriter.cleanupFailedRequest(event);
+        imageSizeFilter.cleanupFailedRequest(event);
+        workerScriptPrefixer.cleanupFailedRequest(event);
+        return;
+      }
       // Fetch.requestPaused at Request stage (responseStatusCode == null) is handled by
       // requestHeaderRewriter to guarantee that main-frame navigations, subresources, and workers
       // carry persona User-Agent, Client Hints (sec-ch-ua*), and Accept-Language without host leaks.
@@ -481,8 +571,8 @@ module.exports = {
         // Client Hints headers apply; the prefixer only records the request id.
         if (item.workerScriptPrefixDelivery && String(event.params.resourceType || '') === 'Other') {
           // Chrome 143+ worker, shared worker, service worker scripts and module worker
-          // imports arrive with resourceType "Other" at the request stage; non-worker "Other"
-          // responses (favicons, pings) are dropped at the response stage without a body read.
+          // imports arrive with resourceType "Other". The prefixer ignores
+          // image requests and passes non-JS responses through without a read.
           try { workerScriptPrefixer.track(event); } catch (_) {}
         }
         const interceptResponse = !event.sessionId && openerlessTargets.has(event.params.frameId)
@@ -498,7 +588,7 @@ module.exports = {
         && item.workerScriptPrefixDelivery && workerScriptPrefixer?.hasTracked(event)) {
         workerScriptPrefixer.handlePaused(event, connection).catch((error) => {
           if (!isActive(connection)) return;
-          if (!TRANSIENT_PREFIX_ERRORS.test(String(error?.message))) report(error, { type: 'page' });
+          if (!TRANSIENT_PREFIX_ERRORS.test(String(error?.message))) report(error, { type: 'worker' }, 'worker-response');
           if (error.fatal) this.handleBrowserGone(item.profile.id, item, 'worker-response-failed', {
             expected: false, error: error.message, kill: true, waitForExit: true,
           }).catch(() => {});
@@ -510,7 +600,7 @@ module.exports = {
         imageSizeFilter.handlePaused(event,connection).catch(error=>{
           if(!isActive(connection))return;
           imageError(error);if(error.released)return;
-          report(error,{type:'page'});
+          report(error, { type: 'page' }, 'image-response');
           this.handleBrowserGone(item.profile.id,item,'image-filter-failed',{expected:false,error:error.message,kill:true,waitForExit:true}).catch(failure=>this.emit({type:'image-size-filter-error',id:item.profile?.id,message:failure.message}));
         });return;
       }
@@ -536,7 +626,7 @@ module.exports = {
         }
         if (detachedTargetId) forgetTargetRuntimePolicy(item, detachedTargetId, connection, detachedSessionId);
         if (detachedState?.ready) {
-          return confirmLostReadySession(detachedState, connection).catch((error) => report(error, { targetId: detachedTargetId }));
+          return confirmLostReadySession(detachedState, connection).catch((error) => report(error, { type: detachedState.targetType }, 'target-detach'));
         }
         return;
       }
@@ -545,6 +635,7 @@ module.exports = {
       if (event?.method === 'Target.targetDestroyed') {
         const destroyedId = event.params?.targetId;
         if (!destroyedId) return;
+        workerScriptPrefixer.targetDestroyed(destroyedId);
         item.startupTabReadiness?.destroyed(destroyedId);
         if (!item.stopping) void this.captureRunningCookies?.(item);
         destroyedDuringDiscovery?.add(destroyedId);
@@ -602,7 +693,16 @@ module.exports = {
       }
       if (targetId) workerSessionToTargetId.set(sessionId, targetId);
       const isInitial = Boolean(targetId && pendingInitialTargets.has(targetId));
-      const state = new FingerprintSession({ sessionId, targetId, targetType: targetInfo.type, item, connection });
+      const state = new FingerprintSession({ sessionId, targetId, targetType: targetInfo.type, item, connection, isInitial, locales });
+      if (isInitial && state.renderer) {
+        state.onSetupProgress = method => {
+          if (!barrierSettled && pendingInitialTargets.has(targetId)) {
+            initialProgress.set(targetId, { state, method, at: performance.now() });
+          }
+        };
+      }
+      const pausedFrame = waitingForDebugger && targetInfo.type === 'iframe';
+      if (pausedFrame) locales.startFrame(state);
       sessionStates.set(sessionId, state);
       const scopedConnection = { command: (method, params, options) => state.command(method, params, options) };
       const runStateCommand = (method, params, opts) => state.command(method, params, opts);
@@ -611,15 +711,33 @@ module.exports = {
         // Keep one resume latch per target. The openerless path below hands
         // off from the browser's navigation pause to the renderer debugger.
         let pausedTargetNeedsResume = Boolean(waitingForDebugger);
-        const resumeTarget = async (timeout = 3000) => {
+        const pageBudget = targetInfo.type === 'iframe' ? 5000 : 8000;
+        const resumeTarget = async (timeout = !isInitial && state.renderer ? pageBudget : 3000) => {
           state.assertActive();
           if (!pausedTargetNeedsResume) return;
           pausedTargetNeedsResume = false;
           if (state.serviceWorkerGate) {
             await state.serviceWorkerGate.resume();
             this.emit({ type: 'service-worker-first-script-injected', id: item.profile?.id, targetId, sessionId });
+          } else {
+            const method = 'Runtime.runIfWaitingForDebugger';
+            const canRetry = !isInitial && state.renderer && !state.openerlessPageGate;
+            if (canRetry && item.startupTabReadiness && state.targetType === 'page') {
+              state.startupResumeDeadline = performance.now() + timeout + RESUME_RETRY_MS;
+            }
+            try { await state.command(method, {}, { timeout }); }
+            catch (error) {
+              // Chromium may already be running this page when the reply
+              // expires. This command is a no-op on a running target. Only
+              // recheck an installed, non-startup page or frame, once, on
+              // the same live session. The early navigation gate is separate.
+              if (!canRetry || !isCommandTimeout(error, method)
+                  || !isActive(connection) || sessionStates.get(sessionId) !== state) throw error;
+              await state.command(method, {}, { timeout: RESUME_RETRY_MS });
+            } finally {
+              if (state.startupResumeDeadline) state.startupResumeDeadline = 0;
+            }
           }
-          else await state.command('Runtime.runIfWaitingForDebugger', {}, { sessionId, timeout });
           // Chrome 157: Network.enable on a PAUSED service worker times out; it works
           // right after the pause is released. Deferred SW network setup lands here.
           if (state.serviceWorkerNeedsNetwork) {
@@ -682,28 +800,26 @@ module.exports = {
               openerlessTargets.set(targetId, state);
               try {
                 await gate.arm(resumeTarget, navigationBudget);
-                await state.run(() => this.applyFingerprintToSession(connection, sessionId, item, fingerprint, {
-                  ...targetInfo, waitingForDebugger: false, openerlessPageGate: gate, setupGuard: state,
-                }));
-                await armResponseRewriting(8000);
+                await runPageInstall(state, async () => {
+                  await state.run(() => this.applyFingerprintToSession(connection, sessionId, item, fingerprint, {
+                    ...targetInfo, waitingForDebugger: false, openerlessPageGate: gate, setupGuard: state,
+                  }));
+                  await armResponseRewriting(pageBudget);
+                });
                 await gate.release();
               } finally {
                 state.openerlessPageGate = null;
                 if (openerlessTargets.get(targetId) === state) openerlessTargets.delete(targetId);
               }
             } else {
-              // A timed-out target is closed rather than resumed without its identity.
-              const injectBudget = targetInfo.type === 'iframe' ? 5000 : 8000;
-              let timer;
-              try {
-                await Promise.race([
-                  state.run(() => this.applyFingerprintToSession(connection, sessionId, item, fingerprint, { ...targetInfo, waitingForDebugger, setupGuard: state })),
-                  new Promise((_resolve, reject) => { timer = setTimeout(() => {
-                    state.cancel('timeout', 'Fingerprint target injection timeout');reject(state.error);
-                  }, injectBudget); }),
-                ]);
-                await armResponseRewriting(injectBudget);
-              } finally { clearTimeout(timer); }
+              const install = () => state.installWithin(pageBudget, async () => {
+                await state.run(() => this.applyFingerprintToSession(connection, sessionId, item, fingerprint, {
+                  ...targetInfo, waitingForDebugger, setupGuard: state,
+                }));
+                await armResponseRewriting(pageBudget);
+              });
+              if (waitingForDebugger) await runPageInstall(state, install);
+              else await install();
             }
           } else if (workerTypes.has(targetInfo.type) && !internalUrl.test(String(targetInfo.url || ''))) {
             if (!item.attachedWorkerTargets) item.attachedWorkerTargets = new Set();
@@ -752,7 +868,9 @@ module.exports = {
               invoke: (method, params) => state.command(method, params, { timeout: 3000 }),
             });
           }
-          await resumeTarget();
+          if (pausedFrame) await locales.resumeFrame(state, resumeTarget);
+          else await resumeTarget();
+          if (!isActive(connection)) state.cancel('closed');
           state.assertActive();
           state.ready = Boolean(targetId && (pageLikeTypes.has(targetInfo.type) || workerTypes.has(targetInfo.type)) && !internalUrl.test(String(targetInfo.url || '')));
           if (state.ready) cancelDetachCheck(targetId);
@@ -776,8 +894,8 @@ module.exports = {
           if (!state.reason) state.cancel('failed', error.message);
           if (sessionStates.get(sessionId) === state) sessionStates.delete(sessionId);
           if (state.reason === 'closed' || !isActive(connection)) return;
-          if (state.reason === 'destroyed') return;
-          if (state.reason === 'detached') {
+          if (state.releaseReason === 'destroyed') return;
+          if (state.releaseReason === 'detached') {
             const needed = await confirmDetachedTargetNeedsSession(state, connection);
             if (!isActive(connection) || replacementFor(state)) return;
             if (!needed) {
@@ -802,15 +920,11 @@ module.exports = {
               }
             }
           }
-          this.emit({
-            type: 'fingerprint-injection-failed',
-            id: item.profile?.id,
-            targetType: targetInfo.type || '',
-            message: error.message,
-          });
           if (isInitial) {
             settleBarrier(new Error(`Initial target session attach failed for ${targetId}: ${error.message}`));
           }
+        } finally {
+          if (isInitial) state.onSetupProgress = null;
         }
       })();
       targetSetup.set(sessionId, setup);
@@ -902,11 +1016,44 @@ module.exports = {
       if (pendingInitialTargets.size === 0) {
         settleBarrier();
       } else {
-        barrierTimer = setTimeout(() => {
-          const remaining = Array.from(pendingInitialTargets).join(', ');
-          settleBarrier(new Error(`Initial target session attach barrier timed out after 8000ms (targets: ${remaining})`));
-        }, 8000);
-        if (typeof barrierTimer.unref === 'function') barrierTimer.unref();
+        // A cold renderer can acknowledge several commands on time but
+        // take more than one command budget overall. Each outstanding
+        // target must make progress independently. A missing attachment
+        // or an old session can never borrow time from another page.
+        const start = performance.now();
+        const cutoff = start + 2 * INITIAL_TARGET_IDLE_MS;
+        const check = () => {
+          if (barrierSettled) return;
+          const now = performance.now();
+          let oldest = now, lastAcknowledged = null;
+          for (const id of pendingInitialTargets) {
+            const progress = initialProgress.get(id);
+            const state = progress?.state;
+            if (!state || sessionStates.get(state.sessionId) !== state || !isActiveFingerprintSession(item, state)) {
+              oldest = start;
+              lastAcknowledged = null;
+              break;
+            }
+            if (progress.at <= oldest) {
+              oldest = progress.at;
+              lastAcknowledged = progress.method;
+            }
+          }
+          const remaining = Math.min(cutoff, oldest + INITIAL_TARGET_IDLE_MS) - now;
+          if (remaining > 0) {
+            barrierTimer = setTimeout(check, Math.ceil(remaining));
+            barrierTimer.unref?.();
+            return;
+          }
+          const targets = Array.from(pendingInitialTargets).join(', ');
+          const elapsedMs = Math.round(now - start);
+          const error = new Error(`Initial target session attach barrier timed out after ${elapsedMs}ms (targets: ${targets})`);
+          error.setupTimeout = {
+            kind: now >= cutoff ? 'deadline' : 'idle', elapsedMs, idleMs: Math.round(now - oldest), lastAcknowledged,
+          };
+          settleBarrier(error);
+        };
+        check();
       }
 
       await connection.command('Target.setAutoAttach', {

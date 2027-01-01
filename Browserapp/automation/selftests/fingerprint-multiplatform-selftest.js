@@ -63,6 +63,14 @@ const PROBE = `(async () => {
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const origin = 'http://127.0.0.1:' + server.address().port;
 
+  try { await exercise(browser, origin, requests); }
+  finally { await new Promise(resolve => server.close(resolve)); }
+})().catch((error) => {
+  console.error((error instanceof Unavailable ? 'SKIP ' : 'FAIL ') + error.message);
+  process.exitCode = error instanceof Unavailable ? 2 : 1;
+});
+
+async function exercise(browser, origin, requests) {
   const cases = [
     { os: 'Windows', expectPlatform: 'Win32', expectChPlatform: 'Windows', mobile: false },
     { os: 'macOS', expectPlatform: 'MacIntel', expectChPlatform: 'macOS', mobile: false },
@@ -73,12 +81,17 @@ const PROBE = `(async () => {
   for (const c of cases) {
     const persona = buildPersona('native-multi-' + c.os, { os: c.os });
     const fp = persona.fingerprint;
+    // This suite requires a real context. The render suite separately verifies
+    // default availability with and without injection on the same executable.
+    if (process.platform === 'linux') persona.profile.privacy.softwareWebgl = true;
     const session = await launchPersonaBrowser(browser, persona);
+    let page;
     try {
-      const page = await openPage(session.port, origin + '/' + c.os.toLowerCase());
+      const url = origin + '/' + c.os.toLowerCase();
+      page = await openPage(session.port, url);
       let ready = false;
       for (let i = 0; i < 80; i += 1) {
-        const r = await evaluate(page, 'document.readyState === "complete"', 4000).catch(() => false);
+        const r = await evaluate(page, `location.href === ${JSON.stringify(url)} && document.readyState === 'complete'`, 4000).catch(() => false);
         if (r) { ready = true; break; }
         await delay(120);
       }
@@ -122,13 +135,10 @@ const PROBE = `(async () => {
 
       console.log('PASS multi-platform ' + c.os + ' persona (JS + headers + capability surface)');
     } finally {
+      page?.close();
       await session.close().catch(() => {});
     }
   }
 
   console.log('fingerprint-multiplatform-selftest: OK');
-  await new Promise((resolve) => server.close(resolve));
-})().catch((error) => {
-  console.error((error instanceof Unavailable ? 'SKIP ' : 'FAIL ') + error.message);
-  process.exitCode = error instanceof Unavailable ? 2 : 1;
-});
+}

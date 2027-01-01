@@ -14,6 +14,8 @@
  */
 const assert = require('node:assert/strict');
 const http = require('node:http');
+const { LIVE_PROBE_EXPRESSION } = require('../fingerprint/delivery-probe');
+const { evaluateFingerprintDelivery } = require('../request-header-rewriter');
 const {
   Unavailable, delay, chooseChromiumBinary, buildPersona, launchPersonaBrowser,
   openPage, evaluate,
@@ -133,10 +135,60 @@ const PROBE = `(async () => {
   return out;
 })()`;
 
+// Compare the default launch against an unmodified browser first. Some
+// headless builds have no graphics backend unless the fixture selects one.
+async function checkDefaultGraphics(browser, persona) {
+  let nativeSupport;
+  for (const injectFingerprint of [false, true]) {
+    const session = await launchPersonaBrowser(browser, persona, { hostDpr: 2, injectFingerprint });
+    let page;
+    try {
+      page = await openPage(session.port);
+      const live = await evaluate(page, LIVE_PROBE_EXPRESSION);
+      assert.equal(live.probeError, undefined);
+      const support = Object.values(live.webglContexts).map(context => context.webglContextPresent);
+      if (!injectFingerprint) { nativeSupport = support; continue; }
+      assert.deepEqual(support, nativeSupport, 'injection preserves availability of both native graphics APIs');
+      const result = evaluateFingerprintDelivery(persona.profile, persona.fingerprint, live, { strict: true });
+      assert.equal(result.ok, true, JSON.stringify(result.mismatches));
+      if (!support.some(Boolean)) assert.ok(result.warnings.some(message => message.includes('WebGL')));
+    } finally { page?.close(); await session.close(); }
+  }
+  console.log('PASS default WebGL availability matches the native kernel', nativeSupport);
+  return nativeSupport[0];
+}
+
+async function checkPageCanvas(page) {
+  const result = await evaluate(page, `(async () => {
+    const create = document.createElement;
+    const app = document.createElement('canvas');
+    const gl = app.getContext('webgl');
+    if (!gl || gl.isContextLost()) throw Error('Application context unavailable');
+    try {
+      document.createElement = function(name, ...args) {
+        return name === 'canvas' ? app : create.call(this, name, ...args);
+      };
+      const snapshot = await ${LIVE_PROBE_EXPRESSION};
+      gl.clearColor(1, 0, 0, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      const pixel = new Uint8Array(4);
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+      return { present: snapshot.webglContextPresent, lost: gl.isContextLost(), alpha: pixel[3] };
+    } finally { delete document.createElement; }
+  })()`);
+  assert.deepEqual(result, { present: true, lost: false, alpha: 255 });
+  console.log('PASS application can still render on a pooled canvas after the live probe');
+}
+
 (async () => {
   const browser = chooseChromiumBinary();
   const persona = buildPersona('native-render', { os: 'Windows', dpr: 2, width: 1440, height: 900 });
   const fp = persona.fingerprint;
+  if (!await checkDefaultGraphics(browser, persona)) {
+    // Keep all rendering assertions active on a real software context.
+    persona.profile.privacy.softwareWebgl = true;
+    console.log('Using the test profile software WebGL backend for rendering assertions');
+  }
   const server = http.createServer((_request, response) => {
     response.setHeader('Content-Type', 'text/html');
     response.end('<!doctype html><title>Render consistency</title>');
@@ -203,6 +255,8 @@ const PROBE = `(async () => {
     assert.ok(String(probe.webglRenderer || '').includes('Intel') === String(fp.webgl.renderer || '').includes('Intel'),
       'unmasked renderer must match the persona GPU vendor');
     console.log('PASS render WebGL vendor/renderer is persona hardware');
+
+    await checkPageCanvas(page);
 
     // --- AudioContext ---
     assert.equal(probe.audioReadable, true, 'AudioContext must be readable');

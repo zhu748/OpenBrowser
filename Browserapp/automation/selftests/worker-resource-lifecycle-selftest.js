@@ -8,8 +8,10 @@ const { installerSource } = require('../fingerprint/runtime/worker-constructor-p
 
 async function main() {
   const created = [], originals = new Map();
+  let rejectAllocation = -1;
   class FixtureURL extends URL {}
   FixtureURL.createObjectURL = (blob) => {
+    if (created.length === rejectAllocation) throw new Error('fixture allocation failed');
     const url = URL.createObjectURL(blob); created.push(url); return url;
   };
   FixtureURL.revokeObjectURL = (url) => URL.revokeObjectURL(url);
@@ -81,6 +83,11 @@ async function main() {
   assert.throws(() => vm.runInContext("new Worker(entry,{type:'invalid'})", scope), /invalid type/);
   assert.ok(created.slice(failedAt).every((url) => !resolveObjectURL(url)), 'constructor rejection releases every generated URI');
 
+  rejectAllocation = created.length + 1;
+  assert.throws(() => vm.runInContext("new Worker(entry,{type:'module'})", scope), { name: 'SecurityError' });
+  assert.equal(created.length, rejectAllocation, 'only the helper was allocated');
+  assert.equal(resolveObjectURL(created.at(-1)), undefined, 'unusable module releases its helper');
+  rejectAllocation = -1;
   const classic = allocate('"use strict";postMessage(1)');
   scope.entry = classic;
   const classicAt = created.length;

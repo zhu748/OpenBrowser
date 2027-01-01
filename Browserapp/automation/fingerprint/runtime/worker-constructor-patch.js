@@ -21,7 +21,11 @@ function installWorkerConstructors(workerCore, nativeLike, bridgeToken, engine, 
   const nativeMessageData = realm.MessageEvent && Object.getOwnPropertyDescriptor(realm.MessageEvent.prototype, 'data')?.get;
   const nativeCrypto = realm.crypto;
   const randomValues = nativeCrypto?.getRandomValues;
-  const nativeIsTrustedUrl = realm.trustedTypes?.isScriptURL;
+  const nativeTrustedTypes = realm.trustedTypes;
+  const nativeIsTrustedUrl = nativeTrustedTypes?.isScriptURL;
+  const trustedUrlString = realm.TrustedScriptURL?.prototype?.toString;
+  const NativeDOMException = realm.DOMException;
+  const unavailable = () => new NativeDOMException('Cannot prepare this inline worker securely.', 'SecurityError');
   if (!NativeBlob || !createUrl || !NativeWorker && !NativeSharedWorker) return;
   const tools = (/* PRIVATE_INLINE_TOOLS */ null)(nativeURL, realm.TextEncoder, realm.TextDecoder,
     realm.Uint8Array, realm.atob.bind(realm), engine, kernelVersion);
@@ -87,7 +91,7 @@ function installWorkerConstructors(workerCore, nativeLike, bridgeToken, engine, 
     if (entry) { release(entry); entry.revoked = true; entry.owner = null; }
   };
   // Keep rewritten URLs owned by the same document as the original Blob URL.
-  if (typeof NativeSharedWorker === 'function') {
+  if (typeof NativeSharedWorker === 'function' || typeof realm.window === 'object') {
     const create = disguise(new Proxy(createUrl, {
       apply(target, receiver, args) {
         const url = Reflect.apply(target, receiver, args);
@@ -157,16 +161,19 @@ function installWorkerConstructors(workerCore, nativeLike, bridgeToken, engine, 
   const prepare = (url, shared) => {
     if (!/^(blob|data):/.test(url)) return null;
     if (shared && registry.entries.has(url)) return { entry: registry.entries.get(url), fresh: false };
-    // A blob the registry does not know (revoked by the page, or a foreign
-    // origin's URL) or an unreadable source falls through to the native
-    // constructor: it produces the engine's own asynchronous error event,
-    // while a synthetic synchronous SecurityError is an injection-layer tell.
+    // A live, locally owned Blob can still be executable when connect-src
+    // denies reading it. Do not start that worker with unverified settings.
+    // Preserve native errors for revoked/foreign URLs and malformed data.
+    const registered = url.startsWith('blob:') && registry.owners.get(url.split('#', 1)[0]);
     let original;
     try { original = readSource(url); }
-    catch (_) { return null; }
-    if (original == null) return null;
+    catch (_) { original = null; }
+    if (original == null) {
+      if (registered) throw unavailable();
+      return null;
+    }
     const { text: source, mime } = original;
-    const creator = registry.owners.get(url) || owner;
+    const creator = registered || owner;
     const entry = { url: null, owner: creator, resources: [], revoked: false, signal: null };
     const mint = (text) => {
       if (url.startsWith('data:')) return 'data:' + mime + ',' + encodeURIComponent(text);
@@ -195,7 +202,7 @@ function installWorkerConstructors(workerCore, nativeLike, bridgeToken, engine, 
       // A half-minted entry (helper URL already registered in entry.resources)
       // must release its blob URLs instead of leaking them to document close.
       release(entry);
-      return null;
+      throw unavailable();
     }
     return { entry, fresh: true };
   };
@@ -223,12 +230,10 @@ function installWorkerConstructors(workerCore, nativeLike, bridgeToken, engine, 
       construct(target, args, newTarget) {
         let replacement, normalizedUrl, succeeded = false;
         const forwarded = args.slice(), input = args[0];
-        const trusted = typeof nativeIsTrustedUrl === 'function' && Reflect.apply(nativeIsTrustedUrl, realm.trustedTypes, [input]);
-        // A TrustedScriptURL cannot be re-pointed at a minted URL: the engine's
-        // CSP enforcement would reject the plain string the rewrite produces.
-        // Passing the original object through leaves that worker un-injected
-        // (the network prefixer still covers http(s) sources); a synchronous
-        // SecurityError would instead identify the injection layer outright.
+        const trusted = typeof nativeIsTrustedUrl === 'function' && apply(nativeIsTrustedUrl, nativeTrustedTypes, [input]);
+        // Never replace a trusted URL with an untrusted string or create a
+        // policy on the page's behalf. Network URLs keep the original object.
+        if (trusted && tools.resolve(apply(trustedUrlString, input, []))) throw unavailable();
         if (args.length && !trusted) forwarded[0] = { [Symbol.toPrimitive]() {
           const url = `${input}`; normalizedUrl = tools.resolve(url);
           replacement = normalizedUrl ? prepare(normalizedUrl, shared) : null;

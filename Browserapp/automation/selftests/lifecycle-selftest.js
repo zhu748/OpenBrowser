@@ -611,6 +611,10 @@ async function testRestartCannotBypassFailedRetention() {
 async function testStopAllBoundsHungEnvironment() {
   const engine = makeEngine();
   engine.stopAllItemTimeoutMs = 35;
+  const stop = engine.stop.bind(engine);
+  const waits = [];
+  engine.stop = id => { waits.push(id); return stop(id); };
+  engine.starting.set('hung-start', new Promise(() => {}));
   engine.running.set('hung-env', { cleanedUp: false, stopping: false });
   engine.running.set('fast-env', { cleanedUp: false, stopping: false });
   engine._stop = async (id, item) => {
@@ -623,11 +627,68 @@ async function testStopAllBoundsHungEnvironment() {
 
   const startedAt = Date.now();
   const result = await engine.stopAll();
+  assert.strictEqual(waits.filter(id => id === 'hung-env').length, 1, 'do not wait again on the same unresolved stop');
+  assert.strictEqual(waits.filter(id => id === 'hung-start').length, 1, 'do not reattach to a stuck launch');
+  assert.ok(result.remaining.includes('hung-start'));
   assert.ok(Date.now() - startedAt < 500, 'one hung environment must not hang stopAll');
   assert.strictEqual(engine.running.has('fast-env'), false, 'healthy environments must still stop');
   assert.strictEqual(engine.running.has('hung-env'), true, 'timed-out environment remains visible for diagnostics');
   assert.ok(result.remaining.includes('hung-env'));
   assert.ok(result.errors.some((message) => message.includes('Timed out stopping browser environment hung-env')));
+}
+
+async function testStopAllAccountsForLateCompletion() {
+  const engine = makeEngine();
+  const gate = Promise.withResolvers();
+  engine.stopAllItemTimeoutMs = 50;
+  engine.running.set('late-stop', {});
+  engine._stop = async id => {
+    await gate.promise;
+    engine.running.delete(id);
+  };
+  engine.startPageServer = {
+    server: {},
+    async stop() {
+      const stopping = engine.stopping.get('late-stop');
+      assert.ok(stopping);
+      gate.resolve();
+      await stopping;
+    },
+  };
+  const result = await engine.stopAll();
+  assert.equal(engine.running.size, 0);
+  assert.equal(engine.stopping.size, 0);
+  assert.deepStrictEqual(result.remaining, []);
+  assert.equal(result.stopped, true);
+  assert.equal(result.errors.length, 1);
+  assert.match(result.errors[0], /Timed out stopping browser environment late-stop/);
+}
+
+async function testStopAllRetriesReplacementsAfterTimeout() {
+  const engine = makeEngine();
+  engine.stopAllItemTimeoutMs = 50;
+  const first = {}, replacement = {}, stuck = new Promise(() => {});
+  const attempts = [];
+  engine.running.set('same-id', first);
+  engine.stop = async id => {
+    const item = engine.running.get(id);
+    attempts.push(item);
+    if (item === first) {
+      // Another owner appears before the deadline for the first one.
+      await Promise.resolve();
+      engine.running.set(id, replacement);
+      return stuck;
+    }
+    engine.running.delete(id);
+    return { running: false };
+  };
+  const result = await engine.stopAll();
+  assert.equal(result.stopped, true);
+  assert.equal(attempts.length, 2);
+  assert.strictEqual(attempts[0], first);
+  assert.strictEqual(attempts[1], replacement);
+  assert.deepStrictEqual(result.remaining, []);
+  assert.ok(result.errors.some(message => message.includes('Timed out stopping browser environment same-id')));
 }
 
 async function testAppQuitCleanupContract() {
@@ -776,6 +837,8 @@ async function main() {
   await testRestartIntent();
   await testRestartCannotBypassFailedRetention();
   await testStopAllBoundsHungEnvironment();
+  await testStopAllRetriesReplacementsAfterTimeout();
+  await testStopAllAccountsForLateCompletion();
   await testAppQuitCleanupContract();
   await testShutdownRejectsNewAndPendingStarts();
   await testLockReleaseFailureRetainsRunningItem();

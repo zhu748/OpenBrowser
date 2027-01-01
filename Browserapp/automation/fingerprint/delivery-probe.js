@@ -8,11 +8,21 @@ const NETWORK_INFO_FIELDS = Object.freeze(['type', 'effectiveType', 'downlink', 
 // synchronous values, since a paused target cannot settle native promises.
 const documentSnapshot = `((hints, networkFields) => {
   const network = navigator.connection;
+  // A page can replace a formatter or a single getter. Preserve the
+  // rest of the snapshot so strict checks can report a missing timezone
+  // independently of whether the document script was installed.
+  let dateOptions;
+  try { dateOptions = Intl.DateTimeFormat().resolvedOptions(); } catch (_) {}
+  const readIntlString = getter => {
+    try {
+      const value = getter();
+      return typeof value === 'string' && value.length <= 128 ? value : null;
+    } catch (_) { return null; }
+  };
   const connection = network
     ? Object.fromEntries(networkFields.filter(key => key in network).map(key => [key, network[key]]))
     : null;
   return {
-    href: String(location.href || ''),
     userAgent: navigator.userAgent, platform: navigator.platform,
     language: navigator.language, languages: Array.from(navigator.languages || []),
     doNotTrack: navigator.doNotTrack ?? null,
@@ -23,7 +33,9 @@ const documentSnapshot = `((hints, networkFields) => {
       availLeft: screen.availLeft, availTop: screen.availTop },
     devicePixelRatio: window.devicePixelRatio, connection,
     webdriver: navigator.webdriver === true,
-    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || '',
+    timezone: readIntlString(() => dateOptions?.timeZone) || '',
+    dateLocale: readIntlString(() => dateOptions?.locale),
+    numberLocale: readIntlString(() => new Intl.NumberFormat().resolvedOptions().locale),
     uaDataPresent: Boolean(hints), uaDataPlatform: hints?.platform ?? null,
     uaDataBrands: hints ? Array.from(hints.brands || [], ({ brand, version }) => ({ brand, version })) : null,
     uaDataMobile: hints?.mobile ?? null,
@@ -37,14 +49,34 @@ const LIVE_PROBE_EXPRESSION = `(async () => {
     const hints = navigator.userAgentData;
     const snapshot = ${documentSnapshot};
     const readWebgl = (type) => {
-      const canvas = document.createElement('canvas');
-      const gl = canvas.getContext(type) || (type === 'webgl' ? canvas.getContext('experimental-webgl') : null);
-      const ext = gl?.getExtension('WEBGL_debug_renderer_info');
-      return {
-        webglContextPresent: Boolean(gl), webglUnmasked: Boolean(ext),
-        webglVendor: gl ? gl.getParameter(ext ? ext.UNMASKED_VENDOR_WEBGL : gl.VENDOR) : null,
-        webglRenderer: gl ? gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER) : null,
-      };
+      const result = { webglContextPresent: false, webglUnmasked: false, webglVendor: null, webglRenderer: null };
+      let original, canvas, gl;
+      try {
+        // A page may pool detached canvases in createElement. Cloning a canvas
+        // copies its attributes but never its bitmap or its active context.
+        original = document.createElement('canvas');
+        canvas = original.cloneNode(false);
+        if (canvas === original) throw new Error('No independent probe canvas');
+        canvas.width = canvas.height = 1;
+        gl = canvas.getContext(type) || (type === 'webgl' ? canvas.getContext('experimental-webgl') : null);
+        if (!gl) return result;
+        result.webglContextPresent = true;
+        const ext = gl.getExtension('WEBGL_debug_renderer_info');
+        result.webglUnmasked = Boolean(ext);
+        result.webglVendor = gl.getParameter(ext ? ext.UNMASKED_VENDOR_WEBGL : gl.VENDOR);
+        result.webglRenderer = gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER);
+      } catch (_) {
+        // Keep already observed values and continue with the other API and Client Hints.
+        result.webglProbeFailed = true;
+      } finally {
+        // A getContext wrapper may also return a context from another canvas.
+        try {
+          if (gl && gl.canvas === canvas && canvas.isConnected === false) {
+            gl.getExtension('WEBGL_lose_context')?.loseContext();
+          }
+        } catch (_) {}
+      }
+      return result;
     };
     // A canvas can create only one context type. Probe both API versions on
     // separate canvases, including WebGL2 when WebGL1 is available.

@@ -212,7 +212,7 @@ function getPlatformAvailableAssets(platform) {
   const root = resolveFontSubsetRoot();
   const list = [];
   for (const [family, entry] of Object.entries(platformData)) {
-    if (!entry || !entry.file) continue;
+    if (!entry?.file || entry.emptySubset) continue;
     const preferred = resolvePreferredAssetFile(platform, entry.file) || entry.file;
     const fullPath = path.join(root, platform, preferred);
     if (fs.existsSync(fullPath)) {
@@ -256,7 +256,7 @@ function resolveFamilyAsset(family, platform, platformData, availableAssets) {
   const lowerFamily = cleanFamily.toLowerCase();
 
   // 1. Direct match in index.json
-  if (platformData && platformData[cleanFamily] && platformData[cleanFamily].file) {
+  if (platformData?.[cleanFamily]?.file && !platformData[cleanFamily].emptySubset) {
     const entry = platformData[cleanFamily];
     const preferred = resolvePreferredAssetFile(platform, entry.file) || entry.file;
     return {
@@ -272,7 +272,7 @@ function resolveFamilyAsset(family, platform, platformData, availableAssets) {
   // 2. Case-insensitive lookup in index.json
   if (platformData) {
     for (const [key, entry] of Object.entries(platformData)) {
-      if (key.toLowerCase() === lowerFamily && entry && entry.file) {
+      if (key.toLowerCase() === lowerFamily && entry?.file && !entry.emptySubset) {
         const preferred = resolvePreferredAssetFile(platform, entry.file) || entry.file;
         return {
           family: cleanFamily,

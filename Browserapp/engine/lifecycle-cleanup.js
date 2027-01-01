@@ -25,6 +25,7 @@ const HELPER_CLEANUP_DELAY_MS = process.platform === 'win32' ? 250 : 120;
 const HELPER_CLEANUP_TIMEOUT_MS = process.platform === 'win32' ? 14000 : 3000;
 
 const cdp = require('../cdp');
+const { isCommandTimeout } = require('../network/cdp-connection');
 const isolation = require('../automation/isolation');
 const { isPidAlive, isProfileLockOwner, lockPath, releaseProfileLock } = require('../automation/isolation');
 const { fingerprintForNativeKernelInject } = require('../automation/kernel-init-sync');
@@ -44,19 +45,29 @@ function shouldSyncCookies(profile) {
     && profile.advanced?.syncCookiesOnClose !== false;
 }
 
-async function readChromiumWatchTabs(item, signal) {
+// Only a single long-lived connection can prove that the same browser
+// answered during a stalled watch probe. The HTTP/pool fallback cannot.
+function watchTransport(item) {
+  if (item.engine === 'firefox') return item.bidiConnection;
+  const browser = item.cdpConnection;
+  const worker = item.workerFingerprintConnection;
+  if (browser?.webSocketUrl && !browser.closed && worker && !worker.closed
+      && worker.webSocketUrl === browser.webSocketUrl) return worker;
+}
+
+async function readChromiumWatchTabs(item, signal, worker) {
   const connection = item.cdpConnection;
   if (connection?.closed) return { alive: false };
   const browserSocket = connection?.webSocketUrl;
   const endpoint = URL.parse(browserSocket || '');
-  const worker = item.workerFingerprintConnection;
+  let timedOut = false;
   const deadline = performance.now() + CHROMIUM_WATCH_TIMEOUT_MS;
   if (endpoint?.protocol === 'ws:' && /^\/devtools\/browser\/[^/]+$/.test(endpoint.pathname) && !endpoint.search && !endpoint.hash) {
     try {
       // Reuse the browser's long-lived socket. Watchdog retries and fingerprint
       // command timeouts have separate failure policies.
       const params = { filter: PAGE_TARGET_FILTER };
-      const { targetInfos } = worker && !worker.closed && worker.webSocketUrl === browserSocket
+      const { targetInfos } = worker
         ? await worker.command('Target.getTargets', params, { timeout: 2500, signal, trackTimeouts: false })
         : await connection.command('Target.getTargets', params, 2500, { signal });
       signal.throwIfAborted();
@@ -66,13 +77,16 @@ async function readChromiumWatchTabs(item, signal) {
           webSocketDebuggerUrl: new URL('/devtools/page/' + encodeURIComponent(target.targetId), endpoint).href };
       });
       return { alive: true, tabs };
-    } catch (_) { if (signal.aborted) return { alive: false }; }
+    } catch (error) {
+      if (signal.aborted) return { alive: false };
+      timedOut = isCommandTimeout(error, 'Target.getTargets');
+    }
   }
 
   // With older kernels the HTTP list may be the only available source. The
   // endpoint must belong to the original process on both sides of that read.
   const remaining = Math.ceil(deadline - performance.now());
-  if (remaining <= 0 || signal.aborted) return { alive: false };
+  if (remaining <= 0 || signal.aborted) return { alive: false, timedOut: timedOut && !signal.aborted };
   const options = { timeoutMs: remaining, signal: AbortSignal.any([signal, AbortSignal.timeout(remaining)]) };
   let alive = false;
   try {
@@ -86,12 +100,12 @@ async function readChromiumWatchTabs(item, signal) {
       if ((await cdp.browserSocket(item.port, options)) !== browserSocket) return { alive };
     }
     return { alive: true, tabs };
-  } catch (_) {
+  } catch (error) {
     if (!browserSocket && !options.signal.aborted) {
       try { await cdp.json(`http://127.0.0.1:${item.port}/json/version`, 'GET', options); alive = true; }
       catch (_) { /* No tab list or liveness reply. */ }
     }
-    return { alive };
+    return { alive, timedOut: timedOut && (options.signal.aborted || error?.message === 'CDP HTTP timeout') };
   }
 }
 
@@ -454,6 +468,7 @@ module.exports = {
     const ownsWatch = () => item.watchController === controller && !item.cleanedUp && !item.stopping
       && this.running.get(profileId) === item;
     void this.captureRunningCookies?.(item);
+    let firefoxSnapshotRetryAt = 0;
     const tick = async () => {
       if (!ownsWatch()) return;
       item.watchTimer = null;
@@ -474,18 +489,42 @@ module.exports = {
       if (processAlive) void this.captureRunningCookies?.(item);
       // Firefox uses its own BiDi connection for liveness and tab snapshots.
       const cdpCapable = Boolean(item.port) && item.engine !== 'firefox';
+      const transport = watchTransport(item);
+      const replies = transport?.successfulReplies;
+      let probeTimedOut = false;
       if (processAlive && cdpCapable) {
-        const { alive, tabs } = await readChromiumWatchTabs(item, signal);
+        const { alive, tabs, timedOut } = await readChromiumWatchTabs(item, signal, transport);
         cdpAlive = alive;
+        probeTimedOut = timedOut;
         observedTabs = tabs ?? null;
         pageCount = observedTabs?.length ?? -1;
       } else if (processAlive && item.engine === 'firefox') {
-        if (item.bidiConnection && !item.bidiConnection.closed) {
+        if (transport && !transport.closed) {
           try {
-            const tree = await item.bidiConnection.command('browsingContext.getTree', { maxDepth: 0 }, 2000);
-            cdpAlive = Array.isArray(tree?.contexts) && tree.contexts.every(context => typeof context?.url === 'string');
-            if (cdpAlive) observedContexts = tree.contexts;
-          } catch (_) { cdpAlive = false; }
+            // A busy content process can stall the entire context snapshot.
+            // Confirm a missed probe on the smaller session endpoint before
+            // killing a live process. Never replace tabs with a status reply.
+            const confirm = item.watchDeadTicks > 0;
+            if (confirm || performance.now() < firefoxSnapshotRetryAt) {
+              const status = await transport.command('session.status', {}, { timeout: confirm ? 5000 : 2000, signal });
+              // An established session reports ready=false (cannot accept a new session).
+              cdpAlive = typeof status?.ready === 'boolean' && !transport.closed;
+              if (confirm && cdpAlive) firefoxSnapshotRetryAt = Math.max(firefoxSnapshotRetryAt, performance.now() + 10000);
+            } else {
+              const tree = await transport.command('browsingContext.getTree', { maxDepth: 0 }, { timeout: 2000, signal });
+              cdpAlive = Array.isArray(tree?.contexts) && tree.contexts.every(context => typeof context?.url === 'string');
+              if (cdpAlive) observedContexts = tree.contexts;
+            }
+          } catch (error) {
+            probeTimedOut = error?.code === 'BIDI_COMMAND_TIMEOUT' && error.method === 'session.status';
+            // Large data URLs can overflow a tab snapshot. Keep the last good
+            // tabs and avoid transferring the same large result every 2.4 s.
+            if (error?.code === 'BIDI_RESPONSE_TOO_LARGE' && error.method === 'browsingContext.getTree'
+                && !transport.closed && transport === item.bidiConnection) {
+              cdpAlive = true;
+              firefoxSnapshotRetryAt = performance.now() + 30000;
+            }
+          }
         }
       } else cdpAlive = processAlive;
 
@@ -515,7 +554,11 @@ module.exports = {
         // consecutive failures (2, 3, then 4 — the cap) before killing a
         // browser the OS still reports as healthy.
         const deadThreshold = Math.min(2 + Math.max(0, (item.watchKillAttempts || 0)), 4);
-        if (!processAlive || item.watchDeadTicks >= deadThreshold) {
+        // Other commands can succeed while a snapshot is blocked. Allow just
+        // one more tick, without resetting failures or treating it as a snapshot.
+        const recheck = processAlive && item.pid && probeTimedOut && item.watchDeadTicks === deadThreshold
+          && transport && !transport.closed && transport === watchTransport(item) && transport.successfulReplies > replies;
+        if (!processAlive || (item.watchDeadTicks >= deadThreshold && !recheck)) {
           item.watchKillAttempts = (item.watchKillAttempts || 0) + 1;
           item.watchDeadTicks = 0;
           const protocol = item.engine === 'firefox' ? 'bidi' : 'cdp';

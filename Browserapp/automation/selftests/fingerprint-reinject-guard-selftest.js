@@ -204,6 +204,17 @@ const ok = (name, cond) => { assert.ok(cond, name); console.log('  PASS  ' + nam
       ok('a structured probe timeout does not depend on the message', trackOn2.fpTabFailures.get('T1') === 2);
       await assert.rejects(run(fpB, { trackOn: trackOn2, phase: 'watch-ensure', verifyApplied: true }), timeout);
       ok('explicit validation rejects immediately without incrementing the retry count', trackOn2.fpTabFailures.get('T1') === 2);
+      for (const message of ['Execution context was destroyed.', 'Cannot find context with specified id', 'Inspected target navigated or closed']) {
+        trackOn2.fpTabFailures.clear();
+        const navigation = new Error(message);
+        cdp.call = async () => { throw navigation; };
+        const opts = { appliedTargetIds: new Set(['T2']), trackOn: trackOn2, phase: 'watch-ensure' };
+        await run(fpB, opts);
+        ok('navigation defers the final probe without marking it applied', trackOn2.fpTabFailures.get('T1') === 1 && !opts.appliedTargetIds.has('T1'));
+        await assert.rejects(run(fpB, { ...opts, verifyApplied: true }), navigation);
+        await run(fpB, opts);
+        await assert.rejects(run(fpB, opts), navigation);
+      }
       trackOn2.fpTabFailures.set('closed', 1);
       await run(fpB, { trackOn: trackOn2, phase: 'watch-ensure', observedTabs: [] });
       ok('the steady-state path prunes only disappeared targets', !trackOn2.fpTabFailures.has('closed') && trackOn2.fpTabFailures.has('T1'));

@@ -5,6 +5,8 @@ const vm = require('node:vm');
 const { buildFingerprint, buildInjectionScript, buildWorkerInjectionScript, applyFingerprintToTab,
   assertFingerprintConsistency } = require('../fingerprint');
 const documentBootstrap = require('../fingerprint/runtime/document-bootstrap');
+const createRealmPeers = require('../fingerprint/runtime/realm-peers');
+const { sboxRuntimeSource } = require('../fingerprint/runtime/sbox-bootstrap');
 const workerBootstrap = require('../fingerprint/runtime/worker-bootstrap');
 const { LIVE_PROBE_EXPRESSION } = require('../fingerprint-debug-log');
 const { buildDocumentDeliveryProbe } = require('../fingerprint/delivery-probe');
@@ -73,7 +75,7 @@ function networkRealm(fp, worker, expose = true) {
     class Screen {}
     const navigator=new ${worker ? 'WorkerNavigator' : 'Navigator'}();
     const screen=new Screen();
-    const document={documentElement:{clientWidth:800,clientHeight:600},body:{},createElement(){return {getContext(){return null}}},querySelectorAll(){return []}};
+    const document={documentElement:{clientWidth:800,clientHeight:600},body:{},createElement(){return {cloneNode(){return {getContext(){return null}}}}},querySelectorAll(){return []}};
     const location={hostname:'example.test',href:'https://example.test/'};
     class NetworkInformation {}
     const connection=new NetworkInformation();
@@ -93,17 +95,51 @@ function networkRealm(fp, worker, expose = true) {
 }
 
 (async () => {
+  await test('cross-window registries reuse collected slots without retaining detached realms', () => {
+    // Simulate collection deterministically. Do not depend on the VM's GC schedule.
+    const references = [];
+    class TestRef {
+      constructor(value) { this.value = value; references.push(this); }
+      deref() { return this.value; }
+    }
+    const [a, b, c] = [() => {}, () => {}, () => {}];
+    const peers = vm.runInNewContext(`(${createRealmPeers})(2)`, { WeakRef: TestRef });
+    assert.ok(peers.register(a));
+    assert.equal(peers.register(a), false);
+    assert.ok(peers.register(b));
+    assert.equal(peers.register(c), false);
+    assert.equal(references.length, 2);
+    references[0].value = undefined;
+    assert.equal(peers.at(0), undefined);
+    assert.ok(peers.register(c));
+    assert.equal(peers.length, 2);
+    assert.equal(peers.at(0), b);
+    assert.equal(peers.at(1), c);
+    const legacy = vm.runInNewContext(`(${createRealmPeers})(1)`, { WeakRef: undefined });
+    assert.ok(legacy.register(a));
+    assert.equal(legacy.register(b), false);
+    assert.equal(legacy.at(0), a);
+    // The sandbox bootstrap is a standalone script, without CommonJS imports.
+    const scope = vm.createContext({ WeakRef: TestRef, a });
+    vm.runInContext(`${sboxRuntimeSource}({ bridgeToken: 'test' });`, scope);
+    assert.equal(vm.runInContext(`Function.prototype.toString.call(a, 'test', 'registerPeer', a)`, scope), true);
+    assert.equal(references.at(-1).value, a);
+  });
   await test('the live delivery probe requires the script installed for the exact fingerprint', async () => {
     const fp = buildFingerprint(profile('document-delivery-marker'));
     const { scope } = networkRealm(fp, false);
+    vm.runInContext("location.href = 'data:text/plain,' + 'x'.repeat(1024 * 1024)", scope);
     const healthy = await vm.runInContext(buildDocumentDeliveryProbe(fp), scope);
+    assert.equal('href' in healthy, false);
     assert.equal(healthy.userAgent, fp.userAgent);
     const wrong = buildFingerprint(profile('different-marker'));
     for (const [fingerprint, context] of [[fp, vm.createContext({})], [wrong, scope]]) {
       const failed = await vm.runInContext(buildDocumentDeliveryProbe(fingerprint), context);
       assert.match(failed.probeError, /未完成安装/);
     }
-    assert.equal(vm.runInContext(buildDocumentDeliveryProbe(fp, { paused: true }), scope).userAgent, fp.userAgent);
+    const paused = vm.runInContext(buildDocumentDeliveryProbe(fp, { paused: true }), scope);
+    assert.equal(paused.userAgent, fp.userAgent);
+    assert.equal('href' in paused, false);
   });
   await test('port protection preserves document verification when registered after fingerprint delivery', async () => {
     const fp = buildFingerprint(profile('port-protection-delivery-marker'));
@@ -227,6 +263,89 @@ function networkRealm(fp, worker, expose = true) {
       const { scope } = networkRealm(fp, worker);
       assert.equal(vm.runInContext("'connection' in navigator", scope), false);
     }
+  });
+  await test('regional format measurement tolerates a page replacing Intl.NumberFormat', async () => {
+    const fp = buildFingerprint(profile('probe-formats'));
+    const { scope } = networkRealm(fp, false);
+    const baseline = await vm.runInContext(LIVE_PROBE_EXPRESSION, scope);
+    assert.equal(typeof baseline.dateLocale, 'string');
+    assert.equal(typeof baseline.numberLocale, 'string');
+    vm.runInContext(`Object.defineProperty(Intl, 'NumberFormat', {
+      get() { throw new Error('page locale unavailable'); },
+    })`, scope);
+    const live = await vm.runInContext(LIVE_PROBE_EXPRESSION, scope);
+    assert.equal(live.probeError, undefined);
+    assert.equal(live.numberLocale, null);
+    assert.equal(live.dateLocale, baseline.dateLocale);
+    assert.equal(live.timezone, baseline.timezone);
+    assert.equal(live.userAgent, fp.userAgent);
+  });
+  await test('a broken date formatter leaves the document installed and a missing timezone fails strict checks', async () => {
+    const p = profile('probe-date');
+    const fp = buildFingerprint(p);
+    const { scope } = networkRealm(fp, false);
+    const baseline = await vm.runInContext(LIVE_PROBE_EXPRESSION, scope);
+    const check = async (timezone, dateLocale) => {
+      for (const paused of [true, false]) {
+        const snapshot = await vm.runInContext(buildDocumentDeliveryProbe(fp, { paused }), scope);
+        assert.equal(snapshot.installationMissing, undefined);
+        assert.equal(snapshot.probeError, undefined);
+        assert.equal(snapshot.userAgent, fp.userAgent);
+        assert.equal(snapshot.numberLocale, baseline.numberLocale);
+        assert.equal(snapshot.dateLocale, dateLocale);
+        assert.equal(snapshot.timezone, timezone);
+        const verified = evaluateFingerprintDelivery(p, { ...fp, timezone: 'America/Toronto' }, snapshot, { strict: true });
+        assert.equal(verified.mismatches.some(m => m.field === 'timezone'), !timezone);
+      }
+    };
+    vm.runInContext(`Intl.DateTimeFormat = () => ({ resolvedOptions() { throw Error('formatter unavailable'); } })`, scope);
+    await check('', null);
+    vm.runInContext(`Intl.DateTimeFormat = () => ({ resolvedOptions: () => ({
+      get timeZone() { throw Error('zone unavailable'); }, locale: 'fr-CA',
+    }) })`, scope);
+    await check('', 'fr-CA');
+    vm.runInContext(`Intl.DateTimeFormat = () => ({ resolvedOptions: () => ({
+      timeZone: 'America/Toronto', get locale() { throw Error('locale unavailable'); },
+    }) })`, scope);
+    await check('America/Toronto', null);
+  });
+  await test('WebGL failures preserve independent probes and release only private contexts', async () => {
+    const p = profile('probe-graphics'), fp = buildFingerprint(p);
+    const { scope } = networkRealm(fp, false);
+    vm.runInContext(`
+      globalThis.released = [];
+      document.createElement = () => ({ cloneNode: () => ({
+        isConnected: false,
+        getContext(type) {
+          if (type === 'webgl' && !globalThis.partial) throw Error('context denied');
+          return {
+            canvas: type === 'webgl2' ? this : {},
+            getExtension(name) {
+              if (name === 'WEBGL_lose_context') return { loseContext() { released.push(type); } };
+              return { UNMASKED_VENDOR_WEBGL: 1, UNMASKED_RENDERER_WEBGL: 2 };
+            },
+            getParameter(key) {
+              if (type === 'webgl' && key === 2) throw Error('device lost');
+              return key === 1 ? 'wrong vendor' : 'wrong renderer';
+            }
+          };
+        }
+      }) });
+    `, scope);
+    for (const partial of [false, true]) {
+      scope.partial = partial;
+      const live = await vm.runInContext(LIVE_PROBE_EXPRESSION, scope);
+      assert.equal(live.probeError, undefined);
+      assert.equal(live.userAgent, fp.userAgent);
+      assert.equal(live.webglContexts.webgl.webglProbeFailed, true);
+      assert.equal(live.webglContexts.webgl.webglContextPresent, partial);
+      assert.equal(live.webglContexts.webgl2.webglRenderer, 'wrong renderer');
+      const result = evaluateFingerprintDelivery(p, { ...fp, webgl: { ...fp.webgl, mode: 'noise', metaMode: 'noise' } }, live, { strict: true });
+      assert.ok(result.warnings.some(warning => warning.includes('读取异常')));
+      assert.ok(result.mismatches.some(m => m.field === (partial ? 'webgl2.webglRenderer' : 'webglRenderer')));
+      if (partial) assert.ok(result.mismatches.some(m => m.field === 'webglVendor'));
+    }
+    assert.deepEqual([...scope.released], ['webgl2', 'webgl2']);
   });
   await test('the production live probe reads network state and strict delivery rejects drift', async () => {
     const p = profile('probe-network', { network: { downlinkMax: 75 } }), fp = buildFingerprint(p);

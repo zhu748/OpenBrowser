@@ -17,7 +17,7 @@ const {
   launchPersonaBrowser, openPage, evaluate, startDualOriginServers, verifyIdentity,
 } = require('./native-gate-harness');
 
-const PAGE = `<!doctype html><script>globalThis.first=${entrySnapshotSource};</script>`;
+const PAGE = `<!doctype html><script>globalThis.first=${entrySnapshotSource};globalThis.first.fixtureId=crypto.randomUUID();</script>`;
 const SNAP = 'globalThis.first';
 let servers;
 
@@ -58,7 +58,7 @@ let servers;
     } else { response.setHeader('Content-Type', 'text/html'); response.end(PAGE); }
   });
   const originA = 'http://127.0.0.1:' + servers.a.address().port;
-  const originB = 'http://127.0.0.1:' + servers.b.address().port;
+  const originB = 'http://localhost:' + servers.b.address().port;
 
   const readFirst = async (page, timeoutMs = 9000, expression = SNAP) => {
     const deadline = Date.now() + timeoutMs;
@@ -72,39 +72,48 @@ let servers;
 
   const session = await launchPersonaBrowser(browser, persona);
   try {
-    // ---- 1. Reload ----
     let page = await openPage(session.port, originA + '/start');
-    let first = await readFirst(page);
-    assert.ok(first, 'initial load first read');
+    const firstAt = async (destination, previousId) => {
+      const deadline = performance.now() + 10000;
+      const check = `location.href === ${JSON.stringify(destination)} && document.readyState === "complete"
+        && globalThis.first?.fixtureId && globalThis.first.fixtureId !== ${JSON.stringify(previousId)} && globalThis.first`;
+      while (performance.now() < deadline) {
+        // A renderer swap may close the page socket. Only reconnect to this tab.
+        if (page.closed) page = await cdp.connect(page.webSocketUrl);
+        const result = await evaluate(page, check, 3000).catch(error => {
+          if (!page.closed && !/context.*destroyed|cannot find context|inspected target navigated/i.test(error.message)) throw error;
+          return null;
+        });
+        if (result) return result;
+        await delay(60);
+      }
+      assert.fail('no new document at ' + destination);
+    };
+    const navigate = async (url, action = 'location.href = ' + JSON.stringify(url), previousId) => {
+      await evaluate(page, action + '; true', 10000).catch(error => {
+        if (!page.closed && !/context.*destroyed|cannot find context|inspected target navigated/i.test(error.message)) throw error;
+      });
+      return firstAt(url, previousId);
+    };
+
+    // ---- 1. Reload ----
+    let first = await firstAt(originA + '/start');
     verifyIdentity(first, fp, 'initial');
-    await evaluate(page, `location.reload(); true`, 10000).catch(() => {});
-    await delay(900);
-    // reload may invalidate the socket; reopen if needed
-    try { await page.command('Runtime.evaluate', { expression: '1' }); } catch (_) { page = await openPage(session.port); }
-    first = await readFirst(page);
-    assert.ok(first, 'reload first read');
+    first = await navigate(originA + '/start', 'location.reload()', first.fixtureId);
     verifyIdentity(first, fp, 'reload');
     console.log('PASS nav reload keeps persona');
 
     // ---- 2. Cross-site navigation (A -> B) ----
-    await evaluate(page, `location.href = '${originB}/cross'; true`, 10000).catch(() => {});
-    await delay(900);
-    try { await page.command('Runtime.evaluate', { expression: '1' }); } catch (_) { page = await openPage(session.port); }
-    first = await readFirst(page);
-    assert.ok(first, 'cross-site first read');
+    first = await navigate(originB + '/cross');
     verifyIdentity(first, fp, 'cross-site');
     console.log('PASS nav cross-site keeps persona');
 
-    // ---- 3. Back (bfcache / history) ----
-    await evaluate(page, `history.back(); true`, 10000).catch(() => {});
-    await delay(900);
-    try { await page.command('Runtime.evaluate', { expression: '1' }); } catch (_) { page = await openPage(session.port); }
-    first = await readFirst(page);
-    // bfcache restores the OLD document; the persona snapshot it recorded at
-    // load time must still be the persona (it was captured pre-patch-free).
-    assert.ok(first, 'back first read');
-    verifyIdentity(first, fp, 'back');
-    console.log('PASS nav history back keeps persona');
+    // ---- 3. History may restore the original document from BFCache. ----
+    for (const [action, url] of [['back', originA + '/start'], ['forward', originB + '/cross'], ['back', originA + '/start']]) {
+      first = await navigate(url, 'history.' + action + '()');
+      verifyIdentity(first, fp, action);
+    }
+    console.log('PASS nav history back and forward keep persona');
 
     // ---- 4. document.open on an existing document ----
     first = await evaluate(page, `(async () => {
@@ -186,11 +195,7 @@ let servers;
 
     // ---- 5. Window reuse: same tab, multiple navigations ----
     for (const path of ['/w1', '/w2', '/w3']) {
-      await evaluate(page, `location.href = '${originA}${path}'; true`, 10000).catch(() => {});
-      await delay(700);
-      try { await page.command('Runtime.evaluate', { expression: '1' }); } catch (_) { page = await openPage(session.port); }
-      first = await readFirst(page);
-      assert.ok(first, 'window reuse ' + path);
+      first = await navigate(originA + path);
       verifyIdentity(first, fp, 'reuse-' + path);
     }
     console.log('PASS nav window reuse keeps persona across navigations');
@@ -199,40 +204,44 @@ let servers;
     // NOTE: registering from an inline load-time script races the engine's
     // SW-target pause (ready stalls). Registering after load — the flow the
     // baseline gate and real controlled pages use — is the covered path.
-    await evaluate(page, `location.href = '${originA}/sw-host'; true`, 10000).catch(() => {});
-    await delay(900);
-    try { await page.command('Runtime.evaluate', { expression: '1' }); } catch (_) { page = await openPage(session.port); }
-    first = await readFirst(page);
-    assert.ok(first, 'sw-host first read');
+    first = await navigate(originA + '/sw-host');
     verifyIdentity(first, fp, 'sw-host');
-    const withTimeout = (p, ms, tag) => Promise.race([p, new Promise((_r, rej) => setTimeout(() => rej(new Error(tag + ' timed out after ' + ms + 'ms')), ms))]);
-    console.log('[sw] step 1: register + ready probe');
-    const sw1 = await withTimeout(evaluate(page, `(async () => {
-      const reg = await navigator.serviceWorker.register('/sw.js');
-      const ready = await navigator.serviceWorker.ready;
-      const ch = new MessageChannel();
-      const p = new Promise((res) => { ch.port1.onmessage = (e) => res(e.data); setTimeout(() => res({ timeout: true }), 6000); });
-      ready.active.postMessage('v', [ch.port2]);
-      return await p;
-    })()`, 20000), 22000, 'sw-first');
-    assert.ok(sw1 && sw1.platform === fp.platform, 'SW first registration serves persona platform: ' + JSON.stringify(sw1));
-    // Update the SW script and re-register: the new version must still be persona.
-    console.log('[sw] step 2: update probe');
-    swVersion = 2;
-    const sw2 = await withTimeout(evaluate(page, `(async () => {
-      const reg = await navigator.serviceWorker.register('/sw.js');
-      await new Promise((res) => setTimeout(res, 1500));
-      const active = reg.active || reg.waiting || reg.installing;
-      const ch = new MessageChannel();
-      const p = new Promise((res) => { ch.port1.onmessage = (e) => res(e.data); setTimeout(() => res({ timeout: true }), 6000); });
-      (active || reg.active).postMessage('v', [ch.port2]);
-      return await p;
-    })()`, 25000), 27000, 'sw-update');
-    assert.ok(sw2 && sw2.platform === fp.platform, 'SW update serves persona platform: ' + JSON.stringify(sw2));
+    // Ask the active version to reply. Re-registering a script does not
+    // guarantee activation and an old worker can still serve messages.
+    const workerReply = async update => {
+      let registration, previous;
+      if (update) {
+        registration = await navigator.serviceWorker.getRegistration();
+        previous = registration.active;
+        await registration.update();
+      } else {
+        await navigator.serviceWorker.register('/sw.js');
+        registration = await navigator.serviceWorker.ready;
+      }
+      const deadline = performance.now() + 10000;
+      while (!registration.active || registration.active === previous || registration.active.state !== 'activated') {
+        if (performance.now() >= deadline) throw new Error('Service Worker activation timed out');
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      const channel = new MessageChannel();
+      try {
+        return await new Promise((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error('Service Worker reply timed out')), 6000);
+          channel.port1.onmessage = event => { clearTimeout(timer); resolve(event.data); };
+          registration.active.postMessage('v', [channel.port2]);
+        });
+      } finally { channel.port1.close(); }
+    };
+    for (const version of [1, 2]) {
+      swVersion = version;
+      const reply = await evaluate(page, `(${workerReply})(${version > 1})`, 25000);
+      assert.equal(reply.v, version, 'the active Service Worker must serve the requested version');
+      assert.equal(reply.platform, fp.platform, 'Service Worker platform v' + version);
+    }
     console.log('PASS nav Service Worker register + update keep persona');
     await evaluate(page, `navigator.serviceWorker.getRegistrations().then(rs => Promise.all(rs.map(r => r.unregister()))).then(() => true)`, 10000).catch(() => {});
   } finally {
-    await session.close().catch(() => {});
+    await session.close();
   }
 
   // ---- 7. Browser restart: same rules hold ----
@@ -245,7 +254,7 @@ let servers;
       verifyIdentity(first, fp, 'restart');
       console.log('PASS nav browser restart keeps persona');
     } finally {
-      await session2.close().catch(() => {});
+      await session2.close();
     }
   }
 

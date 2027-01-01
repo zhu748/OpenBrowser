@@ -1,7 +1,7 @@
 {
   "metadata": {
     "note": "Subsets preserve the advance widths and kern pairs of the source fonts.",
-    "totalBytes": 5734268,
+    "totalBytes": 5734196,
     "unicodes": "U+0020-007E,U+00A0-00FF,U+2013-2014,U+2018-201D,U+2022,U+2026,U+20AC,U+2122,U+E700-U+E800"
   },
   "platforms": {
@@ -252,7 +252,7 @@
         "postscriptName": "Baskerville"
       },
       "Big Caslon": {
-        "bytes": 24796,
+        "bytes": 24720,
         "exact": true,
         "family": "Big Caslon",
         "file": "big-caslon.woff2",
@@ -869,6 +869,7 @@
       },
       "Marlett": {
         "bytes": 2200,
+        "emptySubset": true,
         "file": "marlett.woff2"
       },
       "Microsoft Himalaya": {
@@ -904,7 +905,7 @@
         "file": "mingliu-extb.woff2"
       },
       "Mongolian Baiti": {
-        "bytes": 25260,
+        "bytes": 25264,
         "file": "mongolian-baiti.woff2"
       },
       "Myanmar Text": {
@@ -966,6 +967,7 @@
       },
       "Symbol": {
         "bytes": 3564,
+        "emptySubset": true,
         "file": "symbol.woff2"
       },
       "Tahoma": {
@@ -986,10 +988,12 @@
       },
       "Webdings": {
         "bytes": 2208,
+        "emptySubset": true,
         "file": "webdings.woff2"
       },
       "Wingdings": {
         "bytes": 3152,
+        "emptySubset": true,
         "file": "wingdings.woff2"
       },
       "Yu Gothic": {

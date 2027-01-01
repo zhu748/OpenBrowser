@@ -10,7 +10,7 @@
  * supplied by the host; user-agent and url-access-policy own the pure parsing.
  */
 
-const { runCancellable } = require('../network/cdp-operation');
+const { runCancellable, matchesFailedLoad } = require('../network/cdp-operation');
 const { buildUaProfile, cdpUserAgentOverride, buildAcceptLanguageHeader } = require('./user-agent');
 const { compileUrlAccessPolicy, blockedPageHtml } = require('./url-access-policy');
 const { NETWORK_INFO_FIELDS } = require('./fingerprint/delivery-probe');
@@ -194,6 +194,18 @@ class RequestHeaderRewriter {
     }
   }
 
+  cleanupFailedRequest(event) {
+    for (const [key, state] of this.operations) {
+      if (!matchesFailedLoad(state, event)) continue;
+      this.operations.delete(key);
+      this.inFlight.delete(key);
+      const requests = this.inFlightBySession.get(state.sessionId);
+      requests?.delete(key);
+      if (requests?.size === 0) this.inFlightBySession.delete(state.sessionId);
+      state.abort();
+    }
+  }
+
   destroy() {
     this.destroyed = true;
     for (const operation of this.operations.values()) operation.abort();
@@ -210,7 +222,9 @@ class RequestHeaderRewriter {
     const key = JSON.stringify([sessionId || '', requestId]);
     // Duplicate notifications must never resume a pending request with raw headers.
     if (this.inFlight.has(key)) return this.operations.get(key)?.promise;
-    const operation = new AbortController();
+    const operation = Object.assign(new AbortController(), {
+      sessionId, networkId: event.params.networkId, resourceType: event.params.resourceType,
+    });
     this.operations.set(key, operation);
     this.inFlight.add(key);
     if (sessionId) {
@@ -504,6 +518,19 @@ function extractPrimaryLanguage(val) {
   return first.toLowerCase().replace(/_/g, '-');
 }
 
+// Regional formatting can include an implicit script (zh-CN / zh-Hans-CN).
+// A bare language does not request any particular region.
+function matchesRegionalLocale(primary, observed) {
+  if (typeof observed !== 'string' || !observed || observed.length > 128) return false;
+  if (primary === observed.toLowerCase()) return true;
+  try {
+    const desired = new Intl.Locale(primary);
+    const actual = new Intl.Locale(observed);
+    if (desired.language !== actual.language || (desired.region && desired.region !== actual.region)) return false;
+    return (!desired.script && !desired.region) || desired.maximize().script === actual.maximize().script;
+  } catch (_) { return false; }
+}
+
 function backgroundNetworkFlagsForProfile(profile) {
   const flags = [
     '--disable-component-update',
@@ -661,8 +688,11 @@ function evaluateFingerprintDelivery(profile = {}, fingerprint = {}, liveProbe =
   const checkWebglMetadata = options.strict
     ? !['real', 'off'].includes(webglMetaMode)
     : !['real', 'off'].includes(webglMode) && !['real', 'off'].includes(webglMetaMode);
-  const webglContexts = options.strict && liveProbe.webglContexts
-    ? Object.entries(liveProbe.webglContexts).filter(([, context]) => context.webglContextPresent) : [];
+  const probedContexts = options.strict && liveProbe.webglContexts ? Object.entries(liveProbe.webglContexts) : [];
+  for (const [type, context] of probedContexts) {
+    if (context?.webglProbeFailed) warnings.push(`${type} 读取异常，仅校验已获取的图形信息`);
+  }
+  const webglContexts = probedContexts.filter(([, context]) => context?.webglContextPresent);
 
   if (options.strict && webglMode === 'blocked') {
     if (liveProbe.webglContextPresent === true || webglContexts.length) mismatches.push({
@@ -700,6 +730,7 @@ function evaluateFingerprintDelivery(profile = {}, fingerprint = {}, liveProbe =
         }
         if (options.strict && liveProbe.webglUnmasked === true) {
           for (const [field, expected, actual] of [['webglRenderer', expectedRenderer, liveRenderer], ['webglVendor', expectedVendor, liveVendor]]) {
+            if (liveProbe.webglProbeFailed && actual == null) continue;
             if (expected && expected !== actual) mismatches.push({ field, expected, actual, message: `${field} 未按配置交付` });
           }
         }
@@ -714,6 +745,7 @@ function evaluateFingerprintDelivery(profile = {}, fingerprint = {}, liveProbe =
           continue;
         }
         for (const [key, expected] of [['webglRenderer', expectedRenderer], ['webglVendor', expectedVendor]]) {
+          if (context.webglProbeFailed && context[key] == null) continue;
           if (expected && context[key] !== expected) mismatches.push({
             field: `${type}.${key}`, expected, actual: context[key], message: `${type} ${key} 未按配置交付`,
           });
@@ -734,6 +766,12 @@ function evaluateFingerprintDelivery(profile = {}, fingerprint = {}, liveProbe =
   if (options.strict || !isSystemLanguage) {
     const expectedLang = extractPrimaryLanguage(fingerprint?.languages || profile?.language);
     const liveLang = extractPrimaryLanguage(liveProbe.languages || liveProbe.language);
+    if (!isSystemLanguage && expectedLang) {
+      const measured = ['dateLocale', 'numberLocale'].filter(key => Object.hasOwn(liveProbe, key));
+      if (measured.some(key => !matchesRegionalLocale(expectedLang, liveProbe[key]))) {
+        warnings.push('日期或数字的区域格式与首选语言不一致或无法读取');
+      }
+    }
 
     if (expectedLang && (liveLang || options.strict)) {
       if (expectedLang !== liveLang) {

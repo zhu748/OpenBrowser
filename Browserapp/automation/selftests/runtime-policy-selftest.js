@@ -140,8 +140,9 @@ function realm() {
     await assert.rejects(applyTargetRuntimePolicy(options), /policy failed/);
     await Promise.all([applyTargetRuntimePolicy(options), applyTargetRuntimePolicy(options)]);
     assert.equal(calls.filter((x) => x === 'Network.setBlockedURLs').length, 2);
-    assert.equal(calls.filter((x) => x === 'Page.addScriptToEvaluateOnNewDocument').length, 2);
-    assert.equal(calls.filter((x) => x === 'Page.removeScriptToEvaluateOnNewDocument').length, 1);
+    assert.equal(calls.filter((x) => x === 'Runtime.evaluate').length, 2);
+    assert.equal(calls.filter((x) => x === 'Page.addScriptToEvaluateOnNewDocument').length, 1);
+    assert.equal(calls.filter((x) => x === 'Page.removeScriptToEvaluateOnNewDocument').length, 0);
   });
   await test('reverting settings repairs a video or live-port policy whose acknowledgement was lost', async () => {
     const owner = {}, urls = [], calls = [];
@@ -171,14 +172,16 @@ function realm() {
     assert.equal(calls.length, requested, 'a confirmed unchanged policy does no protocol work');
   });
   await test('an unconfirmed port-policy registration is never repeated on the same target', async () => {
-    for (const timeout of [true, false]) {
+    for (const failure of ['timeout', 'structured-timeout', 'renderer-crash', 'missing-id']) {
       const owner = {};
       let registered = 0;
       const options = { owner, targetId: 'uncertain', profile: profile({ portScanProtect: true }), waiting: true,
         async invoke(method) {
           if (method === 'Page.addScriptToEvaluateOnNewDocument') {
             registered++;
-            if (timeout) throw Error('CDP timeout: ' + method);
+            if (failure === 'timeout') throw Error('CDP timeout: ' + method);
+            if (failure === 'structured-timeout') throw Object.assign(Error('deadline'), { code: 'CDP_COMMAND_TIMEOUT', method });
+            if (failure === 'renderer-crash') throw Object.assign(Error('crashed'), { code: 'FINGERPRINT_RENDERER_CRASHED' });
           }
           return {};
         },
@@ -188,6 +191,44 @@ function realm() {
       assert.equal(registered, 1);
     }
   });
+  for (const listed of [true, false]) {
+    await test('watch keeps a paused page policy alive during setup, listed=' + listed, async () => {
+      const launched = profile({}, { blockVideo: true });
+      const fingerprint = buildFingerprint(launched);
+      const pending = Promise.withResolvers(), entered = Promise.withResolvers();
+      const calls = [];
+      const connection = { command: async method => {
+        calls.push(method);
+        if (method === 'Network.setBlockedURLs') {
+          entered.resolve();
+          await pending.promise;
+        }
+        return {};
+      } };
+      const target = { targetId: 'attaching', type: 'page' };
+      const state = { ...target, ready: false, connection };
+      const owner = {
+        workerFingerprintConnection: connection,
+        fingerprintTargetSessions: new Map(),
+        fingerprintSessionStates: new Map([['paused', state]]),
+      };
+      const args = { owner, targetId: target.targetId, profile: launched, registrationOwner: connection,
+        registrationScope: 'paused', waiting: true, invoke: connection.command };
+      const setup = applyTargetRuntimePolicy(args);
+      try {
+        await entered.promise;
+        await applyRuntimeSettings.call({ networkInfo: new Map() }, 12345, launched, fingerprint, {
+          phase: 'watch-ensure', trackOn: owner, observedTabs: listed ? [{ id: target.targetId, url: 'about:blank' }] : [],
+        });
+        assert.ok(!owner.fpAppliedTargets.has(target.targetId));
+      } finally {
+        pending.resolve();
+        await setup;
+      }
+      await applyTargetRuntimePolicy(args);
+      assert.deepEqual(calls, ['Network.enable', 'Network.setBlockedURLs']);
+    });
+  }
   await test('iframe and all worker sessions receive policies without page registrations in workers', async () => {
     const oldTabs = cdp.tabs;
     const launched = profile({ portScanProtect: true }, { blockVideo: true });

@@ -29,10 +29,147 @@ async function main() {
     responseHeaders: [{ name: 'Content-Type', value: 'text/javascript' },
       { name: 'Content-Security-Policy', value: "connect-src 'none'" },
       { name: 'Access-Control-Allow-Origin', value: '*' }, { name: 'ETag', value: 'old' }], ...extra } });
+  {
+    const writer = new WorkerScriptPrefixer({ source: 'void 0;' });
+    const gate = Promise.withResolvers(), calls = [];
+    const connection = { command(method, { requestId }) {
+      calls.push([requestId, method]);
+      if (method === 'Fetch.getResponseBody') return { body: original };
+      if (method === 'Fetch.fulfillRequest') return gate.promise;
+      return {};
+    } };
+    const start = id => {
+      const request = { ...event(id, { networkId: id }), sessionId: id };
+      writer.track(request);
+      return writer.handlePaused(request, connection);
+    };
+    const active = Array.from({ length: writer.bodies.concurrency }, (_, i) => start('body-' + i));
+    const detached = start('detached'), failed = start('failed'), next = start('next');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(writer.bodies.waiting.size, 3, 'holds memory through the delivery acknowledgement');
+    assert.equal(calls.filter(([, method]) => method === 'Fetch.fulfillRequest').length, active.length);
+    writer.bodies.maxQueued = 3;
+    await assert.rejects(start('overflow'), { code: 'WORK_QUEUE_FULL' });
+    assert.deepEqual(calls.at(-1), ['overflow', 'Fetch.failRequest']);
+    writer.cleanupSession('detached');
+    writer.cleanupFailedRequest({ sessionId: 'failed', params: { requestId: 'failed' } });
+    await Promise.all([detached, failed]);
+    assert.equal(writer.bodies.waiting.size, 1);
+    assert.ok(calls.every(([id]) => !['detached', 'failed', 'next'].includes(id)));
+    gate.resolve({});
+    await Promise.all([...active, next]);
+    assert.deepEqual(calls.slice(-2), [['next', 'Fetch.getResponseBody'], ['next', 'Fetch.fulfillRequest']]);
+    assert.equal(writer.bodies.active + writer.bodies.waiting.size + writer.inFlight.size, 0);
+  }
+  {
+    const writer = new WorkerScriptPrefixer({ source: 'void 0;' });
+    const imageAccept = 'image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8';
+    const speculative = (id, headers) => ({ params: { requestId: id, resourceType: 'Other',
+      request: { url: 'https://example.invalid/favicon.ico', headers } } });
+    const worker = speculative('worker', { Accept: '*/*' });
+    writer.track(worker);
+    for (let i = 0; i < 1000; i++) writer.track(speculative('icon' + i, { Accept: imageAccept }));
+    writer.track(speculative('image', { 'sec-fetch-dest': 'image' }));
+    assert.equal(writer.requestStage.size, 1, 'closed tabs cannot flood Worker tracking with icon requests');
+    assert.equal(writer.hasTracked(worker), true, 'the URL alone never classifies a Worker');
+    writer.track(speculative('explicit', { 'Sec-Fetch-Dest': 'worker', Accept: imageAccept }));
+    writer.track(speculative('unspecified', {}));
+    assert.equal(writer.requestStage.size, 3);
+    writer.destroy();
+  }
+  {
+    const writer = new WorkerScriptPrefixer({ source: 'void 0;' });
+    const calls = [], reads = new Map(), opening = Promise.withResolvers();
+    const pendingFailure = Promise.withResolvers();
+    const connection = { async command(method, params, options) {
+      const id = params.requestId || params.handle;
+      calls.push([id, method]);
+      if (method === 'Fetch.takeResponseBodyAsStream') {
+        if (id === 'opening') return opening.promise;
+        if (id === 'network') return pendingFailure.promise;
+        return { stream: id };
+      }
+      if (method === 'IO.read') {
+        assert.equal(options.trackTimeouts, false);
+        if (id === 'empty') return { data: '', eof: false };
+        if (id === 'invalid') return { eof: true };
+        reads.set(id, options.signal);
+        return new Promise(() => {});
+      }
+      if (method === 'Fetch.getResponseBody') return { body: original };
+      return {};
+    } };
+    const pause = (id, type = 'worker', frameId = 'page-' + id) => {
+      const params = event(id, { networkId: 'target-' + id, frameId }).params;
+      writer.targetCreated({ type, targetId: params.networkId });
+      writer.track({ params });
+      return writer.handlePaused({ params }, connection);
+    };
+    const turn = () => new Promise(resolve => setImmediate(resolve));
+    const sent = id => calls.filter(([key]) => key === id).map(([, method]) => method);
+    const pending = ['a', 'b', 'c', 'd', 'e', 'f'].map(id => pause(id));
+    await turn();
+    assert.equal(writer.bodies.waiting.size, 2);
+    writer.targetDestroyed('unrelated');
+    writer.targetDestroyed('target-e');
+    writer.targetDestroyed('page-a');
+    writer.targetDestroyed('target-a');
+    await turn();
+    assert.equal(reads.get('a').aborted, true);
+    assert.equal(reads.get('b').aborted, false);
+    assert.equal(reads.get('f').aborted, false, 'a healthy queued Worker takes the released slot');
+    assert.deepEqual(sent('e'), ['Fetch.failRequest']);
+    assert.deepEqual(sent('a'), ['Fetch.takeResponseBodyAsStream', 'IO.read', 'IO.close', 'Fetch.failRequest']);
+    for (const id of ['b', 'c', 'd', 'f']) writer.targetDestroyed('target-' + id);
+    await Promise.all(pending);
+    assert.equal(writer.bodies.active, 0);
+    assert.equal(writer.bodies.waiting.size, 0);
+    const racing = pause('opening');
+    await turn();
+    writer.targetDestroyed('target-opening');
+    opening.resolve({ stream: 'opening' });
+    await racing;
+    assert.deepEqual(sent('opening'), ['Fetch.takeResponseBodyAsStream', 'IO.close', 'Fetch.failRequest']);
+    const failed = pause('network');
+    await turn();
+    writer.cleanupFailedRequest({ params: { requestId: 'target-network' } });
+    pendingFailure.resolve({ stream: 'network' });
+    await failed;
+    assert.deepEqual(sent('network'), ['Fetch.takeResponseBodyAsStream', 'IO.close'],
+      'a late handle is still closed on the live browser connection');
+    const reading = pause('reading');
+    await turn();
+    writer.cleanupFailedRequest({ params: { requestId: 'target-reading' } });
+    await reading;
+    assert.deepEqual(sent('reading'), ['Fetch.takeResponseBodyAsStream', 'IO.read', 'IO.close']);
+    await assert.rejects(pause('empty'), /did not advance/);
+    assert.deepEqual(sent('empty'), ['Fetch.takeResponseBodyAsStream', 'IO.read', 'IO.read', 'IO.read', 'IO.close', 'Fetch.failRequest']);
+    await assert.rejects(pause('invalid'), /Missing response stream data/);
+    assert.deepEqual(sent('invalid'), ['Fetch.takeResponseBodyAsStream', 'IO.read', 'IO.close', 'Fetch.failRequest']);
+    writer.targetCreated({ type: 'worker', targetId: 'no-response' });
+    const lost = { params: event('lost', { networkId: 'no-response' }).params };
+    writer.track(lost);
+    writer.targetDestroyed('no-response');
+    assert.equal(writer.hasTracked(lost), false);
+    for (const type of ['shared_worker', 'service_worker']) {
+      const live = pause(type, type, 'former-tab');
+      writer.targetDestroyed('former-tab');
+      await live;
+      assert.deepEqual(sent(type), ['Fetch.getResponseBody', 'Fetch.fulfillRequest']);
+    }
+    assert.equal(writer.inFlight.size, 0);
+    assert.equal(writer.requestStage.size, 0);
+    for (let i = 0; i < 1024; i++) writer.targetCreated({ type: 'worker', targetId: 'worker-' + i });
+    assert.equal(writer.dedicated.size, 512);
+    writer.destroy();
+    assert.equal(writer.dedicated.size, 0);
+  }
   const prefixer = new WorkerScriptPrefixer({ source: 'globalThis.installed=true;' });
   const calls = [];
   let release;
-  const connection = { command: async (method, params) => {
+  const connection = { command: async (method, params, options) => {
+    assert.equal(options.trackTimeouts, method !== 'Fetch.getResponseBody');
+    if (method === 'Fetch.getResponseBody') assert.equal(options.maxBodyBytes, MAX_WORKER_BYTES);
     calls.push({ method, params });
     if (method === 'Fetch.getResponseBody') return new Promise((resolve) => { release = () => resolve({ body: original }); });
     return {};
@@ -108,7 +245,7 @@ async function main() {
   prefixer.cleanupFailedRequest({ sessionId: 's', params: { requestId: 'network-1' } });
   assert.equal(prefixer.hasTracked(rejected), false, 'network failure releases speculative request tracking');
   prefixer.destroy();
-  assert.equal(prefixer.requestStage.size + prefixer.inFlight.size + prefixer.fulfilledUrls.size, 0);
+  assert.equal(prefixer.requestStage.size + prefixer.inFlight.size + prefixer.bodies.waiting.size + prefixer.bodies.active, 0);
   console.log('PASS network worker directives, native syntax errors, security headers, duplicate events, detach and failure cleanup');
 }
 main().catch((error) => { console.error(error); process.exitCode = 1; });

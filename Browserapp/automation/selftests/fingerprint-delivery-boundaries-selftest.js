@@ -8,6 +8,7 @@ const vm = require('node:vm');
 const Module = require('node:module');
 const { EventEmitter } = require('node:events');
 const cdp = require('../../cdp');
+const { FrameLoads } = require('../../network/cdp-operation');
 const runtime = require('../../engine/runtime-settings');
 const injection = require('../../engine/fingerprint-injection');
 const lifecycle = require('../../engine/lifecycle-cleanup');
@@ -20,6 +21,7 @@ const { buildFingerprint } = require('../fingerprint');
 const { RequestHeaderRewriter, evaluateFingerprintDelivery, normalizePlatformFamily, detectUaPlatform, normalizeTimezone } = require('../request-header-rewriter');
 const { PersistentConnection } = require('../../network/cdp-connection');
 const { ImageSizeFilter } = require('../image-size-filter');
+const { CssFontResponseRewriter } = require('../css-font-response-rewrite');
 const { LIVE_PROBE_EXPRESSION } = require('../fingerprint-debug-log');
 const { BidiConnection } = require('../../network/bidi-connection');
 
@@ -275,6 +277,459 @@ async function startupHarness(fault) {
       assert.equal(connection.pending.size, 0);
     } finally { rewriter.destroy(); connection.close(); }
   });
+  await test('failed loads cancel Fetch work but still dispose a late image handle in its own session', async () => {
+    const calls = [];
+    const connection = new PersistentConnection('ws://test', { socket: {
+      send(payload) { calls.push(JSON.parse(payload)); }, close() {},
+    } });
+    const failed = { method: 'Network.loadingFailed', sessionId: 'page', params: { requestId: 'load', type: 'Document' } };
+    const make = (sessionId, resourceType, response) => ({
+      ...paused(), sessionId, params: { ...paused().params, requestId: 'fetch-' + resourceType, networkId: 'load', resourceType,
+        ...(response ? { responseStatusCode: 200 } : {}) },
+    });
+    const headers = new RequestHeaderRewriter({ profile, fingerprint: fp });
+    const css = new CssFontResponseRewriter();
+    const filter = new ImageSizeFilter({ limit: 16 });
+    const owners = [headers, css, filter];
+    try {
+      const pending = [
+        headers.handleEvent(make(undefined, 'Document', false), connection),
+        headers.handleEvent(make(undefined, 'Script', false), connection),
+        headers.handleEvent(make('another', 'Document', false), connection),
+        css.handleEvent(make('page', 'Document', true), connection),
+        filter.handlePaused(make('images', 'Image', true), connection),
+      ];
+      await turn();
+      for (const owner of owners) owner.cleanupFailedRequest({ ...failed, params: { requestId: 'other' } });
+      assert.equal(connection.pending.size, 5);
+      for (const owner of owners) owner.cleanupFailedRequest(failed);
+      assert.equal(connection.pending.size, 3);
+      assert.equal(headers.operations.size, 2);
+      assert.equal(css.operations.size, 0);
+      filter.cleanupFailedRequest({ ...failed, sessionId: 'images', params: { requestId: 'load', type: 'Image' } });
+      assert.equal(filter.queue.size + filter.operations.size, 0);
+      const open = calls.find(c => c.method === 'Fetch.takeResponseBodyAsStream');
+      const reply = (id, result) => connection.handleMessage({ data: JSON.stringify({ id, result, sessionId: 'images' }) });
+      reply(open.id, { stream: 'delayed' });
+      await turn();
+      assert.deepEqual(calls.slice(5).map(c => [c.sessionId, c.method, c.params]), [
+        ['images', 'IO.close', { handle: 'delayed' }],
+      ], 'the failed request owns no reads or retries, only stream disposal');
+      reply(calls[5].id, {});
+      await turn();
+      assert.equal(filter.reading, 0);
+      assert.equal(connection.pending.size, 2);
+      for (const owner of owners) owner.destroy();
+      await Promise.all(pending);
+      assert.equal(connection.pending.size, 0);
+      assert.equal(calls.length, 6, 'no retries on cancelled requests');
+    } finally { for (const owner of owners) owner.destroy(); connection.close(); }
+  });
+  await test('cancelled image opens can yield capacity to a live tab without unbounded handoffs', async () => {
+    // The full limit leaves exactly one decoded body slot.
+    const filter = new ImageSizeFilter({ limit: 8 * 1024 * 1024 });
+    const calls = [], opens = new Map(), closed = [], reads = [];
+    const connection = { command(method, params, { sessionId }) {
+      const id = params.requestId || params.handle;
+      assert.equal(id, sessionId);
+      calls.push([id, method, params.errorReason]);
+      if (method === 'Fetch.takeResponseBodyAsStream') {
+        const gate = deferred();
+        opens.set(id, gate);
+        return gate.promise;
+      }
+      if (method === 'IO.read') { reads.push(id); return { data: 'ok', eof: true }; }
+      if (method === 'IO.close') closed.push(id);
+      return {};
+    } };
+    const start = id => filter.handlePaused({ sessionId: id, params: {
+      requestId: id, frameId: 'frame', networkId: 'load', responseStatusCode: 200,
+    } }, connection);
+    const tasks = [start('failed'), start('removed'), start('live')];
+    try {
+      await turn();
+      assert.deepEqual([...opens.keys()], ['failed']);
+      filter.cleanupFailedRequest({ sessionId: 'failed', params: { requestId: 'load' } });
+      await turn();
+      assert.deepEqual([...opens.keys()], ['failed', 'removed'], 'cancelled open must yield before it returns a handle');
+      filter.observe({ method: 'Page.frameDetached', sessionId: 'removed', params: { frameId: 'frame', reason: 'remove' } });
+      await turn();
+      assert.equal(filter.reading, 2);
+      assert.equal(filter.queue.size, 1, 'limit unfinished handoffs to one extra slot');
+      opens.get('failed').resolve({ stream: 'failed' });
+      await turn();
+      assert.deepEqual([...opens.keys()], ['failed', 'removed', 'live']);
+      opens.get('live').resolve({ stream: 'live' });
+      await tasks[2];
+      assert.deepEqual(reads, ['live']);
+      assert.deepEqual(closed, ['failed', 'live']);
+      opens.get('removed').resolve({ stream: 'removed' });
+      await Promise.all(tasks);
+      assert.deepEqual(reads, ['live']);
+      assert.deepEqual(closed, ['failed', 'live', 'removed']);
+      assert.deepEqual(calls.filter(([, m]) => m === 'Fetch.failRequest'), [['removed', 'Fetch.failRequest', 'Aborted']]);
+      assert.equal(filter.reading + filter.queue.size + filter.operations.size, 0);
+    } finally { filter.destroy(); await Promise.allSettled(tasks); }
+  });
+  await test('lost image handles do not disconnect healthy tabs and detach cancels a pending handoff', async () => {
+    const calls = [], errors = [];
+    const connection = new PersistentConnection('ws://test', { socket: {
+      send(payload) { calls.push(JSON.parse(payload)); }, close() {},
+    } });
+    const filter = new ImageSizeFilter({ limit: 1024, onError: e => errors.push(e) });
+    const tasks = [];
+    try {
+      for (const id of ['a', 'b', 'c', 'd']) {
+        tasks.push(filter.handlePaused({ sessionId: id, params: {
+          requestId: 'fetch', networkId: 'image', responseStatusCode: 200,
+        } }, connection));
+      }
+      await turn();
+      assert.equal(filter.reading, 4);
+      for (const { id, sessionId } of calls.slice()) {
+        filter.cleanupFailedRequest({ sessionId, params: { requestId: 'image' } });
+        if (sessionId === 'd') filter.cleanupSession(sessionId);
+        else connection.expireCommand(id);
+      }
+      await turn();
+      assert.equal(connection.closed, false);
+      assert.equal(connection.pending.size + filter.operations.size + filter.reading, 0);
+      assert.deepEqual(errors, []);
+      assert.deepEqual(calls.map(c => c.method), Array(4).fill('Fetch.takeResponseBodyAsStream'));
+    } finally {
+      filter.destroy();
+      connection.close();
+      await Promise.all(tasks);
+    }
+  });
+  await test('stylesheet retirement matches the old frame, loader and session without cancelling a new document', async () => {
+    const writer = new CssFontResponseRewriter();
+    const calls = [], signals = new Map();
+    const connection = { command(method, params, options) {
+      calls.push([method, params.requestId]);
+      if (method === 'Fetch.getResponseBody') {
+        signals.set(params.requestId, options.signal);
+        return new Promise(() => {});
+      }
+      if (method === 'Fetch.failRequest') {
+        assert.equal(params.errorReason, 'Aborted');
+        assert.equal(options.trackTimeouts, false);
+      }
+      return {};
+    } };
+    const begin = (id, sessionId, frameId, loaderId, resourceType = 'Stylesheet') => {
+      writer.handleEvent({ method: 'Network.requestWillBeSent', sessionId, params: {
+        requestId: id, type: resourceType, frameId, loaderId,
+      } }, connection);
+      return () => writer.handleEvent({ method: 'Fetch.requestPaused', sessionId, params: {
+        requestId: id, networkId: id, frameId, resourceType, responseStatusCode: 200,
+      } }, connection);
+    };
+    const old = begin('old', 'a', 'main', 'before')();
+    const late = begin('late', 'a', 'main', 'before');
+    const live = [
+      begin('new', 'a', 'main', 'after')(), begin('other', 'b', 'main', 'before')(),
+      begin('child', 'a', 'child', 'before')(), begin('unidentified', 'a', 'main', '')(),
+      begin('document', 'a', 'main', 'before', 'Document')(),
+    ];
+    await turn();
+    const commit = { method: 'Page.frameNavigated', sessionId: 'a', params: { frame: { id: 'main', loaderId: 'after' } } };
+    writer.handleEvent(commit, connection);
+    writer.handleEvent(commit, connection);
+    await Promise.all([old, late()]);
+    assert.equal(signals.get('old').aborted, true);
+    assert.equal(signals.has('late'), false);
+    assert.deepEqual(calls.filter(([method]) => method === 'Fetch.failRequest').map(([, id]) => id).sort(), ['late', 'old']);
+    for (const id of ['new', 'other', 'child', 'unidentified', 'document']) assert.equal(signals.get(id).aborted, false, id);
+    assert.equal(writer.operations.size, 5);
+    writer.cleanupSession('a');
+    assert.equal(writer.operations.size, 1);
+    writer.destroy();
+    await Promise.all(live);
+    assert.equal(writer.stylesheetLoads.size, 0);
+  });
+  await test('early response pauses bind late loader ids without interrupting the new document', async () => {
+    const writer = new CssFontResponseRewriter();
+    const images = new ImageSizeFilter({ limit: 1024 });
+    const signals = new Map(), released = [], closed = [];
+    const connection = { command(method, params, options) {
+      if (method === 'Fetch.takeResponseBodyAsStream') return { stream: params.requestId };
+      if (method === 'Fetch.getResponseBody' || method === 'IO.read') {
+        signals.set(params.requestId || params.handle, options.signal);
+        return new Promise(() => {});
+      }
+      if (method === 'Fetch.failRequest') released.push([params.requestId, params.errorReason]);
+      if (method === 'IO.close') closed.push(params.handle);
+      return {};
+    } };
+    const start = (id, resourceType = 'Stylesheet') => {
+      const event = { method: 'Fetch.requestPaused', sessionId: 's', params: {
+        requestId: 'pause-' + id, networkId: id, frameId: 'f', resourceType, responseStatusCode: 200,
+      } };
+      return resourceType === 'Image' ? images.handlePaused(event, connection) : writer.handleEvent(event, connection);
+    };
+    const observe = event => { writer.handleEvent(event, connection); images.observe(event); };
+    const identify = (requestId, loaderId, type = 'Stylesheet', sessionId = 's', frameId = 'f') =>
+      observe({ method: 'Network.requestWillBeSent', sessionId, params: { requestId, frameId, loaderId, type } });
+    const old = start('old'), late = start('late'), live = start('live'), image = start('img', 'Image');
+    try {
+      await turn();
+      assert.equal(signals.size, 4);
+      identify('old', 'before');
+      identify('img', 'before', 'Image');
+      identify('live', 'before', 'Stylesheet', 'other');
+      observe({ method: 'Page.frameNavigated', sessionId: 's', params: { frame: { id: 'f', loaderId: 'current' } } });
+      assert.equal(signals.get('pause-old').aborted, true);
+      assert.equal(signals.get('pause-img').aborted, true);
+      assert.equal(signals.get('pause-late').aborted, false);
+      identify('late', 'before');
+      identify('live', 'current');
+      assert.equal(signals.get('pause-late').aborted, true);
+      assert.equal(signals.get('pause-live').aborted, false);
+      await Promise.all([old, late, image]);
+      assert.deepEqual(released.sort(), [['pause-img', 'Aborted'], ['pause-late', 'Aborted'], ['pause-old', 'Aborted']]);
+      assert.deepEqual(closed, ['pause-img']);
+      assert.equal(images.loads.size, 0);
+      writer.cleanupSession('other');
+      assert.equal(writer.stylesheetLoads.size, 0);
+    } finally {
+      writer.destroy();
+      images.destroy();
+      await Promise.all([old, late, live, image]);
+    }
+  });
+  await test('Fetch may name a parent while Network names the frame that owns the response', async () => {
+    const writer = new CssFontResponseRewriter(), images = new ImageSizeFilter({ limit: 64 });
+    const reads = new Map(), aborted = [], closed = [], jobs = [];
+    const connection = { command(method, params, options) {
+      if (method === 'Fetch.takeResponseBodyAsStream') return { stream: params.requestId };
+      if (method === 'Fetch.getResponseBody' || method === 'IO.read') {
+        reads.set(params.requestId || params.handle, options.signal);
+        return new Promise(() => {});
+      }
+      if (method === 'Fetch.failRequest') aborted.push(params.requestId);
+      if (method === 'IO.close') closed.push(params.handle);
+      return {};
+    } };
+    const emit = (method, params, sessionId = 's') => {
+      const event = { method, sessionId, params };
+      writer.handleEvent(event, connection);
+      images.observe(event);
+    };
+    const start = (id, type, frame = 'parent', networkId = id) => {
+      const event = { method: 'Fetch.requestPaused', sessionId: 's', params: {
+        requestId: id, resourceType: type, frameId: frame, networkId, responseStatusCode: 200,
+      } };
+      jobs.push(type === 'Image' ? images.handlePaused(event, connection) : writer.handleEvent(event, connection));
+    };
+    const identify = (id, frameId, type, loaderId = 'old') =>
+      emit('Network.requestWillBeSent', { type, requestId: id, frameId, loaderId });
+    const remove = frameId => emit('Page.frameDetached', { frameId, reason: 'remove' });
+    try {
+      emit('Page.frameAttached', { frameId: 'child', parentFrameId: 'parent' });
+      emit('Page.frameNavigated', { frame: { id: 'peer', parentId: 'parent', loaderId: 'old' } });
+      emit('Page.frameAttached', { frameId: 'unrelated', parentFrameId: 'parent' }, 'other-session');
+      identify('sheet', 'child', 'Stylesheet');
+      start('sheet', 'Stylesheet');
+      start('early', 'Image');
+      identify('sibling', 'peer', 'Image');
+      start('sibling', 'Image');
+      identify('unrelated', 'unrelated', 'Stylesheet');
+      start('unrelated', 'Stylesheet');
+      start('anonymous', 'Stylesheet', 'child', null);
+      start('next', 'Image');
+      await turn();
+      assert.equal(reads.size, 6);
+      remove('unrelated');
+      remove('child');
+      assert.equal(reads.get('sheet').aborted, true);
+      assert.equal(reads.get('anonymous').aborted, true);
+      assert.equal(reads.get('early').aborted, false, 'a parent id alone cannot select a child');
+      identify('early', 'child', 'Image');
+      assert.equal(reads.get('early').aborted, true);
+      assert.equal(reads.get('unrelated').aborted, false, 'never borrow another session’s frame tree');
+      assert.equal(reads.get('sibling').aborted, false);
+      emit('Page.frameNavigated', { frame: { id: 'peer', parentId: 'parent', loaderId: 'new' } });
+      identify('next', 'peer', 'Image', 'new');
+      assert.equal(reads.get('next').aborted, false);
+      assert.equal(reads.get('sibling').aborted, true);
+      await turn();
+      assert.deepEqual(aborted.sort(), ['anonymous', 'early', 'sheet', 'sibling']);
+      assert.deepEqual(closed.sort(), ['early', 'sibling']);
+    } finally {
+      writer.destroy();
+      images.destroy();
+      await Promise.all(jobs);
+    }
+  });
+  await test('parent relationships expire on removal, remain bounded and never cross sessions', () => {
+    const loads = new FrameLoads('Image'), operations = new Map();
+    const observe = (method, params, sessionId = 's') =>
+      loads.observe({ method, params, sessionId }, operations, () => assert.fail('no live load has expired'));
+    const attach = (frameId, sessionId) => observe('Page.frameAttached', { frameId, parentFrameId: 'top' }, sessionId);
+    for (let i = 0; i < 1400; i++) attach('child' + i);
+    assert.equal(loads.children.size, 1024);
+    loads.cleanupSession('s');
+    assert.equal(loads.children.size, 0);
+    attach('child', 'other');
+    attach('child', 's');
+    const load = loads.take({ sessionId: 's', params: { frameId: 'top', networkId: 'late' } }, 'fetch');
+    operations.set('fetch', { load });
+    observe('Page.frameDetached', { frameId: 'child', reason: 'remove' });
+    assert.equal(loads.children.size, 2, 'a late Network record may still name the departed child');
+    assert.equal(loads.retireTimer.hasRef(), false);
+    loads.sweep(performance.now() + 10000);
+    assert.equal(loads.children.size, 1);
+    assert.equal(loads.retireTimer, null);
+    observe('Network.requestWillBeSent', { type: 'Image', requestId: 'late', frameId: 'child', loaderId: 'old' });
+    assert.equal(load.frameId, 'top');
+    assert.equal(load.loaderId, undefined);
+    loads.cleanupSession('s');
+    assert.equal(loads.children.size, 1);
+    loads.clear();
+    assert.equal(loads.children.size + loads.size, 0);
+  });
+  await test('late traffic cannot recreate a permanent load for an explicitly removed child', () => {
+    const loads = new FrameLoads('Image'), operations = new Map(), aborted = [];
+    const observe = (method, params) =>
+      loads.observe({ method, params, sessionId: 's' }, operations, key => aborted.push(key));
+    const attach = () => observe('Page.frameAttached', { frameId: 'child', parentFrameId: 'top' });
+    const identify = requestId => observe('Network.requestWillBeSent',
+      { type: 'Image', requestId, frameId: 'child', loaderId: 'old' });
+    const take = (networkId, frameId = 'child') =>
+      loads.take({ sessionId: 's', params: { networkId, frameId } }, 'pause');
+    attach();
+    const load = take('early');
+    operations.set('pause', { load });
+    observe('Page.frameDetached', { frameId: 'child', reason: 'remove' });
+    assert.deepEqual(aborted, ['pause']);
+    loads.release(load);
+    operations.clear();
+    // Both the pause and a terminal notification can be missing by now.
+    identify('early');
+    identify('arrives-late');
+    assert.equal(take('arrives-late', 'top')?.ended, true);
+    assert.equal(take('no-start')?.ended, true);
+    assert.equal(take(null)?.ended, true);
+    attach();
+    const next = take('replacement');
+    assert.ok(!next.ended);
+    loads.sweep(performance.now() + 10000);
+    assert.equal(loads.size, 1);
+    assert.equal(loads.children.size, 1);
+    assert.equal(loads.retireTimer, null);
+    loads.release(next);
+    assert.equal(loads.size, 0);
+    loads.clear();
+  });
+  await test('unknown network ownership survives a commit or frame swap until an explicit removal', () => {
+    const loads = new FrameLoads('Stylesheet'), operations = new Map();
+    const state = { load: loads.take({ sessionId: 's', params: { frameId: 'f' } }, 'fetch') };
+    operations.set('fetch', state);
+    const ended = [];
+    const emit = (method, params, sessionId = 's') =>
+      loads.observe({ method, params, sessionId }, operations, key => ended.push(key));
+    emit('Page.frameNavigated', { frame: { id: 'f', loaderId: 'next' } });
+    emit('Page.frameDetached', { frameId: 'f', reason: 'swap' });
+    emit('Page.frameDetached', { frameId: 'f', reason: 'remove' }, 'other');
+    assert.deepEqual(ended, []);
+    emit('Page.frameDetached', { frameId: 'f', reason: 'remove' });
+    emit('Page.frameDetached', { frameId: 'f', reason: 'remove' });
+    assert.deepEqual(ended, ['fetch']);
+    assert.equal(loads.size, 0);
+    loads.cleanupSession('s');
+    assert.equal(loads.children.size, 1, 'retain the other session’s removal record');
+    assert.ok(loads.retireTimer);
+    loads.cleanupSession('other');
+    assert.equal(loads.retireTimer, null);
+    assert.equal(loads.children.size, 0);
+  });
+  await test('the last early response releases its metadata without losing a replacement', async () => {
+    const writer = new CssFontResponseRewriter();
+    const early = { method: 'Fetch.requestPaused', sessionId: 'page', params: {
+      requestId: 'pause', networkId: 'net', frameId: 'main', resourceType: 'Stylesheet', responseStatusCode: 200,
+    } };
+    const body = deferred();
+    const connection = { command: method => method === 'Fetch.getResponseBody' ? body.promise : {} };
+    const previous = writer.handleEvent(early, connection);
+    writer.cleanupSession('page');
+    const current = writer.handleEvent(early, connection);
+    try {
+      await previous;
+      assert.equal(writer.stylesheetLoads.size, 1);
+      assert.equal(writer.operations.size, 1);
+      body.resolve({ body: 'body { color: green }' });
+      await current;
+      assert.equal(writer.operations.size, 0);
+      assert.equal(writer.stylesheetLoads.size, 0);
+    } finally { writer.destroy(); }
+  });
+  await test('obsolete frame metadata expires without a network completion and cannot invalidate a reused id', async () => {
+    const images = new ImageSizeFilter({ limit: 1024 });
+    const start = (requestId, loaderId) => images.observe({ method: 'Network.requestWillBeSent', sessionId: 's',
+      params: { requestId, loaderId, frameId: 'f', type: 'Image' } });
+    start('missing', 'previous');
+    start('reused', 'previous');
+    start('live', 'current');
+    images.observe({ method: 'Page.frameNavigated', sessionId: 's', params: { frame: { id: 'f', loaderId: 'current' } } });
+    assert.equal(images.loads.size, 3, 'keep metadata for racing response pauses');
+    assert.equal(images.loads.retireTimer.hasRef(), false);
+    start('reused', 'current');
+    images.loads.sweep(performance.now() + 10_000);
+    assert.equal(images.loads.size, 2);
+    assert.equal(images.loads.retireTimer, null);
+    images.observe({ method: 'Page.frameDetached', sessionId: 's', params: { frameId: 'f' } });
+    assert.ok(images.loads.retireTimer);
+    images.cleanupSession('s');
+    assert.equal(images.loads.size, 0);
+    assert.equal(images.loads.retireTimer, null);
+    images.destroy();
+  });
+  await test('two extra small image reads stay within the byte budget and verify actual decoded size', async () => {
+    const filter = new ImageSizeFilter({ limit: 1024 });
+    const reads = new Map(), calls = [];
+    const connection = { command(method, params) {
+      const id = params.requestId || params.handle;
+      calls.push([method, id]);
+      if (method === 'Fetch.takeResponseBodyAsStream') return { stream: id };
+      if (method === 'IO.read') {
+        const gate = deferred();
+        reads.set(id, gate);
+        return gate.promise;
+      }
+      return {};
+    } };
+    const start = (id, headers = []) => filter.handlePaused({ sessionId: id, params: {
+      requestId: id, responseStatusCode: 200, responseHeaders: headers,
+    } }, connection);
+    const size = value => ({ name: 'Content-Length', value: String(value) });
+    const work = [1, 2, 3, 4].map(i => start('slow-' + i));
+    await turn();
+    work.push(start('encoded', [size(1500), { name: 'Content-Encoding', value: 'gzip' }]),
+      start('conflict', [size(15), size(16)]), start('chunked', [size(10), { name: 'Transfer-Encoding', value: 'chunked' }]));
+    const mismatch = start('mismatch', [size(8)]);
+    work.push(start('small', [size(1024)]), start('waiting', [size(100)]));
+    await turn();
+    assert.deepEqual([...reads.keys()].slice(4), ['mismatch', 'small']);
+    assert.equal(filter.reading, 6);
+    assert.equal(filter.queue.size, 4);
+    assert.equal(filter.smallQueue.size, 1);
+    assert.ok(!calls.some(([, id]) => id === 'encoded'));
+    reads.get('mismatch').resolve({ data: 'x'.repeat(1025), eof: true });
+    await mismatch;
+    await turn();
+    assert.ok(calls.some(([method, id]) => method === 'Fetch.failRequest' && id === 'mismatch'));
+    assert.ok(reads.has('waiting'));
+    filter.destroy();
+    await Promise.all(work);
+    await turn();
+    assert.equal(filter.reading, 0);
+    assert.equal(filter.smallQueue.size, 0);
+    for (const limit of [1400000, 1800000, 2 * 1024 * 1024, 8 * 1024 * 1024]) {
+      const bounded = new ImageSizeFilter({ limit });
+      assert.ok(bounded.totalSlots * limit <= 8 * 1024 * 1024);
+    }
+  });
   await test('a detached image read and queued work cannot delay or retire their replacements', async () => {
     const filter = new ImageSizeFilter({ limit: 8 });
     const event = paused();
@@ -307,19 +762,400 @@ async function startupHarness(fault) {
     assert.deepEqual(calls.slice(4), ['Fetch.fulfillRequest', 'IO.close']);
     assert.equal(filter.operations.size, 0);
   });
-  await test('overflow cannot start a second image stream while the first is busy', async () => {
-    const filter = new ImageSizeFilter({ limit: 8 });
-    let calls = 0;
-    const connection = { command() { calls++; return new Promise(() => {}); } };
-    const queued = Array.from({ length: 512 }, (_, i) => filter.handlePaused(paused(String(i)), connection));
-    await assert.rejects(filter.handlePaused(paused('overflow'), connection), /queue exceeds/);
+  await test('8 MiB images share a single read slot and overflow blocks only the excess', async () => {
+    const filter = new ImageSizeFilter({ limit: 8 * 1024 * 1024 });
+    const calls = [];
+    const connection = { command(method, params, options) {
+      calls.push({ method, params, options });
+      if (options.sessionId === 'overflow') return {};
+      return new Promise(() => {});
+    } };
+    const image = id => {
+      const event = paused(id);
+      event.params.responseStatusCode = 200;
+      return event;
+    };
+    const queued = Array.from({ length: 512 }, (_, i) => filter.handlePaused(image(String(i)), connection));
+    const extra = filter.handlePaused(image('overflow'), connection);
+    assert.equal(filter.handlePaused(image('overflow'), connection), extra);
+    await extra;
+    assert.equal(filter.operations.size, 512);
+    assert.deepEqual(calls.map(call => call.method), ['Fetch.failRequest', 'Fetch.takeResponseBodyAsStream']);
+    assert.deepEqual(calls[0].params, { requestId: 'same-id', errorReason: 'BlockedByClient' });
+    const pending = filter.handlePaused(image('detached'), connection);
+    filter.cleanupSession('detached');
+    await pending;
+    assert.ok(calls[2].options.signal.aborted);
     filter.cleanupSession('1');
-    queued.push(filter.handlePaused(paused('next'), connection));
+    queued.push(filter.handlePaused(image('next'), connection));
     await turn();
-    assert.equal(calls, 1);
+    assert.equal(calls.length, 3);
     filter.destroy();
     await Promise.all(queued);
     assert.equal(filter.operations.size, 0);
+    assert.equal(filter.queue.size, 0);
+  });
+  await test('slow images cannot hold redirects or smaller responses and failed loads close streams', async () => {
+    const filter = new ImageSizeFilter({ limit: 2 * 1024 * 1024 });
+    const calls = [], closed = [];
+    const image = (requestId, extra = {}) => ({ sessionId: 'p', params: {
+      requestId, networkId: requestId, responseStatusCode: 200, ...extra,
+    } });
+    const connection = { command(method, params, options) {
+      const id = params.requestId || params.handle;
+      calls.push([id, method]);
+      if (method === 'Fetch.takeResponseBodyAsStream') return { stream: id };
+      if (method === 'IO.read') return id === 'quick' ? { data: 'ok', eof: true } : new Promise(() => {});
+      if (method === 'IO.close') {
+        assert.ok(!options.signal?.aborted);
+        closed.push(id);
+      }
+      return {};
+    } };
+    const slow = [1, 2, 3, 4].map(id => filter.handlePaused(image(String(id)), connection));
+    await turn();
+    assert.equal(filter.reading, 4);
+    const quick = filter.handlePaused(image('quick'), connection);
+    const decisions = [
+      filter.handlePaused(image('redirect', { responseStatusCode: 302 }), connection),
+      filter.handlePaused(image('oversize', { responseHeaders: [{ name: 'Content-Length', value: '2500000' }] }), connection),
+    ];
+    await turn();
+    assert.deepEqual(calls.slice(-2), [['redirect', 'Fetch.continueRequest'], ['oversize', 'Fetch.failRequest']]);
+    assert.equal(filter.queue.size, 1);
+    filter.cleanupFailedRequest({ sessionId: 'p', params: { requestId: '1' } });
+    await turn();
+    assert.deepEqual(closed, ['1', 'quick']);
+    assert.equal(filter.reading, 3);
+    filter.destroy();
+    await Promise.all([...decisions, ...slow, quick]);
+    await turn();
+    assert.equal(filter.reading, 0);
+    assert.equal(filter.operations.size, 0);
+  });
+  await test('committed frame changes retire only the old document including queued and late images', async () => {
+    const filter = new ImageSizeFilter({ limit: 8 * 1024 * 1024 });
+    const calls = [], gates = new Map();
+    const connection = { command(method, params, options) {
+      const id = params.requestId || params.handle;
+      calls.push([id, method, params.errorReason]);
+      if (method === 'Fetch.takeResponseBodyAsStream') return { stream: id };
+      if (method === 'IO.read') {
+        const gate = deferred();
+        gates.set(id, gate);
+        return gate.promise;
+      }
+      if (method === 'Fetch.failRequest') {
+        assert.equal(options.trackTimeouts, false);
+        assert.equal(params.errorReason, 'Aborted');
+      }
+      return {};
+    } };
+    const request = (id, sessionId = 'a', frameId = 'frame', loaderId = 'old') => {
+      filter.observe({ method: 'Network.requestWillBeSent', sessionId,
+        params: { type: 'Image', frameId, loaderId, requestId: id } });
+      return () => filter.handlePaused({ sessionId, params: {
+        requestId: id, networkId: id, frameId, responseStatusCode: 200,
+      } }, connection);
+    };
+    const current = request('active')();
+    const queued = request('queued')();
+    const late = request('late');
+    await turn();
+    const commit = loaderId => filter.observe({ method: 'Page.frameNavigated', sessionId: 'a',
+      params: { frame: { id: 'frame', loaderId } } });
+    commit('old');
+    assert.ok(gates.has('active'));
+    assert.equal(filter.queue.size, 1);
+    const fresh = request('new', 'a', 'frame', 'new')();
+    const sibling = request('sibling', 'a', 'sibling')();
+    const other = request('other', 'b')();
+    commit('new');
+    await Promise.all([current, queued, late()]);
+    await turn();
+    assert.deepEqual(calls.filter(c => c[1] === 'Fetch.failRequest').map(c => c[0]).sort(), ['active', 'late', 'queued']);
+    assert.ok(calls.some(c => c[0] === 'active' && c[1] === 'IO.close'));
+    assert.ok(gates.has('new'));
+    gates.get('new').resolve({ data: 'small', eof: true });
+    await fresh;
+    await turn();
+    assert.ok(gates.has('sibling'));
+    filter.observe({ method: 'Page.frameDetached', sessionId: 'a', params: { frameId: 'sibling' } });
+    await sibling;
+    await turn();
+    assert.ok(gates.has('other'));
+    gates.get('other').resolve({ data: 'small', eof: true });
+    await other;
+    assert.deepEqual(calls.filter(c => c[1] === 'Fetch.fulfillRequest').map(c => c[0]), ['new', 'other']);
+    assert.equal(filter.operations.size, 0);
+    assert.equal(filter.loads.size, 0);
+    assert.equal(filter.reading, 0);
+  });
+  for (const type of ['Stylesheet', 'Image']) {
+    await test(type + ' read capacity returns before an obsolete abort is acknowledged', async () => {
+      const image = type === 'Image';
+      const handler = image ? new ImageSizeFilter({ limit: 8 * 1024 * 1024 }) : new CssFontResponseRewriter();
+      if (!image) handler.stylesheets.concurrency = 1;
+      const close = deferred(), ack = deferred(), reads = [], closed = [], aborts = [];
+      const connection = { command(method, params, options) {
+        if (method === 'Fetch.takeResponseBodyAsStream') return { stream: params.requestId };
+        if (method === 'IO.read' || method === 'Fetch.getResponseBody') {
+          const id = params.requestId || params.handle;
+          reads.push(id);
+          if (id === 'old') return new Promise(() => {});
+          return image ? { data: 'ok', eof: true } : { body: 'body { color: red }' };
+        }
+        if (method === 'Fetch.failRequest') {
+          aborts.push({ ...params, signal: options.signal });
+          return ack.promise;
+        }
+        if (method === 'IO.close') {
+          closed.push(params.handle);
+          if (params.handle === 'old') return close.promise;
+        }
+        return {};
+      } };
+      const start = id => {
+        const event = { method: 'Fetch.requestPaused', sessionId: 'page', params: {
+          requestId: id, frameId: id, resourceType: type, responseStatusCode: 200,
+        } };
+        return image ? handler.handlePaused(event, connection) : handler.handleEvent(event, connection);
+      };
+      const tasks = [start('old'), start('live')];
+      try {
+        await turn();
+        assert.deepEqual(reads, ['old']);
+        const detach = { method: 'Page.frameDetached', sessionId: 'page', params: { frameId: 'old', reason: 'remove' } };
+        if (image) handler.observe(detach);
+        else handler.handleEvent(detach, connection);
+        await turn();
+        assert.equal(aborts.length, 1);
+        assert.equal(aborts[0].requestId, 'old');
+        assert.equal(aborts[0].errorReason, 'Aborted');
+        if (image) {
+          assert.deepEqual(closed, ['old'], 'close the abandoned stream without waiting for the abort reply');
+          assert.deepEqual(reads, ['old'], 'keep the slot until the stream is closed');
+          close.resolve({});
+          await turn();
+        }
+        assert.deepEqual(reads, ['old', 'live']);
+        assert.equal(image ? handler.reading : handler.stylesheets.active, 0);
+        assert.equal(handler.operations.size, 1, 'only the old abort is still pending');
+        assert.equal(aborts[0].signal.aborted, false);
+        handler.cleanupSession('page');
+        assert.equal(aborts[0].signal.aborted, true);
+        assert.equal(handler.operations.size, 0);
+      } finally {
+        close.resolve({});
+        ack.resolve({});
+        handler.destroy();
+        await Promise.all(tasks);
+      }
+    });
+  }
+  await test('a removed image cannot escalate an unanswered command into a browser stop', async () => {
+    for (const phase of ['open', 'fulfill', 'continue', 'block', 'release']) {
+      const filter = new ImageSizeFilter({ limit: 16 });
+      const withheld = Promise.withResolvers();
+      const stops = [], closed = [];
+      const connection = { command(method, params, options) {
+        if (method === 'Fetch.takeResponseBodyAsStream' && phase !== 'open') return { stream: 'old' };
+        if (method === 'IO.read') return { data: 'ok', eof: true };
+        if (method === 'IO.close') { closed.push(params.handle); return {}; }
+        if (method === 'Fetch.fulfillRequest' && phase === 'release') throw new Error('could not fulfill');
+        if (params.errorReason === 'Aborted') {
+          stops.push([method, options.sessionId, options.trackTimeouts]);
+          if (stops.length === 1) throw new Error('CDP timeout: Fetch.failRequest');
+          throw new Error('Invalid InterceptionId.');
+        }
+        return withheld.promise;
+      } };
+      const pending = filter.handlePaused({ sessionId: 'page', params: {
+        requestId: 'old', networkId: 'load', frameId: 'frame', responseStatusCode: phase === 'continue' ? 302 : 200,
+        responseHeaders: phase === 'block' ? [{ name: 'Content-Length', value: '1000' }] : [],
+      } }, connection);
+      try {
+        await turn();
+        filter.observe({ method: 'Page.frameDetached', sessionId: 'page', params: { frameId: 'frame', reason: 'remove' } });
+        withheld.reject(new Error('lost reply after frame removal'));
+        await pending;
+        assert.deepEqual(stops, Array(2).fill(['Fetch.failRequest', 'page', false]), phase);
+        assert.deepEqual(closed, ['release', 'fulfill'].includes(phase) ? ['old'] : [], phase);
+        assert.equal(filter.operations.size + filter.reading, 0);
+      } finally { filter.destroy(); }
+    }
+  });
+  await test('retired images and stylesheets retry one lost abort reply only while attached', async () => {
+    for (const outcome of ['expired', 'released', 'detached', 'timeout', 'failure']) {
+      const errors = [], calls = [], closed = [];
+      const images = new ImageSizeFilter({ limit: 16, onError: e => errors.push(e.message) });
+      const css = new CssFontResponseRewriter({ logger: e => { if (e.type === 'abort-error') errors.push(e.error); } });
+      const connection = { command(method, params, options) {
+        if (method === 'Fetch.takeResponseBodyAsStream') return { stream: 'stream' };
+        if (method === 'IO.close') { closed.push(params.handle); return {}; }
+        if (method === 'IO.read' || method === 'Fetch.getResponseBody') return new Promise(() => {});
+        calls.push({ method, ...params, ...options });
+        if (outcome === 'failure') throw new Error('protocol failure');
+        if (outcome === 'detached') return new Promise(() => {});
+        if (outcome === 'timeout' || calls.filter(c => c.requestId === params.requestId).length === 1) {
+          throw Object.assign(new Error('lost response'), { code: 'CDP_COMMAND_TIMEOUT', method });
+        }
+        if (outcome === 'expired') throw new Error('Invalid InterceptionId.');
+        return {};
+      } };
+      const observe = event => { images.observe(event); css.handleEvent(event, connection); };
+      const start = type => {
+        observe({ method: 'Network.requestWillBeSent', sessionId: 's',
+          params: { requestId: type, type, frameId: 'frame', loaderId: 'old' } });
+        const event = { method: 'Fetch.requestPaused', sessionId: 's', params: {
+          requestId: type, networkId: type, frameId: 'frame', resourceType: type, responseStatusCode: 200,
+        } };
+        return type === 'Image' ? images.handlePaused(event, connection) : css.handleEvent(event, connection);
+      };
+      const active = [start('Image'), start('Stylesheet')];
+      await turn();
+      observe({ method: 'Page.frameNavigated', sessionId: 's', params: { frame: { id: 'frame', loaderId: 'new' } } });
+      await turn();
+      if (outcome === 'detached') {
+        assert.deepEqual(closed, ['stream'], 'the stream must close while the session is still attached');
+        images.cleanupSession('s');
+        css.cleanupSession('s');
+        assert.ok(calls.every(c => c.signal.aborted));
+      }
+      await Promise.all(active);
+      assert.ok(calls.every(c => c.method === 'Fetch.failRequest' && c.errorReason === 'Aborted'
+        && c.sessionId === 's' && c.trackTimeouts === false && c.timeout === 2000));
+      const attempts = ['failure', 'detached'].includes(outcome) ? 1 : 2;
+      assert.deepEqual(calls.map(c => c.requestId).sort(), [...Array(attempts).fill('Image'), ...Array(attempts).fill('Stylesheet')]);
+      assert.deepEqual(closed, ['stream'], 'do not close the same handle again after detach or retry');
+      assert.deepEqual(errors, outcome === 'timeout' ? ['lost response', 'lost response']
+        : outcome === 'failure' ? ['protocol failure', 'protocol failure'] : []);
+      assert.equal(images.operations.size + images.reading + css.operations.size, 0);
+    }
+  });
+  await test('late stream handles close on navigation and network metadata stays bounded', async () => {
+    const filter = new ImageSizeFilter({ limit: 1024 });
+    const opened = deferred();
+    const calls = [];
+    const start = requestId => filter.observe({ method: 'Network.requestWillBeSent', sessionId: 'p',
+      params: { type: 'Image', frameId: 'main', loaderId: 'old', requestId } });
+    for (let i = 0; i < 1500; i++) start(String(i));
+    assert.equal(filter.loads.size, 1024);
+    filter.observe({ method: 'Network.loadingFinished', sessionId: 'p', params: { requestId: '1499' } });
+    assert.equal(filter.loads.size, 1023);
+    start('opening');
+    const reading = filter.handlePaused({ sessionId: 'p', params: {
+      requestId: 'opening', networkId: 'opening', responseStatusCode: 200,
+    } }, { command(method) {
+      calls.push(method);
+      return method === 'Fetch.takeResponseBodyAsStream' ? opened.promise : {};
+    } });
+    await turn();
+    filter.observe({ method: 'Page.frameNavigated', sessionId: 'p', params: { frame: { id: 'main', loaderId: 'next' } } });
+    opened.resolve({ stream: 'late' });
+    await reading;
+    assert.deepEqual(calls, ['Fetch.takeResponseBodyAsStream', 'Fetch.failRequest', 'IO.close']);
+    filter.cleanupSession('p');
+    assert.equal(filter.loads.size, 0);
+  });
+  await test('destroying a filter retires stalled stream disposal even after the load was cancelled', async () => {
+    const started = deferred(), closing = deferred(), errors = [];
+    const filter = new ImageSizeFilter({ limit: 16, onError: error => errors.push(error) });
+    const pending = filter.handlePaused({ sessionId: 'p', params: {
+      requestId: 'image', networkId: 'net', responseStatusCode: 200,
+    } }, { command(method, params, options) {
+      if (method === 'Fetch.takeResponseBodyAsStream') return { stream: 'pending' };
+      if (method === 'IO.read') { started.resolve(); return new Promise(() => {}); }
+      if (method === 'IO.close') { closing.resolve(options); return new Promise(() => {}); }
+      throw new Error('unexpected ' + method);
+    } });
+    await started.promise;
+    filter.cleanupFailedRequest({ sessionId: 'p', params: { requestId: 'net' } });
+    const options = await closing.promise;
+    assert.equal(options.trackTimeouts, false);
+    assert.equal(options.signal.aborted, false);
+    filter.destroy();
+    await pending;
+    await turn();
+    assert.equal(options.signal.aborted, true);
+    assert.equal(filter.reading, 0);
+    assert.deepEqual(errors, []);
+  });
+  await test('a failed load followed by same-turn detach cannot block a queued tab on a late IO.close', async () => {
+    const filter = new ImageSizeFilter({ limit: 8 * 1024 * 1024 });
+    const started = deferred(), calls = [];
+    const start = id => filter.handlePaused({ sessionId: id, params: {
+      requestId: 'image', networkId: 'load', responseStatusCode: 200,
+    } }, { command(method) {
+      calls.push([id, method]);
+      if (method === 'Fetch.takeResponseBodyAsStream') return { stream: id };
+      if (method === 'IO.read' && id === 'old') { started.resolve(); return new Promise(() => {}); }
+      if (method === 'IO.close' && id === 'old') return new Promise(() => {});
+      return { data: 'ok', eof: true };
+    } });
+    const tasks = [start('old'), start('live')];
+    try {
+      await started.promise;
+      assert.equal(filter.queue.size, 1);
+      filter.cleanupFailedRequest({ sessionId: 'old', params: { requestId: 'load' } });
+      filter.cleanupSession('old');
+      await turn();
+      assert.deepEqual(calls, [
+        ['old', 'Fetch.takeResponseBodyAsStream'], ['old', 'IO.read'],
+        ['live', 'Fetch.takeResponseBodyAsStream'], ['live', 'IO.read'], ['live', 'Fetch.fulfillRequest'], ['live', 'IO.close'],
+      ]);
+      assert.equal(filter.reading + filter.operations.size + filter.queue.size, 0);
+    } finally { filter.destroy(); await Promise.all(tasks); }
+  });
+  await test('detaching one page retires only its outstanding image stream close', async () => {
+    const filter = new ImageSizeFilter({ limit: 16 });
+    const closing = new Map();
+    const start = id => filter.handlePaused({ sessionId: id, params: {
+      requestId: 'image', networkId: 'net', responseStatusCode: 200,
+    } }, { command(method, params, options) {
+      if (method === 'Fetch.takeResponseBodyAsStream') return { stream: id };
+      if (method === 'IO.read') return { data: 'ok', eof: true };
+      if (method === 'IO.close') {
+        closing.set(id, options);
+        return new Promise(() => {});
+      }
+      return {};
+    } });
+    const tasks = [start('a'), start('b')];
+    try {
+      await turn();
+      assert.equal(filter.reading, 2);
+      assert.equal(closing.get('a').trackTimeouts, false);
+      filter.cleanupFailedRequest({ sessionId: 'a', params: { requestId: 'net' } });
+      assert.equal(closing.get('a').signal.aborted, false, 'a network failure still has to dispose of a live stream');
+      filter.cleanupSession('a');
+      await turn();
+      assert.equal(closing.get('a').signal.aborted, true);
+      assert.equal(closing.get('b').signal.aborted, false);
+      assert.equal(filter.reading, 1);
+    } finally { filter.destroy(); await Promise.all(tasks); await turn(); }
+    assert.equal(filter.reading, 0);
+  });
+  await test('fragmented images stay byte-exact across buffer growth and enforce the decoded limit', async () => {
+    const filter = new ImageSizeFilter({ limit: 5010 });
+    for (const size of [0, 5000, 5010, 5011]) {
+      const bytes = Buffer.alloc(size, 0xfe);
+      let offset = 0;
+      const calls = [];
+      await filter.handlePaused(paused(), { command(method, params, options) {
+        calls.push(method);
+        if (method === 'Fetch.takeResponseBodyAsStream') return { stream: 'image' };
+        if (method === 'IO.read') {
+          assert.equal(options.trackTimeouts, false);
+          const chunk = bytes.subarray(offset, offset + Math.min(31, params.size));
+          offset += chunk.length;
+          return { data: chunk.toString('base64'), base64Encoded: true, eof: offset === size };
+        }
+        if (method === 'Fetch.fulfillRequest') assert.deepEqual(Buffer.from(params.body, 'base64'), bytes);
+        return {};
+      } });
+      assert.deepEqual(calls.slice(-2), [size > filter.limit ? 'Fetch.failRequest' : 'Fetch.fulfillRequest', 'IO.close']);
+    }
   });
   await test('rejected header overrides block requests without retrying raw headers', async () => {
     const commands = [];
@@ -409,6 +1245,24 @@ async function startupHarness(fault) {
       assert.equal(evaluateFingerprintDelivery(profile, fp, { ...liveFor(), ...patch }, { strict: true }).ok, false);
     }
     assert.equal(evaluateFingerprintDelivery(profile, fp, { ...liveFor(), webglUnmasked: false, webglRenderer: 'WebKit WebGL', webglVendor: 'WebKit' }, { strict: true }).ok, true);
+  });
+  await test('regional format drift is visible without rejecting the rest of a live document', () => {
+    const check = (tag, dateLocale, numberLocale, languageMode = 'profile') => {
+      const languages = [tag];
+      const value = evaluateFingerprintDelivery({ ...profile, privacy: { ...profile.privacy, languageMode } },
+        { ...fp, languages }, { ...liveFor(), languages, dateLocale, numberLocale }, { strict: true });
+      assert.equal(value.ok, true);
+      return value.warnings.filter(text => text.includes('区域格式'));
+    };
+    assert.equal(check('fr-CA', 'fr-CA', 'en-US').length, 1);
+    assert.equal(check('fr-CA', 'fr-FR', 'fr-CA').length, 1);
+    assert.equal(check('fr-CA', 'fr', 'fr').length, 1);
+    assert.equal(check('zh-CN', 'zh-Hans-CN', 'zh-CN').length, 0);
+    assert.equal(check('zh-CN', 'zh-Hant-CN', 'zh-CN').length, 1);
+    assert.equal(check('ja', 'ja-JP', 'ja-JP').length, 0);
+    assert.equal(check('de-DE', 'en-US', 'en-US', 'system').length, 0);
+    assert.equal(check('de-DE', null, null).length, 1);
+    assert.equal(check('de-DE', 'bad tag', 'bad tag').length, 1);
   });
   await test('strict delivery verifies native DNT while accepting each engine’s inactive value', () => {
     const enabled = { ...fp, doNotTrack: '1' };
@@ -783,6 +1637,172 @@ async function startupHarness(fault) {
     try { lifecycle.startRunningWatch.call(engine, item); await tick(); assert.equal(applies, 0); }
     finally { global.setTimeout = savedTimeout; }
   });
+  await test('Firefox keeps the last valid tabs while a large snapshot backs off and still detects a lost connection', async () => {
+    const savedTimeout = global.setTimeout;
+    const clock = global.performance;
+    let tick, now = 0;
+    const calls = [], reasons = [];
+    const item = { profile, engine: 'firefox', sessionUrls: ['https://before.test/'], bidiConnection: {
+      async command(method) {
+        calls.push(method);
+        if (method === 'session.status') return { ready: false };
+        if (calls.length === 1) throw Object.assign(new Error('size limit'), { code: 'BIDI_RESPONSE_TOO_LARGE', method });
+        return { contexts: [{ url: 'https://after.test/' }] };
+      },
+    } };
+    const engine = { running: new Map([[profile.id, item]]), emit() {},
+      async handleBrowserGone(_id, _item, reason) { reasons.push(reason); } };
+    try {
+      global.performance = { now: () => now };
+      global.setTimeout = fn => { tick = fn; return 1; };
+      lifecycle.startRunningWatch.call(engine, item);
+      await tick(); await tick(); await tick();
+      assert.deepEqual(calls, ['browsingContext.getTree', 'session.status', 'session.status']);
+      assert.deepEqual(reasons, []);
+      assert.deepEqual(item.sessionUrls, ['https://before.test/']);
+      now += 31000;
+      await tick();
+      assert.deepEqual(item.sessionUrls, ['https://after.test/']);
+      item.bidiConnection.closed = true;
+      await tick(); await tick();
+      assert.deepEqual(reasons, ['bidi-dead']);
+    } finally { global.setTimeout = savedTimeout; global.performance = clock; }
+  });
+  await test('clearing a Firefox watch cancels only its probe and ignores a late reply', async () => {
+    const socket = new EventTarget();
+    socket.readyState = 1;
+    socket.send = () => {};
+    const opening = new BidiConnection('ws://127.0.0.1:12345', { socketFactory: () => socket }).open();
+    socket.dispatchEvent(new Event('open'));
+    const connection = await opening;
+    const reply = (id, result) => socket.dispatchEvent(new MessageEvent('message', {
+      data: JSON.stringify({ id, type: 'success', result }),
+    }));
+    const item = { profile, engine: 'firefox', bidiConnection: connection, sessionUrls: ['https://previous.test/'] };
+    const engine = { running: new Map([[profile.id, item]]), emit() {} };
+    const savedTimeout = global.setTimeout;
+    let tick;
+    try {
+      for (const confirm of [false, true]) {
+        global.setTimeout = fn => { tick = fn; return 1; };
+        lifecycle.startRunningWatch.call(engine, item);
+        global.setTimeout = savedTimeout;
+        item.watchDeadTicks = confirm ? 1 : 0;
+        const before = connection.successfulReplies;
+        const watching = tick();
+        const id = connection.nextId - 1;
+        assert.equal(connection.pending.get(id).method, confirm ? 'session.status' : 'browsingContext.getTree');
+        const other = connection.command('session.status');
+        const peer = connection.nextId - 1;
+        lifecycle.clearRunningWatch.call(engine, item);
+        const cancelled = !connection.pending.has(id);
+        assert.ok(connection.pending.has(peer), 'queries from another caller must survive');
+        reply(id, confirm ? { ready: false } : { contexts: [{ url: 'https://stale.test/' }] });
+        reply(peer, { ready: false });
+        assert.deepEqual(await other, { ready: false });
+        await watching;
+        assert.ok(cancelled, 'a stopped watch must not occupy a pending command slot');
+        assert.equal(connection.successfulReplies, before + 1, 'a stopped watch cannot prove fresh progress');
+        assert.deepEqual(item.sessionUrls, ['https://previous.test/']);
+        assert.equal(item.watchTimer, null);
+        assert.equal(connection.pending.size, 0);
+      }
+    } finally {
+      global.setTimeout = savedTimeout;
+      lifecycle.clearRunningWatch.call(engine, item);
+      connection.close();
+    }
+  });
+  await test('a missed Firefox tab snapshot requires an independent liveness failure before shutdown', async () => {
+    const savedTimeout = global.setTimeout;
+    let tick, stalled = false;
+    const calls = [], reasons = [];
+    const item = { profile, engine: 'firefox', sessionUrls: ['https://last.test/'], bidiConnection: {
+      async command(method, params, { timeout }) {
+        calls.push([method, timeout]);
+        if (method === 'session.status' && !stalled) return { ready: false };
+        throw new Error('BiDi timeout: ' + method);
+      },
+    } };
+    const engine = { running: new Map([[profile.id, item]]), emit() {},
+      async handleBrowserGone(_id, _item, reason) { reasons.push(reason); } };
+    try {
+      global.setTimeout = fn => { tick = fn; return 1; };
+      lifecycle.startRunningWatch.call(engine, item);
+      await tick(); await tick();
+      assert.deepEqual(calls, [['browsingContext.getTree', 2000], ['session.status', 5000]]);
+      assert.equal(item.watchDeadTicks, 0);
+      assert.deepEqual(reasons, []);
+      assert.deepEqual(item.sessionUrls, ['https://last.test/']);
+      stalled = true;
+      await tick(); await tick();
+      assert.deepEqual(calls.slice(-2), [['session.status', 2000], ['session.status', 5000]]);
+      assert.deepEqual(reasons, ['bidi-dead']);
+    } finally { global.setTimeout = savedTimeout; }
+  });
+  for (const engineName of ['chromium', 'firefox']) {
+    await test(engineName + ' allows a single watch recheck only after fresh replies on the same connection', async () => {
+      const saved = { timer: global.setTimeout, browserSocket: cdp.browserSocket };
+      const firefox = engineName === 'firefox';
+      const endpoint = 'ws://127.0.0.1:12345/devtools/browser/watch';
+      try {
+        for (const scenario of ['recover', 'persistent', 'stale', 'replacement', 'closed', 'failure', 'mismatch', 'no-pid']) {
+          const reasons = [];
+          let tick, count = 0;
+          global.setTimeout = fn => { tick = fn; return 1; };
+          const connection = { webSocketUrl: endpoint, successfulReplies: 5, async command(method) {
+            count++;
+            if (scenario === 'recover' && count === 3) return firefox ? { ready: false } : {
+              targetInfos: [{ type: 'page', targetId: 't', url: 'https://live.test/' }],
+            };
+            if (count >= 2) {
+              if (scenario !== 'stale') this.successfulReplies++;
+              if (scenario === 'closed') this.closed = true;
+              if (scenario === 'replacement') {
+                if (firefox) item.bidiConnection = { ...this };
+                else item.workerFingerprintConnection = { ...this };
+              }
+            }
+            if (scenario === 'failure' || (firefox && scenario === 'mismatch')) throw Error('broken transport');
+            throw Object.assign(Error('missed watch reply'), {
+              code: firefox ? 'BIDI_COMMAND_TIMEOUT' : 'CDP_COMMAND_TIMEOUT', method,
+            });
+          } };
+          const item = { profile, engine: engineName, pid: scenario === 'no-pid' ? undefined : process.pid,
+            port: 12345, sessionUrls: ['https://previous.test/'],
+            ...(firefox ? { bidiConnection: connection } : { cdpConnection: connection, workerFingerprintConnection: connection }) };
+          cdp.browserSocket = async () => {
+            if (scenario === 'mismatch') return endpoint + '-other';
+            throw Error('CDP HTTP timeout');
+          };
+          const engine = { running: new Map([[profile.id, item]]), emit() {},
+            async handleBrowserGone(_id, _item, reason) { reasons.push(reason); } };
+          try {
+            lifecycle.startRunningWatch.call(engine, item);
+            await tick();
+            assert.equal(item.watchDeadTicks, 1);
+            connection.successfulReplies++;
+            await tick();
+            assert.deepEqual(item.sessionUrls, ['https://previous.test/']);
+            if (scenario === 'recover' || scenario === 'persistent') {
+              assert.deepEqual(reasons, []);
+              assert.equal(item.watchDeadTicks, 2, 'a reply is not a valid snapshot');
+              await tick();
+              if (scenario === 'recover') {
+                assert.equal(item.watchDeadTicks, 0);
+                assert.deepEqual(reasons, []);
+                continue;
+              }
+            }
+            assert.deepEqual(reasons, [firefox ? 'bidi-dead' : 'cdp-dead'], scenario);
+          } finally { lifecycle.clearRunningWatch.call(engine, item); }
+        }
+      } finally {
+        global.setTimeout = saved.timer;
+        cdp.browserSocket = saved.browserSocket;
+      }
+    });
+  }
   await test('Firefox watcher cleans up a live process with a closed BiDi connection', async () => {
     const savedTimeout = global.setTimeout;
     let tick;

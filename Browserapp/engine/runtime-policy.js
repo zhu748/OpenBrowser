@@ -1,5 +1,6 @@
 'use strict';
 
+const { isCommandTimeout } = require('../network/cdp-connection');
 const { buildPortScanProtectionScript, normalizePortAllowList } = require('../automation/port-scan-protection');
 
 const ownerStates = new WeakMap();
@@ -101,12 +102,15 @@ function applyTargetRuntimePolicy({ owner, targetId, invoke, profile, targetType
         let added;
         try { added = await command(method, { source: buildPortScanProtectionScript(allow) }); }
         catch (error) {
-          if (error?.message === 'CDP timeout: ' + method) throw unconfirmed(error);
+          if (error?.code === 'FINGERPRINT_RENDERER_CRASHED' || isCommandTimeout(error, method)) throw unconfirmed(error);
           throw error;
         }
         state.identifier = added?.identifier || added?.result?.identifier;
         if (!state.identifier) throw unconfirmed();
       }
+      // Registration belongs to the session. Losing a document during
+      // evaluation only requires retrying the live update on its successor.
+      state.portKey = portKey;
     }
     if (!waiting && (state.evaluationPending || (changed || !state.evaluated) && (enabled || state.enabled))) {
       state.evaluationPending = true;

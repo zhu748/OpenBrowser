@@ -72,7 +72,7 @@ function loadFontSubsetPayload(platformKey) {
 
   const payload = [];
   for (const [family, entry] of Object.entries(platformData)) {
-    if (!entry || !entry.file) continue;
+    if (!entry?.file || entry.emptySubset) continue;
     const fontFilePath = path.join(FONT_SUBSET_ROOT, normalizedKey, entry.file);
     if (!fs.existsSync(fontFilePath)) continue;
     try {
@@ -431,10 +431,20 @@ function buildFontMetricsScript(platformKey, options = {}) {
       });
     }
 
+    // These subsets already ship with the runtime. Passing their bytes directly
+    // avoids sending the full data URL twice over CDP for every font in every
+    // short-lived frame. Page-provided URLs still use the native fetch path.
+    const fontBuffer = (base64) => {
+      if (typeof Uint8Array.fromBase64 === 'function') return Uint8Array.fromBase64(base64).buffer;
+      const binary = atob(base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let j = 0; j < binary.length; j++) bytes[j] = binary.charCodeAt(j);
+      return bytes.buffer;
+    };
     for (let i = 0; i < fontData.length; i++) {
       try {
         const item = fontData[i];
-        const face = new FontFace(item.family, 'url("data:' + item.format + ';base64,' + item.base64 + '")');
+        const face = new FontFace(item.family, fontBuffer(item.base64));
         internalFaces.add(face);
         document.fonts.add(face);
         face.load().catch(() => {});

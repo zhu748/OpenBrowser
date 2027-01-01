@@ -1,28 +1,57 @@
 'use strict';
 
-// Chromium worker response delivery through the page Fetch domain. Request
+// Chromium Worker responses through page and browser Fetch sessions. Request
 // headers have a separate owner; every response tracked here is released once.
-const { runCancellable } = require('../network/cdp-operation');
+const { BoundedWorkQueue } = require('../network/bounded-work-queue');
+const { runCancellable, readBoundedStream, abortObsoleteResponse } = require('../network/cdp-operation');
 const { injectWorkerSource, rewrittenScriptHeaders, isJavaScriptMime, MAX_WORKER_BYTES } = require('./worker-source');
 const WORKER_SCRIPT_PATTERN = /\.(?:js|mjs)(?:[?#]|$)/i;
 const TRANSIENT_ERRORS = /No resource with given identifier|Session (?:closed|with given id not found)|Target closed|Invalid InterceptionId/i;
+
+// Browser-scoped dedicated Worker loads can keep downloading after both
+// the tab and Worker disappear. A stream can be closed while IO.read is
+// waiting. Do not race Fetch.getResponseBody with another Fetch command.
+async function readDedicatedWorker(send, requestId, signal, budget, disposal) {
+  const deadline = performance.now() + budget;
+  // Keep open and close tied to the browser connection. Losing the
+  // request or Worker while a handle is in transit must still close it.
+  const opened = await send('Fetch.takeResponseBodyAsStream', { requestId }, { signal: disposal, trackTimeouts: false });
+  const handle = opened?.stream;
+  if (!handle) throw Error('Worker response stream missing');
+  try {
+    const body = await readBoundedStream({
+      signal, limit: MAX_WORKER_BYTES, deadline,
+      read: (size, timeout) => send('IO.read', { handle, size }, { signal, timeout, trackTimeouts: false }),
+    });
+    if (!body) throw Error('Worker response exceeds byte limit');
+    return body;
+  } finally {
+    await send('IO.close', { handle }, { signal: disposal, timeout: 2000, trackTimeouts: false });
+  }
+}
+
+async function readWorkerBody(send, requestId) {
+  const result = await send('Fetch.getResponseBody', { requestId });
+  if (!result || typeof result.body !== 'string') throw Error('Worker response body is unavailable');
+  const bytes = Buffer.byteLength(result.body, result.base64Encoded ? 'base64' : 'utf8');
+  if (bytes > MAX_WORKER_BYTES) throw Error('Worker response exceeds byte limit');
+  return result.base64Encoded ? Buffer.from(result.body, 'base64') : result.body;
+}
 
 class WorkerScriptPrefixer {
   constructor(options = {}) {
     this.source = options.source || '';
     this.commandTimeout = Math.max(2000, Math.min(15000, Number(options.commandTimeout) || 8000));
+    this.disposal = new AbortController();
+    this.dedicated = new Set();
     this.requestStage = new Map();
     this.inFlight = new Map();
-    this.fulfilledUrls = new Set();
-    // Long sessions accumulated one entry per fulfilled worker script URL with no
-    // ceiling; cap the set and drop the oldest quarter when it is reached.
-    this.maxFulfilledUrls = Math.max(64, Number(options.maxFulfilledUrls) || 2048);
+    this.bodies = new BoundedWorkQueue({ concurrency: 4, maxQueued: 256, waitMs: this.commandTimeout });
     this.destroyed = false;
     this.logger = typeof options.logger === 'function' ? options.logger : null;
   }
 
   setSource(source) {
-    if (this.source !== (source || '')) this.fulfilledUrls.clear();
     this.source = source || '';
   }
 
@@ -42,8 +71,34 @@ class WorkerScriptPrefixer {
     return params.responseHeaders?.find((h) => String(h.name).toLowerCase() === name)?.value;
   }
 
+  targetCreated(info) {
+    if (this.destroyed || info?.type !== 'worker' || !info.targetId || this.dedicated.has(info.targetId)) return;
+    // Dropping an old hint retains the ordinary response path. It never
+    // cancels work based on a URL or on a tab's lifetime alone.
+    if (this.dedicated.size >= 512) this.dedicated.delete(this.dedicated.values().next().value);
+    this.dedicated.add(info.targetId);
+  }
+
+  targetDestroyed(id) {
+    if (!id) return;
+    this.dedicated.delete(id);
+    const owned = state => state.dedicated && (state.networkId === id || state.frameId === id);
+    for (const [key, state] of this.requestStage) if (owned(state)) this.requestStage.delete(key);
+    for (const state of this.inFlight.values()) if (owned(state)) state.reader.abort();
+  }
+
   track(event) {
     if (this.destroyed || !this.source || !event.params?.requestId) return;
+    // Chromium marks favicons as browser-level Other requests. A tab
+    // closing before their response often produces no matching failure
+    // or response pause. Don't let speculative image entries evict live
+    // Workers. Use the browser's destination/Accept, never the URL suffix.
+    if (!event.sessionId && event.params.resourceType === 'Other') {
+      const headers = event.params.request?.headers;
+      const dest = headers?.['Sec-Fetch-Dest'] ?? headers?.['sec-fetch-dest'];
+      const accept = headers?.Accept ?? headers?.accept;
+      if (dest === 'image' || (!dest && /^\s*image\//i.test(accept) && /(?:^|,)\s*image\/\*(?:[;,]|$)/i.test(accept))) return;
+    }
     const key = this.key(event);
     if (!this.requestStage.has(key) && !this.inFlight.has(key)) {
       // Browser-level pauses carry an empty sessionId whose cleanup never runs;
@@ -56,7 +111,11 @@ class WorkerScriptPrefixer {
           if ((drop -= 1) <= 0) break;
         }
       }
-      this.requestStage.set(key, { sessionId: event.sessionId, networkId: event.params.networkId, source: this.source });
+      const { networkId, frameId } = event.params;
+      // Chromium 156/159 use a dedicated Worker's target id as its
+      // browser-level network id. Shared and service workers can outlive a tab.
+      const dedicated = !event.sessionId && this.dedicated.has(networkId);
+      this.requestStage.set(key, { sessionId: event.sessionId, networkId, frameId, dedicated, source: this.source });
     }
   }
 
@@ -84,8 +143,9 @@ class WorkerScriptPrefixer {
 
   destroy() {
     this.destroyed = true;
+    this.disposal.abort();
+    this.dedicated.clear();
     this.cancelWhere(() => true);
-    this.fulfilledUrls.clear();
   }
 
   handlePaused(event, connection) {
@@ -98,6 +158,7 @@ class WorkerScriptPrefixer {
     if (!state || this.destroyed) return Promise.resolve(false);
     this.requestStage.delete(key);
     state.controller = new AbortController();
+    if (state.dedicated) state.reader = new AbortController();
     this.inFlight.set(key, state);
     state.operation = Promise.resolve().then(() => this.rewrite(event, connection, state)).finally(() => {
       if (this.inFlight.get(key) === state) this.inFlight.delete(key);
@@ -110,10 +171,15 @@ class WorkerScriptPrefixer {
     const requestId = params.requestId;
     const url = params.request?.url || '';
     const { signal } = state.controller;
-    const send = async (method, values) => {
-      if (signal.aborted || this.destroyed) return null;
-      return runCancellable(signal, () => connection.command(method, values, {
-        sessionId: event.sessionId, timeout: this.commandTimeout, signal,
+    const reading = state.reader ? AbortSignal.any([signal, state.reader.signal]) : signal;
+    const send = async (method, values, options = {}) => {
+      const lifetime = options.signal || signal;
+      if (lifetime.aborted || this.destroyed) return null;
+      return runCancellable(lifetime, () => connection.command(method, values, {
+        sessionId: event.sessionId, signal: lifetime, timeout: this.commandTimeout,
+        trackTimeouts: method !== 'Fetch.getResponseBody',
+        maxBodyBytes: method === 'Fetch.getResponseBody' ? MAX_WORKER_BYTES : undefined,
+        ...options,
       }));
     };
     // Page scripts, redirects, failed responses, partial bodies and non-JS
@@ -131,32 +197,27 @@ class WorkerScriptPrefixer {
         return true;
       }
       if (Number(this.header(params, 'content-length')) > MAX_WORKER_BYTES) throw new Error('Worker response exceeds byte limit');
-      const result = await send('Fetch.getResponseBody', { requestId });
-      if (signal.aborted || this.destroyed) return true;
-      if (!result || typeof result.body !== 'string') throw new Error('Worker response body is unavailable');
-      // Content-Length can be absent or describe compressed bytes. Check the
-      // decoded size before allocating a buffer, and reuse CDP text directly.
-      const bytes = Buffer.byteLength(result.body, result.base64Encoded ? 'base64' : 'utf8');
-      if (bytes > MAX_WORKER_BYTES) throw new Error('Worker response exceeds byte limit');
-      const original = result.base64Encoded ? Buffer.from(result.body, 'base64') : result.body;
-      const body = injectWorkerSource(original, state.source);
-      await send('Fetch.fulfillRequest', { requestId, responseCode: params.responseStatusCode,
-        responseHeaders: rewrittenScriptHeaders(params.responseHeaders, body.length), body: body.toString('base64') });
-      if (signal.aborted || this.destroyed) return true;
-      if (state.source === this.source) {
-        if (this.fulfilledUrls.size >= this.maxFulfilledUrls) {
-          let drop = Math.ceil(this.maxFulfilledUrls / 4);
-          for (const url of this.fulfilledUrls) {
-            this.fulfilledUrls.delete(url);
-            if ((drop -= 1) <= 0) break;
-          }
-        }
-        this.fulfilledUrls.add(url);
-      }
+      // Bound decoded bodies and their base64 copies through the final ACK.
+      // If capacity runs out, the normal Worker failure path aborts the load.
+      await this.bodies.run(reading, async () => {
+        const original = state.dedicated
+          ? await readDedicatedWorker(send, requestId, reading, this.commandTimeout, this.disposal.signal)
+          : await readWorkerBody(send, requestId);
+        reading.throwIfAborted();
+        const body = injectWorkerSource(original, state.source);
+        await send('Fetch.fulfillRequest', { requestId, responseCode: params.responseStatusCode,
+          responseHeaders: rewrittenScriptHeaders(params.responseHeaders, body.length), body: body.toString('base64') });
+      });
+      if (reading.aborted || this.destroyed) return true;
       try { this.logger?.({ type: 'worker-script-prefixed', url }); } catch (_) {}
       return true;
     } catch (error) {
       if (signal.aborted || this.destroyed || TRANSIENT_ERRORS.test(String(error.message))) return true;
+      if (state.reader?.signal.aborted) {
+        await abortObsoleteResponse(signal, () => send('Fetch.failRequest', { requestId, errorReason: 'Aborted' },
+          { timeout: 2000, trackTimeouts: false }));
+        return true;
+      }
       try { await send('Fetch.failRequest', { requestId, errorReason: 'Aborted' }); }
       catch (failure) {
         if (signal.aborted || this.destroyed) return true;

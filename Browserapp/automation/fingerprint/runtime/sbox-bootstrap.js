@@ -3,6 +3,7 @@
 const crypto = require('crypto');
 const { deriveFontPlaceholder } = require('../../font-placeholder');
 const { compactRuntimeScript } = require('../compact-runtime-script');
+const createRealmPeers = require('./realm-peers');
 const { normalizeNetworkInformation } = require('../../../shared/profile-values');
 
 // Self-contained bootstrap evaluated inside sandboxed / dynamic srcdoc frames
@@ -97,14 +98,8 @@ function sboxRuntimeFn(cfg) {
     };
 
     const origToString = Function.prototype.toString;
-    const peerFns = [];
-    const peerSet = new WeakSet();
-    const registerPeer = (fn) => {
-      if (typeof fn !== 'function' || peerSet.has(fn)) return false;
-      try { peerSet.add(fn); } catch (_) { return false; }
-      if (peerFns.length < 16) peerFns.push(fn);
-      return true;
-    };
+    const peers = createRealmPeers(16);
+    const registerPeer = peers.register;
     let innerSboxToString;
     const holderToString = {
       toString(...args) {
@@ -122,9 +117,11 @@ function sboxRuntimeFn(cfg) {
         try {
           const out = origToString.call(this, ...args);
           if (!args.length && (out === 'function () { [native code] }' || !out.includes('[native code]'))) {
-            for (let i = 0; i < peerFns.length; i++) {
+            for (let i = 0; i < peers.length; i++) {
               try {
-                const res = peerFns[i].call(this, cfg.bridgeToken, 'resolveNative');
+                const peer = peers.at(i);
+                if (!peer) continue;
+                const res = peer.call(this, cfg.bridgeToken, 'resolveNative');
                 const text = typeof res === 'string' ? res : (res && typeof res === 'object' && res.nativeText);
                 if (typeof text === 'string' && text.includes('[native code]') && text !== 'function () { [native code] }') {
                   try { sboxNative.set(this, text); } catch (_) {}
@@ -2071,7 +2068,8 @@ function sboxRuntimeFn(cfg) {
   } catch (_) {}
 }
 
-const sboxRuntimeSource = compactRuntimeScript('(' + String(sboxRuntimeFn) + ')');
+// Keep the sandbox source self-contained when serialized into a srcdoc.
+const sboxRuntimeSource = compactRuntimeScript(`((createRealmPeers) => (${sboxRuntimeFn}))(${createRealmPeers})`);
 
 function buildSandboxConfig(fp = {}, bridgeToken = '') {
   const token = String(bridgeToken || fp.bridgeToken || crypto.createHash('sha256').update(JSON.stringify({

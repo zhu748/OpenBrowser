@@ -308,7 +308,8 @@ check('exclusiveFontsForOtherOs(ios) DOES contain Windows, Linux, and Android ex
 
   // Linux fonts
   assert.ok(foreign.includes('Ubuntu'), 'Ubuntu must be foreign to iOS');
-  assert.ok(foreign.includes('Cantarell'), 'Cantarell must be foreign to iOS');
+  assert.ok(foreign.includes('DejaVu Sans'), 'DejaVu Sans must be foreign to iOS');
+  assert.ok(!foreign.includes('Cantarell'), 'Linux no longer ships the Cantarell subset');
 
   // Android fonts
   assert.ok(foreign.includes('Roboto'), 'Roboto must be foreign to iOS');

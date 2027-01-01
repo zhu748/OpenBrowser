@@ -48,7 +48,7 @@ function loadSubsetsForGate(platformOrSubsets) {
     const pData = index.platforms?.[platformKey] || index.platforms?.windows || {};
     const list = [];
     for (const [family, entry] of Object.entries(pData)) {
-      if (!entry || !entry.file) continue;
+      if (!entry?.file || entry.emptySubset) continue;
       const fPath = path.join(root, platformKey, entry.file);
       if (!fs.existsSync(fPath)) continue;
       try {

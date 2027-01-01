@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
+const { PersistentConnection } = require('../../network/cdp-connection');
 const { sanitizeCss, sanitizeHtml, updateCspHeaders, CssFontResponseRewriter } = require('../css-font-response-rewrite');
 const { rewriteHtmlStyles, MAX_SRCDOC_DEPTH } = require('../html-font-parser');
 const allowed = new Set(['arial', 'segoe ui']);
@@ -84,6 +85,83 @@ async function main() {
   const event = (sessionId = 'a', extra = {}) => ({ method: 'Fetch.requestPaused', sessionId,
     params: { requestId: 'same-id', resourceType: 'Stylesheet', responseStatusCode: 200,
       request: { url: 'http://localhost/style' }, responseHeaders: [{ name: 'Content-Type', value: 'text/css' }], ...extra } });
+  {
+    const log = [], calls = [];
+    const writer = new CssFontResponseRewriter({ logger: details => log.push(details.type) });
+    const gate = Promise.withResolvers();
+    const connection = { command(method, params, { sessionId }) {
+      calls.push([sessionId, method]);
+      if (method === 'Fetch.getResponseBody') {
+        if (sessionId.startsWith('slow-')) return gate.promise;
+        return { body: '' };
+      }
+      return {};
+    } };
+    const reads = Array.from({ length: writer.stylesheets.concurrency }, (_, i) =>
+      writer.handleEvent(event('slow-' + i), connection));
+    writer.handleEvent({ method: 'Network.requestWillBeSent', sessionId: 'obsolete',
+      params: { requestId: 'network', loaderId: 'old', frameId: 'frame', type: 'Stylesheet' } });
+    const obsolete = writer.handleEvent(event('obsolete', { networkId: 'network', frameId: 'frame' }), connection);
+    const detached = writer.handleEvent(event('detached'), connection);
+    assert.equal(writer.stylesheets.waiting.size, 2);
+    // The document must not wait for a previous page's stalled stylesheets.
+    await writer.handleEvent(event('document', { resourceType: 'Document',
+      responseHeaders: [{ name: 'Content-Type', value: 'text/html' }] }), connection);
+    assert.deepEqual(calls.slice(-2), [['document', 'Fetch.getResponseBody'], ['document', 'Fetch.continueRequest']]);
+    writer.stylesheets.maxQueued = 2;
+    await writer.handleEvent(event('overflow'), connection);
+    assert.deepEqual(calls.at(-1), ['overflow', 'Fetch.continueRequest']);
+    assert.ok(log.includes('skip-rewrite-queue'));
+    writer.handleEvent({ method: 'Page.frameDetached', sessionId: 'obsolete', params: { frameId: 'frame' } });
+    writer.cleanupSession('detached');
+    await Promise.all([obsolete, detached]);
+    assert.deepEqual(calls.filter(([id]) => id === 'obsolete' || id === 'detached'), [['obsolete', 'Fetch.failRequest']]);
+    assert.equal(writer.stylesheets.waiting.size, 0);
+    const resumed = writer.handleEvent(event('next'), connection);
+    gate.resolve({ body: '' });
+    await Promise.all([...reads, resumed]);
+    assert.ok(calls.some(([id, method]) => id === 'next' && method === 'Fetch.getResponseBody'));
+    assert.equal(writer.documents.active + writer.stylesheets.active + writer.operations.size, 0);
+  }
+  {
+    const messages = [], calls = [];
+    const writer = new CssFontResponseRewriter({ maxBodySize: 1234, logger: ({ type }) => messages.push(type) });
+    await writer.handleEvent(event('oversized-frame'), { command: async (method, _params, options) => {
+      calls.push(method);
+      if (method === 'Fetch.getResponseBody') {
+        assert.equal(options.maxBodyBytes, 1234);
+        throw Object.assign(new Error('body too large'), { code: 'CDP_BODY_TOO_LARGE' });
+      }
+    } });
+    assert.deepEqual(messages, ['skip-decoded-oversized']);
+    assert.deepEqual(calls, ['Fetch.getResponseBody', 'Fetch.continueRequest']);
+    assert.equal(writer.stylesheets.active + writer.operations.size, 0);
+  }
+  // A fallback error page or an SPA route can serve HTML for a favicon,
+  // script or API call. Never parse those responses as page documents.
+  for (const [resourceType, mime] of [
+    ['Other', 'text/html'], ['Fetch', 'text/css'], ['XHR', 'application/xhtml+xml'],
+    ['Script', 'text/html'], ['Image', 'text/html'], ['Stylesheet', 'text/html'],
+    ['Document', 'text/css'], [undefined, 'text/html'],
+  ]) {
+    const calls = [], writer = new CssFontResponseRewriter();
+    const pause = event('tab', { resourceType, responseHeaders: [{ name: 'Content-Type', value: mime }] });
+    if (resourceType === 'Other') {
+      delete pause.sessionId;
+      pause.params.request.url = 'http://localhost/favicon.ico';
+    }
+    await writer.handleEvent(pause, { command(method) { calls.push(method); return { body: '' }; } });
+    assert.deepEqual(calls, ['Fetch.continueRequest'], resourceType + ' / ' + mime);
+    assert.equal(writer.operations.size + writer.inFlightRequests.size + writer.inFlightBySession.size, 0);
+    assert.equal(writer.stylesheets.active + writer.documents.active + writer.stylesheetLoads.size, 0);
+  }
+  for (const resourceType of ['Document', 'Stylesheet']) {
+    const writer = new CssFontResponseRewriter(), calls = [];
+    await writer.handleEvent(event('tab', { resourceType, responseHeaders: [] }), {
+      command(method) { calls.push(method); return { body: '' }; },
+    });
+    assert.deepEqual(calls, ['Fetch.getResponseBody', 'Fetch.continueRequest'], resourceType + ' without a MIME type');
+  }
   for (const extra of [
     { responseStatusCode: 302 }, { responseStatusCode: 204 }, { request: { method: 'HEAD' } },
     { resourceType: 'Document', responseHeaders: [{ name: 'Content-Type', value: 'application/pdf' }] },
@@ -91,6 +169,53 @@ async function main() {
     const calls = [], writer = new CssFontResponseRewriter();
     await writer.handleEvent(event('skip', extra), { command: async (method) => { calls.push(method); return {}; } });
     assert.deepEqual(calls, ['Fetch.continueRequest'], 'redirects, bodyless and unsupported resources stay native');
+  }
+  {
+    const events = [], resumed = [];
+    const writer = new CssFontResponseRewriter({ logger: details => events.push(details.type) });
+    const connection = new PersistentConnection('ws://test', { socket: {
+      send(payload) {
+        const { id, method, sessionId } = JSON.parse(payload);
+        if (method === 'Fetch.getResponseBody') return;
+        resumed.push([method, sessionId]);
+        queueMicrotask(() => connection.handleMessage({ data: JSON.stringify({ id, result: {} }) }));
+      },
+      close() {},
+    } });
+    try {
+      const sessions = ['a', 'b', 'c', 'd', 'e'];
+      const reads = sessions.map(id => writer.handleEvent(event(id), connection));
+      assert.equal(connection.pending.size, sessions.length);
+      for (const id of [...connection.pending.keys()]) connection.expireCommand(id);
+      assert.equal(connection.closed, false, 'concurrent slow origins cannot retire a healthy browser transport');
+      await Promise.all(reads);
+      assert.deepEqual(resumed, sessions.map(id => ['Fetch.continueRequest', id]));
+      assert.deepEqual(events, sessions.map(() => 'skip-body-timeout'));
+      assert.equal(connection.pending.size, 0);
+      assert.equal(writer.operations.size, 0);
+    } finally { writer.destroy(); connection.close(); }
+  }
+  for (const [name, value] of [
+    ['Content-Disposition', 'attachment; filename="font.css"'],
+    ['Cache-Control', 'private, NO-TRANSFORM, max-age=60'],
+    ['Content-Digest', 'sha-256=:abc:'], ['Repr-Digest', 'sha-256=:abc:'], ['Digest', 'sha-256=abc'],
+    ['Content-MD5', 'abc'], ['Signature', 'sig=:abc:'],
+  ]) {
+    const calls = [];
+    await new CssFontResponseRewriter().handleEvent(event('protected', {
+      responseHeaders: [{ name: 'Content-Type', value: 'text/css' }, { name, value }],
+    }), { async command(method) { calls.push(method); return {}; } });
+    assert.deepEqual(calls, ['Fetch.continueRequest'], name + ' preserves original bytes');
+  }
+  for (const charset of ['unknown-label', 'utf-8']) {
+    const calls = [];
+    await new CssFontResponseRewriter().handleEvent(event('invalid', {
+      responseHeaders: [{ name: 'Content-Type', value: 'text/css; charset=' + charset }],
+    }), { async command(method) {
+      calls.push(method);
+      return { base64Encoded: true, body: Buffer.from('/* café */' + fontStyle, 'latin1').toString('base64') };
+    } });
+    assert.deepEqual(calls, ['Fetch.getResponseBody', 'Fetch.continueRequest'], 'avoid lossy conversion');
   }
   const iframe = '<iframe srcdoc="你好"></iframe>';
   const sandboxFingerprint = { platform: 'Win32' };
@@ -202,7 +327,10 @@ async function main() {
   assert.equal(passthrough.operations.size, 0, 'detach settles a hung continuation');
   let fulfilled;
   const latin = new CssFontResponseRewriter();
-  await latin.handleEvent(event('latin', { responseHeaders: [{ name: 'Content-Type', value: 'text/css; charset=windows-1252' }] }), {
+  await latin.handleEvent(event('latin', { responseHeaders: [
+    { name: 'Content-Type', value: 'text/css; charset=windows-1252' }, { name: 'ETag', value: '"original"' },
+    { name: 'Accept-Ranges', value: 'bytes' }, { name: 'Cache-Control', value: 'max-age=100' },
+  ] }), {
     command: async (method, params) => {
       if (method === 'Fetch.getResponseBody') return { base64Encoded: true, body: Buffer.from('/* café */' + fontStyle, 'latin1').toString('base64') };
       if (method === 'Fetch.fulfillRequest') fulfilled = params;
@@ -211,6 +339,8 @@ async function main() {
   });
   assert.ok(Buffer.from(fulfilled.body, 'base64').toString('utf8').includes('café'));
   assert.ok(fulfilled.responseHeaders.some((h) => h.value === 'text/css; charset=utf-8'));
+  assert.ok(!fulfilled.responseHeaders.some(h => /^(etag|accept-ranges)$/i.test(h.name)));
+  assert.ok(fulfilled.responseHeaders.some(h => h.value === 'max-age=100'));
   for (const base64Encoded of [false, true]) {
     const calls = [];
     const original = '@font-face{src:local(Other)}' + ' '.repeat(100);

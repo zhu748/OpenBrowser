@@ -382,8 +382,19 @@ async function main() {
         verifyVideoFrame(workerVideo);
         assert.deepEqual(workerVideo.cases.map((row) => row.output), video.cases.map((row) => row.output), 'VideoFrame policy agrees across document and worker');
         verifyHtmlEncoding(await h.evaluate(connection, `(${exerciseHtmlEncoding})()`));
-        await connection.command('Page.navigate', { url: 'http://127.0.0.1:' + server.address().port + '/markup' });
-        await h.delay(600);
+        const url = 'http://127.0.0.1:' + server.address().port + '/markup';
+        const navigation = await connection.command('Page.navigate', { url });
+        assert.ok(!navigation.errorText && navigation.loaderId, navigation.errorText || 'markup navigation did not start');
+        // Page.navigate can reply while the previous document still reports
+        // readyState=complete. Require the new loader before reading the DOM.
+        const deadline = performance.now() + 10000;
+        for (;;) {
+          const { frame } = (await connection.command('Page.getFrameTree')).frameTree;
+          if (frame.loaderId === navigation.loaderId && frame.url === url
+              && await h.evaluate(connection, 'document.readyState === "complete"')) break;
+          if (performance.now() >= deadline) assert.fail('markup document did not finish loading');
+          await h.delay(50);
+        }
         const markup = await h.evaluate(connection, '({title:document.title,template:globalThis.template,text:document.querySelector("textarea").value,color:getComputedStyle(document.body).color})');
         assert.deepEqual(markup, { title: 'Café', template, text: template, color: 'rgb(1, 2, 3)' }, 'raw text, non-UTF8 documents, header and meta CSP retain browser behavior');
         console.log('PASS ' + mode + ' fonts/canvas/audio: streaming policy, CSS parsing, Canvas/Worker text coercion and native read-write semantics');

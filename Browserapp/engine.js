@@ -1437,32 +1437,39 @@ class BrowserEngine {
     // Each environment also has its own deadline, so a stuck startup or WMI/CDP
     // operation cannot prevent unrelated environments and the start-page server
     // from being closed during application shutdown.
-    // Whole-operation budget: 8 passes × the per-item timeout could otherwise
-    // block shutdown for minutes. Once the budget is spent (or a full pass made
-    // no progress), the loop breaks and the remaining ids are reported — the
-    // OS/user-initiated force kill path takes over from there.
-    const STOP_ALL_BUDGET_MS = 30_000;
-    const startedAt = Date.now();
+    // A deadline expires the wait, not the underlying browser shutdown.
+    // Never spend another full timeout on the same pending operation. A
+    // replacement or a start that progressed to cleanup still gets a turn.
+    const deadline = performance.now() + 30_000;
     const failed = [];
     const itemTimeout = Math.max(50, Number(this.stopAllItemTimeoutMs) || STOP_ALL_ITEM_TIMEOUT_MS);
+    const timedOut = new Map();
+    const outstanding = () => [...new Set([...this.running.keys(), ...this.starting.keys(), ...this.stopping.keys()])];
     for (let pass = 0; pass < 8; pass += 1) {
-      const ids = [...new Set([...this.running.keys(), ...this.starting.keys(), ...this.stopping.keys()])];
-      if (!ids.length) break;
-      const results = await Promise.allSettled(ids.map((id) => lifecycleTimeout(
-        this.stop(id),
-        itemTimeout,
-        `Timed out stopping browser environment ${id}`,
-      )));
-      for (let index = 0; index < results.length; index += 1) {
-        const result = results[index];
-        if (result.status === 'rejected') failed.push(`${ids[index]}: ${String(result.reason?.message || result.reason)}`);
+      const ids = outstanding().filter(id => {
+        const previous = timedOut.get(id);
+        return !previous || previous.item !== this.running.get(id) || previous.start !== this.starting.get(id)
+          || previous.stop !== this.stopping.get(id) || previous.stop?.lifecycleSettled;
+      });
+      if (!ids.length || performance.now() >= deadline) break;
+      const attempts = ids.map(id => {
+        const item = this.running.get(id);
+        const start = this.starting.get(id);
+        const task = this.stop(id);
+        // stop() may synchronously publish a shared stop promise.
+        const stop = this.stopping.get(id);
+        const wait = lifecycleTimeout(task, Math.min(itemTimeout, deadline - performance.now()),
+          `Timed out stopping browser environment ${id}`);
+        return { id, item, start, stop, wait };
+      });
+      const results = await Promise.allSettled(attempts.map(attempt => attempt.wait));
+      for (const [index, result] of results.entries()) {
+        if (result.status !== 'rejected') continue;
+        const { id, item, start, stop } = attempts[index];
+        if (result.reason?.code === 'LIFECYCLE_TIMEOUT') timedOut.set(id, { item, start, stop });
+        failed.push(`${id}: ${String(result.reason?.message || result.reason)}`);
       }
-      const remaining = [...new Set([...this.running.keys(), ...this.starting.keys(), ...this.stopping.keys()])];
-      if (!remaining.length) break;
-      if (Date.now() - startedAt > STOP_ALL_BUDGET_MS) break;
     }
-    const remaining = [...new Set([...this.running.keys(), ...this.starting.keys(), ...this.stopping.keys()])];
-    if (remaining.length) failed.push(`lifecycle resources remain: ${remaining.join(', ')}`);
     if (this.startPageServer?.server) {
       try {
         await lifecycleTimeout(this.startPageServer.stop(), 4000, 'Timed out stopping start page server');
@@ -1470,8 +1477,13 @@ class BrowserEngine {
         failed.push(`start page server: ${error.message || error}`);
       }
     }
-    if (failed.length) this.emit({ type: 'sync-error', action: 'stop-all', message: `部分环境停止失败：${[...new Set(failed)].join('; ')}` });
-    return { stopped: remaining.length === 0, remaining, errors: [...new Set(failed)] };
+    // A timed-out stop may finish while the start page server is closing.
+    // Keep the diagnostic and report the owners that still exist at return.
+    const remaining = outstanding();
+    if (remaining.length) failed.push(`lifecycle resources remain: ${remaining.join(', ')}`);
+    const errors = [...new Set(failed)];
+    if (errors.length) this.emit({ type: 'sync-error', action: 'stop-all', message: `部分环境停止失败：${errors.join('; ')}` });
+    return { stopped: remaining.length === 0, remaining, errors };
   }
 
   on(listener) { this.listeners.add(listener); return () => this.listeners.delete(listener); }
