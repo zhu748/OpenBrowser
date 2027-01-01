@@ -1,11 +1,11 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
-import {activeStatus,parseProcess,parseProcessList,parseRecoveryList,processEnabled,reconcile,type Observation,type ProcessStatus,type RecoveryState} from './processData';
+import {activeStatus,launchPathRefused,pathRefusal,parseProcess,parseProcessList,parseRecoveryList,processEnabled,reconcile,type Observation,type ProcessStatus,type RecoveryState,type LaunchRefusal} from './processData';
 import {errorMessage,type Profile,type ProfileBinding} from './data';
 type Pending={id:string;action:'start'|'stop'};
 type ReadPhase='unavailable'|'loading'|'ready'|'error';
-type Model=Observation&{phase:ReadPhase;recoveries:Map<string,RecoveryState>;recoveryPhase:ReadPhase;pending?:Pending;stale:boolean};
+type Model=Observation&{refusals:Map<string,LaunchRefusal>;phase:ReadPhase;recoveries:Map<string,RecoveryState>;recoveryPhase:ReadPhase;pending?:Pending;stale:boolean};
 const recoveryEnabled=(binding:ProfileBinding|undefined)=>typeof binding?.ListPreviewRecoveries==='function';
-const initial=(binding:ProfileBinding|undefined):Model=>({rows:new Map(),uncertain:new Map(),phase:processEnabled(binding)?'loading':'unavailable',recoveries:new Map(),recoveryPhase:recoveryEnabled(binding)?'loading':'unavailable',stale:false});
+const initial=(binding:ProfileBinding|undefined):Model=>({rows:new Map(),uncertain:new Map(),refusals:new Map(),phase:processEnabled(binding)?'loading':'unavailable',recoveries:new Map(),recoveryPhase:recoveryEnabled(binding)?'loading':'unavailable',stale:false});
 async function read<T>(fetch:()=>Promise<T>):Promise<{ok:true;value:T}|{ok:false}>{
   try{return {ok:true,value:await fetch()};}catch{return {ok:false};}
 }
@@ -61,26 +61,31 @@ export function usePreviewProcesses(binding:ProfileBinding|undefined,onBusy?:((b
     if(command.current||!processEnabled(binding)||!binding||state.phase!=='ready'||state.recoveryPhase==='loading'||state.recoveryPhase==='error'||state.recoveries.has(row.id)||state.uncertain.has(row.id)||before?.cleanupUnconfirmed||
       (action==='start'&&activeStatus(before))||(action==='stop'&&before?.state!=='running'))return;
     command.current=true; ++ticket.current;polling.current=false;
-    commit({...state,pending:{id:row.id,action},stale:false});
+    const priorRefusals=new Map(state.refusals);if(action==='start')priorRefusals.delete(row.id);
+    commit({...state,refusals:priorRefusals,pending:{id:row.id,action},stale:false});
     busyCallback.current?.(true);
     let observation:ProcessStatus|undefined;
-    let stale=false,recovery=false;
+    let stale=false,recovery=false,pathBlocked=false;
     try {
       if(action==='start')observation=parseProcess(await binding.StartPreviewProfile!(row.id,row.revision),row.id);
       else await binding.StopPreviewProfile!(row.id);
     }catch(e){
       const message=errorMessage(e);
       stale=action==='start'&&message==='preview record revision is stale';
+      pathBlocked=action==='start'&&launchPathRefused(message);
       recovery=message.includes('previous browser cleanup was not confirmed; profile recovery required');
     }
     try {
       if(!mounted.current)return;
-      const base=current.current,observed=new Map(base.rows),uncertain=new Map(base.uncertain);
-      if(observation){observed.set(row.id,observation);uncertain.delete(row.id);}
+      const base=current.current,observed=new Map(base.rows),uncertain=new Map(base.uncertain),refusals=new Map(base.refusals);
+      if(observation){observed.set(row.id,observation);uncertain.delete(row.id);refusals.delete(row.id);}
+      // Known path refusal occurs before launch: no PID, terminal state, or
+      // uncertain mutation is synthesized. Only another explicit Start can retry.
+      else if(pathBlocked){refusals.set(row.id,pathRefusal(row));uncertain.delete(row.id);}
       // A void stop acknowledgment isn't evidence of the browser's actual
       // status. A transport failure may have accepted work: reconcile first.
       else if(!stale)uncertain.set(row.id,{action:recovery?'recovery':action,before});
-      commit({...base,rows:observed,uncertain,stale});
+      commit({...base,rows:observed,uncertain,refusals,stale});
       if(stale)afterStale();
       await refresh(true);
     }finally{

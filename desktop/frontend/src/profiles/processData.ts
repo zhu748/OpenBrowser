@@ -1,9 +1,17 @@
-import type {ProfileBinding} from './data';
+import type {Profile,ProfileBinding} from './data';
 export type ProcessState='running'|'stopping'|'exited'|'failed';
 export type ProcessStatus={profileId:string;state:ProcessState;pid:number;exitCode:number;startedAt:string;endedAt?:string;cleanupUnconfirmed:boolean};
 export type Action='start'|'stop'|'observe'|'recovery';
 export type Uncertain={action:Action;before?:ProcessStatus};
 export type Observation={rows:Map<string,ProcessStatus>;uncertain:Map<string,Uncertain>};
+// The Wails backend returns only this exact fixed code for a path preflight
+// rejection known to occur before process admission; never substring-match
+// a diagnostic or display raw transport errors.
+export const launchPathRefused=(message:string)=>message==='preview_launch_path_too_long';
+export type LaunchRefusal={reason:'pathTooLong';family:Profile['family'];version:string;kernelDigest?:string};
+export const pathRefusal=(row:Profile):LaunchRefusal=>({reason:'pathTooLong',family:row.family,version:row.version,kernelDigest:row.kernelDigest});
+export const sameRefusalGeneration=(row:Profile,refusal:LaunchRefusal|undefined)=>!!refusal&&refusal.family===row.family&&refusal.version===row.version&&refusal.kernelDigest===row.kernelDigest;
+
 export const processEnabled=(binding:ProfileBinding|undefined)=>typeof binding?.ListPreviewProcesses==='function'&&typeof binding.StartPreviewProfile==='function'&&typeof binding.StopPreviewProfile==='function';
 const validID=(x:unknown):x is string=>typeof x==='string'&&/^[0-9a-f]{32}$/.test(x);
 const validTime=(x:unknown):x is string=>typeof x==='string'&&Number.isFinite(Date.parse(x));

@@ -365,3 +365,58 @@ test('Malformed version publication receipt remains unconfirmed and does not ret
  await until(()=>u.root.textContent.includes('Operation result unconfirmed'));
  assert.equal(calls,1);assert(reads>=2);assert(u.buttons().find(b=>b.textContent==='Update selected kernel').disabled);
 });
+
+test('Exact Windows path rejection is a definitive pre-launch refusal, not a synthetic process or uncertain launch',async t=>{
+  const row=makeProfile(111,{kernelDigest:'a'.repeat(64)}),other=makeProfile(112,{kernelDigest:'b'.repeat(64)}),calls=[];
+  let observed=[],corrected=false,reads=0;
+  const b={ListProfiles:async()=>[row,other],ListGroups:async()=>[group],
+    ListPreviewProcesses:async()=>{reads++;return observed},ListPreviewRecoveries:async()=>[],
+    StartPreviewProfile:async(id,revision)=>{calls.push([id,revision]);if(!corrected)throw Error('preview_launch_path_too_long');observed=[runStatus(id,'running')];return observed[0];},
+    StopPreviewProfile:async()=>{throw Error('unexpected stop')}};
+  const u=setup(t,{section:'profiles',locale:'en',binding:b});
+  const cells=()=>[...u.root.querySelectorAll('.ob-rec-process')];
+  await until(()=>cells().length===2&&cells()[0].querySelector('button').disabled===false);
+  cells()[0].querySelector('button').click();
+  await until(()=>cells()[0].textContent.includes('Launch blocked: Windows kernel install path is too long')&&cells()[0].querySelector('button').disabled===false);
+  assert.deepEqual(calls,[[row.id,row.revision]]);
+  assert.match(cells()[0].querySelector('small').textContent,/No browser was started; existing kernel and profile data are unchanged/);
+  assert.match(cells()[0].querySelector('small').textContent,/Do not manually move or delete existing files/);
+  assert.doesNotMatch(cells()[0].textContent,/Start not confirmed|Observed running|Observed exited|Observed failed|PID|Exit code|preview_launch_path_too_long|SECRET_PATH/);
+  assert.equal(cells()[0].querySelector('button').textContent,'Retry launch manually');
+  assert.equal(cells()[1].querySelector('button').textContent,'Open Profile');
+  const before=reads;u.buttons().find(b=>b.textContent==='Refresh process status').click();await until(()=>reads>before);
+  await delay(60);assert.equal(calls.length,1);
+  assert.match(cells()[0].querySelector('small').textContent,/Launch blocked/);
+  corrected=true;cells()[0].querySelector('button').click();
+  await until(()=>cells()[0].textContent.includes('Observed running'));
+  assert.deepEqual(calls,[[row.id,row.revision],[row.id,row.revision]]);
+  assert.doesNotMatch(cells()[0].textContent,/Launch blocked/);
+  assert.equal(cells()[0].querySelector('button').textContent,'Stop Profile');
+});
+
+test('Unrelated error text containing path code is never treated as certain or rendered',async t=>{
+  const row=makeProfile(113,{kernelDigest:'c'.repeat(64)});let starts=0;
+  const b={ListProfiles:async()=>[row],ListGroups:async()=>[group],ListPreviewProcesses:async()=>[],ListPreviewRecoveries:async()=>[],
+    StartPreviewProfile:async()=>{starts++;throw Error('preview_launch_path_too_long: C:\\Users\\PRIVATE_OWNER\\kernel')},
+    StopPreviewProfile:async()=>{throw Error('unexpected')}};
+  const u=setup(t,{section:'profiles',locale:'en',binding:b});
+  await until(()=>u.buttons().find(b=>b.textContent==='Open Profile')?.disabled===false);
+  u.buttons().find(b=>b.textContent==='Open Profile').click();
+  await until(()=>u.query('.ob-rec-process-status')?.textContent.includes('Start not confirmed'));
+  assert.equal(starts,1);assert(u.buttons().find(b=>b.textContent==='Open Profile').disabled);
+  assert.doesNotMatch(u.root.textContent,/PRIVATE_OWNER|C:\\Users|preview_launch_path_too_long|Launch blocked/);
+});
+
+test('A path refusal belongs to its exact selected kernel generation and is hidden after a verified version change',async t=>{
+  let row=makeProfile(114,{kernelDigest:'d'.repeat(64)});let calls=0;
+  const b={ListProfiles:async()=>[row],ListGroups:async()=>[group],ListPreviewProcesses:async()=>[],ListPreviewRecoveries:async()=>[],
+    StartPreviewProfile:async()=>{calls++;throw 'preview_launch_path_too_long'},StopPreviewProfile:async()=>{throw Error('unexpected')}};
+  const u=setup(t,{section:'profiles',locale:'en',binding:b});
+  await until(()=>u.buttons().find(b=>b.textContent==='Open Profile')?.disabled===false);
+  u.buttons().find(b=>b.textContent==='Open Profile').click();await until(()=>u.query('.ob-rec-process-status')?.textContent.includes('Launch blocked'));
+  row={...row,name:'Renamed without changing kernel',revision:2};u.query('[aria-label=Refresh]').click();await until(()=>u.root.textContent.includes('Renamed without changing kernel'));
+  assert.match(u.query('.ob-rec-process-status').textContent,/Launch blocked/);
+  row={...row,version:'158.0.8127.107',kernelDigest:'e'.repeat(64),revision:3};u.query('[aria-label=Refresh]').click();
+  await until(()=>u.root.textContent.includes('158.0.8127.107')&&u.buttons().some(b=>b.textContent==='Open Profile'));
+  assert.doesNotMatch(u.query('.ob-rec-process-status').textContent,/Launch blocked/);assert.equal(calls,1);
+});

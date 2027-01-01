@@ -57,3 +57,26 @@ test('Built entry retains an unconfirmed launch across kernel navigation and gat
   button('Stop Profile').click();await until(()=>root.textContent.includes('Observed exited'));
   assert.deepEqual(calls,[['start',id,7],['stop',id]]);
 });
+
+test('Built Wails entry keeps definitive path refusal across navigation and only a later explicit click can retry',async t=>{
+  const dom=new JSDOM(html,{runScripts:'outside-only',pretendToBeVisual:true,url:'https://fixture.invalid'});
+  const w=dom.window;w.matchMedia=()=>({matches:false,addEventListener(){},removeEventListener(){}});Object.defineProperty(w.navigator,'language',{value:'en-US'});
+  const id='c'.repeat(32),profile={id,name:'Path refusal fixture',groupId:'',family:'chromium',version:'158.0.8127.107',revision:4,kernelDigest:'b'.repeat(64)};
+  let observed=[],calls=[],corrected=false;
+  const run={profileId:id,state:'running',pid:4242,exitCode:0,startedAt:'2026-12-01T12:00:00Z'};
+  w.go={main:{App:{ListKernelVersions:async()=>[],ListGroups:async()=>[],ListProfiles:async()=>[profile],ListPreviewProcesses:async()=>observed,ListPreviewRecoveries:async()=>[],
+    StartPreviewProfile:async(id,revision)=>{calls.push(['start',id,revision]);if(!corrected)throw 'preview_launch_path_too_long';observed=[run];return run;},
+    StopPreviewProfile:async()=>{throw Error('unexpected stop')}}}};
+  w.eval(js);t.after(()=>dom.window.close());const root=w.document.getElementById('app').shadowRoot;
+  const button=name=>({Kernels:'kernels',Profiles:'profiles'}[name]?root.querySelector(`[data-shell-route="${{Kernels:'kernels',Profiles:'profiles'}[name]}"]`):[...root.querySelectorAll('button')].find(b=>b.textContent.trim()===name));
+  await until(()=>button('Profiles'));button('Profiles').click();await until(()=>button('Open Profile')&&!button('Open Profile').disabled);button('Open Profile').click();
+  await until(()=>root.textContent.includes('Launch blocked: Windows kernel install path is too long')&&!button('Kernels').disabled);
+  assert.deepEqual(calls,[['start',id,4]]);assert.doesNotMatch(root.querySelector('.ob-rec-process-status').textContent,/Start not confirmed|Observed running|PID|preview_launch_path_too_long/);
+  button('Kernels').click();await until(()=>button('Kernels').getAttribute('aria-current')==='page');
+  button('Profiles').click();await until(()=>button('Profiles').getAttribute('aria-current')==='page'&&button('Retry launch manually')&&!button('Retry launch manually').disabled);
+  assert.match(root.querySelector('.ob-rec-process-status').textContent,/No browser was started/);
+  assert.deepEqual(calls,[['start',id,4]]);
+  corrected=true;button('Retry launch manually').click();await until(()=>root.querySelector('.ob-rec-process-status')?.textContent.includes('Observed running'));
+  assert.deepEqual(calls,[['start',id,4],['start',id,4]]);
+  assert.doesNotMatch(root.querySelector('.ob-rec-process-status').textContent,/Launch blocked/);
+});

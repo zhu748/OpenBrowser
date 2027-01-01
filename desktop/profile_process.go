@@ -115,7 +115,7 @@ func (a *App) StartPreviewProfile(id string, revision uint64) (ProfileProcessVie
 	}
 	exe, err := verifier.CheckedExecutable(ctx, ref)
 	if err != nil {
-		return ProfileProcessView{}, err
+		return ProfileProcessView{}, publicPreviewLaunchError(err)
 	}
 	dir, err := s.PrepareDataDir(id, revision)
 	if err != nil {

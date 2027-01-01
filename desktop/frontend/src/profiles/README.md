@@ -45,6 +45,15 @@ retains the actual crash-recovery guard across app restarts; UI uncertainty is
 session state, not a replacement for that guard. Active and unresolved
 non-recovery statuses are polled; refresh is available explicitly. Raw
 diagnostic strings are never rendered.
+The Windows Chromium launch-path preflight maps a typed backend refusal to
+the exact fixed Wails code preview_launch_path_too_long. The UI records it
+separately from observed processes and ambiguous transport outcomes: it
+never invents a PID or failed exit, does not start again automatically, and
+keeps the localized warning over read-only refresh/navigation for the same
+selected kernel generation. Only a deliberate later click retries. The
+message recommends a shorter private installation location, states relocation
+is not implemented in this preview and warns against manually moving or
+deleting existing files. Absolute path diagnostics remain backend-only.
 Only the test fixture passes synthetic records. IDs never appear as text;
 opaque group IDs identify filter options, and the backend's private directory
 IDs and any additional fields are discarded. Raw backend errors are not

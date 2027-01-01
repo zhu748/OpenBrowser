@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,8 +17,9 @@ import (
 
 type executableFixture struct {
 	profileInstallFixture
-	checked int
-	exe     string
+	checked    int
+	checkedErr error
+	exe        string
 }
 
 func (s *executableFixture) Inspect(ref kernels.InstallRef) (kernels.Installed, error) {
@@ -28,6 +30,9 @@ func (s *executableFixture) Inspect(ref kernels.InstallRef) (kernels.Installed, 
 }
 func (s *executableFixture) CheckedExecutable(ctx context.Context, ref kernels.InstallRef) (string, error) {
 	s.checked++
+	if s.checkedErr != nil {
+		return "", s.checkedErr
+	}
 	if s.err != nil {
 		return "", s.err
 	}
@@ -132,5 +137,54 @@ func TestPersistentRecoveryMarkerWithoutPIDBlocksUnknownOldProfile(t *testing.T)
 	rows, e = a.ListPreviewRecoveries()
 	if e != nil || len(rows) != 1 || rows[0].State != "required" {
 		t.Fatalf("unconfirmed cleanup lost: %+v %v", rows, e)
+	}
+}
+
+func TestPreviewLaunchPathRefusalIsPublicAndNeverAdmitsProcess(t *testing.T) {
+	store, e := profiledb.Open(t.TempDir())
+	if e != nil {
+		t.Fatal(e)
+	}
+	digest := strings.Repeat("a", 64)
+	p, e := store.CreateProfile(profiledb.ProfileDraft{Name: "Synthetic", Family: profiledb.Chromium, Version: "158.0.8127.107", KernelDigest: digest})
+	if e != nil {
+		t.Fatal(e)
+	}
+	a := NewApp(catalogFixture{})
+	a.profiles.store = store
+	defer a.shutdown(context.Background())
+	install := kernels.Installed{Ref: kernels.InstallRef{Kernel: kernels.FingerprintChromium, SHA256: digest}, Tag: p.Version}
+	internal := &kernels.LaunchPathError{Diagnostics: kernels.LaunchPathDiagnostics{Assessment: "path_budget_exceeded", Limit: 260, RequiredReduction: 5, ActualPathOverBudget: true, Entries: []kernels.LaunchPathEntry{{Role: "assembly_manifest", RelativePath: "158.0.8127.107.manifest", UnitsWithNUL: 265}}}}
+	f := &executableFixture{profileInstallFixture: profileInstallFixture{installed: install}, checkedErr: fmt.Errorf("private diagnostic C:\\Users\\SECRET_OWNER\\kernel: %w", internal)}
+	a.tasks.store = f
+	manager := &processFixture{}
+	a.processes.manager = manager
+	view, err := a.StartPreviewProfile(p.ID, p.Revision)
+	if !errors.Is(err, errPreviewLaunchPathTooLong) || err.Error() != "preview_launch_path_too_long" || view != (ProfileProcessView{}) {
+		t.Fatal(view, err)
+	}
+	if f.checked != 1 || manager.calls != 0 || manager.stopped != "" {
+		t.Fatal("blocked launch was admitted or retried", f.checked, manager.calls)
+	}
+	actual, e := store.GetProfile(p.ID)
+	if e != nil || actual != p {
+		t.Fatal("blocked launch changed persisted profile", actual, e)
+	}
+	dir, e := store.PrepareDataDir(p.ID, p.Revision)
+	if e != nil {
+		t.Fatal(e)
+	}
+	files, e := os.ReadDir(dir)
+	if e != nil || len(files) != 0 {
+		t.Fatal("refusal touched the profile directory", files, e)
+	}
+}
+func TestPreviewLaunchErrorMappingMatchesOnlyTypedKernelRejection(t *testing.T) {
+	unrelated := errors.New("preview_launch_path_too_long was mentioned in an unrelated diagnostic")
+	if got := publicPreviewLaunchError(unrelated); got != unrelated {
+		t.Fatal(got)
+	}
+	if got := publicPreviewLaunchError(fmt.Errorf("nested: %w", kernels.ErrLaunchPathTooLong)); got != errPreviewLaunchPathTooLong {
+		t.Fatal(got)
 	}
 }
