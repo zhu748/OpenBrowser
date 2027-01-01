@@ -1,0 +1,14 @@
+{
+  "schema": "ob-macos-native-stage-result-v1",
+  "sourceCommit": "891eb4f9a156e73e54bfbf5e6abcf158251a4ed2",
+  "workflowRunId": 53189578509,
+  "workflowJobId": 164711636342,
+  "workflowURL": "https://github.com/zhu748/OpenBrowser/actions/runs/53189578509",
+  "host": "macos-15-arm64",
+  "go": "go1.26.0 darwin/arm64",
+  "nativeGoPasses": 20,
+  "supervisorRegression": "real native process package passed on darwin/arm64; previous EPERM/cleanup failures not reproduced",
+  "nativeBuild": "failed at application link; unresolved Objective-C class UTType (UniformTypeIdentifiers)",
+  "nativeWindow": "skipped; no GUI evidence",
+  "limits": "Native Go tests, generated bindings and React bundle do not imply the .app linked, opened, or closed."
+}
