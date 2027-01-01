@@ -6,49 +6,49 @@ import type {MigrationPlan} from './model';
 
 type View={phase:'idle'|'selecting'|'discarded'|'failed'|'writing'|'uncertain'}|
   {phase:'review';review:StageReview}|{phase:'done';receipt:StageReceipt};
-type Props={binding:NativeGroupApply;plan:MigrationPlan;locale:string;onBusyChange:(value:boolean)=>void};
+type Props={binding:NativeGroupApply;plan:MigrationPlan;locale:string;onBusyChange:(value:boolean)=>void;externallyBusy?:boolean;canStart?:()=>boolean;onReviewChange?:(held:boolean)=>void};
 const PAGE=20;
 function discard(b:NativeGroupApply,ticket:string){
   // Revocation is exact-ticket only. A transport failure cannot apply anything;
   // subsequent selection invalidates any abandoned ticket, which also expires.
   try{void b.CancelPreviewMigrationGroupStage?.(ticket).catch(()=>{})}catch{}
 }
-export function GroupApplyPanel({binding,plan,locale,onBusyChange}:Props){
+export function GroupApplyPanel({binding,plan,locale,onBusyChange,externallyBusy=false,canStart=()=>true,onReviewChange}:Props){
   const t=groupApplyLabels(locale),common=migrationLabels(locale);
   const [state,setState]=useState<View>({phase:'idle'}),[consent,setConsent]=useState(false),[page,setPage]=useState(0),[visited,setVisited]=useState(0);
   const active=useRef(0),locked=useRef(false),held=useRef<string|null>(null);
-  const notify=useRef(onBusyChange);notify.current=onBusyChange;
+  const notify=useRef(onBusyChange),notifyReview=useRef(onReviewChange);notify.current=onBusyChange;notifyReview.current=onReviewChange;
   useEffect(()=>{
     setState({phase:'idle'});setConsent(false);setPage(0);setVisited(0);
     return ()=>{
       ++active.current;
       if(held.current)discard(binding,held.current);
-      held.current=null;
+      held.current=null;notifyReview.current?.(false);
       if(locked.current){locked.current=false;notify.current(false)}
     };
   },[binding,plan]);
   const start=()=>{locked.current=true;notify.current(true);return ++active.current};
   const finish=(serial:number)=>{if(active.current===serial){locked.current=false;notify.current(false)}};
   const choose=async()=>{
-    if(locked.current||held.current)return;
+    if(locked.current||held.current||!canStart())return;
     const serial=start();setConsent(false);setPage(0);setVisited(0);setState({phase:'selecting'});
     try{
       const r=readStage(await binding.SelectPreviewMigrationGroupStage(plan.sourceSHA256,plan.planSHA256),plan);
       if(active.current!==serial){if(r)discard(binding,r.ticket);return}
-      held.current=r?.ticket??null;
+      held.current=r?.ticket??null;notifyReview.current?.(!!r);
       setState(r?{phase:'review',review:r}:{phase:'discarded'});
     }catch{if(active.current===serial)setState({phase:'failed'})}
     finally{finish(serial)}
   };
   const cancel=()=>{
-    if(locked.current||state.phase!=='review')return;
-    const ticket=held.current;held.current=null;setConsent(false);
+    if(locked.current||state.phase!=='review'||!canStart())return;
+    const ticket=held.current;held.current=null;notifyReview.current?.(false);setConsent(false);
     if(ticket)discard(binding,ticket);
     setState({phase:'discarded'});
   };
   const apply=async()=>{
-    if(locked.current||!consent||state.phase!=='review'||held.current!==state.review.ticket||visited<Math.ceil(state.review.groupCount/PAGE)-1)return;
-    const r=state.review,serial=start();held.current=null;setConsent(false);setState({phase:'writing'});
+    if(locked.current||!canStart()||!consent||state.phase!=='review'||held.current!==state.review.ticket||visited<Math.ceil(state.review.groupCount/PAGE)-1)return;
+    const r=state.review,serial=start();held.current=null;notifyReview.current?.(false);setConsent(false);setState({phase:'writing'});
     try{
       // A single affirmative request. Never send paths, row contents or a
       // second mutation in response to a slow or ambiguous first response.
@@ -65,7 +65,7 @@ export function GroupApplyPanel({binding,plan,locale,onBusyChange}:Props){
   const working=state.phase==='selecting'||state.phase==='writing';
   return <section className="ob-mi-card ob-mi-choice" aria-labelledby="ob-mi-import-title" aria-busy={working}>
     <h2 id="ob-mi-import-title">{t.title}</h2><p>{t.scope}</p>
-    {state.phase!=='review'&&!working&&<button className="ob-mi-btn" type="button" onClick={choose}>{t.choose}</button>}
+    {state.phase!=='review'&&!working&&<button className="ob-mi-btn" type="button" disabled={externallyBusy} onClick={choose}>{t.choose}</button>}
     {working&&<p role="status">{state.phase==='writing'?t.writing:t.working}</p>}
     {state.phase==='discarded'&&<p role="status">{t.discarded}</p>}
     {state.phase==='failed'&&<p role="alert" className="ob-mi-warning">{t.failed}</p>}
@@ -76,8 +76,8 @@ export function GroupApplyPanel({binding,plan,locale,onBusyChange}:Props){
       <div className="ob-mi-scroll" tabIndex={0}><table className="ob-mi-table"><thead><tr><th>{common.row}</th><th>{common.legacyId}</th><th>{common.name}</th></tr></thead>
         <tbody>{state.review.groups.slice(page*PAGE,(page+1)*PAGE).map(g=><tr key={g.id}><td><bdi>{g.sourceRow}</bdi></td><td><bdi>{g.legacyId}</bdi></td><td><bdi>{g.name}</bdi></td></tr>)}</tbody></table></div>
       {max>0&&<div className="ob-mi-pages"><span>{common.page} {page+1} / {max+1}</span><button className="ob-mi-btn" type="button" disabled={!page} onClick={()=>setPage(page-1)}>{common.prev}</button><button className="ob-mi-btn" type="button" disabled={page>=max} onClick={()=>{setPage(page+1);setVisited(Math.max(visited,page+1))}}>{common.next}</button></div>}
-      <label><input type="checkbox" checked={consent} disabled={visited<max} onChange={e=>setConsent(e.target.checked)}/><span>{t.consent}</span></label>
-      <div className="ob-mi-actions"><button className="ob-mi-btn" type="button" onClick={cancel}>{t.cancel}</button><button type="button" className="ob-mi-btn ob-mi-primary" disabled={!consent||visited<max} onClick={apply}>{t.apply}</button></div>
+      <label><input type="checkbox" checked={consent} disabled={externallyBusy||visited<max} onChange={e=>setConsent(e.target.checked)}/><span>{t.consent}</span></label>
+      <div className="ob-mi-actions"><button className="ob-mi-btn" type="button" disabled={externallyBusy} onClick={cancel}>{t.cancel}</button><button type="button" className="ob-mi-btn ob-mi-primary" disabled={externallyBusy||!consent||visited<max} onClick={apply}>{t.apply}</button></div>
     </>}
     {state.phase==='done'&&<div role={state.receipt.durabilityUncertain?'alert':'status'} className="ob-mi-notice">
       <strong>{state.receipt.previouslyApplied?t.old:t.added+': '+state.receipt.created}</strong>

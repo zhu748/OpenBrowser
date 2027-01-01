@@ -1,8 +1,8 @@
-# Legacy migration: read-only preflight and an optional group-name import
+# Legacy migration: read-only preflight and two narrowly scoped metadata actions
 
 This new preview-only workspace/settings entry uses the existing appearance panel's
 project-owned typography, borders, spacing and localized dark/light token strategy.
-It does not reproduce a legacy data-migration/apply workflow or claim native
+It does not reproduce a full legacy data-migration/apply workflow or claim native
 screenshot parity. No legacy archive assets, credentials, or paths are included.
 
 Integration: import `MigrationPage` from `MigrationPage.tsx`, `MigrationBinding`
@@ -28,13 +28,15 @@ credentials, unknown DTO fields, or native error details are rendered. A returne
 checksum is not a signature, permission, or renderer-side recomputation. Actual
 SQLite snapshot verification, deterministic digest, permissions, and read-only
 inspection are backend responsibilities. The user must still select a verified
-separate offline snapshot. The plan itself is never executable. There is no decryption, profile creation,
-browser data copying/restoration, kernel mapping or browser execution here.
+separate offline snapshot. The plan itself is never executable. The read-only plan does not decrypt,
+create profiles, copy/restore browser data, resolve kernel mappings or execute browsers.
+Only the two separately authorized metadata actions below can change the preview store.
 
 Synthetic tests (no real user data, file chooser, network or native migration):
 
 ```sh
 cd desktop/frontend
+npm run build
 node --experimental-strip-types --test src/migration/tests/*.test.mjs
 ```
 
@@ -68,3 +70,53 @@ state if you may need to downgrade to an older preview binary: older builds with
 strict snapshot validation may not read the optional receipt. The legacy app and
 its original database are unchanged. A green synthetic JS or native-boundary test
 is not evidence of running the full migration on a real user's files.
+
+
+## Optional: create one new empty profile from a reviewed active name
+
+1. Select a verified offline snapshot and run the read-only preflight. Only an
+   active plaintext metadata candidate with a verified row/legacy ID/name and
+   recognized family is eligible; opaque, recycled, blocked and unknown rows
+   never receive a create control.
+2. Under **Create one empty profile from a reviewed name**, choose precisely one
+   row and click **Check source row and previous mapping**. The native backend
+   independently rechecks the current frozen source/plan and any prior import
+   ledger entry. This read-only check needs no selected target or installed
+   browser. If a prior mapping exists, the UI verifies its active/archive/missing
+   partition by reading both lists; a previous mapping is never recreated.
+3. If no prior mapping exists, enter the new name yourself, choose an existing
+   project with its observed revision (or explicitly select no project), select
+   the applicable browser family, then select an exact verified installed
+   generation. There is no default/automatic or “latest” mapping; an unknown or
+   prerelease channel requires an additional explicit acknowledgement.
+4. **Review exact mapping** rechecks the selected source and all target data
+   natively. Review the exact source row, legacy ID/name, target name, group and
+   revision, installed family, tag, asset digest, verified tree digest and review
+   digest. The native ticket is short-lived, single-use, and invalidated by
+   replacing the snapshot or another native review. The group and profile
+   panels block one another while holding a live review or an in-flight request.
+5. After checking the separate empty-profile consent checkbox, click **Create one
+   empty profile**. Only the ticket, review digest and an explicit true are
+   submitted. Native apply rechecks the reviewed source and local mapping before
+   a single atomic metadata creation and provenance entry. The renderer then
+   independently reads back the exact new ID, revision 1, target fields and
+   default empty metadata, and rejects a purported new ID already seen in its
+   initial active list. No automatic retries, merges, archive restores, browser
+   launches, identity settings, UA/fingerprints, credentials, cookies, history,
+   extension data, directory or browser content copies. A stale, malformed or
+   uncertain result needs manual reconciliation on the Profiles page.
+
+The only imported field from the eligible legacy profile is the reviewed name
+(as a reference; the user may explicitly enter a different new name). The new
+browser profile is independent: legacy group and version hints are not applied.
+The native store records permanent source provenance so later snapshots of the
+same legacy record cannot silently create another target, even if the first was
+modified, archived or deleted. Keep a separate backup of the preview state
+before any downgrade to a binary that cannot read the new receipt.
+
+The built-entry DOM suites exercise the generated Wails wrappers with synthetic
+responses, including history with no installed generation, reviewed ticket
+cancellation, both panel locks, exact confirmation and independent readback.
+They are **not** evidence of a native full migration or of running either
+browser. The Go boundary/store tests separately validate native transaction
+semantics; the feature remains preview-only.
