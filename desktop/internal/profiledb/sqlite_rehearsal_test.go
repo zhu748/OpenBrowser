@@ -14,30 +14,11 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"sort"
 	"strings"
 	"testing"
-
-	_ "modernc.org/sqlite"
 )
 
-const rehearsalAppID = 1329746002
 const rehearsalFile = "inert-preview-metadata-rehearsal.sqlite"
-
-var rehearsalDDL = []string{
-	"CREATE TABLE metadata(singleton INTEGER PRIMARY KEY CHECK(singleton=1), source_schema INTEGER NOT NULL CHECK(source_schema=2), source_sha TEXT NOT NULL, high_water INTEGER NOT NULL CHECK(high_water BETWEEN 0 AND 9007199254740991)) STRICT",
-	"CREATE TABLE groups(id TEXT PRIMARY KEY, name TEXT NOT NULL, revision INTEGER NOT NULL) WITHOUT ROWID, STRICT",
-	"CREATE TABLE profiles(id TEXT PRIMARY KEY, name TEXT NOT NULL, group_id TEXT REFERENCES groups(id) ON DELETE RESTRICT, family TEXT NOT NULL, version TEXT NOT NULL, kernel_digest TEXT NOT NULL, data_dir TEXT NOT NULL UNIQUE, revision INTEGER NOT NULL, number INTEGER UNIQUE CHECK(number>0), favorite INTEGER NOT NULL CHECK(favorite IN (0,1)), remark TEXT NOT NULL, archived INTEGER NOT NULL CHECK(archived IN (0,1)), blank_page INTEGER NOT NULL CHECK(blank_page IN (0,1))) WITHOUT ROWID, STRICT",
-	"CREATE TABLE retired_dirs(id TEXT PRIMARY KEY) WITHOUT ROWID, STRICT",
-	"CREATE TABLE group_batches(manifest TEXT PRIMARY KEY, source_sha TEXT NOT NULL, plan_sha TEXT NOT NULL) WITHOUT ROWID, STRICT",
-	"CREATE TABLE group_receipts(manifest TEXT NOT NULL REFERENCES group_batches(manifest), target_id TEXT NOT NULL UNIQUE, name_sha TEXT NOT NULL, PRIMARY KEY(manifest,target_id)) WITHOUT ROWID, STRICT",
-	"CREATE TABLE profile_receipts(source_key TEXT PRIMARY KEY, source_sha TEXT NOT NULL, plan_sha TEXT NOT NULL, source_row TEXT NOT NULL, review_sha TEXT NOT NULL, tree_sha TEXT NOT NULL, target_id TEXT NOT NULL UNIQUE, initial_dir TEXT NOT NULL UNIQUE, draft_sha TEXT NOT NULL, group_revision INTEGER NOT NULL, number INTEGER UNIQUE CHECK(number>0)) WITHOUT ROWID, STRICT",
-}
-
-type rehearsalCodec interface {
-	Serialize() ([]byte, error)
-	Deserialize([]byte) error
-}
 
 func rehearsalConn(t *testing.T) *sql.Conn {
 	t.Helper()
@@ -62,244 +43,25 @@ func rehearsalExec(t *testing.T, x interface {
 		t.Fatal(e)
 	}
 }
-func rehearsalNull(s string) any {
-	if s == "" {
-		return nil
-	}
-	return s
-}
-func rehearsalNum(n uint64) any {
-	if n == 0 {
-		return nil
-	}
-	return n
-}
 func rehearsalWrite(t *testing.T, s snapshot, source string) []byte {
 	t.Helper()
-	if !s.validate() {
-		t.Fatal("invalid synthetic source")
-	}
-	c := rehearsalConn(t)
-	for _, q := range []string{"PRAGMA trusted_schema=OFF", "PRAGMA foreign_keys=ON", "PRAGMA temp_store=MEMORY", "PRAGMA page_size=4096", "PRAGMA max_page_count=8192", "PRAGMA user_version=1", "PRAGMA application_id=1329746002"} {
-		rehearsalExec(t, c, q)
-	}
-	tx, e := c.BeginTx(t.Context(), nil)
+	b, e := encodeMetadataSQLite(t.Context(), s, source)
 	if e != nil {
 		t.Fatal(e)
 	}
-	defer tx.Rollback()
-	for _, q := range rehearsalDDL {
-		rehearsalExec(t, tx, q)
-	}
-	rehearsalExec(t, tx, "INSERT INTO metadata VALUES(1,?,?,?)", s.Schema, source, s.PreviewNumberHighWater)
-	for id, g := range s.Groups {
-		rehearsalExec(t, tx, "INSERT INTO groups VALUES(?,?,?)", id, g.Name, g.Revision)
-	}
-	for id, p := range s.Profiles {
-		rehearsalExec(t, tx, "INSERT INTO profiles VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", id, p.Name, rehearsalNull(p.GroupID), p.Family, p.Version, p.KernelDigest, p.DataDirID, p.Revision, rehearsalNum(p.PreviewNumber), p.Favorite, p.Remark, p.Archived, bool(p.OpenBlankPage))
-	}
-	for id := range s.RetiredDataDirs {
-		rehearsalExec(t, tx, "INSERT INTO retired_dirs VALUES(?)", id)
-	}
-	for key, p := range s.GroupImports {
-		rehearsalExec(t, tx, "INSERT INTO group_batches VALUES(?,?,?)", key, p.SourceSHA256, p.PlanSHA256)
-		for _, r := range p.Groups {
-			rehearsalExec(t, tx, "INSERT INTO group_receipts VALUES(?,?,?)", key, r.ID, r.NameSHA256)
-		}
-	}
-	for key, p := range s.ProfileImports {
-		rehearsalExec(t, tx, "INSERT INTO profile_receipts VALUES(?,?,?,?,?,?,?,?,?,?,?)", key, p.SourceSHA256, p.PlanSHA256, p.SourceRow, p.ReviewSHA256, p.TargetTreeSHA256, p.TargetProfileID, p.InitialDataDirID, p.InitialDraftSHA256, p.TargetGroupRevision, rehearsalNum(p.PreviewNumber))
-	}
-	if e = tx.Commit(); e != nil {
-		t.Fatal(e)
-	}
-	return rehearsalSerialize(t, c)
+	return b
 }
 func rehearsalSerialize(t *testing.T, c *sql.Conn) []byte {
 	t.Helper()
 	var b []byte
-	if e := c.Raw(func(raw any) error { var e error; b, e = raw.(rehearsalCodec).Serialize(); return e }); e != nil {
+	if e := c.Raw(func(raw any) error { var e error; b, e = raw.(metadataSQLiteSerializer).Serialize(); return e }); e != nil {
 		t.Fatal(e)
 	}
 	return b
 }
 func rehearsalRead(t *testing.T, b []byte, source string) (snapshot, error) {
 	t.Helper()
-	bad := func() (snapshot, error) { return snapshot{}, ErrCorrupt }
-	if len(b) < 4096 || len(b) > maxStateSize || len(b)%4096 != 0 || string(b[:16]) != "SQLite format 3\x00" || b[18] != 1 || b[19] != 1 {
-		return bad()
-	}
-	c := rehearsalConn(t)
-	if e := c.Raw(func(raw any) error { return raw.(rehearsalCodec).Deserialize(b) }); e != nil {
-		return bad()
-	}
-	for _, q := range []string{"PRAGMA trusted_schema=OFF", "PRAGMA foreign_keys=ON", "PRAGMA query_only=ON"} {
-		if _, e := c.ExecContext(t.Context(), q); e != nil {
-			return bad()
-		}
-	}
-	var id, version int
-	if c.QueryRowContext(t.Context(), "PRAGMA application_id").Scan(&id) != nil || id != rehearsalAppID || c.QueryRowContext(t.Context(), "PRAGMA user_version").Scan(&version) != nil || version != 1 {
-		return bad()
-	}
-	query := func(q string, scan func(*sql.Rows) error) error {
-		rows, e := c.QueryContext(t.Context(), q)
-		if e != nil {
-			return e
-		}
-		defer rows.Close()
-		count := 0
-		for rows.Next() {
-			count++
-			if count > maxRows {
-				return ErrCorrupt
-			}
-			if e = scan(rows); e != nil {
-				return e
-			}
-		}
-		return rows.Err()
-	}
-	var schema []string
-	var indexes []string
-	if e := query("SELECT type,name,tbl_name,sql FROM sqlite_schema ORDER BY name", func(r *sql.Rows) error {
-		var kind, name, table string
-		var q sql.NullString
-		if e := r.Scan(&kind, &name, &table, &q); e != nil {
-			return e
-		}
-		if kind == "table" && name == table && q.Valid {
-			schema = append(schema, q.String)
-			return nil
-		}
-		if kind == "index" && !q.Valid {
-			indexes = append(indexes, table+":"+name)
-			return nil
-		}
-		return ErrCorrupt
-	}); e != nil {
-		return bad()
-	}
-	want := append([]string(nil), rehearsalDDL...)
-	sort.Strings(want)
-	sort.Strings(schema)
-	sort.Strings(indexes)
-	wantIndexes := []string{"group_receipts:sqlite_autoindex_group_receipts_1", "profile_receipts:sqlite_autoindex_profile_receipts_2", "profile_receipts:sqlite_autoindex_profile_receipts_3", "profile_receipts:sqlite_autoindex_profile_receipts_4", "profiles:sqlite_autoindex_profiles_2", "profiles:sqlite_autoindex_profiles_3"}
-	if !reflect.DeepEqual(schema, want) || !reflect.DeepEqual(indexes, wantIndexes) {
-		return bad()
-	}
-	count := 0
-	if e := query("PRAGMA integrity_check(1)", func(r *sql.Rows) error {
-		count++
-		var msg string
-		if e := r.Scan(&msg); e != nil || msg != "ok" {
-			return ErrCorrupt
-		}
-		return nil
-	}); e != nil || count != 1 {
-		return bad()
-	}
-	if e := query("PRAGMA foreign_key_check", func(*sql.Rows) error { return ErrCorrupt }); e != nil {
-		return bad()
-	}
-	s := emptySnapshot()
-	count = 0
-	if e := query("SELECT source_schema,source_sha,high_water FROM metadata", func(r *sql.Rows) error {
-		count++
-		var hash string
-		if e := r.Scan(&s.Schema, &hash, &s.PreviewNumberHighWater); e != nil || hash != source {
-			return ErrCorrupt
-		}
-		return nil
-	}); e != nil || count != 1 {
-		return bad()
-	}
-	if e := query("SELECT id,name,revision FROM groups", func(r *sql.Rows) error {
-		var g Group
-		if e := r.Scan(&g.ID, &g.Name, &g.Revision); e != nil {
-			return e
-		}
-		s.Groups[g.ID] = g
-		return nil
-	}); e != nil {
-		return bad()
-	}
-	if e := query("SELECT id,name,group_id,family,version,kernel_digest,data_dir,revision,number,favorite,remark,archived,blank_page FROM profiles", func(r *sql.Rows) error {
-		var p Profile
-		var group sql.NullString
-		var number sql.NullInt64
-		var blank bool
-		if e := r.Scan(&p.ID, &p.Name, &group, &p.Family, &p.Version, &p.KernelDigest, &p.DataDirID, &p.Revision, &number, &p.Favorite, &p.Remark, &p.Archived, &blank); e != nil {
-			return e
-		}
-		p.GroupID = group.String
-		p.PreviewNumber = uint64(number.Int64)
-		p.OpenBlankPage = BlankPagePreference(blank)
-		s.Profiles[p.ID] = p
-		return nil
-	}); e != nil {
-		return bad()
-	}
-	if e := query("SELECT id FROM retired_dirs", func(r *sql.Rows) error {
-		var id string
-		if e := r.Scan(&id); e != nil {
-			return e
-		}
-		s.RetiredDataDirs[id] = true
-		return nil
-	}); e != nil {
-		return bad()
-	}
-	if e := query("SELECT manifest,source_sha,plan_sha FROM group_batches", func(r *sql.Rows) error {
-		var id string
-		var p groupImportProof
-		if e := r.Scan(&id, &p.SourceSHA256, &p.PlanSHA256); e != nil {
-			return e
-		}
-		if s.GroupImports == nil {
-			s.GroupImports = groupImportLedger{}
-		}
-		s.GroupImports[id] = p
-		return nil
-	}); e != nil {
-		return bad()
-	}
-	if e := query("SELECT manifest,target_id,name_sha FROM group_receipts ORDER BY manifest,target_id", func(r *sql.Rows) error {
-		var id string
-		var p groupImportRowProof
-		if e := r.Scan(&id, &p.ID, &p.NameSHA256); e != nil {
-			return e
-		}
-		batch, exists := s.GroupImports[id]
-		if !exists {
-			return ErrCorrupt
-		}
-		batch.Groups = append(batch.Groups, p)
-		s.GroupImports[id] = batch
-		return nil
-	}); e != nil {
-		return bad()
-	}
-	if e := query("SELECT source_key,source_sha,plan_sha,source_row,review_sha,tree_sha,target_id,initial_dir,draft_sha,group_revision,number FROM profile_receipts", func(r *sql.Rows) error {
-		var id string
-		var p profileImportProof
-		var number sql.NullInt64
-		if e := r.Scan(&id, &p.SourceSHA256, &p.PlanSHA256, &p.SourceRow, &p.ReviewSHA256, &p.TargetTreeSHA256, &p.TargetProfileID, &p.InitialDataDirID, &p.InitialDraftSHA256, &p.TargetGroupRevision, &number); e != nil {
-			return e
-		}
-		p.PreviewNumber = uint64(number.Int64)
-		if s.ProfileImports == nil {
-			s.ProfileImports = profileImportLedger{}
-		}
-		s.ProfileImports[id] = p
-		return nil
-	}); e != nil {
-		return bad()
-	}
-	if !s.validate() {
-		return bad()
-	}
-	return s, nil
+	return decodeMetadataSQLite(t.Context(), b, source)
 }
 
 // The test's synthetic source is held open under the real lifetime lock.
@@ -564,7 +326,9 @@ func TestSyntheticSQLiteMetadataRehearsal(t *testing.T) {
 		"DELETE FROM group_receipts",
 	} {
 		c := rehearsalConn(t)
-		if e := c.Raw(func(driver any) error { return driver.(rehearsalCodec).Deserialize(append([]byte(nil), raw...)) }); e != nil {
+		if e := c.Raw(func(driver any) error {
+			return driver.(metadataSQLiteSerializer).Deserialize(append([]byte(nil), raw...))
+		}); e != nil {
 			t.Fatal(e)
 		}
 		rehearsalExec(t, c, q)
@@ -619,7 +383,7 @@ func TestSyntheticSQLiteMetadataRehearsalValidation(t *testing.T) {
 	}
 	for _, q := range []string{"PRAGMA user_version=2", "CREATE TABLE unexpected(x TEXT) STRICT", "UPDATE profiles SET group_id='missing'", "UPDATE metadata SET high_water=0; UPDATE profiles SET number=1", "INSERT INTO retired_dirs SELECT data_dir FROM profiles"} {
 		c := rehearsalConn(t)
-		if e := c.Raw(func(raw any) error { return raw.(rehearsalCodec).Deserialize(append([]byte(nil), b...)) }); e != nil {
+		if e := c.Raw(func(raw any) error { return raw.(metadataSQLiteSerializer).Deserialize(append([]byte(nil), b...)) }); e != nil {
 			t.Fatal(e)
 		}
 		rehearsalExec(t, c, "PRAGMA foreign_keys=OFF")
@@ -639,5 +403,53 @@ func TestSyntheticSQLiteMetadataRehearsalValidation(t *testing.T) {
 	}
 	if _, e = decodeState(raw); e != nil {
 		t.Fatal(e)
+	}
+}
+
+func TestSyntheticSQLiteMetadataRehearsalCodecContracts(t *testing.T) {
+	s := emptySnapshot()
+	digest := strings.Repeat("d", 64)
+	for _, id := range []string{strings.Repeat("f", 32), strings.Repeat("a", 32)} {
+		s.Groups[id] = Group{ID: id, Name: "synthetic codec", Revision: maxRevisions}
+	}
+	first := rehearsalWrite(t, s, digest)
+	second := rehearsalWrite(t, s.copy(), digest)
+	if !bytes.Equal(first, second) {
+		t.Fatal("fixed codec input did not produce deterministic bytes")
+	}
+	before := bytes.Clone(first)
+	got, e := decodeMetadataSQLite(t.Context(), first, digest)
+	if e != nil || !reflect.DeepEqual(s, got) || !bytes.Equal(first, before) {
+		t.Fatal("roundtrip changed prior data", e)
+	}
+	got.Groups[strings.Repeat("f", 32)] = Group{}
+	if !s.validate() {
+		t.Fatal("decoded snapshot aliases input")
+	}
+	for _, i := range []int{16, 18, 28, 60, 68} {
+		damaged := bytes.Clone(first)
+		damaged[i] ^= 0xff
+		if _, e := decodeMetadataSQLite(t.Context(), damaged, digest); !errors.Is(e, ErrCorrupt) {
+			t.Fatal("damaged SQLite header accepted", i, e)
+		}
+	}
+	for _, bad := range [][]byte{nil, first[:4095], make([]byte, maxStateSize+4096)} {
+		if _, e := decodeMetadataSQLite(t.Context(), bad, digest); !errors.Is(e, ErrCorrupt) {
+			t.Fatal("invalid SQLite length accepted", e)
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if b, e := encodeMetadataSQLite(ctx, s, digest); !errors.Is(e, context.Canceled) || b != nil {
+		t.Fatal("canceled encoder returned candidate", e)
+	}
+	if got, e := decodeMetadataSQLite(ctx, first, digest); !errors.Is(e, context.Canceled) || got.Groups != nil {
+		t.Fatal("canceled decoder returned candidate", e)
+	}
+	if b, e := encodeMetadataSQLite(t.Context(), s, "wrong"); !errors.Is(e, ErrInvalid) || b != nil {
+		t.Fatal("bad digest accepted", e)
+	}
+	if b, e := encodeMetadataSQLite(t.Context(), snapshot{}, digest); !errors.Is(e, ErrInvalid) || b != nil {
+		t.Fatal("invalid snapshot accepted", e)
 	}
 }
