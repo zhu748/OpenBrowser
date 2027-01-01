@@ -40,6 +40,7 @@ type ProfileProcessView struct {
 	EndedAt            string `json:"endedAt,omitempty"`
 	Detail             string `json:"detail,omitempty"`
 	CleanupUnconfirmed bool   `json:"cleanupUnconfirmed,omitempty"`
+	HistoryStatus      string `json:"historyStatus,omitempty"`
 }
 
 func processView(s processes.Status) ProfileProcessView {
@@ -132,7 +133,17 @@ func (a *App) StartPreviewProfile(id string, revision uint64) (ProfileProcessVie
 	if err != nil {
 		return ProfileProcessView{}, publicPreviewProcessError(err, errPreviewLaunchUnavailable)
 	}
-	return processView(state), nil
+	view := processView(state)
+	if state.State == processes.Running {
+		// History is a separate local commit after a proven successful start.
+		// Failure here must not turn an owned running process into a false
+		// failed launch or cause automatic retry/duplicate browser creation.
+		view.HistoryStatus = "unconfirmed"
+		if a.recordWorkspaceStart(p, state) == nil {
+			view.HistoryStatus = "recorded"
+		}
+	}
+	return view, nil
 }
 func (a *App) StopPreviewProfile(id string) error {
 	a.processes.mu.Lock()

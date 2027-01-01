@@ -13,24 +13,25 @@ type CatalogService interface {
 }
 
 type App struct {
-	ctx        context.Context
-	cancel     context.CancelFunc
-	catalog    CatalogService
-	tasks      *kernelTasks
-	profiles   *profileState
-	processes  *processState
-	settings   *settingsState
-	localAPI   *localAPIState
-	proxies    *proxyState
-	templates  *templateState
-	accounts   *accountState
-	extensions *extensionState
-	migration  *migrationState
+	ctx              context.Context
+	cancel           context.CancelFunc
+	catalog          CatalogService
+	tasks            *kernelTasks
+	profiles         *profileState
+	processes        *processState
+	settings         *settingsState
+	localAPI         *localAPIState
+	proxies          *proxyState
+	templates        *templateState
+	accounts         *accountState
+	extensions       *extensionState
+	migration        *migrationState
+	workspaceCatalog *workspaceCatalogState
 }
 
 func NewApp(catalog CatalogService) *App {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &App{ctx: ctx, cancel: cancel, catalog: catalog, tasks: newKernelTasks(), profiles: &profileState{}, processes: &processState{}, settings: &settingsState{}, localAPI: &localAPIState{}, proxies: &proxyState{}, templates: &templateState{}, accounts: &accountState{}, extensions: &extensionState{}, migration: &migrationState{}}
+	return &App{ctx: ctx, cancel: cancel, catalog: catalog, tasks: newKernelTasks(), profiles: &profileState{}, processes: &processState{}, settings: &settingsState{}, localAPI: &localAPIState{}, proxies: &proxyState{}, templates: &templateState{}, accounts: &accountState{}, extensions: &extensionState{}, migration: &migrationState{}, workspaceCatalog: &workspaceCatalogState{}}
 }
 
 func (a *App) shutdown(_ context.Context) {
@@ -38,6 +39,7 @@ func (a *App) shutdown(_ context.Context) {
 	a.DisablePreviewLocalAPI()
 	a.closeProcesses()
 	a.waitKernelTasks(5 * time.Second)
+	a.closeWorkspaceCatalog()
 	a.closeProfiles()
 	a.closeSettings()
 	a.closeProxies()

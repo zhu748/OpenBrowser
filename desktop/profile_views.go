@@ -42,6 +42,9 @@ func (a *App) profileStore() (*profiledb.Store, error) {
 		return nil, err
 	}
 	p.store, err = profiledb.Open(filepath.Join(root, "profiles"))
+	if err == nil {
+		a.configureWorkspaceCatalog(root)
+	}
 	return p.store, err
 }
 func profileView(v profiledb.Profile) ProfileView {
