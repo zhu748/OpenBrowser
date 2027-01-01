@@ -91,3 +91,18 @@ enabled and ancestry classifications (no arbitrary text or paths), plus an
 owned synthetic migration screenshot if its heading is confirmed. The
 original close and metadata byte-hash gates are unchanged. Diagnostics are
 read-only and do not authorize fallback clicks or coordinate input.
+
+Independent SQLite-only [fa460d3f run](https://github.com/zhu748/OpenBrowser/actions/runs/53196704664/job/164734270538),
+[raw receipt](../../../../docs/refactor-wails/evidence/native-sqlite-fa460d3f.json),
+[artifact 18425020406](https://github.com/zhu748/OpenBrowser/actions/runs/53196704664/artifacts/18425020406):
+exact 160,261-byte ZIP SHA-256
+`ec2b1bd22ea7394bb75471cbbf670e0ddc3e4c820fd2f8604004d3aca3e8d102`,
+owned 1448×960 screenshot SHA-256
+`eadf4db68e1dd25f8b91efba341a08b3571acf88f7a4f10ea213da5914c5fcdd`.
+The single visible, enabled, uniquely named action exposed enum 43 under the
+exact named LANDMARK but its GI role nickname was not the expected string.
+The reader never clicked (0 attempts), so no SQLite conversion was observed;
+normal window exit and byte-identical synthetic metadata were verified.
+The selector now compares only `Atspi.Role.PUSH_BUTTON` directly under the
+visible named-landmark ancestry, never the locale/version-specific nickname.
+No coordinate click, broadened role set or second attempt.

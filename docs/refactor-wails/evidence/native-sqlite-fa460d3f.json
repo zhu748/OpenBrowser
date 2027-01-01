@@ -1,0 +1,615 @@
+{
+  "schema": "ob-native-group-page-v1",
+  "commit": "fa460d3f861b8c9711ca6cbe74ca1cd1031b22bb",
+  "data": "27 synthetic group metadata records; zero profiles; fresh private preview",
+  "locale": "en",
+  "theme": "light",
+  "viewport": [
+    1448,
+    960
+  ],
+  "network": "No browser downloads, catalog requests, external navigation or backend mocks; OS-level egress not audited.",
+  "steps": {
+    "seed": {
+      "groups": 27,
+      "profiles": 0,
+      "orderedNames": [
+        "Synthetic Project 01",
+        "Synthetic Project 10",
+        "Synthetic Project 05",
+        "Synthetic Project 23",
+        "Synthetic Project 04",
+        "Synthetic Project 11",
+        "Synthetic Project 20",
+        "Synthetic Project 25",
+        "Synthetic Project 07",
+        "Synthetic Project 16",
+        "Synthetic Project 18",
+        "Synthetic Project 06",
+        "Synthetic Project 13",
+        "Synthetic Project 12",
+        "Synthetic Project 27",
+        "Synthetic Project 09",
+        "Synthetic Project 19",
+        "Synthetic Project 14",
+        "Synthetic Project 15",
+        "Synthetic Project 08",
+        "Synthetic Project 24",
+        "Synthetic Project 26",
+        "Synthetic Project 22",
+        "Synthetic Project 21",
+        "Synthetic Project 17",
+        "Synthetic Project 03",
+        "Synthetic Project 02"
+      ],
+      "metadataProof": {
+        "preview-profiles-v1.lock": {
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "preview-profiles-v1.json": {
+          "size": 3298,
+          "sha256": "e82e7c55b4f8bd7279cb2264adb465827436c9c3ae916de7db24e8d23549cbb2"
+        },
+        "browser-data": "empty-directory"
+      }
+    },
+    "precondition": {
+      "storeOpenedOnSyntheticGroups": true,
+      "total": 27,
+      "visibleNames": [
+        "Synthetic Project 01",
+        "Synthetic Project 10",
+        "Synthetic Project 05",
+        "Synthetic Project 23",
+        "Synthetic Project 04",
+        "Synthetic Project 11",
+        "Synthetic Project 20",
+        "Synthetic Project 25",
+        "Synthetic Project 07",
+        "Synthetic Project 16"
+      ]
+    },
+    "close": {
+      "exitCode": 0,
+      "normalWindowClose": true
+    },
+    "metadataAfter": {
+      "exactByteHashesUnchanged": true,
+      "browserDataEmpty": true
+    },
+    "workspaceRemoved": true
+  },
+  "errors": [
+    {
+      "type": "RuntimeError",
+      "stage": "sqliteCheck",
+      "reason": "SQLite check card not observed",
+      "anchorReason": "unique SQLite check button unavailable",
+      "nativeDiagnostics": {
+        "anchors": {
+          "migrationHeading": {
+            "nameMatches": 2,
+            "textMatches": 1,
+            "nodes": [
+              {
+                "role": "landmark",
+                "roleEnum": 110,
+                "nameClass": "migrationHeading",
+                "showing": true,
+                "visible": true,
+                "enabled": true,
+                "actionCount": 1,
+                "ancestors": [
+                  {
+                    "role": "landmark",
+                    "roleEnum": 110,
+                    "nameClass": "empty",
+                    "showing": true,
+                    "visible": true,
+                    "enabled": true
+                  },
+                  {
+                    "role": "document-web",
+                    "roleEnum": 95,
+                    "nameClass": "other",
+                    "showing": true,
+                    "visible": true,
+                    "enabled": true
+                  },
+                  {
+                    "role": "other",
+                    "roleEnum": 49,
+                    "nameClass": "empty",
+                    "showing": false,
+                    "visible": false,
+                    "enabled": true
+                  },
+                  {
+                    "role": "filler",
+                    "roleEnum": 20,
+                    "nameClass": "empty",
+                    "showing": false,
+                    "visible": false,
+                    "enabled": false
+                  },
+                  {
+                    "role": "filler",
+                    "roleEnum": 20,
+                    "nameClass": "empty",
+                    "showing": false,
+                    "visible": false,
+                    "enabled": false
+                  },
+                  {
+                    "role": "filler",
+                    "roleEnum": 20,
+                    "nameClass": "empty",
+                    "showing": true,
+                    "visible": true,
+                    "enabled": true
+                  },
+                  {
+                    "role": "filler",
+                    "roleEnum": 20,
+                    "nameClass": "empty",
+                    "showing": true,
+                    "visible": true,
+                    "enabled": true
+                  },
+                  {
+                    "role": "frame",
+                    "roleEnum": 23,
+                    "nameClass": "other",
+                    "showing": true,
+                    "visible": true,
+                    "enabled": true
+                  }
+                ]
+              },
+              {
+                "role": "heading",
+                "roleEnum": 83,
+                "nameClass": "migrationHeading",
+                "showing": true,
+                "visible": true,
+                "enabled": true,
+                "actionCount": 1,
+                "ancestors": [
+                  {
+                    "role": "other",
+                    "roleEnum": 71,
+                    "nameClass": "empty",
+                    "showing": true,
+                    "visible": true,
+                    "enabled": true
+                  },
+                  {
+                    "role": "landmark",
+                    "roleEnum": 110,
+                    "nameClass": "migrationHeading",
+                    "showing": true,
+                    "visible": true,
+                    "enabled": true
+                  },
+                  {
+                    "role": "landmark",
+                    "roleEnum": 110,
+                    "nameClass": "empty",
+                    "showing": true,
+                    "visible": true,
+                    "enabled": true
+                  },
+                  {
+                    "role": "document-web",
+                    "roleEnum": 95,
+                    "nameClass": "other",
+                    "showing": true,
+                    "visible": true,
+                    "enabled": true
+                  },
+                  {
+                    "role": "other",
+                    "roleEnum": 49,
+                    "nameClass": "empty",
+                    "showing": false,
+                    "visible": false,
+                    "enabled": true
+                  },
+                  {
+                    "role": "filler",
+                    "roleEnum": 20,
+                    "nameClass": "empty",
+                    "showing": false,
+                    "visible": false,
+                    "enabled": false
+                  },
+                  {
+                    "role": "filler",
+                    "roleEnum": 20,
+                    "nameClass": "empty",
+                    "showing": false,
+                    "visible": false,
+                    "enabled": false
+                  },
+                  {
+                    "role": "filler",
+                    "roleEnum": 20,
+                    "nameClass": "empty",
+                    "showing": true,
+                    "visible": true,
+                    "enabled": true
+                  },
+                  {
+                    "role": "filler",
+                    "roleEnum": 20,
+                    "nameClass": "empty",
+                    "showing": true,
+                    "visible": true,
+                    "enabled": true
+                  },
+                  {
+                    "role": "frame",
+                    "roleEnum": 23,
+                    "nameClass": "other",
+                    "showing": true,
+                    "visible": true,
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          },
+          "cardHeading": {
+            "nameMatches": 2,
+            "textMatches": 1,
+            "nodes": [
+              {
+                "role": "landmark",
+                "roleEnum": 110,
+                "nameClass": "cardHeading",
+                "showing": true,
+                "visible": true,
+                "enabled": true,
+                "actionCount": 1,
+                "ancestors": [
+                  {
+                    "role": "landmark",
+                    "roleEnum": 110,
+                    "nameClass": "migrationHeading",
+                    "showing": true,
+                    "visible": true,
+                    "enabled": true
+                  },
+                  {
+                    "role": "landmark",
+                    "roleEnum": 110,
+                    "nameClass": "empty",
+                    "showing": true,
+                    "visible": true,
+                    "enabled": true
+                  },
+                  {
+                    "role": "document-web",
+                    "roleEnum": 95,
+                    "nameClass": "other",
+                    "showing": true,
+                    "visible": true,
+                    "enabled": true
+                  },
+                  {
+                    "role": "other",
+                    "roleEnum": 49,
+                    "nameClass": "empty",
+                    "showing": false,
+                    "visible": false,
+                    "enabled": true
+                  },
+                  {
+                    "role": "filler",
+                    "roleEnum": 20,
+                    "nameClass": "empty",
+                    "showing": false,
+                    "visible": false,
+                    "enabled": false
+                  },
+                  {
+                    "role": "filler",
+                    "roleEnum": 20,
+                    "nameClass": "empty",
+                    "showing": false,
+                    "visible": false,
+                    "enabled": false
+                  },
+                  {
+                    "role": "filler",
+                    "roleEnum": 20,
+                    "nameClass": "empty",
+                    "showing": true,
+                    "visible": true,
+                    "enabled": true
+                  },
+                  {
+                    "role": "filler",
+                    "roleEnum": 20,
+                    "nameClass": "empty",
+                    "showing": true,
+                    "visible": true,
+                    "enabled": true
+                  },
+                  {
+                    "role": "frame",
+                    "roleEnum": 23,
+                    "nameClass": "other",
+                    "showing": true,
+                    "visible": true,
+                    "enabled": true
+                  }
+                ]
+              },
+              {
+                "role": "heading",
+                "roleEnum": 83,
+                "nameClass": "cardHeading",
+                "showing": true,
+                "visible": true,
+                "enabled": true,
+                "actionCount": 1,
+                "ancestors": [
+                  {
+                    "role": "landmark",
+                    "roleEnum": 110,
+                    "nameClass": "cardHeading",
+                    "showing": true,
+                    "visible": true,
+                    "enabled": true
+                  },
+                  {
+                    "role": "landmark",
+                    "roleEnum": 110,
+                    "nameClass": "migrationHeading",
+                    "showing": true,
+                    "visible": true,
+                    "enabled": true
+                  },
+                  {
+                    "role": "landmark",
+                    "roleEnum": 110,
+                    "nameClass": "empty",
+                    "showing": true,
+                    "visible": true,
+                    "enabled": true
+                  },
+                  {
+                    "role": "document-web",
+                    "roleEnum": 95,
+                    "nameClass": "other",
+                    "showing": true,
+                    "visible": true,
+                    "enabled": true
+                  },
+                  {
+                    "role": "other",
+                    "roleEnum": 49,
+                    "nameClass": "empty",
+                    "showing": false,
+                    "visible": false,
+                    "enabled": true
+                  },
+                  {
+                    "role": "filler",
+                    "roleEnum": 20,
+                    "nameClass": "empty",
+                    "showing": false,
+                    "visible": false,
+                    "enabled": false
+                  },
+                  {
+                    "role": "filler",
+                    "roleEnum": 20,
+                    "nameClass": "empty",
+                    "showing": false,
+                    "visible": false,
+                    "enabled": false
+                  },
+                  {
+                    "role": "filler",
+                    "roleEnum": 20,
+                    "nameClass": "empty",
+                    "showing": true,
+                    "visible": true,
+                    "enabled": true
+                  },
+                  {
+                    "role": "filler",
+                    "roleEnum": 20,
+                    "nameClass": "empty",
+                    "showing": true,
+                    "visible": true,
+                    "enabled": true
+                  },
+                  {
+                    "role": "frame",
+                    "roleEnum": 23,
+                    "nameClass": "other",
+                    "showing": true,
+                    "visible": true,
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          },
+          "checkButton": {
+            "nameMatches": 1,
+            "textMatches": 0,
+            "nodes": [
+              {
+                "role": "other",
+                "roleEnum": 43,
+                "nameClass": "checkButton",
+                "showing": true,
+                "visible": true,
+                "enabled": true,
+                "actionCount": 1,
+                "ancestors": [
+                  {
+                    "role": "landmark",
+                    "roleEnum": 110,
+                    "nameClass": "cardHeading",
+                    "showing": true,
+                    "visible": true,
+                    "enabled": true
+                  },
+                  {
+                    "role": "landmark",
+                    "roleEnum": 110,
+                    "nameClass": "migrationHeading",
+                    "showing": true,
+                    "visible": true,
+                    "enabled": true
+                  },
+                  {
+                    "role": "landmark",
+                    "roleEnum": 110,
+                    "nameClass": "empty",
+                    "showing": true,
+                    "visible": true,
+                    "enabled": true
+                  },
+                  {
+                    "role": "document-web",
+                    "roleEnum": 95,
+                    "nameClass": "other",
+                    "showing": true,
+                    "visible": true,
+                    "enabled": true
+                  },
+                  {
+                    "role": "other",
+                    "roleEnum": 49,
+                    "nameClass": "empty",
+                    "showing": false,
+                    "visible": false,
+                    "enabled": true
+                  },
+                  {
+                    "role": "filler",
+                    "roleEnum": 20,
+                    "nameClass": "empty",
+                    "showing": false,
+                    "visible": false,
+                    "enabled": false
+                  },
+                  {
+                    "role": "filler",
+                    "roleEnum": 20,
+                    "nameClass": "empty",
+                    "showing": false,
+                    "visible": false,
+                    "enabled": false
+                  },
+                  {
+                    "role": "filler",
+                    "roleEnum": 20,
+                    "nameClass": "empty",
+                    "showing": true,
+                    "visible": true,
+                    "enabled": true
+                  },
+                  {
+                    "role": "filler",
+                    "roleEnum": 20,
+                    "nameClass": "empty",
+                    "showing": true,
+                    "visible": true,
+                    "enabled": true
+                  },
+                  {
+                    "role": "frame",
+                    "roleEnum": 23,
+                    "nameClass": "other",
+                    "showing": true,
+                    "visible": true,
+                    "enabled": true
+                  }
+                ]
+              }
+            ]
+          },
+          "verified": {
+            "nameMatches": 0,
+            "textMatches": 0,
+            "nodes": []
+          },
+          "schema": {
+            "nameMatches": 0,
+            "textMatches": 0,
+            "nodes": []
+          },
+          "working": {
+            "nameMatches": 0,
+            "textMatches": 0,
+            "nodes": []
+          },
+          "unsupported": {
+            "nameMatches": 0,
+            "textMatches": 0,
+            "nodes": []
+          },
+          "unavailable": {
+            "nameMatches": 0,
+            "textMatches": 0,
+            "nodes": []
+          },
+          "busy": {
+            "nameMatches": 0,
+            "textMatches": 0,
+            "nodes": []
+          },
+          "changed": {
+            "nameMatches": 0,
+            "textMatches": 0,
+            "nodes": []
+          },
+          "failed": {
+            "nameMatches": 0,
+            "textMatches": 0,
+            "nodes": []
+          }
+        },
+        "unavailableNodes": 0,
+        "migrationHeadingConfirmed": true,
+        "screenshot": {
+          "file": "sqlite-failure.png",
+          "sha256": "eadf4db68e1dd25f8b91efba341a08b3571acf88f7a4f10ea213da5914c5fcdd",
+          "geometry": {
+            "client": [
+              1448,
+              960
+            ],
+            "contentInClient": [
+              0,
+              0,
+              1448,
+              960
+            ],
+            "gdkScale": 1,
+            "boundsSource": "AT-SPI Document / X11 client drawable"
+          }
+        }
+      },
+      "partialObservation": true
+    }
+  ],
+  "cleanupErrors": [],
+  "paginationObserved": false,
+  "paginationMode": "not_requested",
+  "sqliteClickAttempts": 0,
+  "sqliteClickAccepted": false,
+  "sqliteCheck": "failed",
+  "appSha256": "297757b95cc12d3efc0d3f457b585a330a4c146bd0a78df5f708eaa406bae814",
+  "fixtureSha256": "93c646a98cee2d0370652752e5ba001156dedfa07b3733a88b79b2bc2e6dd783",
+  "sourceTree": "7a66b7a97da34f89ebee9aeb3e584c2d086a7ce8",
+  "passed": false
+}

@@ -71,13 +71,13 @@ def walk(root):
 def sqlite_card(ui):
     ui.frame.clear_cache()
     matches=[n for n in ui._nodes() if ui._visible(n) and n.get_name()==SQL_BUTTON
-             and ui._role(n)=="push-button"]
+             and n.get_role()==Atspi.Role.PUSH_BUTTON]
     if len(matches)!=1:raise RuntimeError("unique SQLite check button unavailable")
     button=matches[0]
     parent=button.get_parent()
     for _ in range(12):
         if not parent:break
-        if parent.get_name()==SQL_TITLE and ui._visible(parent):
+        if parent.get_role()==Atspi.Role.LANDMARK and parent.get_name()==SQL_TITLE and ui._visible(parent):
             return parent,button
         parent=parent.get_parent()
     raise RuntimeError("SQLite check button not within named panel")
@@ -134,7 +134,7 @@ def sqlite_failure_diagnostics(ui,out):
     fixed_name={v:k for k,v in anchors.items()}
     def describe(n):
         states=n.get_state_set()
-        role=ui._role(n)
+        role="push-button" if n.get_role()==Atspi.Role.PUSH_BUTTON else ui._role(n)
         name=n.get_name() or ""
         return {"role":role if role in roles else "other","roleEnum":int(n.get_role()),
                 "nameClass":fixed_name.get(name,"other" if name else "empty"),

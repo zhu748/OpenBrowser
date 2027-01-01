@@ -2,6 +2,7 @@
 import ast
 from pathlib import Path
 import re
+from types import SimpleNamespace
 import unittest
 
 
@@ -28,6 +29,32 @@ class WorkflowContract(unittest.TestCase):
         guard = next(block for block in commands if "Require disposable non-root hosted Linux x64 runner" in block)
         for requirement in ("github-hosted", "$RUNNER_OS", "$RUNNER_ARCH", "$(id -u) != 0", "x86_64"):
             self.assertIn(requirement, guard)
+
+    def test_button_requires_native_enum_and_visible_named_landmark(self):
+        # Exercise just the pure selection against GI-style enum identities.
+        # No role nickname, action, AT-SPI service or UI click is available.
+        fn = next(n for n in ast.parse(Path(__file__).with_name("acceptance.py").read_text()).body
+                  if isinstance(n, ast.FunctionDef) and n.name == "sqlite_card")
+        role = SimpleNamespace(PUSH_BUTTON=object(), LANDMARK=object(), HEADING=object())
+        ns = {"Atspi":SimpleNamespace(Role=role), "SQL_BUTTON":"Check", "SQL_TITLE":"Panel"}
+        exec(compile(ast.Module(body=[fn],type_ignores=[]), "<selection>", "exec"), ns)
+        select = ns["sqlite_card"]
+        def node(name, kind, parent=None, show=True):
+            return SimpleNamespace(get_name=lambda:name, get_role=lambda:kind,
+                    get_parent=lambda:parent, show=show)
+        panel=node("Panel",role.LANDMARK)
+        button=node("Check",role.PUSH_BUTTON,panel)
+        def ui(*nodes):
+            return SimpleNamespace(frame=SimpleNamespace(clear_cache=lambda:None),
+                   _nodes=lambda:nodes,_visible=lambda item:item.show)
+        self.assertEqual(select(ui(button)),(panel,button))
+        for nodes in ((button,button),(node("Check",role.HEADING,panel),),
+                      (node("Check",role.PUSH_BUTTON,node("Panel",role.HEADING)),),
+                      (node("Check",role.PUSH_BUTTON,node("Other",role.LANDMARK)),),
+                      (node("Check",role.PUSH_BUTTON,panel,False),),
+                      (node("Check",role.PUSH_BUTTON,node("Panel",role.LANDMARK,show=False)),)):
+            with self.assertRaises(RuntimeError):
+                select(ui(*nodes))
 
     def test_sqlite_only_marker_does_not_repeat_page_navigation(self):
         source=WORKFLOW.read_text(encoding="utf-8")
