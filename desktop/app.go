@@ -21,11 +21,12 @@ type App struct {
 	processes *processState
 	settings  *settingsState
 	localAPI  *localAPIState
+	proxies   *proxyState
 }
 
 func NewApp(catalog CatalogService) *App {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &App{ctx: ctx, cancel: cancel, catalog: catalog, tasks: newKernelTasks(), profiles: &profileState{}, processes: &processState{}, settings: &settingsState{}, localAPI: &localAPIState{}}
+	return &App{ctx: ctx, cancel: cancel, catalog: catalog, tasks: newKernelTasks(), profiles: &profileState{}, processes: &processState{}, settings: &settingsState{}, localAPI: &localAPIState{}, proxies: &proxyState{}}
 }
 
 func (a *App) shutdown(_ context.Context) {
@@ -35,6 +36,7 @@ func (a *App) shutdown(_ context.Context) {
 	a.waitKernelTasks(5 * time.Second)
 	a.closeProfiles()
 	a.closeSettings()
+	a.closeProxies()
 }
 
 // ListKernelVersions exposes exactly the current host's verified official

@@ -421,6 +421,40 @@ export namespace main {
 	    }
 	}
 	
+	export class ProxyMutation {
+	    proxy: proxies.View;
+	    conflict: boolean;
+	    durabilityUncertain: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new ProxyMutation(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.proxy = this.convertValues(source["proxy"], proxies.View);
+	        this.conflict = source["conflict"];
+	        this.durabilityUncertain = source["durabilityUncertain"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class SettingsMutation {
 	    preferences: settings.Preferences;
 	    conflict: boolean;
@@ -474,6 +508,41 @@ export namespace profiledb {
 	        this.id = source["id"];
 	        this.name = source["name"];
 	        this.revision = source["revision"];
+	    }
+	}
+
+}
+
+export namespace proxies {
+	
+	export class View {
+	    id: string;
+	    name: string;
+	    protocol: string;
+	    host: string;
+	    port: number;
+	    remark: string;
+	    revision: number;
+	    authenticated: boolean;
+	    createdAt: string;
+	    updatedAt: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new View(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.protocol = source["protocol"];
+	        this.host = source["host"];
+	        this.port = source["port"];
+	        this.remark = source["remark"];
+	        this.revision = source["revision"];
+	        this.authenticated = source["authenticated"];
+	        this.createdAt = source["createdAt"];
+	        this.updatedAt = source["updatedAt"];
 	    }
 	}
 

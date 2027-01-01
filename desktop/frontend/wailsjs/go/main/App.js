@@ -22,6 +22,10 @@ export function CreatePreviewProfile(arg1, arg2, arg3, arg4, arg5) {
   return window['go']['main']['App']['CreatePreviewProfile'](arg1, arg2, arg3, arg4, arg5);
 }
 
+export function CreatePreviewProxy(arg1, arg2, arg3, arg4, arg5) {
+  return window['go']['main']['App']['CreatePreviewProxy'](arg1, arg2, arg3, arg4, arg5);
+}
+
 export function DisablePreviewLocalAPI() {
   return window['go']['main']['App']['DisablePreviewLocalAPI']();
 }
@@ -62,6 +66,10 @@ export function ListPreviewProcesses() {
   return window['go']['main']['App']['ListPreviewProcesses']();
 }
 
+export function ListPreviewProxies() {
+  return window['go']['main']['App']['ListPreviewProxies']();
+}
+
 export function ListPreviewRecoveries() {
   return window['go']['main']['App']['ListPreviewRecoveries']();
 }
@@ -92,6 +100,10 @@ export function StopPreviewProfile(arg1) {
 
 export function UpdatePreviewProfileKernel(arg1, arg2, arg3, arg4, arg5) {
   return window['go']['main']['App']['UpdatePreviewProfileKernel'](arg1, arg2, arg3, arg4, arg5);
+}
+
+export function UpdatePreviewProxy(arg1, arg2, arg3, arg4, arg5, arg6, arg7) {
+  return window['go']['main']['App']['UpdatePreviewProxy'](arg1, arg2, arg3, arg4, arg5, arg6, arg7);
 }
 
 export function UpdatePreviewSettings(arg1, arg2, arg3) {

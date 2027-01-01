@@ -3,6 +3,7 @@
 import {main} from '../models';
 import {settings} from '../models';
 import {profiledb} from '../models';
+import {proxies} from '../models';
 
 export function ApplyPreviewProfileRollback(arg1:string,arg2:number,arg3:string,arg4:string,arg5:string,arg6:string,arg7:boolean):Promise<main.PreviewVersionReceipt>;
 
@@ -13,6 +14,8 @@ export function CancelKernelInstall(arg1:string):Promise<main.KernelInstallStatu
 export function CreatePreviewGroup(arg1:string):Promise<main.GroupMutation>;
 
 export function CreatePreviewProfile(arg1:string,arg2:string,arg3:string,arg4:string,arg5:string):Promise<main.ProfileMutation>;
+
+export function CreatePreviewProxy(arg1:string,arg2:string,arg3:string,arg4:number,arg5:string):Promise<main.ProxyMutation>;
 
 export function DisablePreviewLocalAPI():Promise<void>;
 
@@ -34,6 +37,8 @@ export function ListPreviewBackups(arg1:string):Promise<main.PreviewBackupList>;
 
 export function ListPreviewProcesses():Promise<Array<main.ProfileProcessView>>;
 
+export function ListPreviewProxies():Promise<Array<proxies.View>>;
+
 export function ListPreviewRecoveries():Promise<Array<main.ProfileRecoveryView>>;
 
 export function ListProfiles():Promise<Array<main.ProfileView>>;
@@ -49,5 +54,7 @@ export function StartPreviewProfile(arg1:string,arg2:number):Promise<main.Profil
 export function StopPreviewProfile(arg1:string):Promise<void>;
 
 export function UpdatePreviewProfileKernel(arg1:string,arg2:number,arg3:string,arg4:string,arg5:boolean):Promise<main.PreviewVersionReceipt>;
+
+export function UpdatePreviewProxy(arg1:string,arg2:number,arg3:string,arg4:string,arg5:string,arg6:number,arg7:string):Promise<main.ProxyMutation>;
 
 export function UpdatePreviewSettings(arg1:number,arg2:string,arg3:string):Promise<main.SettingsMutation>;
