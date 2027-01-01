@@ -1,0 +1,104 @@
+{
+  "schema": "ob-remote-camoucat-native-short-run-evidence-v1",
+  "commit": "eacd88f6a501c8366cf25bc2a653c3d7ea61133f",
+  "gitTree": "cf908c7cebef024fffd985236f391dafbad0c01d",
+  "runId": 53193126690,
+  "jobId": 164722864774,
+  "runURL": "https://github.com/zhu748/OpenBrowser/actions/runs/53193126690",
+  "jobURL": "https://github.com/zhu748/OpenBrowser/actions/runs/53193126690/job/164722864774",
+  "workflowConclusion": "failure",
+  "testBinarySha256": "1bfebf490e717857bddb4ac813b49d8c670865a9d6ea8110352785be9b3db2bc",
+  "target": {
+    "kernel": "camoucat",
+    "tag": "v159.0-beta.54",
+    "os": "linux",
+    "arch": "amd64",
+    "assetName": "camoucat-159.0-beta.54-lin.x86_64.zip",
+    "assetBytes": 1736981392,
+    "archiveSha256": "120c0be0073fb6918fd4af8b0c643cc43454146e39546c59b9b2ae41881e4336",
+    "treeSha256": "714a52225b64f06c3728dca4e7ca0ce5fcfe737cb531b58f3f4852d1f2b2ef22",
+    "testOnlyPrerelease": true
+  },
+  "artifacts": {
+    "ordinary": {
+      "artifactId": 18422684953,
+      "artifactURL": "https://github.com/zhu748/OpenBrowser/actions/runs/53193126690/artifacts/18422684953",
+      "zipBytes": 1606,
+      "zipSHA256": "81f9a3799b1a6049232aaab11eefe3ba3266fed6df43cbb4d33cf1afa8c72d0c",
+      "receiptMember": "shared-generation.json",
+      "receiptFile": "native-shared-eacd88f6.json",
+      "receiptSHA256": "674789c56840db23b26b6154b2e6d4d1e70ab9ccc02338ded677a65ac66133cc",
+      "receiptBytes": 6611
+    },
+    "appearance": {
+      "artifactId": 18423696155,
+      "artifactURL": "https://github.com/zhu748/OpenBrowser/actions/runs/53193126690/artifacts/18423696155",
+      "zipBytes": 1056,
+      "zipSHA256": "bcb3213b2990cc76260dd49f69fbda056f1491b6bf3da00f079a24310cfd870e",
+      "receiptMember": "website-appearance.json",
+      "receiptFile": "appearance-runtime-eacd88f6.json",
+      "receiptSHA256": "9256d5f9f30e826b154319dd38187dba8830e7cdda7310c99f55b8f266cff16f",
+      "receiptBytes": 2881
+    },
+    "abnormalExit": {
+      "artifactId": 18422678139,
+      "artifactURL": "https://github.com/zhu748/OpenBrowser/actions/runs/53193126690/artifacts/18422678139",
+      "zipBytes": 1211,
+      "zipSHA256": "0b59a798d804545b21a6592bb6b2780768266a3964b5a42e2fc8ef099313d1aa",
+      "receiptMember": "abnormal-exit.json",
+      "receiptFile": "abnormal-exit-eacd88f6.json",
+      "receiptSHA256": "75806074d3829f1c1c4ce28fd9d8fa71c9eb8767c9536840c3ba7445a5cfe261",
+      "receiptBytes": 3438
+    }
+  },
+  "ordinary": {
+    "status": "succeeded",
+    "prepPhasesPassed": 5,
+    "runtimePhasesPassed": 25,
+    "runtimeDurationSeconds": 31.59,
+    "profilesMaximum": 2,
+    "normalStopSignalObservations": [
+      15,
+      15
+    ],
+    "immutableTreeAndPinsConfirmed": true
+  },
+  "appearance": {
+    "status": "incomplete",
+    "runtimeDurationSeconds": 37.31,
+    "firstFailedPhase": "a_native_dark_selection",
+    "failureCode": "website_appearance_ui_unconfirmed",
+    "observedBaselines": {
+      "a_baseline": {
+        "dark": false,
+        "light": true
+      },
+      "peer_baseline": {
+        "dark": false,
+        "light": true
+      }
+    },
+    "selectionReopenEvidence": false,
+    "cleanupConfirmed": true,
+    "interpretation": "Both independent owned loopback pages reported the baseline light appearance. The native settings control could not be confirmed; no evidence of an explicit dark/light selection, profile-specific persistence, or support."
+  },
+  "abnormalExit": {
+    "status": "succeeded",
+    "runtimeDurationSeconds": 25.47,
+    "runtimePhasesPassed": 13,
+    "profilesMaximum": 1,
+    "controlledLeaderSignal": "SIGKILL",
+    "observedUnexpectedExit": true,
+    "ownershipProof": "retained pidfds, birth ticks, ancestry, executable and lease identity",
+    "confirmedCleanupMs": 153,
+    "reopenSameProfile": true,
+    "normalStopReopened": true,
+    "immutableTreeAndSingleProfileConfirmed": true
+  },
+  "limits": [
+    "Exact Camoucat Linux amd64 v159.0-beta.54 test-only prerelease, disposable loopback-only private runtime.",
+    "Controlled owned browser-leader termination is not a random browser crash, app/host crash, user-data recovery or long-term stability result.",
+    "No proof of ordinary website appearance selection or reopen persistence, and no proof of identity modifications. Do not infer capability absence or success from the UI failure.",
+    "Overall job failed on the independent appearance test; the prepared ordinary lifecycle and abnormal-exit receipts succeeded. No other OS or version is implied."
+  ]
+}
