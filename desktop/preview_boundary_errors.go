@@ -56,5 +56,5 @@ func accountBoundaryError(err error) error {
 func templateBoundaryError(err error) error {
 	return previewBoundaryError(err, templates.ErrIO, templates.ErrInvalid, templates.ErrUnsupportedPreference,
 		templates.ErrFamilyChange, templates.ErrStale, templates.ErrNotFound, templates.ErrCapacity,
-		templates.ErrLocked, templates.ErrCorrupt, templates.ErrIO, templates.ErrDurability, templates.ErrClosed, errTemplateGeneration)
+		templates.ErrLocked, templates.ErrCorrupt, templates.ErrIO, templates.ErrDurability, templates.ErrPublicationUnconfirmed, templates.ErrClosed, errTemplateGeneration)
 }

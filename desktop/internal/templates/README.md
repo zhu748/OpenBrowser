@@ -10,7 +10,8 @@ or read other profile/template stores. It has no network operations.
 - `Open(dir)`: a clean absolute dedicated child of an existing trusted
   per-user preview directory; do not pass a legacy directory.
 - `Create(Draft)`, `Get(id)`, `List()`,
-  `Update(id, expectedRevision, Draft)`, and `Close()`.
+  `Update(id, expectedRevision, Draft)`,
+  `DeleteContext(ctx, id, expectedRevision, exactName)`, and `Close()`.
 - `DecodeDraft([]byte)` optionally accepts strict, bounded native JSON with
   exactly the six fields of Draft; unknown, repeated, omitted, case-variant
   and null fields fail rather than silently applying unsupported settings.
@@ -56,6 +57,18 @@ available; `ErrDurability` reports that the returned new state was published
 but directory durability is uncertain. Never automatically replay a mutation
 after either result.
 
+Deletion requires exact ID, revision and canonical stored name (no fuzzy
+match or other record with the same name). The native App additionally
+requires explicit confirmation and an already-open preview catalog. A missing
+ID or stale selection does not authorize a retry. The same atomic snapshot
+publication is followed by a fresh, full readback proving that only this
+record was removed. Any unknown publication or mismatched readback returns
+`ErrPublicationUnconfirmed`; a verified visible but durability-uncertain
+deletion returns `ErrDurability` (including Windows, where directory sync is
+not portable). No other template, generated profile or installed generation
+is modified. A subsequently saved window draft must independently confirm its
+template is still current; this is not a cross-store transaction.
+
 ## Legacy mapping (static inspection)
 
 - Window profile template CRUD:
@@ -65,8 +78,9 @@ after either result.
   `templateName`, and arbitrary object-valued JSON-string `content`.
   Preview uses new IDs, a name/remark, a typed same-family generation
   reference, and unchanged-only browser preferences. Arbitrary content,
-  legacy ID reuse, quick-template application/defaults, delete and file
-  import/export are not implemented.
+  legacy ID reuse, quick-template application/defaults and file
+  import/export are not implemented. Delete applies only to the exact new
+  preview reference, never to any legacy or automation template.
 - Legacy content examples in
   `Browserapp/rebuild/source-workbench-ui-selftest.cjs` include OS and
   engine selections, arbitrary startup arguments/URLs, profile/network

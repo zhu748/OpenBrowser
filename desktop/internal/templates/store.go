@@ -1,13 +1,16 @@
 package templates
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -385,4 +388,57 @@ func (s *Store) Update(id string, expected uint64, d Draft) (Record, error) {
 	} else {
 		return next, e
 	}
+}
+
+// DeleteContext removes only the exact current manually created reference.
+// The existing catalog lock serializes read, optimistic check, publication and
+// full-snapshot readback. No external paths, profiles or installations are
+// consulted or changed. A missing ID is not a successful repeat.
+func (s *Store) DeleteContext(ctx context.Context, id string, expected uint64, name string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ctx == nil || !idRE.MatchString(id) || expected < 1 || expected > maxRevision ||
+		!validText(name, 120, false) || strings.TrimSpace(name) != name {
+		return ErrInvalid
+	}
+	if e := ctx.Err(); e != nil {
+		return e
+	}
+	p, proof, e := s.read()
+	if e != nil {
+		return e
+	}
+	i, found := p.find(id)
+	if !found {
+		return ErrNotFound
+	}
+	if p.Records[i].Revision != expected || p.Records[i].Name != name {
+		return ErrStale
+	}
+	p.Records = slices.Delete(p.Records, i, i+1)
+	if e := ctx.Err(); e != nil {
+		return e
+	}
+	published, writeErr := s.write(p, &proof)
+	actual, actualProof, readErr := s.read()
+	if readErr != nil {
+		return ErrPublicationUnconfirmed
+	}
+	if !published {
+		// Only claim a nonpublication error when the original state is
+		// demonstrably unchanged. Never retry a possibly published deletion.
+		if os.SameFile(proof.info, actualProof.info) && proof.digest == actualProof.digest {
+			return writeErr
+		}
+		return ErrPublicationUnconfirmed
+	}
+	if actual.Schema != p.Schema || !slices.Equal(actual.Records, p.Records) {
+		return ErrPublicationUnconfirmed
+	}
+	// Windows has no portable directory sync; visibility is independently
+	// proven above, not crash persistence. Do not claim full durability.
+	if writeErr != nil || runtime.GOOS == "windows" {
+		return ErrDurability
+	}
+	return nil
 }

@@ -44,6 +44,17 @@ type TemplateMutation struct {
 	DurabilityUncertain bool         `json:"durabilityUncertain"`
 }
 
+// TemplateDeletion identifies the single confirmed selection. Deleted is true
+// only after native readback; a durability uncertainty is never a success.
+type TemplateDeletion struct {
+	ID                  string `json:"id"`
+	Revision            uint64 `json:"revision"`
+	Name                string `json:"name"`
+	Deleted             bool   `json:"deleted"`
+	Conflict            bool   `json:"conflict"`
+	DurabilityUncertain bool   `json:"durabilityUncertain"`
+}
+
 var errTemplateGeneration = errors.New("selected installed template generation could not be verified")
 
 func templateView(r templates.Record) TemplateView {
@@ -220,6 +231,40 @@ func (a *App) UpdatePreviewTemplate(id string, revision uint64, name, remark, fa
 		return TemplateMutation{}, templateBoundaryError(err)
 	}
 	return templateResult(s.Update(id, revision, d))
+}
+
+// DeletePreviewTemplate deletes a manually created preview reference only.
+// The renderer must first obtain a fresh exact record and explicit consent.
+// This call must never initialize a catalog or check/download a generation.
+func (a *App) DeletePreviewTemplate(id string, revision uint64, name string, confirmed bool) (TemplateDeletion, error) {
+	if !confirmed || revision < 1 || revision > 1<<53-1 || len(id) != 32 || len(name) > 480 || !utf8.ValidString(name) {
+		return TemplateDeletion{}, templates.ErrInvalid
+	}
+	p := a.templates
+	p.operations.Lock()
+	defer p.operations.Unlock()
+	if e := a.ctx.Err(); e != nil {
+		return TemplateDeletion{}, templateBoundaryError(e)
+	}
+	p.mu.Lock()
+	s := p.store
+	p.mu.Unlock()
+	if s == nil {
+		return TemplateDeletion{}, templates.ErrIO
+	}
+	e := s.DeleteContext(a.ctx, id, revision, name)
+	r := TemplateDeletion{ID: id, Revision: revision, Name: name}
+	switch {
+	case e == nil:
+		r.Deleted = true
+	case errors.Is(e, templates.ErrStale):
+		r.Conflict = true
+	case errors.Is(e, templates.ErrDurability):
+		r.Deleted, r.DurabilityUncertain = true, true
+	default:
+		return TemplateDeletion{}, templateBoundaryError(e)
+	}
+	return r, nil
 }
 
 func (a *App) closeTemplates() {
