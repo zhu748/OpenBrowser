@@ -27,15 +27,17 @@ type InstallRef struct {
 	SHA256 string   `json:"sha256"`
 }
 type Installed struct {
-	Integrity  string     `json:"integrity,omitempty"`
-	Diagnostic string     `json:"diagnostic,omitempty"`
-	TreeSHA256 string     `json:"treeSHA256"`
-	Ref        InstallRef `json:"ref"`
-	Tag        string     `json:"tag"`
-	Platform   Platform   `json:"platform"`
-	Executable string     `json:"executable"`
-	AssetName  string     `json:"assetName"`
-	CreatedAt  time.Time  `json:"createdAt"`
+	PrereleaseKnown bool       `json:"prereleaseKnown"`
+	Prerelease      bool       `json:"prerelease"`
+	Integrity       string     `json:"integrity,omitempty"`
+	Diagnostic      string     `json:"diagnostic,omitempty"`
+	TreeSHA256      string     `json:"treeSHA256"`
+	Ref             InstallRef `json:"ref"`
+	Tag             string     `json:"tag"`
+	Platform        Platform   `json:"platform"`
+	Executable      string     `json:"executable"`
+	AssetName       string     `json:"assetName"`
+	CreatedAt       time.Time  `json:"createdAt"`
 }
 type Pin struct {
 	Current  InstallRef  `json:"current"`
@@ -268,6 +270,10 @@ func inspect(root *os.Root, ref InstallRef) (Installed, error) {
 	if !shaDigest.MatchString("sha256:"+m.TreeSHA256) || m.Ref != ref || !validTag(ref.Kernel, m.Tag) || m.Platform != HostPlatform() || !portablePath(m.Executable) || binaryRank(ref.Kernel, m.Executable, m.Platform) == 0 || !correctBinary(gen, filepath.Join("payload", filepath.FromSlash(m.Executable)), m.Platform) {
 		return Installed{}, errors.New("installed generation failed validation")
 	}
+	if strings.Contains(m.Tag, "-") {
+		m.Prerelease = true
+		m.PrereleaseKnown = true
+	}
 	m.Integrity = "unverified"
 	m.Diagnostic = ""
 	return m, nil
@@ -301,7 +307,7 @@ func (s *Store) Install(ctx context.Context, v Version, notify Progress) (Instal
 	if e != nil {
 		return Installed{}, e
 	}
-	if v.publishedAsset == nil || *v.publishedAsset != v.Asset || v.Asset.Format == "" || v.Asset.Format != formatFor(v.Kernel, v.Tag, v.Asset.Name, p) {
+	if v.publishedAsset == nil || *v.publishedAsset != v.Asset || v.Prerelease != v.publishedPrerelease || v.Asset.Format == "" || v.Asset.Format != formatFor(v.Kernel, v.Tag, v.Asset.Name, p) {
 		return Installed{}, errors.New("catalog entry does not match host platform")
 	}
 	root, e := os.OpenRoot(s.dir)
@@ -380,7 +386,7 @@ func (s *Store) Install(ctx context.Context, v Version, notify Progress) (Instal
 	if e != nil {
 		return Installed{}, e
 	}
-	m := Installed{TreeSHA256: treeDigest, Ref: ref, Tag: v.Tag, Platform: p, Executable: entry, AssetName: v.Asset.Name, CreatedAt: time.Now().UTC()}
+	m := Installed{Prerelease: v.Prerelease, PrereleaseKnown: true, TreeSHA256: treeDigest, Ref: ref, Tag: v.Tag, Platform: p, Executable: entry, AssetName: v.Asset.Name, CreatedAt: time.Now().UTC()}
 	if e = writeNewJSON(staged, "install.json", m); e != nil {
 		return Installed{}, e
 	}

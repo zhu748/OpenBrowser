@@ -1,7 +1,8 @@
 # Stopped preview profile backup primitives
 
 This package is an internal Go service for local preview data, not a Wails file
-browser or a full upgrade/restore transaction. It does not touch the legacy
+browser. Its scoped WithStopped capability is used by the explicit backend
+version transaction in ../profileversions/. It does not touch the legacy
 application, existing user directories, or upstream services. No browser is
 launched, and tests exclusively use synthetic profiles.
 
@@ -28,9 +29,9 @@ launched, and tests exclusively use synthetic profiles.
   family. It verifies the backup and creates a **separate private staged copy**
   identified by a new restore ID. `VerifyStaged(ctx,restoreID)` rechecks that
   staged copy. Neither method overwrites, renames, deletes or changes the pin
-  of the original profile. A separate explicit data swap (including backup
-  of current data, held leases, exact generation re-verification, restart
-  reconciliation, and matching old-kernel selection) remains future work.
+  of the original profile. The explicit activation service lives in ../profileversions/: it uses
+  another fresh verified copy and atomically publishes a new DB generation
+  instead of swapping or overwriting the current directory.
   Merely toggling the old executable onto data already migrated by a newer
   browser is not a safe data rollback.
 

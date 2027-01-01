@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -295,5 +296,62 @@ func TestExistingUnsafeRootsRejected(t *testing.T) {
 	}
 	if _, e := NewStore(d, &Cache{}); e == nil {
 		t.Fatal("accepted unsafe store root")
+	}
+}
+
+func TestOldManifestPublicationChannelIsUnknown(t *testing.T) {
+	exe, e := os.Executable()
+	if e != nil {
+		t.Fatal(e)
+	}
+	binary, e := os.ReadFile(exe)
+	if e != nil {
+		t.Fatal(e)
+	}
+	entry := "camoucat-bin"
+	if runtime.GOOS == "windows" {
+		entry += ".exe"
+	} else if runtime.GOOS == "darwin" {
+		entry = "Camoucat.app/Contents/MacOS/" + entry
+	}
+	body := zipBytes(t, zipEntry{entry, binary, 0755})
+	v, _ := nativePackage(t, "v159.0", body)
+	cache := newTestCache(t, func(*http.Request) (*http.Response, error) { return resp(200, body), nil })
+	s, e := NewStore(t.TempDir(), cache)
+	if e != nil {
+		t.Fatal(e)
+	}
+	ctx := context.Background()
+	modified := v
+	modified.Prerelease = true
+	if _, e = s.Install(ctx, modified, nil); e == nil {
+		t.Fatal("mutated catalog channel accepted")
+	}
+	m, e := s.Install(ctx, v, nil)
+	if e != nil || m.Prerelease || !m.PrereleaseKnown {
+		t.Fatal(m, e)
+	}
+	gen, _ := refName(m.Ref)
+	manifest := filepath.Join(s.dir, "versions", gen, "install.json")
+	raw, e := os.ReadFile(manifest)
+	if e != nil {
+		t.Fatal(e)
+	}
+	var old map[string]json.RawMessage
+	if e = json.Unmarshal(raw, &old); e != nil {
+		t.Fatal(e)
+	}
+	delete(old, "prerelease")
+	delete(old, "prereleaseKnown")
+	raw, e = json.Marshal(old)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = os.WriteFile(manifest, raw, 0600); e != nil {
+		t.Fatal(e)
+	}
+	historical, e := s.Verify(ctx, m.Ref)
+	if e != nil || historical.PrereleaseKnown || historical.Prerelease {
+		t.Fatal("numeric historical tag was falsely certified stable", historical, e)
 	}
 }

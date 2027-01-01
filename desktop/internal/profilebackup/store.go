@@ -299,16 +299,16 @@ func (s *Store) publish(ctx context.Context, r *os.Root, stage, parent, id strin
 // The caller's business-operation lock must also span any subsequent metadata
 // mutation; this method never mutates profile metadata itself.
 func (s *Store) Create(ctx context.Context, id string, revision uint64) (Manifest, error) {
-	root, release, e := s.acquire(ctx)
-	if e != nil {
+	var result Manifest
+	err := s.WithStopped(ctx, id, revision, func(tx *Stopped) error { var e error; result, e = tx.Snapshot(); return e })
+	return result, err
+}
+func (tx *Stopped) Snapshot() (Manifest, error) {
+	if e := tx.ready(); e != nil {
 		return Manifest{}, e
 	}
-	defer release()
-	profile, source, unlock, e := s.stopped(id, revision)
-	if e != nil {
-		return Manifest{}, e
-	}
-	defer unlock()
+	s, root, source, profile, ctx := tx.store, tx.root, tx.source, tx.profile, tx.ctx
+	id, revision := profile.ID, profile.Revision
 	before, e := walk(ctx, source, nil, true)
 	if e != nil {
 		return Manifest{}, e
@@ -372,6 +372,9 @@ func (s *Store) Create(ctx context.Context, id string, revision uint64) (Manifes
 	if e = s.publish(ctx, root, stage, snapshotDir, bid); e != nil && !errors.Is(e, ErrDurabilityUncertain) {
 		return Manifest{}, e
 	}
+	if e == nil {
+		tx.lastSnapshot = m
+	}
 	return m, e
 }
 func match(m Manifest, info treeInfo) bool {
@@ -431,23 +434,22 @@ func (s *Store) Verify(ctx context.Context, id string) (Manifest, error) {
 // generation. It requires the same profile ID, data directory and family,
 // but never writes to the current live directory or changes its pin.
 func (s *Store) StageRestore(ctx context.Context, backupID, id string, revision uint64) (StagedRestore, error) {
-	root, release, e := s.acquire(ctx)
-	if e != nil {
+	var result StagedRestore
+	err := s.WithStopped(ctx, id, revision, func(tx *Stopped) error { var e error; result, e = tx.stageRestore(backupID, false); return e })
+	return result, err
+}
+func (tx *Stopped) stageRestore(backupID string, historical bool) (StagedRestore, error) {
+	if e := tx.ready(); e != nil {
 		return StagedRestore{}, e
 	}
-	defer release()
-	profile, current, unlock, e := s.stopped(id, revision)
-	if e != nil {
-		return StagedRestore{}, e
-	}
-	_ = current.Close()
-	defer unlock()
+	s, root, profile, ctx := tx.store, tx.root, tx.profile, tx.ctx
+	id, revision := profile.ID, profile.Revision
 	m, source, e := snapshot(root, backupID)
 	if e != nil {
 		return StagedRestore{}, e
 	}
 	defer source.Close()
-	if m.ProfileID != profile.ID || m.DataDirID != profile.DataDirID || m.Family != profile.Family {
+	if m.ProfileID != profile.ID || m.Family != profile.Family || (!historical && m.DataDirID != profile.DataDirID) || (historical && m.Revision >= profile.Revision) {
 		return StagedRestore{}, ErrInvalid
 	}
 	info, e := walk(ctx, source, nil, false)

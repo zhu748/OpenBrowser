@@ -93,8 +93,7 @@ func TestSnapshotStageRestoreDoesNotChangeProfile(t *testing.T) {
 	}
 	put(t, filepath.Join(f.data, "Default", "sample"), []byte("changed after update"))
 	updated := f.p.ProfileDraft
-	updated.Version = "144.0.7559.132"
-	updated.KernelDigest = strings.Repeat("b", 64)
+	updated.Name = "Renamed synthetic profile"
 	p, e := f.db.UpdateProfile(f.p.ID, f.p.Revision, updated)
 	if e != nil {
 		t.Fatal(e)

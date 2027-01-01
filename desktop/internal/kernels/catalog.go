@@ -40,12 +40,13 @@ type Asset struct {
 	Format string `json:"format"`
 }
 type Version struct {
-	publishedAsset *Asset    // private copy: reject frontend-synthesized or mutated download handles
-	Kernel         KernelID  `json:"kernel"`
-	Tag            string    `json:"tag"`
-	PublishedAt    time.Time `json:"publishedAt"`
-	Prerelease     bool      `json:"prerelease"`
-	Asset          Asset     `json:"asset"`
+	publishedPrerelease bool
+	publishedAsset      *Asset    // private copy: reject frontend-synthesized or mutated download handles
+	Kernel              KernelID  `json:"kernel"`
+	Tag                 string    `json:"tag"`
+	PublishedAt         time.Time `json:"publishedAt"`
+	Prerelease          bool      `json:"prerelease"`
+	Asset               Asset     `json:"asset"`
 }
 type remoteAsset struct {
 	ID     int64  `json:"id"`
@@ -152,7 +153,7 @@ func selectVersion(id KernelID, repo string, p Platform, r release) (Version, bo
 	if best.ID == 0 || ambiguous {
 		return Version{}, false
 	}
-	return Version{Kernel: id, Tag: r.Tag, PublishedAt: r.PublishedAt, Prerelease: r.Prerelease || strings.Contains(r.Tag, "-"), Asset: best, publishedAsset: &best}, true
+	return Version{Kernel: id, Tag: r.Tag, PublishedAt: r.PublishedAt, Prerelease: r.Prerelease || strings.Contains(r.Tag, "-"), Asset: best, publishedAsset: &best, publishedPrerelease: r.Prerelease || strings.Contains(r.Tag, "-")}, true
 }
 
 type cachedPage struct {
