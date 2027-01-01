@@ -7,5 +7,7 @@ package main
 // itself, but the direct Go entrypoint (also used for the private native
 // preview) must link it too. This framework shipped in macOS 11, before the
 // Go 1.26 toolchain's macOS 12 minimum; no deployment target is raised.
+// Keep this narrative outside the C preamble.
+
 // #cgo LDFLAGS: -framework UniformTypeIdentifiers
 import "C"
