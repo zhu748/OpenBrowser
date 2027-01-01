@@ -226,7 +226,10 @@ func TestKernelAndVersionBindingsRedactConfigRootFailure(t *testing.T) {
 	if recoveries, e := a.ListPreviewRecoveries(); recoveries != nil || e != errPreviewRecoveryUnavailable {
 		t.Fatal(recoveries, e)
 	}
-	if rows, e := a.ListPreviewBackups(""); !reflect.DeepEqual(rows, PreviewBackupList{}) || e != errPreviewVersionUnavailable {
+	if rows, e := a.ListPreviewBackups(""); !reflect.DeepEqual(rows, PreviewBackupList{}) || e != profilebackup.ErrInvalid {
+		t.Fatal(rows, e)
+	}
+	if rows, e := a.ListPreviewBackups(strings.Repeat("a", 32)); !reflect.DeepEqual(rows, PreviewBackupList{}) || e != errPreviewBackupUnavailable {
 		t.Fatal(rows, e)
 	}
 	if receipt, e := a.UpdatePreviewProfileKernel("", 0, string(v.Kernel), v.Asset.SHA256, false); receipt != (PreviewVersionReceipt{}) || e != errPreviewVersionUnavailable {
