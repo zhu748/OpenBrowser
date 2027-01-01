@@ -3,7 +3,7 @@ import { StrictMode, useEffect, useState } from 'react';
 import css from '../../../Browserapp/frontend/src/kernels/kernels.css?inline';
 import kernelPreviewCss from './kernel-preview.css?inline';
 import type { CatalogBinding } from './catalog';
-import { ListKernelVersions, ListInstalledKernels, BeginKernelInstall, GetKernelInstallStatus, CancelKernelInstall, ListProfiles, ListGroups, CreatePreviewGroup, RenamePreviewGroup, CreatePreviewProfile, RenamePreviewProfile, StartPreviewProfile, StopPreviewProfile, ListPreviewProcesses, ListPreviewRecoveries, GetPreviewSettings, UpdatePreviewSettings, ListPreviewBackups, UpdatePreviewProfileKernel, StagePreviewProfileRollback, ApplyPreviewProfileRollback, EnablePreviewLocalAPI, GetPreviewLocalAPIStatus, DisablePreviewLocalAPI } from '../wailsjs/go/main/App';
+import { ListKernelVersions, ListInstalledKernels, BeginKernelInstall, GetKernelInstallStatus, CancelKernelInstall, ListProfiles, ListGroups, CreatePreviewGroup, RenamePreviewGroup, CreatePreviewProfile, RenamePreviewProfile, StartPreviewProfile, StopPreviewProfile, ListPreviewProcesses, ListPreviewRecoveries, GetPreviewSettings, UpdatePreviewSettings, ListPreviewBackups, UpdatePreviewProfileKernel, StagePreviewProfileRollback, ApplyPreviewProfileRollback, EnablePreviewLocalAPI, GetPreviewLocalAPIStatus, DisablePreviewLocalAPI, ListPreviewProxies, CreatePreviewProxy, UpdatePreviewProxy } from '../wailsjs/go/main/App';
 import { strings } from './strings';
 import { KernelPage } from './KernelPage';
 import { ProfileGroupPage } from './profiles/ProfileGroupPage';
@@ -17,13 +17,16 @@ import { WorkbenchShell, type ShellSection, type ShellStats } from './shell/Work
 import localAPICss from './localapi/localapi.css?inline';
 import { useLocalAPI, type LocalAPIBinding } from './localapi/useLocalAPI';
 import { LocalAPISettings } from './localapi/LocalAPISettings';
+import { ProxyPage } from './proxies/ProxyPage';
+import type { ProxyBinding } from './proxies/data';
+import proxyCss from './proxies/proxies.css?inline';
 
-declare global { interface Window { go?:{main?:{App?:Partial<CatalogBinding & ProfileBinding & AppearanceBinding & LocalAPIBinding & { ListInstalledKernels:typeof ListInstalledKernels; BeginKernelInstall:typeof BeginKernelInstall; GetKernelInstallStatus:typeof GetKernelInstallStatus; CancelKernelInstall:typeof CancelKernelInstall; }>}} } }
+declare global { interface Window { go?:{main?:{App?:Partial<CatalogBinding & ProfileBinding & AppearanceBinding & LocalAPIBinding & ProxyBinding & { ListInstalledKernels:typeof ListInstalledKernels; BeginKernelInstall:typeof BeginKernelInstall; GetKernelInstallStatus:typeof GetKernelInstallStatus; CancelKernelInstall:typeof CancelKernelInstall; }>}} } }
 const host = document.getElementById('app')!;
 const shadow = host.shadowRoot ?? host.attachShadow({mode:'open'});
 const style = document.createElement('style');
 // WebKitGTK does not implement :host-context consistently; the desktop host itself carries data-theme.
-style.textContent = css.replaceAll(':host-context([data-theme="dark"])',':host([data-theme="dark"])') + kernelPreviewCss + profileCss + appearanceCss + shellCss + localAPICss + `
+style.textContent = css.replaceAll(':host-context([data-theme="dark"])',':host([data-theme="dark"])') + kernelPreviewCss + profileCss + appearanceCss + shellCss + localAPICss + proxyCss + `
 .preview-root{width:100%;height:100%;min-width:0;min-height:0;overflow:hidden}.preview-panel{min-height:0;flex:1;overflow:auto}.preview-panel[hidden]{display:none!important}
 `;
 
@@ -58,6 +61,7 @@ const profileBinding:ProfileBinding|undefined=typeof native?.ListProfiles==='fun
 }:undefined;
 const appearanceBinding:AppearanceBinding|undefined=typeof native?.GetPreviewSettings==='function'&&typeof native?.UpdatePreviewSettings==='function'?{GetPreviewSettings,UpdatePreviewSettings}:undefined;
 const localAPIBinding:LocalAPIBinding|undefined=typeof native?.EnablePreviewLocalAPI==='function'&&typeof native?.GetPreviewLocalAPIStatus==='function'&&typeof native?.DisablePreviewLocalAPI==='function'?{EnablePreviewLocalAPI,GetPreviewLocalAPIStatus,DisablePreviewLocalAPI}:undefined;
+const proxyBinding:ProxyBinding|undefined=typeof native?.ListPreviewProxies==='function'?{ListPreviewProxies,...(typeof native.CreatePreviewProxy==='function'?{CreatePreviewProxy}:{}),...(typeof native.UpdatePreviewProxy==='function'?{UpdatePreviewProxy}:{})}:undefined;
 type Section=ShellSection;
 function Preview(){
   const appearance=useAppearance(appearanceBinding);
@@ -77,6 +81,7 @@ function Preview(){
     {visitedRecords&&<div className="preview-panel" hidden={section!=='profiles'&&section!=='groups'}><ProfileGroupPage section={lastRecordsSection} binding={profileBinding} locale={lang} onMutationBusyChange={setMutationBusy} createProfileRequest={createProfileRequest} onStats={setStats}/></div>}
     <div className="preview-panel" hidden={section!=='appearance'}><AppearanceSettings controller={appearance}/></div>
     <div className="preview-panel" hidden={section!=='localapi'}><LocalAPISettings controller={api} locale={appearance.locale}/></div>
+    {section==='proxies'&&<div className="preview-panel"><ProxyPage binding={proxyBinding} locale={lang} onMutationBusyChange={setMutationBusy}/></div>}
   </WorkbenchShell>;
 }
 root.render(<StrictMode><Preview/></StrictMode>);

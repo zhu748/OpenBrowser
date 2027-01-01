@@ -21,8 +21,9 @@ test('Legacy workbench structure, order and safe unavailable entries; absent obs
  assert.deepEqual([...u.root.querySelectorAll('.ob-shell-primary .ob-shell-navlabel')].map(x=>x.textContent),['窗口管理','项目管理','代理 IP','平台账号','扩展中心','内核管理']);
  assert.deepEqual([...u.root.querySelectorAll('.ob-shell-automation .ob-shell-navlabel')].map(x=>x.textContent),['窗口同步','AI Agent','模板商城','任务管理','我的模板','API & AI MCP','Skill 管理']);
  assert.equal(u.route('kernels').getAttribute('aria-current'),'page');
- assert(u.button('代理 IP').disabled);u.button('代理 IP').click();assert.deepEqual(calls,[]);
- assert(!u.route('localapi').disabled);u.route('localapi').click();assert.deepEqual(calls,['localapi']);
+ assert(u.button('平台账号').disabled);u.button('平台账号').click();assert.deepEqual(calls,[]);
+ assert(!u.route('proxies').disabled);u.route('proxies').click();assert.deepEqual(calls,['proxies']);
+ assert(!u.route('localapi').disabled);u.route('localapi').click();assert.deepEqual(calls,['proxies','localapi']);
  assert(u.root.querySelector('.ob-shell-create').disabled);
  assert(u.root.querySelector('[data-stat=profiles] strong').textContent==='—');
  assert(u.root.querySelector('[data-stat=running] strong').textContent==='—');

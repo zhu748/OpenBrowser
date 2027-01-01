@@ -1,0 +1,84 @@
+.ob-proxy-page,.ob-proxy-editor{
+  --px-bg:var(--colors-background-bg-page,#fff);--px-card:var(--colors-background-bg-action,#fff);--px-header:var(--colors-background-bg-block,#eff4f7);
+  --px-fg:var(--colors-text-text-primary,#111213);--px-muted:var(--colors-text-text-tertiary,#575d60);
+  --px-line:var(--colors-border-border-subtle,#dce6ee);--px-border:var(--colors-border-border-base,#c4cfd6);
+  --px-blue:var(--colors-background-bg-brand,#11a3fd);--px-fail:#b91c1c;--px-illustration:#dceffc;
+  box-sizing:border-box;width:100%;min-height:100%;display:flex;flex-direction:column;min-width:0;background:var(--px-bg);color:var(--px-fg);
+  font:13px/1.4 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+}
+:host([data-theme=dark]) :is(.ob-proxy-page,.ob-proxy-editor){
+  --px-bg:var(--colors-background-bg-page,#05101a);--px-card:var(--colors-background-bg-overlay,#282f37);--px-header:var(--colors-background-bg-block,#282f37);
+  --px-fg:var(--colors-text-text-primary,#f4f5f5);--px-muted:var(--colors-text-text-tertiary,#989ca0);--px-line:var(--colors-border-border-subtle,#2f3b47);
+  --px-border:var(--colors-border-border-base,#48555b);--px-fail:#f7625f;--px-illustration:#103e5a;color-scheme:dark;
+}
+.ob-proxy-page *,.ob-proxy-editor *{box-sizing:border-box}
+.ob-proxy-page :is(button,input,select),.ob-proxy-editor :is(button,input,select,textarea){font:inherit;color:inherit}
+.ob-proxy-btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:25px;padding:3px 8px;white-space:nowrap;border:1px solid var(--px-border);border-radius:4px;background:var(--px-card);box-shadow:0 1px 2px #0001}
+.ob-proxy-btn:not(:disabled){cursor:pointer}
+.ob-proxy-btn:disabled,.ob-proxy-page input:disabled,.ob-proxy-editor :is(input,select,textarea):disabled{opacity:.58}
+.ob-proxy-page :is(button,input,select):focus-visible,.ob-proxy-editor :is(button,input,select,textarea):focus-visible{outline:2px solid var(--px-blue);outline-offset:2px}
+.ob-proxy-add{color:var(--px-blue)!important;border-color:var(--px-blue)}
+.ob-proxy-primary{background:var(--px-blue);border-color:var(--px-blue);color:#fff!important}
+.ob-proxy-icon-btn{width:25px;padding:3px}
+.ob-proxy-divider{width:1px;height:16px;background:var(--px-border);flex:none}
+.ob-proxy-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;clip:rect(0,0,0,0);overflow:hidden}
+.ob-proxy-toolbar{min-height:50px;padding:10px 24px;border-bottom:1px solid var(--px-line);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.ob-proxy-toolbar-left,.ob-proxy-toolbar-right{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ob-proxy-toolbar select,.ob-proxy-footer select{border:1px solid var(--px-border);border-radius:4px;padding:3px 6px;background:var(--px-card);min-height:25px}
+.ob-proxy-search{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--px-border);border-radius:4px;padding:3px 6px;color:var(--px-muted);height:26px}
+.ob-proxy-search input{border:0;background:transparent;min-width:0;width:121px;padding:0}
+.ob-proxy-notice,.ob-proxy-alert{margin:0;padding:8px 24px;border-bottom:1px solid var(--px-line);overflow-wrap:anywhere}
+.ob-proxy-notice{color:var(--px-muted)}
+.ob-proxy-alert{color:var(--px-fail)}
+.ob-proxy-table-scroll{flex:1;min-height:240px;position:relative;display:flex;flex-direction:column;overflow:auto}
+.ob-proxy-table{width:100%;border-collapse:collapse;table-layout:auto;text-align:left}
+.ob-proxy-table :is(td,th){border-bottom:1px solid var(--px-line);text-align:left}
+.ob-proxy-table thead th{padding:8px;font-size:12px;position:sticky;top:0;z-index:1;background:var(--px-header);white-space:nowrap}
+.ob-proxy-table thead th:first-child{width:54px;padding-left:24px}
+.ob-proxy-table tbody tr{height:60px}
+.ob-proxy-table tbody :is(td,th){padding:8px;vertical-align:middle}
+.ob-proxy-table tbody td:first-child{padding-left:24px}
+.ob-proxy-table tbody th{font-weight:550;min-width:150px}
+.ob-proxy-name,.ob-proxy-address,.ob-proxy-table tbody th small{display:block;max-width:260px;overflow-wrap:anywhere}
+.ob-proxy-table tbody small{font-size:11px;color:var(--px-muted);font-weight:400}
+.ob-proxy-address{font-family:ui-monospace,"Segoe UI",monospace}
+.ob-proxy-remark{max-width:230px;overflow-wrap:anywhere}
+.ob-proxy-center,.ob-proxy-empty-wrap{display:grid;place-items:center;flex:1;min-height:220px;padding:20px;color:var(--px-muted)}
+.ob-proxy-empty-card{width:min(768px,100%);min-height:382px;display:grid;grid-template-columns:53% 47%;align-items:end;border:1px solid var(--px-line);border-radius:12px;overflow:hidden;box-shadow:0 1px 3px #0001;background:linear-gradient(125deg,var(--px-bg) 48%,var(--px-illustration));color:var(--px-fg)}
+.ob-proxy-empty-copy{align-self:center;padding:32px}
+.ob-proxy-empty-copy h2{font-size:16px;margin:16px 0}
+.ob-proxy-empty-copy p{color:var(--px-muted);margin:0 0 16px;line-height:1.6}
+.ob-proxy-illustration{border:1px solid var(--px-line);border-radius:10px 0 0 0;background:var(--px-bg);box-shadow:0 1px 4px #0001;min-height:324px;color:var(--px-muted)}
+.ob-proxy-illustration-bar{padding:12px 16px;min-height:44px}
+.ob-proxy-illustration-bar span{background:var(--px-header);padding:3px 12px;border-radius:4px;font-size:11px}
+.ob-proxy-illustration-head{height:26px;background:var(--px-header);border-bottom:1px solid var(--px-line)}
+.ob-proxy-illustration-row{min-height:44px;border-bottom:1px solid var(--px-line);display:flex;align-items:center;gap:12px;padding:8px 16px}
+.ob-proxy-illustration-row i{width:12px;height:12px;border:1px solid var(--px-border);border-radius:3px;flex:none}
+.ob-proxy-illustration-row b,.ob-proxy-illustration-row em{display:block;width:33%;height:7px;border-radius:4px;background:var(--px-header)}
+.ob-proxy-illustration-row em{width:40%}
+.ob-proxy-footer{min-height:42px;border-top:1px solid var(--px-line);padding:8px 16px;display:flex;align-items:center;gap:8px;color:var(--px-muted)}
+.ob-proxy-page-num{margin-inline-start:auto}
+.ob-proxy-editor-header{height:44px;padding:8px 24px;display:flex;align-items:center;gap:10px}
+.ob-proxy-editor-header h1{font-size:14px;margin:0}
+.ob-proxy-back{font-size:26px!important;line-height:1;border:0;background:transparent;cursor:pointer}
+.ob-proxy-tabs{display:flex;align-items:center;gap:16px;padding:0 24px;border-bottom:1px solid var(--px-line);min-height:30px}
+.ob-proxy-tabs button{border:0;background:transparent;padding:5px 8px;border-bottom:2px solid transparent}
+.ob-proxy-tabs button[aria-selected=true]{border-color:var(--px-blue);color:var(--px-blue)}
+.ob-proxy-tabs button:disabled{color:var(--px-muted)}
+.ob-proxy-edit-form{width:min(470px,calc(100% - 40px));margin:0 auto;display:flex;flex-direction:column;flex:1;min-height:0;padding:18px 0 20px;gap:16px}
+.ob-proxy-edit-body{display:grid;gap:7px;align-content:start}
+.ob-proxy-edit-body label{font-weight:500;margin-top:7px}
+.ob-proxy-edit-body :is(input,textarea,select){border:1px solid var(--px-border);border-radius:5px;padding:7px 9px;background:var(--px-card);width:100%;min-height:36px;min-width:0}
+.ob-proxy-edit-body textarea{resize:vertical}
+.ob-proxy-edit-body hr{border:0;border-top:1px solid var(--px-border);width:100%;margin:8px 0}
+.ob-proxy-scope{font-size:12px;color:var(--px-muted);margin:0 0 4px;overflow-wrap:anywhere}
+.ob-proxy-types{display:flex;gap:8px;flex-wrap:wrap}
+.ob-proxy-types span{padding:8px 12px;border:1px solid var(--px-border);border-radius:5px;min-width:100px;color:var(--px-muted);background:var(--px-card)}
+.ob-proxy-types .selected{border-color:var(--px-blue);color:var(--px-blue)}
+.ob-proxy-endpoint{display:grid;grid-template-columns:minmax(90px,35%) minmax(95px,1fr) auto minmax(75px,30%);align-items:center;border:1px solid var(--px-border);border-radius:6px;overflow:hidden;gap:0;background:var(--px-card)}
+.ob-proxy-endpoint :is(input,select){border:0;border-radius:0}
+.ob-proxy-endpoint select{border-inline-end:1px solid var(--px-border)}
+.ob-proxy-detect{display:flex;gap:6px}
+.ob-proxy-editor-footer{display:flex;justify-content:space-between;align-items:center;margin-top:auto;padding-top:12px;gap:12px}
+.ob-proxy-editor-footer .ob-proxy-btn{min-width:72px;height:32px}
+@media(max-width:900px){.ob-proxy-toolbar{padding-inline:12px}.ob-proxy-empty-card{grid-template-columns:1fr;min-height:260px}.ob-proxy-illustration{display:none}.ob-proxy-editor-header,.ob-proxy-tabs{padding-inline:12px}}
