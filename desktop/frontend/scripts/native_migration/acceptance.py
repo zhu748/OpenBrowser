@@ -49,7 +49,9 @@ CODES={"accessibility_tree_bound","ambiguous_native_control","ambiguous_owned_ap
        "snapshot_receipt_invalid","stage_receipt_invalid","unsafe_fixture_file",
        "fixture_source_changed","unexpected_initial_store","premature_metadata_write",
        "unexpected_imported_store","filesystem_durability_warning","native_shutdown_unconfirmed",
-       "private_config_reopened_unproven","native_cleanup_unconfirmed","unexpected_native_error"}
+       "private_config_reopened_unproven","native_cleanup_unconfirmed","unexpected_native_error",
+       "project_navigation_missing","profile_navigation_missing","initial_project_empty_missing","profile_empty_missing",
+       "initial_kernel_marker_missing"}
 
 
 def sha(raw):
@@ -214,7 +216,13 @@ class Receipt:
     def start(self,name):
         require(self.index<len(PHASES) and PHASES[self.index]==name,"unexpected_native_error")
         self.phase_name=name;self.started=time.monotonic();self.value["currentPhase"]=name;self.write()
+    def step(self,name):
+        # Fixed reviewable substep names disambiguate an incomplete native
+        # phase without leaking arbitrary accessibility data or paths.
+        require(re.fullmatch("[a-z_]{1,60}",name),"unexpected_native_error")
+        self.value["currentStep"]=name;self.write()
     def end(self):
+        self.value.pop("currentStep",None)
         self.value["phases"].append({"name":self.phase_name,"passed":True,
                                     "durationMs":int((time.monotonic()-self.started)*1000)})
         self.index+=1;self.phase_name=None;self.value.pop("currentPhase",None);self.write()
@@ -224,6 +232,7 @@ class Receipt:
             self.value["phases"].append({"name":self.phase_name,"passed":False,
                                         "durationMs":int((time.monotonic()-self.started)*1000)})
         self.value.pop("currentPhase",None);self.value["failurePhase"]=self.phase_name or "startup_or_cleanup"
+        if "currentStep" in self.value:self.value["failureStep"]=self.value.pop("currentStep")
         self.value["failureCode"]=code;self.write()
     def passed(self):
         require(self.index==len(PHASES),"unexpected_native_error")
@@ -263,14 +272,22 @@ class Session:
                 if self.proc.poll() is None:self.proc.kill();self.proc.wait(timeout=10)
 
 
-def pages(ui,empty):
-    ui.click_product("项目管理")
+def pages(ui,empty,receipt):
+    from native_ui import wait
+    from evidence import PAGES
+    # Exactly the navigation and visible markers already verified by the
+    # successful native visual workflow on both Ubuntu themes.
+    receipt.step("project_navigation")
+    wait(lambda:ui.button(PAGES["groups"][1]),"project_navigation_missing")
+    receipt.step("project_rows")
     if empty:
-        ui.require_text("暂无项目")
+        wait(lambda:ui.marker(PAGES["groups"][2]),"initial_project_empty_missing")
     else:
         for name in GROUP_NAMES:ui.require_text(name)
-    ui.click_product("窗口管理")
-    ui.require_text("暂无窗口")
+    receipt.step("profile_navigation")
+    wait(lambda:ui.button(PAGES["profiles"][1]),"profile_navigation_missing")
+    receipt.step("profile_empty_marker")
+    wait(lambda:ui.marker(PAGES["profiles"][2]),"profile_empty_missing")
 
 
 def run(args,receipt):
@@ -303,18 +320,25 @@ def run(args,receipt):
         receipt.end()
         receipt.start("initial_empty_preview")
         session=Session(app,tmp,env);ui=session.ui
-        pages(ui,True)
+        from evidence import PAGES
+        receipt.step("initial_kernel_marker")
+        wait(lambda:ui.marker(PAGES["kernels"][2]),"initial_kernel_marker_missing")
+        pages(ui,True,receipt)
         initial=file_snapshot(tmp/STORE_REL)
         if initial is not None:
             v=read_store(tmp)
             require(v["groups"]=={} and "groupImports" not in v,"unexpected_initial_store")
         receipt.end()
         receipt.start("native_snapshot_chooser_and_review")
+        receipt.step("migration_navigation")
         ui.open_workspace_entry(wait,"旧版数据迁移预检","迁移预演")
+        receipt.step("snapshot_consent")
         ui.require_disabled("选择快照并预检")
         ui.check_product(SNAPSHOT_CONSENT)
         ui.click_product("选择快照并预检")
+        receipt.step("owned_snapshot_chooser")
         ui.choose_directory(SNAPSHOT_TITLE,snapshot,tmp/"home")
+        receipt.step("snapshot_review_markers")
         ui.require_text("已生成只读审核计划")
         ui.require_text(source)
         ui.require_text(plan)
@@ -322,9 +346,12 @@ def run(args,receipt):
         require(file_snapshot(tmp/STORE_REL)==initial,"premature_metadata_write")
         receipt.end()
         receipt.start("native_stage_chooser_and_review")
+        receipt.step("stage_selection_control")
         ui.require_text(IMPORT_TITLE)
         ui.click_product("选择分组暂存清单")
+        receipt.step("owned_stage_chooser")
         ui.choose_directory(STAGE_TITLE,stage,tmp/"home")
+        receipt.step("stage_review_markers")
         section=ui.import_scope("添加已审核的分组")
         ui.require_text("待审核分组 (2)",section)
         ui.require_text(manifest,section)
@@ -333,15 +360,17 @@ def run(args,receipt):
         require(file_snapshot(tmp/STORE_REL)==initial,"premature_metadata_write")
         receipt.end()
         receipt.start("explicit_group_consent_and_readback")
+        receipt.step("group_consent")
         ui.check_product(GROUP_CONSENT,section)
         ui.click_product("添加已审核的分组",section)
+        receipt.step("stored_group_result")
         ui.require_status("已核实新增分组: 2")
         require(ui.find_text("已能读到分组状态，但无法确认写入持久性。请先检查分组，再进行其他操作。") is None,
                 "filesystem_durability_warning")
         receipt.value["nativeReadbackConfirmed"]=True
         receipt.end()
         receipt.start("actual_group_and_profile_pages")
-        pages(ui,False)
+        pages(ui,False,receipt)
         receipt.end()
         receipt.start("first_orderly_shutdown_and_store_proof")
         session.close();session=None
@@ -355,7 +384,9 @@ def run(args,receipt):
         session=Session(app,tmp,env)
         receipt.end()
         receipt.start("reopened_group_and_profile_pages")
-        pages(session.ui,False)
+        receipt.step("reopened_kernel_marker")
+        wait(lambda:session.ui.marker(PAGES["kernels"][2]),"initial_kernel_marker_missing")
+        pages(session.ui,False,receipt)
         receipt.end()
         receipt.start("second_orderly_shutdown_and_source_proof")
         session.close();session=None
@@ -376,6 +407,9 @@ def run(args,receipt):
         receipt.passed()
     except Exception as error:
         if session is not None:
+            if session.ui is not None and session.proc.poll() is None:
+                try:receipt.value["nativeDiagnostic"]=session.ui.diagnostics()
+                except Exception:receipt.value["nativeDiagnostic"]={"observationUnavailable":True}
             try:session.abort()
             except Exception:pass
         receipt.fail(error)

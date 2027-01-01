@@ -115,8 +115,47 @@ class MigrationNative(Native):
         require(iface is not None and bool(Atspi.Action.do_action(iface, index)), "native_action_rejected")
 
     def click_product(self, name, root=None):
+        # Reuse the established native visual adapter's enum-based AT-SPI
+        # button action when the reviewed product control is already showing.
+        # The scoped/scroll-aware path below is needed for below-fold controls.
+        if root is None and self.button((name,)):
+            return
         node = self.get_control(name, BUTTON_ROLES, root)
         self.invoke(node, name, BUTTON_ROLES)
+
+    def diagnostics(self):
+        # Only fixed reviewed product labels (including the English equivalents
+        # to diagnose a failed zh-CN fixture); never return arbitrary names.
+        approved={"项目管理","分组管理","窗口管理","环境管理","Projects","Profiles",
+                  "暂无项目","暂无窗口","No projects","No profiles",
+                  "本地工作区菜单","迁移预演","旧版数据迁移预检",
+                  "选择快照并预检","已生成只读审核计划","导入已审核的分组名称",
+                  "选择分组暂存清单","添加已审核的分组","待审核分组 (2)",
+                  "我确认将选择一份独立、已验证的离线 SQLite 快照目录，而非正在使用的数据目录。",
+                  "我已核对名称，确认将这些分组添加到预览。"}
+        allowed_roles={"push-button","toggle-button","menu-item","check-box","heading","label","text",
+                       "section","panel","grouping","document-web","document-frame","status-bar","status",
+                       "file-chooser","dialog","frame","combo-box","push-button-menu","paragraph"}
+        result=[]
+        for node in walk(self.frame):
+            name=node.get_name()
+            if name not in approved:continue
+            if len(result)>=40:break
+            try:
+                c=describe(node)
+                result.append({"name":name,"role":c.role if c.role in allowed_roles else "<other>",
+                               "visible":c.visible,"showing":c.showing,"enabled":c.enabled,
+                               "checked":c.checked,"actionCount":len(c.actions)})
+            except Exception:
+                result.append({"name":name,"role":"<other>","observationUnavailable":True})
+        dialogs=[]
+        for title in sorted(CHOOSER_TITLES):
+            try:
+                app,rows,ids=self.modal_observations(title)
+                dialogs.append({"title":title,"ownedAppSeen":app is not None,"atspiMatches":len(rows),"x11Matches":len(ids)})
+            except Exception:
+                dialogs.append({"title":title,"observationUnavailable":True})
+        return {"reviewedControls":result,"reviewedDialogs":dialogs}
 
     def check_product(self, name, root=None):
         node = self.get_control(name, CHECKBOX_ROLES, root)
