@@ -16,9 +16,9 @@ Scope: isolated `refactor/wails-go-react` branch only. Existing production branc
 | 10. Unsupported options | Not yet audited across full UI | Capability matrix; explicitly disabled unsupported options |
 | 11. No runtime patch pile | New code currently avoids legacy runtime injection | Validate full supported runtime and remove old dependencies only after migration |
 | 12. Latest 10 eligible versions | Catalog tests and live Linux official result 6 Chromium/10 Camoucat (no padding) | Native per-platform release list and historical installed retention |
-| 13. Install/update/rollback | Backend verified archive/cache/full-tree, resume, immutable install, version pins & rollback; UI install/cancel | Native installer validation, deliberate version-change UX, safe profile backup and rollback |
+| 13. Install/update/rollback | Backend verified archive/cache/full-tree, resume, immutable install, version pins & rollback; UI install/cancel; stopped-data backup/staged restore | Native installer validation, deliberate version-change UX, safe profile backup and rollback |
 | 14. Shared kernel install | Content address and immutable store with tests | Launch multiple environments from one verified generation without copying install |
-| 15. Safe existing data migration | Explicit encrypted v1 export import interoperable and tested | Complete offline SQLite/WAL/encrypted records/config/user directory migration with restore drill |
+| 15. Safe existing data migration | Explicit encrypted v1 export import and offline SQLite/WAL consistent backup/restore interoperable and tested on synthetic data | Complete offline SQLite/WAL/encrypted records/config/user directory migration with restore drill |
 | 16. Browser failure isolation | Harmless local process exit, normal stop/race and hard-host-crash watchdog tests | Real browser process failure, native host crash recovery, no arbitrary PID cleanup |
 | 17. Long-run and concurrency test | Go races and repeated unit/child-process tests | Multi-environment long-run workload, crash/restart and resource metrics |
 | 18. Full feature regression | Selected new unit/DOM and old storage test evidence | All supported feature routes, real native workflow and baseline issues separated |
