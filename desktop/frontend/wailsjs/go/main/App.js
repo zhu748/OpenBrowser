@@ -82,6 +82,10 @@ export function EnablePreviewLocalAPI() {
   return window['go']['main']['App']['EnablePreviewLocalAPI']();
 }
 
+export function GetKernelCacheStats() {
+  return window['go']['main']['App']['GetKernelCacheStats']();
+}
+
 export function GetKernelInstallStatus(arg1) {
   return window['go']['main']['App']['GetKernelInstallStatus'](arg1);
 }

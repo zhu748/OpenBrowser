@@ -47,6 +47,8 @@ export function DisablePreviewLocalAPI():Promise<void>;
 
 export function EnablePreviewLocalAPI():Promise<main.LocalAPIEnabled>;
 
+export function GetKernelCacheStats():Promise<main.KernelCacheStats>;
+
 export function GetKernelInstallStatus(arg1:string):Promise<main.KernelInstallStatus>;
 
 export function GetPreviewAccount(arg1:string):Promise<accounts.Account>;

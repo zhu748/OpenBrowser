@@ -198,3 +198,19 @@ test('partial read-only host cannot turn malformed byte identities into an insta
   u.button('Get available versions').click();await until(()=>u.find('#km-version-select').options.length===2);
   assert.equal(u.button('Install selected version').disabled,true);
 });
+
+test('cache statistics are read-only and opt-in; stale, malformed or failed scans never become zero',async t=>{
+  const fields={archiveCount:1,archiveBytes:2097152,partialCount:1,partialBytes:1048576,lockCount:2,unknownCount:1,unprovenCount:0};
+  let call=0,wait,mode='pending';
+  const u=await open(t,{ListKernelVersions:async()=>[],ListInstalledKernels:async()=>[history('1','verified')],
+    GetKernelCacheStats:()=>{call++;if(mode==='pending')return new Promise(r=>wait=r);if(mode==='throw')throw Error('/private/PATH_CANARY');if(mode==='bad')return {status:'ready',totals:{}};return {status:mode}}});
+  const button=()=>u.button('Check download cache'),result=()=>u.find('.km-cache-report');
+  await until(()=>button()&&!button().disabled);assert.equal(call,0);
+  const first=button();first.click();first.click();await until(()=>wait&&u.button('Checking local cache…')?.disabled);assert.equal(call,1);
+  u.button('Refresh').click();await until(()=>button()&&!button().disabled);wait({status:'ready',totals:fields});await delay(30);assert.equal(result(),null);
+  wait=undefined;button().click();await until(()=>wait);wait({status:'ready',totals:fields});await until(()=>result());assert.match(result().textContent,/2.0 MiB/);assert.match(result().textContent,/1.0 MiB/);assert.match(result().textContent,/Nothing was removed/);assert(result().querySelector('[title="2097152 B"]'));
+  for(const [m,expected] of [['busy','Installation is active'],['changed','cache changed'],['limit','scan limit'],['bad','could not be confirmed'],['throw','could not be confirmed']]){
+    mode=m;button().click();await until(()=>u.find('.km-cache-usage [role=status]')?.textContent.includes(expected));assert.equal(result(),null);assert.doesNotMatch(u.root.innerHTML,/PATH_CANARY/);
+  }
+  assert.equal(call,7);
+});

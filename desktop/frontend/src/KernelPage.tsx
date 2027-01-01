@@ -6,6 +6,7 @@ import { installStrings } from './installStrings';
 import {kernelFootprint,formatMiB} from './kernelFootprint';
 import { checkKernelUpdate } from './kernelUpdates';
 import { kernelUpdateStrings } from './kernelUpdateStrings';
+import {KernelCachePanel} from './KernelCachePanel';
 import { KernelCapabilitiesPanel } from './KernelCapabilitiesPanel';
 import type { Strings } from './strings';
 
@@ -86,6 +87,7 @@ export function KernelPage({binding,t}:{binding?:KernelBinding;t:Strings}) {
       {!emptyInventory&&visible?.length===0&&!inventory.pending&&<p className="km-empty-state km-empty-compact">{k.inventoryEmpty}</p>}
       {!!visible?.length&&<ul className="km-list">{visible.map(row=><li className="km-row" key={rowKey(row)}><div className="km-row-main"><div className="km-row-info"><div className="km-row-headline"><strong className="km-row-name">{row.kernel?label(row.kernel):k.unknown} {row.tag||'—'}</strong><span className={'km-tag '+(row.state==='verified'?'km-tag-success':'km-tag-neutral')}>{k[row.state]}</span></div>{row.payloadBytes!==undefined&&<div className="km-row-path">{updateText.size}: {(row.payloadBytes/1048576).toFixed(1)} MiB</div>}{row.sha256&&<div className="km-row-path">SHA-256: {row.sha256.slice(0,12)}…</div>}</div></div></li>)}</ul>}
       {footprint&&(footprint.measured>0||footprint.unknown>0)&&<p className="km-card-desc km-footprint" title={updateText.scope}>{updateText.footprint}: <strong>{footprint.measured?formatMiB(footprint.bytes):updateText.unavailable}</strong> · {footprint.measured} {updateText.measured}{footprint.unknown>0?' · '+footprint.unknown+' '+updateText.unmeasured:''}</p>}
+      {all&&<KernelCachePanel binding={binding} rows={all} available={!inventory.pending&&!inventory.failed&&!occupied} t={t}/>}
       {all&&<KernelCapabilitiesPanel binding={binding} rows={all} available={!inventory.pending&&!inventory.failed&&!occupied} t={t}/>}
       <p className="km-card-desc km-availability-note">{k.unavailableActions}</p>
     </section>

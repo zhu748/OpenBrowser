@@ -234,6 +234,30 @@ export namespace kernels {
 	        this.format = source["format"];
 	    }
 	}
+	export class CacheStats {
+	    archiveCount: number;
+	    archiveBytes: number;
+	    partialCount: number;
+	    partialBytes: number;
+	    lockCount: number;
+	    unknownCount: number;
+	    unprovenCount: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new CacheStats(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.archiveCount = source["archiveCount"];
+	        this.archiveBytes = source["archiveBytes"];
+	        this.partialCount = source["partialCount"];
+	        this.partialBytes = source["partialBytes"];
+	        this.lockCount = source["lockCount"];
+	        this.unknownCount = source["unknownCount"];
+	        this.unprovenCount = source["unprovenCount"];
+	    }
+	}
 	export class Platform {
 	    os: string;
 	    arch: string;
@@ -718,6 +742,38 @@ export namespace main {
 	        this.prereleaseKnown = source["prereleaseKnown"];
 	        this.prerelease = source["prerelease"];
 	    }
+	}
+	export class KernelCacheStats {
+	    status: string;
+	    totals?: kernels.CacheStats;
+	
+	    static createFrom(source: any = {}) {
+	        return new KernelCacheStats(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.status = source["status"];
+	        this.totals = this.convertValues(source["totals"], kernels.CacheStats);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class KernelInstallStatus {
 	    id: string;
