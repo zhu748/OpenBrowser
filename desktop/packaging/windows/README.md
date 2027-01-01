@@ -53,7 +53,21 @@ directory. The same absolute executable/digest feeds NSIS. Clean-source
 gates run after checkout, binding generation, build, standalone native smoke
 and installed native smoke; any dirty tracked or untracked entry fails
 closed with bounded repository-relative status output. No unexpected file
-is ignored or removed to force provenance acceptance. This ties the package manifest's optional
+is ignored or removed to force provenance acceptance.
+The generated Wails bindings use an explicit LF checkout attribute, and
+each guard also verifies raw file Git hashes against the exact source
+blobs (not just text-normalized Git status). Failed checks report bounded
+binding-only line-ending, mode and diff evidence.
+
+On the migration branch, packaging workflow/script/attribute changes still
+automatically run the installer gate. A push affecting desktop source with
+`[verify-preview-installer]` in the head commit message also requests the
+same native gate, without a dummy packaging change. For an unchanged commit,
+use the Windows preview installer workflow's manual dispatch on the migration
+branch. Other desktop pushes run only the cheap selector; a failed source
+comparison requests the native gate conservatively.
+
+This ties the package manifest's optional
 `sourceCommit` and `sourceTree` fields to the checked out CI source rather
 than labelling an older binary as a newer commit. Compare them against the
 GitHub Actions run's exact head commit and its Git tree. These values are

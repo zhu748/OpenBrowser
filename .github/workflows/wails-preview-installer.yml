@@ -5,15 +5,48 @@ on:
     branches: ['refactor/wails-go-react']
     paths:
       - '.github/workflows/wails-preview-installer.yml'
-      - 'desktop/packaging/windows/**'
+      - '.gitattributes'
+      - 'desktop/**'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  installer:
+  select_installer:
     if: github.ref_name == 'refactor/wails-go-react'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      requested: ${{ steps.select.outputs.requested }}
+    steps:
+      - if: github.event_name == 'push' && !contains(github.event.head_commit.message, '[verify-preview-installer]')
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - id: select
+        shell: bash
+        env:
+          MARKED: ${{ contains(github.event.head_commit.message, '[verify-preview-installer]') }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -eu
+          requested=true
+          if [[ "$GITHUB_EVENT_NAME" == push && "$MARKED" != true ]]; then
+            # Preserve automatic packaging-change builds across entire push,
+            # not merely the head commit. If the old commit cannot be
+            # fetched or compared, run the installer conservatively.
+            if [[ "$BEFORE_SHA" =~ ^[a-f0-9]{40}$ && "$BEFORE_SHA" != 0000000000000000000000000000000000000000 ]] &&
+               git fetch --quiet --no-tags --depth=1 origin "$BEFORE_SHA"; then
+              if git diff --quiet "$BEFORE_SHA" "$GITHUB_SHA" -- .github/workflows/wails-preview-installer.yml .gitattributes desktop/packaging/windows; then
+                requested=false
+              fi
+            fi
+          fi
+          echo "requested=$requested" >> "$GITHUB_OUTPUT"
+  installer:
+    needs: select_installer
+    if: github.ref_name == 'refactor/wails-go-react' && needs.select_installer.outputs.requested == 'true'
     runs-on: windows-latest
     timeout-minutes: 20
     defaults:
@@ -25,7 +58,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Confirm exact clean checkout before any build
-        run: ./packaging/windows/Test-PreviewSourceCheckout.ps1 -ExpectedCommit $env:GITHUB_SHA
+        run: ./packaging/windows/Test-PreviewSourceCheckout.ps1 -ExpectedCommit $env:GITHUB_SHA -VerifyGeneratedBindings
       - uses: actions/setup-go@v6
         with:
           go-version-file: desktop/go.mod
@@ -37,7 +70,7 @@ jobs:
           cache-dependency-path: desktop/frontend/package-lock.json
       - run: go run -ldflags "-s -w" -tags bindings .
       - name: Confirm generated bindings did not change checkout
-        run: ./packaging/windows/Test-PreviewSourceCheckout.ps1 -ExpectedCommit $env:GITHUB_SHA
+        run: ./packaging/windows/Test-PreviewSourceCheckout.ps1 -ExpectedCommit $env:GITHUB_SHA -VerifyGeneratedBindings
       - run: npm ci --prefix frontend
       - run: npm run build --prefix frontend
       - name: Build preview into fresh runner-private directory outside checkout
@@ -56,7 +89,7 @@ jobs:
           "PREVIEW_RUNTIME_TEMP=$runtimeTemp" >> $env:GITHUB_ENV
           "PREVIEW_EXE_PATH=$exe" >> $env:GITHUB_ENV
       - name: Confirm build left exact source checkout unchanged
-        run: ./packaging/windows/Test-PreviewSourceCheckout.ps1 -ExpectedCommit $env:GITHUB_SHA
+        run: ./packaging/windows/Test-PreviewSourceCheckout.ps1 -ExpectedCommit $env:GITHUB_SHA -VerifyGeneratedBindings
       - name: Confirm standalone native preview window lifecycle
         run: |
           $testedHash=(Get-FileHash -LiteralPath $env:PREVIEW_EXE_PATH -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -65,12 +98,12 @@ jobs:
             $deadline=(Get-Date).AddSeconds(45)
             do { Start-Sleep -Milliseconds 500; $p.Refresh(); if ($p.HasExited) { throw 'Preview exited early' } } until (($p.MainWindowHandle -ne 0 -and $p.MainWindowTitle -like '*OpenBrowser*') -or (Get-Date) -ge $deadline)
             if ($p.MainWindowHandle -eq 0 -or $p.MainWindowTitle -notlike '*OpenBrowser*') { throw 'Native preview window not observed' }
-            if (-not $p.CloseMainWindow() -or -not $p.WaitForExit(15000)) { throw 'Preview did not close normally' }
+            if (-not $p.CloseMainWindow() -or -not $p.WaitForExit(15000) -or $p.ExitCode -ne 0) { throw 'Preview did not close normally' }
           } finally { $p.Refresh(); if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force } }
           if ((Get-FileHash -LiteralPath $env:PREVIEW_EXE_PATH -Algorithm SHA256).Hash.ToLowerInvariant() -cne $testedHash) { throw 'Preview changed during the native smoke' }
           "PREVIEW_TESTED_SHA256=$testedHash" >> $env:GITHUB_ENV
       - name: Bind and verify preview source provenance
-        run: ./packaging/windows/Test-PreviewSourceCheckout.ps1 -ExpectedCommit $env:GITHUB_SHA -EmitCIEnvironment
+        run: ./packaging/windows/Test-PreviewSourceCheckout.ps1 -ExpectedCommit $env:GITHUB_SHA -VerifyGeneratedBindings -EmitCIEnvironment
       - name: Build unsigned per-user preview installer
         run: |
           $out=Join-Path $env:RUNNER_TEMP 'openbrowser-preview-installer'
@@ -82,7 +115,7 @@ jobs:
         timeout-minutes: 5
         run: ./packaging/windows/Test-PreviewInstaller.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'openbrowser-preview-installer') -ExpectedSourceCommit $env:PREVIEW_SOURCE_COMMIT -ExpectedSourceTree $env:PREVIEW_SOURCE_TREE -ExpectedInputSha256 $env:PREVIEW_TESTED_SHA256
       - name: Confirm exact checkout unchanged after installed smoke
-        run: ./packaging/windows/Test-PreviewSourceCheckout.ps1 -ExpectedCommit $env:GITHUB_SHA
+        run: ./packaging/windows/Test-PreviewSourceCheckout.ps1 -ExpectedCommit $env:GITHUB_SHA -VerifyGeneratedBindings
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: windows-x64-migration-preview-installer-unsigned

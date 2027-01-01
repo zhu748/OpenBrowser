@@ -7,6 +7,10 @@
 /Browserapp/roxy-ui/** -text
 /Browserapp/scripts/desktop-ci-gates.sh text eol=lf
 
+# Wails binding generator emits LF on all platforms. Preserve exact tracked
+# source bytes on Windows too; the installer gate still hashes each file.
+/desktop/frontend/wailsjs/go/** text eol=lf
+
 # Keep generated resources and vendor inputs out of hand-written code reviews.
 /Browserapp/roxy-ui/** linguist-generated=true
 /Browserapp/automation/vendor/** linguist-vendored=true
