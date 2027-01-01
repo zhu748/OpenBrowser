@@ -4,7 +4,7 @@
 ## 后端契约
 
 - `Open(dir)`：只允许可信本地应用指定的已存在可信父目录下的绝对独立目录；持有父目录、存储根、浏览器数据根的真实目录句柄与 OS 独占锁，退出调用 `Close()`。未知非空目录拒绝初始化；旧版数据库不读取。目录定位不得由前端任意传入。主文件不完整或已经存在的数据库丢失锁文件时不能静默创建新库/新锁。首次目录创建后先同步父目录；失败时不提前创建元数据。
-- 分组：`CreateGroup(name)`、`GetGroup(id)`、`ListGroups()`、`UpdateGroup(id, expectedRevision, name)`、`DeleteGroup(id, expectedRevision)`。不删除仍被引用的分组。
+- 分组：`CreateGroup(name)`、`GetGroup(id)`、`ListGroups()`、`UpdateGroup(id, expectedRevision, name)`、`DeleteGroup(id, expectedRevision)`。不删除仍被引用的分组（包含归档窗口）。显式空项目删除使用 `DeleteGroupContext(ctx,id,expectedRevision)`，在同一数据库锁内逐项复核引用及精确 revision，仅删除空分组的元数据记录，不级联删除/转移/重分配窗口或访问浏览器数据目录。取消在原子替换前阻止发布；替换后只有被证明的可见结果可返回删除收据。Wails 的 `DeleteEmptyPreviewGroup` 只返回 id、deleted、durabilityUncertain；状态无法确认时无收据且不得自动重试。
 - 窗口：`CreateProfile(ProfileDraft{Name, GroupID, Family, Version, KernelDigest})`、`GetProfile(id)`、`ListProfiles()`、`UpdateProfile(id, expectedRevision, draft)`、`DeleteProfile(id, expectedRevision)`。GroupID 为空即未分组；必须指定 Chromium/Firefox、明确版本标签和安装代的归档 SHA-256（恰好 64 个小写十六进制字符）。三者作为同一窗口记录的一次原子提交，不能单独覆盖或自动重选；同标签的不同摘要也必须通过明确的 COW 代切换与 revision 校验产生，UpdateProfile 只允许修改名称和分组。字段仅持久化用户明确选择，不代表已下载、已验证或兼容。调用方必须从可信已安装发行代中核验对应关系，不能接受前端任意提交的摘要。
 - 每条记录初始 revision=1；真实更新递增，内容相同保持 revision 和磁盘内容不变，写入必须携带前次读取的修订号。冲突返回 `ErrStale`。直接删除 profile 仅删除元数据，保留实际数据目录和已退役 ID。不同浏览器系列不允许在同一个数据目录上改类型。
 - `DataRoot()` 提供 Supervisor 所需的受控根目录；`PrepareDataDir(id, revision)` 确认目录仍在且与本次打开/独占 mkdir 时记录的身份、当前 revision 以及可见绝对路径一致。DataRoot 仅为配置路径，不是有效性证明；可信调用方必须先经过 PrepareDataDir。批量恢复检查用 PrepareDataDirs，一次批量扫描前后各验证一次精确元数据证明；缺少条目即未知，不应猜测已停。不允许用任意前端路径。集成启动服务还需要在同一业务锁下核验版本、进程和 revision，避免修改/删除与启动交错；运行中版本切换须明确阻止或协调。

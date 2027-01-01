@@ -1,6 +1,7 @@
 package profiledb
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -385,9 +386,27 @@ func (s *Store) UpdateGroup(id string, expected Revision, name string) (Group, e
 		return g, err
 	}
 }
+
+// DeleteGroup remains the internal metadata-only operation. Explicit UI
+// deletion uses the context-aware variant below.
 func (s *Store) DeleteGroup(id string, expected Revision) error {
+	return s.DeleteGroupContext(context.Background(), id, expected)
+}
+
+// DeleteGroupContext removes exactly one persisted empty group at its current
+// revision. Archived profiles still reference their original group and block
+// deletion. No cascade, reassign, filesystem directory removal or profile
+// mutation is performed. Cancellation is honored before publication, not
+// retroactively after a proven visible commit.
+func (s *Store) DeleteGroupContext(ctx context.Context, id string, expected Revision) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if ctx == nil || !idPattern.MatchString(id) || !validRevision(expected) {
+		return ErrInvalid
+	}
+	if e := ctx.Err(); e != nil {
+		return e
+	}
 	if e := s.checkState(); e != nil {
 		return e
 	}
@@ -405,7 +424,7 @@ func (s *Store) DeleteGroup(id string, expected Revision) error {
 	}
 	next := s.state.copy()
 	delete(next.Groups, id)
-	return s.commit(next, nil)
+	return s.commitContext(ctx, next, nil)
 }
 func (s *Store) ListProfiles() ([]Profile, error) {
 	s.mu.Lock()
