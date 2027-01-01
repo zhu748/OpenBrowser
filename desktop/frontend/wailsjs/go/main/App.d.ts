@@ -4,6 +4,8 @@ import {main} from '../models';
 import {settings} from '../models';
 import {profiledb} from '../models';
 
+export function ApplyPreviewProfileRollback(arg1:string,arg2:number,arg3:string,arg4:string,arg5:string,arg6:string,arg7:boolean):Promise<main.PreviewVersionReceipt>;
+
 export function BeginKernelInstall(arg1:string,arg2:string,arg3:string,arg4:boolean):Promise<main.KernelInstallStatus>;
 
 export function CancelKernelInstall(arg1:string):Promise<main.KernelInstallStatus>;
@@ -12,7 +14,13 @@ export function CreatePreviewGroup(arg1:string):Promise<main.GroupMutation>;
 
 export function CreatePreviewProfile(arg1:string,arg2:string,arg3:string,arg4:string,arg5:string):Promise<main.ProfileMutation>;
 
+export function DisablePreviewLocalAPI():Promise<void>;
+
+export function EnablePreviewLocalAPI():Promise<main.LocalAPIEnabled>;
+
 export function GetKernelInstallStatus(arg1:string):Promise<main.KernelInstallStatus>;
+
+export function GetPreviewLocalAPIStatus():Promise<main.LocalAPIStatus>;
 
 export function GetPreviewSettings():Promise<settings.Preferences>;
 
@@ -22,7 +30,11 @@ export function ListInstalledKernels():Promise<Array<main.InstalledKernel>>;
 
 export function ListKernelVersions(arg1:string):Promise<Array<main.KernelVersion>>;
 
+export function ListPreviewBackups(arg1:string):Promise<main.PreviewBackupList>;
+
 export function ListPreviewProcesses():Promise<Array<main.ProfileProcessView>>;
+
+export function ListPreviewRecoveries():Promise<Array<main.ProfileRecoveryView>>;
 
 export function ListProfiles():Promise<Array<main.ProfileView>>;
 
@@ -30,8 +42,12 @@ export function RenamePreviewGroup(arg1:string,arg2:number,arg3:string):Promise<
 
 export function RenamePreviewProfile(arg1:string,arg2:number,arg3:string,arg4:string):Promise<main.ProfileMutation>;
 
+export function StagePreviewProfileRollback(arg1:string,arg2:number,arg3:string,arg4:string,arg5:string,arg6:boolean):Promise<main.PreviewRollbackStage>;
+
 export function StartPreviewProfile(arg1:string,arg2:number):Promise<main.ProfileProcessView>;
 
 export function StopPreviewProfile(arg1:string):Promise<void>;
+
+export function UpdatePreviewProfileKernel(arg1:string,arg2:number,arg3:string,arg4:string,arg5:boolean):Promise<main.PreviewVersionReceipt>;
 
 export function UpdatePreviewSettings(arg1:number,arg2:string,arg3:string):Promise<main.SettingsMutation>;

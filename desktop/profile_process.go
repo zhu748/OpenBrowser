@@ -167,3 +167,59 @@ func (a *App) closeProcesses() {
 		fmt.Fprintln(os.Stderr, "OpenBrowser preview: browser cleanup not confirmed; profile may need recovery", err)
 	}
 }
+
+type ProfileRecoveryView struct {
+	ProfileID string `json:"profileId"`
+	State     string `json:"state"`
+}
+
+// ListPreviewRecoveries is a read-only check of persistent ownership markers.
+// It never guesses a process PID, creates a lease, clears a marker, or adopts
+// a process after host restart. Absence of a marker is not a system-wide
+// assertion that no unrelated browser exists.
+func (a *App) ListPreviewRecoveries() ([]ProfileRecoveryView, error) {
+	s, err := a.profileStore()
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.ListProfiles()
+	if err != nil {
+		return nil, err
+	}
+	a.processes.mu.Lock()
+	manager := a.processes.manager
+	a.processes.mu.Unlock()
+	known := map[string]processes.Status{}
+	if manager != nil {
+		for _, v := range manager.List() {
+			known[v.ProfileID] = v
+		}
+	}
+	out := make([]ProfileRecoveryView, 0)
+	for _, p := range rows {
+		if err = a.ctx.Err(); err != nil {
+			return nil, err
+		}
+		if v, ok := known[p.ID]; ok {
+			if v.CleanupUnconfirmed {
+				out = append(out, ProfileRecoveryView{p.ID, "required"})
+				continue
+			}
+			if v.State == processes.Running || v.State == processes.Stopping {
+				continue
+			}
+		}
+		dir, e := s.PrepareDataDir(p.ID, p.Revision)
+		if e != nil {
+			out = append(out, ProfileRecoveryView{p.ID, "unknown"})
+			continue
+		}
+		e = processes.CheckManagedProfileRecovery(s.DataRoot(), dir)
+		if errors.Is(e, processes.ErrRecoveryRequired) {
+			out = append(out, ProfileRecoveryView{p.ID, "required"})
+		} else if e != nil {
+			out = append(out, ProfileRecoveryView{p.ID, "unknown"})
+		}
+	}
+	return out, nil
+}

@@ -1,0 +1,148 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/zhu748/OpenBrowser/desktop/internal/kernels"
+	"github.com/zhu748/OpenBrowser/desktop/internal/profilebackup"
+	"github.com/zhu748/OpenBrowser/desktop/internal/profiledb"
+	"github.com/zhu748/OpenBrowser/desktop/internal/profileversions"
+)
+
+// Only non-sensitive receipts are returned to the renderer. Neither stored
+// browser payloads nor private directory identities/paths leave these methods.
+type PreviewBackup struct {
+	ID           string `json:"id"`
+	ProfileID    string `json:"profileId"`
+	Family       string `json:"family"`
+	Version      string `json:"version"`
+	KernelDigest string `json:"kernelDigest"`
+	Revision     uint64 `json:"revision"`
+	Bytes        int64  `json:"bytes"`
+	CreatedAt    string `json:"createdAt"`
+}
+type PreviewBackupList struct {
+	Backups      []PreviewBackup `json:"backups"`
+	Unrecognized int             `json:"unrecognized"`
+}
+type PreviewRollbackStage struct {
+	ID                  string        `json:"id"`
+	Backup              PreviewBackup `json:"backup"`
+	TargetRevision      uint64        `json:"targetRevision"`
+	DurabilityUncertain bool          `json:"durabilityUncertain"`
+}
+type PreviewVersionReceipt struct {
+	State  string        `json:"state"`
+	Before ProfileView   `json:"before"`
+	After  ProfileView   `json:"after"`
+	Backup PreviewBackup `json:"backup"`
+}
+
+func backupView(m profilebackup.Manifest) PreviewBackup {
+	return PreviewBackup{m.ID, m.ProfileID, string(m.Family), m.Version, m.KernelDigest, m.Revision, m.Bytes, m.CreatedAt.UTC().Format(time.RFC3339Nano)}
+}
+func viewReceipt(r profileversions.Receipt, e error) (PreviewVersionReceipt, error) {
+	if e != nil && r.State != "published_unconfirmed" && r.State != "published" {
+		return PreviewVersionReceipt{}, e
+	}
+	return PreviewVersionReceipt{r.State, profileView(r.Before), profileView(r.After), backupView(r.Backup)}, nil
+}
+func (a *App) versionServices() (*profiledb.Store, *profilebackup.Store, *profileversions.Service, error) {
+	s, err := a.profileStore()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	installs, err := a.installStore()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	verifier, ok := installs.(profileversions.Verifier)
+	if !ok {
+		return nil, nil, nil, errors.New("verified kernel service unavailable")
+	}
+	backups, err := profilebackup.New(s)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	v, err := profileversions.New(s, backups, verifier)
+	return s, backups, v, err
+}
+func (a *App) ListPreviewBackups(profileID string) (PreviewBackupList, error) {
+	s, backups, _, err := a.versionServices()
+	if err != nil {
+		return PreviewBackupList{}, err
+	}
+	if _, err = s.GetProfile(profileID); err != nil {
+		return PreviewBackupList{}, err
+	}
+	ctx, cancel := context.WithTimeout(a.ctx, 2*time.Minute)
+	defer cancel()
+	rows, err := backups.Inventory(ctx)
+	if err != nil {
+		return PreviewBackupList{}, err
+	}
+	out := PreviewBackupList{Backups: []PreviewBackup{}}
+	for _, row := range rows {
+		if row.Manifest == nil {
+			out.Unrecognized++
+			continue
+		}
+		if row.Manifest.ProfileID == profileID {
+			out.Backups = append(out.Backups, backupView(*row.Manifest))
+		}
+	}
+	return out, nil
+}
+func versionRef(kernel, digest string) kernels.InstallRef {
+	return kernels.InstallRef{Kernel: kernels.KernelID(kernel), SHA256: digest}
+}
+func (a *App) UpdatePreviewProfileKernel(id string, revision uint64, kernel, digest string, acceptPrerelease bool) (PreviewVersionReceipt, error) {
+	_, _, service, err := a.versionServices()
+	if err != nil {
+		return PreviewVersionReceipt{}, err
+	}
+	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Minute)
+	defer cancel()
+	a.profiles.operations.Lock()
+	defer a.profiles.operations.Unlock()
+	if err = ctx.Err(); err != nil {
+		return PreviewVersionReceipt{}, err
+	}
+	r, err := service.Update(ctx, id, revision, versionRef(kernel, digest), acceptPrerelease)
+	return viewReceipt(r, err)
+}
+func (a *App) StagePreviewProfileRollback(id string, revision uint64, backupID, kernel, digest string, acceptPrerelease bool) (PreviewRollbackStage, error) {
+	_, _, service, err := a.versionServices()
+	if err != nil {
+		return PreviewRollbackStage{}, err
+	}
+	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Minute)
+	defer cancel()
+	a.profiles.operations.Lock()
+	defer a.profiles.operations.Unlock()
+	if err = ctx.Err(); err != nil {
+		return PreviewRollbackStage{}, err
+	}
+	r, err := service.StageRollback(ctx, id, revision, backupID, versionRef(kernel, digest), acceptPrerelease)
+	if err != nil && !errors.Is(err, profilebackup.ErrDurabilityUncertain) {
+		return PreviewRollbackStage{}, err
+	}
+	return PreviewRollbackStage{r.ID, backupView(r.Backup), r.TargetRevision, err != nil}, nil
+}
+func (a *App) ApplyPreviewProfileRollback(id string, revision uint64, backupID, stageID, kernel, digest string, acceptPrerelease bool) (PreviewVersionReceipt, error) {
+	_, _, service, err := a.versionServices()
+	if err != nil {
+		return PreviewVersionReceipt{}, err
+	}
+	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Minute)
+	defer cancel()
+	a.profiles.operations.Lock()
+	defer a.profiles.operations.Unlock()
+	if err = ctx.Err(); err != nil {
+		return PreviewVersionReceipt{}, err
+	}
+	r, err := service.ApplyRollback(ctx, id, revision, backupID, stageID, versionRef(kernel, digest), acceptPrerelease)
+	return viewReceipt(r, err)
+}

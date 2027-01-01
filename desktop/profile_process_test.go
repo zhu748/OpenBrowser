@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -34,10 +35,11 @@ func (s *executableFixture) CheckedExecutable(ctx context.Context, ref kernels.I
 }
 
 type processFixture struct {
-	calls   int
-	spec    processes.LaunchSpec
-	stopped string
-	closed  bool
+	calls    int
+	spec     processes.LaunchSpec
+	stopped  string
+	closed   bool
+	statuses []processes.Status
 }
 
 func (s *processFixture) Start(ctx context.Context, spec processes.LaunchSpec) (processes.Status, error) {
@@ -47,7 +49,7 @@ func (s *processFixture) Start(ctx context.Context, spec processes.LaunchSpec) (
 }
 func (s *processFixture) Stop(_ context.Context, id string) error { s.stopped = id; return nil }
 func (s *processFixture) Shutdown(context.Context) error          { s.closed = true; return nil }
-func (s *processFixture) List() []processes.Status                { return nil }
+func (s *processFixture) List() []processes.Status                { return s.statuses }
 func TestPreviewLaunchUsesOnlyPinnedVerifiedPaths(t *testing.T) {
 	store, e := profiledb.Open(t.TempDir())
 	if e != nil {
@@ -89,5 +91,46 @@ func TestPreviewLaunchUsesOnlyPinnedVerifiedPaths(t *testing.T) {
 	a.shutdown(context.Background())
 	if !manager.closed {
 		t.Fatal("manager not closed on shutdown")
+	}
+}
+
+func TestPersistentRecoveryMarkerWithoutPIDBlocksUnknownOldProfile(t *testing.T) {
+	s, e := profiledb.Open(t.TempDir())
+	if e != nil {
+		t.Fatal(e)
+	}
+	p, e := s.CreateProfile(profiledb.ProfileDraft{Name: "Synthetic recovery", Family: profiledb.Chromium, Version: "158.0.8127.107", KernelDigest: strings.Repeat("a", 64)})
+	if e != nil {
+		t.Fatal(e)
+	}
+	a := NewApp(catalogFixture{})
+	a.profiles.store = s
+	defer a.shutdown(context.Background())
+	dir, e := s.PrepareDataDir(p.ID, p.Revision)
+	if e != nil {
+		t.Fatal(e)
+	}
+	marker := filepath.Join(dir, ".openbrowser-supervisor.pending")
+	if e = os.WriteFile(marker, []byte("synthetic recovery"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	rows, e := a.ListPreviewRecoveries()
+	if e != nil || len(rows) != 1 || rows[0].ProfileID != p.ID || rows[0].State != "required" {
+		t.Fatalf("%+v %v", rows, e)
+	}
+	manager := &processFixture{statuses: []processes.Status{{ProfileID: p.ID, State: processes.Running}}}
+	a.processes.manager = manager
+	rows, e = a.ListPreviewRecoveries()
+	if e != nil || len(rows) != 0 {
+		t.Fatalf("owned active marker not omitted: %+v %v", rows, e)
+	}
+	manager.statuses[0].State = processes.Failed
+	manager.statuses[0].CleanupUnconfirmed = true
+	if e = os.Remove(marker); e != nil {
+		t.Fatal(e)
+	}
+	rows, e = a.ListPreviewRecoveries()
+	if e != nil || len(rows) != 1 || rows[0].State != "required" {
+		t.Fatalf("unconfirmed cleanup lost: %+v %v", rows, e)
 	}
 }

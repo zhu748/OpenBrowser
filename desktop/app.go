@@ -20,15 +20,17 @@ type App struct {
 	profiles  *profileState
 	processes *processState
 	settings  *settingsState
+	localAPI  *localAPIState
 }
 
 func NewApp(catalog CatalogService) *App {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &App{ctx: ctx, cancel: cancel, catalog: catalog, tasks: newKernelTasks(), profiles: &profileState{}, processes: &processState{}, settings: &settingsState{}}
+	return &App{ctx: ctx, cancel: cancel, catalog: catalog, tasks: newKernelTasks(), profiles: &profileState{}, processes: &processState{}, settings: &settingsState{}, localAPI: &localAPIState{}}
 }
 
 func (a *App) shutdown(_ context.Context) {
 	a.cancel()
+	a.DisablePreviewLocalAPI()
 	a.closeProcesses()
 	a.waitKernelTasks(5 * time.Second)
 	a.closeProfiles()

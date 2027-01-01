@@ -65,6 +65,8 @@ export namespace main {
 	    sha256: string;
 	    state: string;
 	    error?: string;
+	    prereleaseKnown: boolean;
+	    prerelease: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new InstalledKernel(source);
@@ -77,6 +79,8 @@ export namespace main {
 	        this.sha256 = source["sha256"];
 	        this.state = source["state"];
 	        this.error = source["error"];
+	        this.prereleaseKnown = source["prereleaseKnown"];
+	        this.prerelease = source["prerelease"];
 	    }
 	}
 	export class KernelInstallStatus {
@@ -141,12 +145,156 @@ export namespace main {
 		    return a;
 		}
 	}
+	export class LocalAPIStatus {
+	    enabled: boolean;
+	    address?: string;
+	    readOnly: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new LocalAPIStatus(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.enabled = source["enabled"];
+	        this.address = source["address"];
+	        this.readOnly = source["readOnly"];
+	    }
+	}
+	export class LocalAPIEnabled {
+	    status: LocalAPIStatus;
+	    token: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new LocalAPIEnabled(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.status = this.convertValues(source["status"], LocalAPIStatus);
+	        this.token = source["token"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
+	export class PreviewBackup {
+	    id: string;
+	    profileId: string;
+	    family: string;
+	    version: string;
+	    kernelDigest: string;
+	    revision: number;
+	    bytes: number;
+	    createdAt: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PreviewBackup(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.profileId = source["profileId"];
+	        this.family = source["family"];
+	        this.version = source["version"];
+	        this.kernelDigest = source["kernelDigest"];
+	        this.revision = source["revision"];
+	        this.bytes = source["bytes"];
+	        this.createdAt = source["createdAt"];
+	    }
+	}
+	export class PreviewBackupList {
+	    backups: PreviewBackup[];
+	    unrecognized: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new PreviewBackupList(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.backups = this.convertValues(source["backups"], PreviewBackup);
+	        this.unrecognized = source["unrecognized"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class PreviewRollbackStage {
+	    id: string;
+	    backup: PreviewBackup;
+	    targetRevision: number;
+	    durabilityUncertain: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new PreviewRollbackStage(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.backup = this.convertValues(source["backup"], PreviewBackup);
+	        this.targetRevision = source["targetRevision"];
+	        this.durabilityUncertain = source["durabilityUncertain"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class ProfileView {
 	    id: string;
 	    name: string;
 	    groupId: string;
 	    family: string;
 	    version: string;
+	    kernelDigest: string;
 	    revision: number;
 	
 	    static createFrom(source: any = {}) {
@@ -160,8 +308,45 @@ export namespace main {
 	        this.groupId = source["groupId"];
 	        this.family = source["family"];
 	        this.version = source["version"];
+	        this.kernelDigest = source["kernelDigest"];
 	        this.revision = source["revision"];
 	    }
+	}
+	export class PreviewVersionReceipt {
+	    state: string;
+	    before: ProfileView;
+	    after: ProfileView;
+	    backup: PreviewBackup;
+	
+	    static createFrom(source: any = {}) {
+	        return new PreviewVersionReceipt(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.state = source["state"];
+	        this.before = this.convertValues(source["before"], ProfileView);
+	        this.after = this.convertValues(source["after"], ProfileView);
+	        this.backup = this.convertValues(source["backup"], PreviewBackup);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class ProfileMutation {
 	    profile: ProfileView;
@@ -219,6 +404,20 @@ export namespace main {
 	        this.endedAt = source["endedAt"];
 	        this.detail = source["detail"];
 	        this.cleanupUnconfirmed = source["cleanupUnconfirmed"];
+	    }
+	}
+	export class ProfileRecoveryView {
+	    profileId: string;
+	    state: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ProfileRecoveryView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.profileId = source["profileId"];
+	        this.state = source["state"];
 	    }
 	}
 	

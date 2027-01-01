@@ -14,12 +14,13 @@ type profileState struct {
 }
 
 type ProfileView struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	GroupID  string `json:"groupId"`
-	Family   string `json:"family"`
-	Version  string `json:"version"`
-	Revision uint64 `json:"revision"`
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	GroupID      string `json:"groupId"`
+	Family       string `json:"family"`
+	Version      string `json:"version"`
+	KernelDigest string `json:"kernelDigest"`
+	Revision     uint64 `json:"revision"`
 }
 
 func (a *App) profileStore() (*profiledb.Store, error) {
@@ -40,7 +41,7 @@ func (a *App) profileStore() (*profiledb.Store, error) {
 	return p.store, err
 }
 func profileView(v profiledb.Profile) ProfileView {
-	return ProfileView{v.ID, v.Name, v.GroupID, string(v.Family), v.Version, v.Revision}
+	return ProfileView{ID: v.ID, Name: v.Name, GroupID: v.GroupID, Family: string(v.Family), Version: v.Version, KernelDigest: v.KernelDigest, Revision: v.Revision}
 }
 func (a *App) ListProfiles() ([]ProfileView, error) {
 	s, err := a.profileStore()
