@@ -1,0 +1,540 @@
+{
+  "schema": "ob-native-content-v1",
+  "platform": "win32",
+  "hostMachine": "AMD64",
+  "osVersion": "Windows-2025Server-10.0.26100-SP0",
+  "locale": "zh-CN",
+  "contentPixels": [
+    1448,
+    960
+  ],
+  "scale": 1,
+  "sections": [
+    "kernels",
+    "profiles",
+    "groups",
+    "appearance",
+    "proxies",
+    "extensions",
+    "migration",
+    "accounts",
+    "windowtemplates"
+  ],
+  "data": "distinct disposable empty preview for each theme; explicit preferences",
+  "method": "native accessibility navigation and document bounds, owned client pixels only",
+  "visualParity": "not assessed",
+  "errors": [],
+  "cleanupErrors": [],
+  "pages": [
+    {
+      "section": "kernels",
+      "theme": "light",
+      "file": "kernels-light.png",
+      "sha256": "8864ac625d73bff593a626e11e9d72b670502fd9d5c4b8f74c0379f67d296bde",
+      "geometry": {
+        "outer": [
+          1464,
+          999
+        ],
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "dpi": 96,
+        "boundsSource": "UIA Document / Win32 client"
+      },
+      "marker": "尚无已安装内核。",
+      "medianLuma": 255,
+      "stdDevLuma": 25.609
+    },
+    {
+      "section": "profiles",
+      "theme": "light",
+      "file": "profiles-light.png",
+      "sha256": "aa6c14c7506af192271db35d5ca1a19723f0522bf66bb9d0fb66efb4c5d7bc49",
+      "geometry": {
+        "outer": [
+          1464,
+          999
+        ],
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "dpi": 96,
+        "boundsSource": "UIA Document / Win32 client"
+      },
+      "marker": "暂无窗口",
+      "medianLuma": 255,
+      "stdDevLuma": 21.495
+    },
+    {
+      "section": "groups",
+      "theme": "light",
+      "file": "groups-light.png",
+      "sha256": "153da7680c89f490148ddb14a6ce55e8d36093436f0e69e685cb0853c1b5a11e",
+      "geometry": {
+        "outer": [
+          1464,
+          999
+        ],
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "dpi": 96,
+        "boundsSource": "UIA Document / Win32 client"
+      },
+      "marker": "暂无项目",
+      "medianLuma": 255,
+      "stdDevLuma": 19.206
+    },
+    {
+      "section": "appearance",
+      "theme": "light",
+      "file": "appearance-light.png",
+      "sha256": "77c41153c3efaba7d0b42ff53a4e1efba34fba838ce6e4feb925dabb0946c0b7",
+      "geometry": {
+        "outer": [
+          1464,
+          999
+        ],
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "dpi": 96,
+        "boundsSource": "UIA Document / Win32 client"
+      },
+      "marker": "重新读取",
+      "medianLuma": 255,
+      "stdDevLuma": 19.019
+    },
+    {
+      "section": "proxies",
+      "theme": "light",
+      "file": "proxies-light.png",
+      "sha256": "723a50983ebb0e70249fbfa2157db388da74b78e48c5e6d5aa7bf74fc49285de",
+      "geometry": {
+        "outer": [
+          1464,
+          999
+        ],
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "dpi": 96,
+        "boundsSource": "UIA Document / Win32 client"
+      },
+      "marker": "暂无代理 IP",
+      "medianLuma": 255,
+      "stdDevLuma": 20.195
+    },
+    {
+      "section": "extensions",
+      "theme": "light",
+      "file": "extensions-light.png",
+      "sha256": "f1a636b524ab0c55375ab8388c6bb85da20abf197535ee6dcbea1bf2851b0bc1",
+      "geometry": {
+        "outer": [
+          1464,
+          999
+        ],
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "dpi": 96,
+        "boundsSource": "UIA Document / Win32 client"
+      },
+      "marker": "尚未导入本地扩展。",
+      "medianLuma": 255,
+      "stdDevLuma": 19.34
+    },
+    {
+      "section": "migration",
+      "theme": "light",
+      "file": "migration-light.png",
+      "sha256": "2349d110c3132d52fc3194a6dc3569c115a5626e3cae6089ed241a2ee1ebcce2",
+      "geometry": {
+        "outer": [
+          1464,
+          999
+        ],
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "dpi": 96,
+        "boundsSource": "UIA Document / Win32 client"
+      },
+      "marker": "旧版数据迁移预检",
+      "medianLuma": 255,
+      "stdDevLuma": 21.21
+    },
+    {
+      "section": "accounts",
+      "theme": "light",
+      "file": "accounts-light.png",
+      "sha256": "e8a8727c184fc8ae003a54f20d5cdb38c6bb499ea1e2618bfe70e12bea82becb",
+      "geometry": {
+        "outer": [
+          1464,
+          999
+        ],
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "dpi": 96,
+        "boundsSource": "UIA Document / Win32 client"
+      },
+      "marker": "暂无平台账号",
+      "medianLuma": 255,
+      "stdDevLuma": 21.339
+    },
+    {
+      "section": "windowtemplates",
+      "theme": "light",
+      "file": "windowtemplates-light.png",
+      "sha256": "19760ed4ab013e7353d1f5f2280ffea18f51eee93ab48b683db941d7f24ea32a",
+      "geometry": {
+        "outer": [
+          1464,
+          999
+        ],
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "dpi": 96,
+        "boundsSource": "UIA Document / Win32 client"
+      },
+      "marker": "暂无模板",
+      "medianLuma": 255,
+      "stdDevLuma": 22.177
+    },
+    {
+      "section": "kernels",
+      "theme": "dark",
+      "file": "kernels-dark.png",
+      "sha256": "63b5f02fcc5b323d7a47c914fe73348d9bb974690ee3add7a2152e75e830264a",
+      "geometry": {
+        "outer": [
+          1464,
+          999
+        ],
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "dpi": 96,
+        "boundsSource": "UIA Document / Win32 client"
+      },
+      "marker": "尚无已安装内核。",
+      "medianLuma": 34,
+      "stdDevLuma": 29.078
+    },
+    {
+      "section": "profiles",
+      "theme": "dark",
+      "file": "profiles-dark.png",
+      "sha256": "aa0de0c00f70dbf3028ec7eb8f95e9e63bc0c837f98969f13f320b4d24928c04",
+      "geometry": {
+        "outer": [
+          1464,
+          999
+        ],
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "dpi": 96,
+        "boundsSource": "UIA Document / Win32 client"
+      },
+      "marker": "暂无窗口",
+      "medianLuma": 14,
+      "stdDevLuma": 22.903
+    },
+    {
+      "section": "groups",
+      "theme": "dark",
+      "file": "groups-dark.png",
+      "sha256": "797167fe44d0147b6bc317fdf7f185c6d385132204211ba3e19d34a14c3ffb7c",
+      "geometry": {
+        "outer": [
+          1464,
+          999
+        ],
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "dpi": 96,
+        "boundsSource": "UIA Document / Win32 client"
+      },
+      "marker": "暂无项目",
+      "medianLuma": 14,
+      "stdDevLuma": 20.775
+    },
+    {
+      "section": "appearance",
+      "theme": "dark",
+      "file": "appearance-dark.png",
+      "sha256": "92946bfd2283458af4bb19efc9317c13f3297a44065206080939b082ec1c95cd",
+      "geometry": {
+        "outer": [
+          1464,
+          999
+        ],
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "dpi": 96,
+        "boundsSource": "UIA Document / Win32 client"
+      },
+      "marker": "重新读取",
+      "medianLuma": 14,
+      "stdDevLuma": 19.967
+    },
+    {
+      "section": "proxies",
+      "theme": "dark",
+      "file": "proxies-dark.png",
+      "sha256": "ad99baccf8dbcf260796fee9b858f4050a2e0db4c0f7106f190879ad25675372",
+      "geometry": {
+        "outer": [
+          1464,
+          999
+        ],
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "dpi": 96,
+        "boundsSource": "UIA Document / Win32 client"
+      },
+      "marker": "暂无代理 IP",
+      "medianLuma": 14,
+      "stdDevLuma": 22.068
+    },
+    {
+      "section": "extensions",
+      "theme": "dark",
+      "file": "extensions-dark.png",
+      "sha256": "71d70933025840de34ed0387ce977d6c6d4058cbdcdd23373c9a2a46b8d9759a",
+      "geometry": {
+        "outer": [
+          1464,
+          999
+        ],
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "dpi": 96,
+        "boundsSource": "UIA Document / Win32 client"
+      },
+      "marker": "尚未导入本地扩展。",
+      "medianLuma": 14,
+      "stdDevLuma": 20.935
+    },
+    {
+      "section": "migration",
+      "theme": "dark",
+      "file": "migration-dark.png",
+      "sha256": "6547d9eeef2f8a012426788739d2ce6178cb8b73d02f9708ab1121af9c54609f",
+      "geometry": {
+        "outer": [
+          1464,
+          999
+        ],
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "dpi": 96,
+        "boundsSource": "UIA Document / Win32 client"
+      },
+      "marker": "旧版数据迁移预检",
+      "medianLuma": 14,
+      "stdDevLuma": 22.471
+    },
+    {
+      "section": "accounts",
+      "theme": "dark",
+      "file": "accounts-dark.png",
+      "sha256": "23504877479f2ffd34e4e3ca177b92aa694ba2e571174af30ff2ef44c052253d",
+      "geometry": {
+        "outer": [
+          1464,
+          999
+        ],
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "dpi": 96,
+        "boundsSource": "UIA Document / Win32 client"
+      },
+      "marker": "暂无平台账号",
+      "medianLuma": 14,
+      "stdDevLuma": 23.481
+    },
+    {
+      "section": "windowtemplates",
+      "theme": "dark",
+      "file": "windowtemplates-dark.png",
+      "sha256": "3bf7048a75ca32c7cc075b782e428d7a6389b3edd5fb59061bf07ba4e6776a92",
+      "geometry": {
+        "outer": [
+          1464,
+          999
+        ],
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "dpi": 96,
+        "boundsSource": "UIA Document / Win32 client"
+      },
+      "marker": "暂无模板",
+      "medianLuma": 14,
+      "stdDevLuma": 23.448
+    }
+  ],
+  "arch": "x64",
+  "commit": "51127bfb8de5bbeae21811f37c677b2b1e8e071c",
+  "dirtyCheckout": true,
+  "executableSha256": "939ec7d7ca39dee4714e15db9a5e7018ed3e15d04ca06821de0961d36f76bb26",
+  "fixtureSha256": "f5efb45747b08b082306b3a32fdf5e785e93fbfdb2f34da1c35154966ce96fc9",
+  "display": {
+    "before": [
+      1024,
+      768
+    ],
+    "requestedContent": [
+      1448,
+      960
+    ],
+    "changed": true,
+    "during": [
+      1680,
+      1050
+    ],
+    "restored": [
+      1024,
+      768
+    ]
+  }
+}
