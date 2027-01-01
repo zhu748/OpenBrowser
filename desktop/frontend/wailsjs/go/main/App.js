@@ -6,6 +6,10 @@ export function ApplyPreviewMigrationGroupStage(arg1, arg2, arg3) {
   return window['go']['main']['App']['ApplyPreviewMigrationGroupStage'](arg1, arg2, arg3);
 }
 
+export function ApplyPreviewMigrationProfile(arg1, arg2, arg3) {
+  return window['go']['main']['App']['ApplyPreviewMigrationProfile'](arg1, arg2, arg3);
+}
+
 export function ApplyPreviewProfileRollback(arg1, arg2, arg3, arg4, arg5, arg6, arg7) {
   return window['go']['main']['App']['ApplyPreviewProfileRollback'](arg1, arg2, arg3, arg4, arg5, arg6, arg7);
 }
@@ -28,6 +32,10 @@ export function CancelPreviewExtensionImport(arg1) {
 
 export function CancelPreviewMigrationGroupStage(arg1) {
   return window['go']['main']['App']['CancelPreviewMigrationGroupStage'](arg1);
+}
+
+export function CancelPreviewMigrationProfile(arg1) {
+  return window['go']['main']['App']['CancelPreviewMigrationProfile'](arg1);
 }
 
 export function CommitPreviewExtensionImport(arg1) {
@@ -98,6 +106,10 @@ export function GetPreviewTemplate(arg1) {
   return window['go']['main']['App']['GetPreviewTemplate'](arg1);
 }
 
+export function InspectPreviewMigrationProfile(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['InspectPreviewMigrationProfile'](arg1, arg2, arg3, arg4);
+}
+
 export function ListArchivedPreviewProfiles() {
   return window['go']['main']['App']['ListArchivedPreviewProfiles']();
 }
@@ -160,6 +172,10 @@ export function RenamePreviewProfile(arg1, arg2, arg3, arg4) {
 
 export function RestoreArchivedPreviewProfile(arg1, arg2) {
   return window['go']['main']['App']['RestoreArchivedPreviewProfile'](arg1, arg2);
+}
+
+export function ReviewPreviewMigrationProfile(arg1, arg2, arg3, arg4, arg5) {
+  return window['go']['main']['App']['ReviewPreviewMigrationProfile'](arg1, arg2, arg3, arg4, arg5);
 }
 
 export function SelectPreviewExtension(arg1) {

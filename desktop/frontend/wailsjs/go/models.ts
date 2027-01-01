@@ -965,6 +965,209 @@ export namespace main {
 		    return a;
 		}
 	}
+	export class MigrationProfileApplyResult {
+	    sourceSHA256: string;
+	    planSHA256: string;
+	    sourceRow: string;
+	    targetProfileId: string;
+	    status: string;
+	    previouslyImported: boolean;
+	    exactSource: boolean;
+	    durabilityUncertain: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new MigrationProfileApplyResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.sourceSHA256 = source["sourceSHA256"];
+	        this.planSHA256 = source["planSHA256"];
+	        this.sourceRow = source["sourceRow"];
+	        this.targetProfileId = source["targetProfileId"];
+	        this.status = source["status"];
+	        this.previouslyImported = source["previouslyImported"];
+	        this.exactSource = source["exactSource"];
+	        this.durabilityUncertain = source["durabilityUncertain"];
+	    }
+	}
+	export class MigrationProfileInspectResult {
+	    found: boolean;
+	    previous?: MigrationProfileApplyResult;
+	
+	    static createFrom(source: any = {}) {
+	        return new MigrationProfileInspectResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.found = source["found"];
+	        this.previous = this.convertValues(source["previous"], MigrationProfileApplyResult);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class MigrationProfileReviewedTarget {
+	    name: string;
+	    groupId: string;
+	    groupName: string;
+	    groupRevision: number;
+	    family: string;
+	    kernel: string;
+	    tag: string;
+	    sha256: string;
+	    treeSHA256: string;
+	    prereleaseKnown: boolean;
+	    prerelease: boolean;
+	    acceptPrerelease: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new MigrationProfileReviewedTarget(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.groupId = source["groupId"];
+	        this.groupName = source["groupName"];
+	        this.groupRevision = source["groupRevision"];
+	        this.family = source["family"];
+	        this.kernel = source["kernel"];
+	        this.tag = source["tag"];
+	        this.sha256 = source["sha256"];
+	        this.treeSHA256 = source["treeSHA256"];
+	        this.prereleaseKnown = source["prereleaseKnown"];
+	        this.prerelease = source["prerelease"];
+	        this.acceptPrerelease = source["acceptPrerelease"];
+	    }
+	}
+	export class MigrationProfileReview {
+	    ticket: string;
+	    reviewSHA256: string;
+	    sourceSHA256: string;
+	    planSHA256: string;
+	    sourceRow: string;
+	    legacyId: string;
+	    sourceName: string;
+	    familyHint: string;
+	    versionRequest: string;
+	    versionHint: string;
+	    legacyGroupId: string;
+	    groupLink: string;
+	    target: MigrationProfileReviewedTarget;
+	
+	    static createFrom(source: any = {}) {
+	        return new MigrationProfileReview(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.ticket = source["ticket"];
+	        this.reviewSHA256 = source["reviewSHA256"];
+	        this.sourceSHA256 = source["sourceSHA256"];
+	        this.planSHA256 = source["planSHA256"];
+	        this.sourceRow = source["sourceRow"];
+	        this.legacyId = source["legacyId"];
+	        this.sourceName = source["sourceName"];
+	        this.familyHint = source["familyHint"];
+	        this.versionRequest = source["versionRequest"];
+	        this.versionHint = source["versionHint"];
+	        this.legacyGroupId = source["legacyGroupId"];
+	        this.groupLink = source["groupLink"];
+	        this.target = this.convertValues(source["target"], MigrationProfileReviewedTarget);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class MigrationProfileReviewSelection {
+	    review?: MigrationProfileReview;
+	    previous?: MigrationProfileApplyResult;
+	
+	    static createFrom(source: any = {}) {
+	        return new MigrationProfileReviewSelection(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.review = this.convertValues(source["review"], MigrationProfileReview);
+	        this.previous = this.convertValues(source["previous"], MigrationProfileApplyResult);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
+	export class MigrationProfileTargetSelection {
+	    name: string;
+	    groupId: string;
+	    groupRevision: number;
+	    kernel: string;
+	    tag: string;
+	    sha256: string;
+	    acceptPrerelease: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new MigrationProfileTargetSelection(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.groupId = source["groupId"];
+	        this.groupRevision = source["groupRevision"];
+	        this.kernel = source["kernel"];
+	        this.tag = source["tag"];
+	        this.sha256 = source["sha256"];
+	        this.acceptPrerelease = source["acceptPrerelease"];
+	    }
+	}
 	export class MigrationSelection {
 	    cancelled: boolean;
 	    plan?: legacymigration.MigrationPlan;

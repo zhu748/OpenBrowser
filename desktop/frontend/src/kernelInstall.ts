@@ -12,9 +12,9 @@ export type Integrity='verified'|'corrupt'|'unverified'|'unknown';
 export type InstalledKernel={key:string;kernel:Kernel|null;tag:string;sha256:string;state:Integrity;payloadBytes?:number};
 const isRecord=(x:unknown):x is Record<string,unknown> => typeof x==='object'&&x!==null;
 const validKernel=(x:unknown):x is Kernel=>kernelIDs.some(k=>k===x);
-const digest=(x:unknown):x is string=>typeof x==='string'&&/^[0-9a-f]{64}$/.test(x);
-const validTag=(x:unknown):x is string=>typeof x==='string'&&x.length>0&&x.length<=128&&/^[a-zA-Z0-9][a-zA-Z0-9._+-]*$/.test(x)&&!x.includes('..');
-const statusID=(x:unknown):x is string=>typeof x==='string'&&/^[0-9a-f]{32}$/.test(x);
+const digest=(x:unknown):x is string=>typeof x==='string'&&x.length===64&&/^[0-9a-f]{64}$/.test(x);
+const validTag=(x:unknown):x is string=>typeof x==='string'&&x.length>0&&x.length<=128&&/^[a-zA-Z0-9]/.test(x)&&!/[^a-zA-Z0-9._+-]/.test(x)&&!x.includes('..');
+const statusID=(x:unknown):x is string=>typeof x==='string'&&x.length===32&&/^[0-9a-f]{32}$/.test(x);
 const int=(x:unknown):x is number=>typeof x==='number'&&Number.isSafeInteger(x)&&x>=0;
 const states:InstallState[]=['downloading','installing','cancelling','installed','cancelled','failed','published_unconfirmed','publication_unconfirmed'];
 const isState=(x:unknown):x is InstallState=>states.some(s=>s===x);
@@ -23,9 +23,10 @@ export const isActive=(s:InstallStatus|undefined)=>!!s&&(s.state==='downloading'
 export const isVerified=(rows:InstalledKernel[]|undefined,v:Version|undefined)=>!!v&&!!rows?.some(r=>r.kernel===v.kernel&&r.tag===v.tag&&r.sha256===v.asset.sha256&&r.state==='verified');
 export const rowKey=(r:InstalledKernel)=>r.key;
 export function parseInventory(raw:unknown):InstalledKernel[]{
-  if(raw===null)return [];
-  if(!Array.isArray(raw)||raw.length>10000)throw new Error('Invalid installed kernel list');
-  const rows=raw.map((x:unknown,index):InstalledKernel=>{
+  // ListInstalledKernels returns an actual [] even for an empty store.
+  // Null or a sparse response is not evidence that no local kernels exist.
+  if(!Array.isArray(raw)||raw.length>10000||Object.keys(raw).length!==raw.length)throw new Error('Invalid installed kernel list');
+  const rows=Array.from(raw,(x:unknown,index):InstalledKernel=>{
     if(!isRecord(x))throw new Error('Invalid installed kernel list');
     const kernel=validKernel(x.kernel)?x.kernel:null,tag=validTag(x.tag)?x.tag:'',sha256=digest(x.sha256)?x.sha256:'';
     const complete=!!(kernel&&tag&&sha256);

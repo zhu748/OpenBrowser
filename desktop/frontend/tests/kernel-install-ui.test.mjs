@@ -176,3 +176,25 @@ test('manual update indicator chooses stable over newer-published backport; chec
   await until(()=>u.find('.km-inline-alert')&&u.find('[data-kernel-update]')===null);
   assert.equal(starts,0);
 });
+
+test('installed content subtotal follows family filter and vanishes on unverified refresh; malformed null is never an empty disk inventory',async t=>{
+  let rows=[{...history('1','verified'),payloadBytes:2097152},{kernel:'camoucat',tag:'v150.0',state:'verified',sha256:'d'.repeat(64),payloadBytes:1048576},{state:'unverified'}];
+  const u=await open(t,{ListKernelVersions:async()=>[],ListInstalledKernels:async()=>rows});
+  const sum=()=>u.find('.km-footprint');
+  await until(()=>sum()?.textContent.includes('3.0 MiB'));assert.match(sum().textContent,/2 measured.*1 not measured/);
+  assert.match(sum().title,/excludes archives/);u.root.querySelectorAll('.km-segment-btn')[2].click();
+  await until(()=>sum()?.textContent.includes('1.0 MiB'));assert.match(sum().textContent,/1 measured.*1 not measured/);
+  rows=null;u.button('Refresh').click();await until(()=>u.find('.km-installed-section [role=alert]'));assert.equal(sum(),null);
+  assert(!u.find('.km-inventory-empty'));assert(!u.root.textContent.includes('0.0 MiB'));
+});
+
+test('partial read-only host cannot turn malformed byte identities into an install or a size',async t=>{
+  const u=await open(t,{ListKernelVersions:async()=>[row()],ListInstalledKernels:async()=>[
+    {...history('1','verified'),sha256:sha+'\n',payloadBytes:33554432},{...history('2\n','verified'),payloadBytes:33554432}
+  ]});
+  await until(()=>u.find('.km-footprint'));
+  assert.match(u.find('.km-footprint').textContent,/No verified size.*2 not measured/);
+  assert(!u.find('.km-list').textContent.includes('32.0 MiB'));
+  u.button('Get available versions').click();await until(()=>u.find('#km-version-select').options.length===2);
+  assert.equal(u.button('Install selected version').disabled,true);
+});

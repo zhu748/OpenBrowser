@@ -9,6 +9,8 @@ import {proxies} from '../models';
 
 export function ApplyPreviewMigrationGroupStage(arg1:string,arg2:string,arg3:boolean):Promise<main.MigrationGroupStageApplyResult>;
 
+export function ApplyPreviewMigrationProfile(arg1:string,arg2:string,arg3:boolean):Promise<main.MigrationProfileApplyResult>;
+
 export function ApplyPreviewProfileRollback(arg1:string,arg2:number,arg3:string,arg4:string,arg5:string,arg6:string,arg7:boolean):Promise<main.PreviewVersionReceipt>;
 
 export function ArchivePreviewProfile(arg1:string,arg2:number):Promise<main.ProfileMutation>;
@@ -20,6 +22,8 @@ export function CancelKernelInstall(arg1:string):Promise<main.KernelInstallStatu
 export function CancelPreviewExtensionImport(arg1:string):Promise<void>;
 
 export function CancelPreviewMigrationGroupStage(arg1:string):Promise<void>;
+
+export function CancelPreviewMigrationProfile(arg1:string):Promise<void>;
 
 export function CommitPreviewExtensionImport(arg1:string):Promise<main.ExtensionImportResult>;
 
@@ -55,6 +59,8 @@ export function GetPreviewSettings():Promise<settings.Preferences>;
 
 export function GetPreviewTemplate(arg1:string):Promise<main.TemplateView>;
 
+export function InspectPreviewMigrationProfile(arg1:string,arg2:string,arg3:string,arg4:string):Promise<main.MigrationProfileInspectResult>;
+
 export function ListArchivedPreviewProfiles():Promise<Array<main.ProfileView>>;
 
 export function ListGroups():Promise<Array<profiledb.Group>>;
@@ -86,6 +92,8 @@ export function RenamePreviewGroup(arg1:string,arg2:number,arg3:string):Promise<
 export function RenamePreviewProfile(arg1:string,arg2:number,arg3:string,arg4:string):Promise<main.ProfileMutation>;
 
 export function RestoreArchivedPreviewProfile(arg1:string,arg2:number):Promise<main.ProfileMutation>;
+
+export function ReviewPreviewMigrationProfile(arg1:string,arg2:string,arg3:string,arg4:string,arg5:main.MigrationProfileTargetSelection):Promise<main.MigrationProfileReviewSelection>;
 
 export function SelectPreviewExtension(arg1:string):Promise<main.ExtensionSelection>;
 
