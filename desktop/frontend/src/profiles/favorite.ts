@@ -1,4 +1,4 @@
-import {errorMessage,parseProfile,type Profile,type ProfileBinding,type Snapshot} from './data';
+import {errorMessage,parseProfile,isActiveProfile,type Profile,type ProfileBinding,type Snapshot} from './data';
 export type FavoriteOutcome='saved'|'durability'|'stale'|'uncertain';
 export type FavoriteReceipt={profile:Profile;outcome:'saved'|'durability'};
 // A legacy host may omit favorite entirely. Do not infer false for unknown
@@ -7,18 +7,18 @@ export function knowsFavorites(snapshot:Snapshot|undefined,binding:ProfileBindin
   return !!snapshot&&snapshot.profiles.every(p=>typeof p.favorite==='boolean')&&(snapshot.profiles.length>0||typeof binding?.SetPreviewProfileFavorite==='function');
 }
 export function canSetFavorite(binding:ProfileBinding|undefined,row:Profile):boolean{
-  return typeof binding?.SetPreviewProfileFavorite==='function'&&typeof row.favorite==='boolean'&&(typeof binding?.SetPreviewProfileRemark!=='function'||typeof row.remark==='string')&&typeof row.kernelDigest==='string'&&/^[0-9a-f]{64}$/.test(row.kernelDigest)&&Number.isSafeInteger(row.revision)&&row.revision>0&&row.revision<Number.MAX_SAFE_INTEGER;
+  return isActiveProfile(binding,row)&&typeof binding?.SetPreviewProfileFavorite==='function'&&typeof row.favorite==='boolean'&&(typeof binding?.SetPreviewProfileRemark!=='function'||typeof row.remark==='string')&&typeof row.kernelDigest==='string'&&/^[0-9a-f]{64}$/.test(row.kernelDigest)&&Number.isSafeInteger(row.revision)&&row.revision>0&&row.revision<Number.MAX_SAFE_INTEGER;
 }
 function sameIdentity(a:Profile,b:Profile):boolean{
   return a.id===b.id&&a.name===b.name&&a.groupId===b.groupId&&a.family===b.family&&a.version===b.version&&a.kernelDigest===b.kernelDigest;
 }
-export function sameObservedProfile(a:Profile,b:Profile):boolean{return sameIdentity(a,b)&&a.revision===b.revision&&a.favorite===b.favorite&&a.remark===b.remark}
+export function sameObservedProfile(a:Profile,b:Profile):boolean{return sameIdentity(a,b)&&a.revision===b.revision&&a.favorite===b.favorite&&a.remark===b.remark&&a.archived===b.archived}
 export function parseFavoriteResult(raw:unknown,prior:Profile,wanted:boolean):FavoriteReceipt{
   if(typeof prior.favorite!=='boolean'||typeof wanted!=='boolean'||wanted===prior.favorite||typeof prior.kernelDigest!=='string'||!raw||typeof raw!=='object')throw Error('Unconfirmed favorite result');
   const wire=raw as Record<string,unknown>;
   if(typeof wire.durabilityUncertain!=='boolean')throw Error('Unconfirmed favorite durability');
   const profile=parseProfile(wire.profile);
-  if(!sameIdentity(profile,prior)||profile.revision!==prior.revision+1||profile.favorite!==wanted||profile.remark!==prior.remark)throw Error('Unconfirmed favorite change');
+  if(!sameIdentity(profile,prior)||profile.revision!==prior.revision+1||profile.favorite!==wanted||profile.remark!==prior.remark||profile.archived!==prior.archived||prior.archived===true)throw Error('Unconfirmed favorite change');
   return {profile,outcome:wire.durabilityUncertain?'durability':'saved'};
 }
 export function confirmedFavoriteObservation(receipt:FavoriteReceipt,snapshot:Snapshot|undefined):boolean{

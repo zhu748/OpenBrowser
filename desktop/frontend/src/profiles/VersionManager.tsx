@@ -80,7 +80,7 @@ export function VersionManager({binding,profile,locale,safe,onClose,onBusy,onRec
         if(e.shiftKey&&e.target===first&&last){e.preventDefault();last.focus();}else if(!e.shiftKey&&e.target===last&&first){e.preventDefault();first.focus();}
       }
     }}>
-    <h2 id="ob-version-title">{versionAvailable?t.title:bt.title} · {profile.name}</h2><p className="ob-rec-draft-notice">{mode==='backup'?bt.scope:t.scope}</p>
+    <h2 id="ob-version-title">{versionAvailable?t.title:bt.title} · {profile.name}</h2><p className="ob-rec-draft-notice">{mode==='backup'?(profile.archived===true?bt.archivedScope:bt.scope):t.scope}</p>
     <div className="ob-version-summary"><strong>{t.current}</strong> {profile.version} · {profile.kernelDigest?.slice(0,12)} · {t.revision} {profile.revision}
       {mode!=='backup'&&<button className="ob-rec-btn" disabled={disabled} onClick={()=>void load()}>{t.refresh}</button>}</div>
     {mode!=='backup'&&<>{!safe&&!outcome&&<p role="alert" className="ob-rec-error">{t.unsafe}</p>}

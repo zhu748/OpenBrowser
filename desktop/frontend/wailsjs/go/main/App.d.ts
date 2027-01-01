@@ -8,6 +8,8 @@ import {proxies} from '../models';
 
 export function ApplyPreviewProfileRollback(arg1:string,arg2:number,arg3:string,arg4:string,arg5:string,arg6:string,arg7:boolean):Promise<main.PreviewVersionReceipt>;
 
+export function ArchivePreviewProfile(arg1:string,arg2:number):Promise<main.ProfileMutation>;
+
 export function BeginKernelInstall(arg1:string,arg2:string,arg3:string,arg4:boolean):Promise<main.KernelInstallStatus>;
 
 export function CancelKernelInstall(arg1:string):Promise<main.KernelInstallStatus>;
@@ -42,6 +44,8 @@ export function GetPreviewSettings():Promise<settings.Preferences>;
 
 export function GetPreviewTemplate(arg1:string):Promise<main.TemplateView>;
 
+export function ListArchivedPreviewProfiles():Promise<Array<main.ProfileView>>;
+
 export function ListGroups():Promise<Array<profiledb.Group>>;
 
 export function ListInstalledKernels():Promise<Array<main.InstalledKernel>>;
@@ -67,6 +71,8 @@ export function ListProfiles():Promise<Array<main.ProfileView>>;
 export function RenamePreviewGroup(arg1:string,arg2:number,arg3:string):Promise<main.GroupMutation>;
 
 export function RenamePreviewProfile(arg1:string,arg2:number,arg3:string,arg4:string):Promise<main.ProfileMutation>;
+
+export function RestoreArchivedPreviewProfile(arg1:string,arg2:number):Promise<main.ProfileMutation>;
 
 export function SelectPreviewExtension(arg1:string):Promise<main.ExtensionSelection>;
 

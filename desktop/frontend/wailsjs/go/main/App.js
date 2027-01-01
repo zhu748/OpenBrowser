@@ -6,6 +6,10 @@ export function ApplyPreviewProfileRollback(arg1, arg2, arg3, arg4, arg5, arg6, 
   return window['go']['main']['App']['ApplyPreviewProfileRollback'](arg1, arg2, arg3, arg4, arg5, arg6, arg7);
 }
 
+export function ArchivePreviewProfile(arg1, arg2) {
+  return window['go']['main']['App']['ArchivePreviewProfile'](arg1, arg2);
+}
+
 export function BeginKernelInstall(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['BeginKernelInstall'](arg1, arg2, arg3, arg4);
 }
@@ -74,6 +78,10 @@ export function GetPreviewTemplate(arg1) {
   return window['go']['main']['App']['GetPreviewTemplate'](arg1);
 }
 
+export function ListArchivedPreviewProfiles() {
+  return window['go']['main']['App']['ListArchivedPreviewProfiles']();
+}
+
 export function ListGroups() {
   return window['go']['main']['App']['ListGroups']();
 }
@@ -124,6 +132,10 @@ export function RenamePreviewGroup(arg1, arg2, arg3) {
 
 export function RenamePreviewProfile(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['RenamePreviewProfile'](arg1, arg2, arg3, arg4);
+}
+
+export function RestoreArchivedPreviewProfile(arg1, arg2) {
+  return window['go']['main']['App']['RestoreArchivedPreviewProfile'](arg1, arg2);
 }
 
 export function SelectPreviewExtension(arg1) {

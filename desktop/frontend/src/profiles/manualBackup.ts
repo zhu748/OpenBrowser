@@ -1,4 +1,4 @@
-import {errorMessage,type Profile,type ProfileBinding,type Snapshot} from './data';
+import {errorMessage,isActiveProfile,type Profile,type ProfileBinding,type Snapshot} from './data';
 import {sameObservedProfile} from './favorite';
 import {parseBackup,parseBackups,type Backup} from './versionData';
 export type BackupHistory={backups:Backup[];unrecognized:number};
@@ -13,7 +13,7 @@ function timestamp(x:string):boolean{
   return new Date(time).toISOString()===match[1]+'.'+(match[2]??'').padEnd(3,'0').slice(0,3)+'Z';
 }
 export const supportsBackupHistory=(binding:ProfileBinding|undefined,p:Profile)=>digest(p.kernelDigest)&&typeof binding?.ListPreviewBackups==='function';
-export const supportsManualBackup=(binding:ProfileBinding|undefined,p:Profile)=>supportsBackupHistory(binding,p)&&(typeof binding?.CreatePreviewProfileBackup==='function'||typeof binding?.VerifyPreviewProfileBackup==='function');
+export const supportsManualBackup=(binding:ProfileBinding|undefined,p:Profile)=>supportsBackupHistory(binding,p)&&(isActiveProfile(binding,p)&&typeof binding?.CreatePreviewProfileBackup==='function'||typeof binding?.VerifyPreviewProfileBackup==='function');
 export const sameBackup=(a:Backup,b:Backup)=>a.id===b.id&&a.profileId===b.profileId&&a.family===b.family&&a.version===b.version&&a.kernelDigest===b.kernelDigest&&a.revision===b.revision&&a.bytes===b.bytes&&a.createdAt===b.createdAt;
 export function readBackupHistory(binding:ProfileBinding,p:Profile):Promise<BackupHistory>{
   if(!supportsBackupHistory(binding,p))return Promise.reject(Error('Backup history unavailable'));
@@ -28,7 +28,7 @@ export function parseManualHistory(raw:unknown,p:Profile):BackupHistory{
   return history;
 }
 export function parseManualBackupReceipt(raw:unknown,p:Profile,prior:BackupHistory):ManualBackupReceipt{
-  if(!raw||typeof raw!=='object')throw Error('Unconfirmed backup result');
+  if(p.archived===true||!raw||typeof raw!=='object')throw Error('Unconfirmed backup result');
   const receipt=raw as Record<string,unknown>;
   if(typeof receipt.durabilityUncertain!=='boolean')throw Error('Unconfirmed backup durability');
   const backup=parseBackup(receipt.backup,p);

@@ -1,5 +1,5 @@
 import type {ProfileBinding,Profile} from './data';
-import {parseProfile} from './data';
+import {parseProfile,isActiveProfile} from './data';
 import {parseInventory,type InstalledKernel} from '../kernelInstall';
 import type {Kernel} from '../catalog';
 type Family=Profile['family'];
@@ -16,7 +16,7 @@ const integer=(x:unknown):x is number=>typeof x==='number'&&Number.isSafeInteger
 const versionLabel=(x:unknown):x is string=>typeof x==='string'&&/^[a-zA-Z0-9][a-zA-Z0-9._+-]{0,119}$/.test(x)&&!x.includes('..');
 export const familyKernel=(family:Family):Kernel=>family==='chromium'?'fingerprint-chromium':'camoucat';
 export function supportsVersionManagement(binding:ProfileBinding|undefined,profile:Profile){
-  return digest(profile.kernelDigest)&&typeof binding?.ListInstalledKernels==='function'&&typeof binding.ListPreviewBackups==='function'
+  return isActiveProfile(binding,profile)&&digest(profile.kernelDigest)&&typeof binding?.ListInstalledKernels==='function'&&typeof binding.ListPreviewBackups==='function'
     &&typeof binding.UpdatePreviewProfileKernel==='function'&&typeof binding.StagePreviewProfileRollback==='function'&&typeof binding.ApplyPreviewProfileRollback==='function';
 }
 // Mirrors backend order.go: strict upstream version grammar, uint32 components,
@@ -74,7 +74,7 @@ export function rollbackGeneration(p:Profile,backup:Backup,generations:VersionGe
   if(!currentVerified(p,generations)||backup.profileId!==p.id||backup.family!==p.family||backup.revision>=p.revision||backup.kernelDigest===p.kernelDigest||compareVersions(p.family,backup.version,p.version)!==-1)return undefined;
   return generations.find(g=>g.kernel===familyKernel(p.family)&&g.tag===backup.version&&g.sha256===backup.kernelDigest);
 }
-const profileEqual=(a:Profile,b:Profile)=>a.id===b.id&&a.name===b.name&&a.groupId===b.groupId&&a.family===b.family&&a.version===b.version&&a.kernelDigest===b.kernelDigest&&a.revision===b.revision&&a.favorite===b.favorite&&a.remark===b.remark;
+const profileEqual=(a:Profile,b:Profile)=>a.id===b.id&&a.name===b.name&&a.groupId===b.groupId&&a.family===b.family&&a.version===b.version&&a.kernelDigest===b.kernelDigest&&a.revision===b.revision&&a.favorite===b.favorite&&a.remark===b.remark&&a.archived===b.archived;
 const backupEqual=(a:Backup,b:Backup)=>a.id===b.id&&a.profileId===b.profileId&&a.family===b.family&&a.version===b.version&&a.kernelDigest===b.kernelDigest&&a.revision===b.revision&&a.bytes===b.bytes&&a.createdAt===b.createdAt;
 export function parseStage(raw:unknown,p:Profile,backup:Backup):Stage{
   if(!record(raw)||!identifier(raw.id)||raw.targetRevision!==p.revision||typeof raw.durabilityUncertain!=='boolean')throw new Error('Unconfirmed rollback stage');
@@ -83,7 +83,7 @@ export function parseStage(raw:unknown,p:Profile,backup:Backup):Stage{
   return {id:raw.id,backup:actual,targetRevision:p.revision,durabilityUncertain:raw.durabilityUncertain};
 }
 export function parseVersionReceipt(raw:unknown,p:Profile,target:VersionGeneration):VersionReceipt{
-  if(!record(raw)||(raw.state!=='published'&&raw.state!=='published_unconfirmed'))throw new Error('Unconfirmed version receipt');
+  if(p.archived===true||!record(raw)||(raw.state!=='published'&&raw.state!=='published_unconfirmed'))throw new Error('Unconfirmed version receipt');
   const before=parseProfile(raw.before),after=parseProfile(raw.after),backup=parseBackup(raw.backup,p);
   if(!profileEqual(before,p)||!profileEqual(after,{...p,version:target.tag,kernelDigest:target.sha256,revision:p.revision+1})||
     backup.version!==p.version||backup.kernelDigest!==p.kernelDigest||backup.revision!==p.revision)throw new Error('Unexpected version receipt');

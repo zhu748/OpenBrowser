@@ -1,6 +1,6 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {activeStatus,launchPathRefused,pathRefusal,parseProcess,parseProcessList,parseRecoveryList,processEnabled,reconcile,type Observation,type ProcessStatus,type RecoveryState,type LaunchRefusal} from './processData';
-import {errorMessage,type Profile,type ProfileBinding} from './data';
+import {errorMessage,isActiveProfile,type Profile,type ProfileBinding} from './data';
 type Pending={id:string;action:'start'|'stop'};
 type ReadPhase='unavailable'|'loading'|'ready'|'error';
 type Model=Observation&{refusals:Map<string,LaunchRefusal>;phase:ReadPhase;recoveries:Map<string,RecoveryState>;recoveryPhase:ReadPhase;pending?:Pending;stale:boolean};
@@ -58,7 +58,7 @@ export function usePreviewProcesses(binding:ProfileBinding|undefined,onBusy?:((b
 
   const act=useCallback(async(row:Profile,action:'start'|'stop',afterStale:()=>void)=>{
     const state=current.current,before=state.rows.get(row.id);
-    if(command.current||!processEnabled(binding)||!binding||state.phase!=='ready'||state.recoveryPhase==='loading'||state.recoveryPhase==='error'||state.recoveries.has(row.id)||state.uncertain.has(row.id)||before?.cleanupUnconfirmed||
+    if(command.current||!processEnabled(binding)||!binding||!isActiveProfile(binding,row)||state.phase!=='ready'||state.recoveryPhase==='loading'||state.recoveryPhase==='error'||state.recoveries.has(row.id)||state.uncertain.has(row.id)||before?.cleanupUnconfirmed||
       (action==='start'&&activeStatus(before))||(action==='stop'&&before?.state!=='running'))return;
     command.current=true; ++ticket.current;polling.current=false;
     const priorRefusals=new Map(state.refusals);if(action==='start')priorRefusals.delete(row.id);

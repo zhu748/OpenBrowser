@@ -871,6 +871,7 @@ export namespace main {
 	    revision: number;
 	    favorite: boolean;
 	    remark: string;
+	    archived: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new ProfileView(source);
@@ -887,6 +888,7 @@ export namespace main {
 	        this.revision = source["revision"];
 	        this.favorite = source["favorite"];
 	        this.remark = source["remark"];
+	        this.archived = source["archived"];
 	    }
 	}
 	export class PreviewVersionReceipt {

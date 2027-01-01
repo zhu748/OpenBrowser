@@ -135,3 +135,9 @@
 .ob-backup-details dt{color:var(--ob-muted)}
 .ob-backup-details dd{margin:0;overflow-wrap:anywhere}
 .ob-version-tabs{flex-wrap:wrap}
+
+.ob-archive-toolbar .ob-rec-search input{width:min(210px,40vw)}
+.ob-archive-summary{display:flex;gap:12px;flex-wrap:wrap;padding:8px 0;color:var(--ob-muted)}
+.ob-archive-favorite{margin-inline-end:8px;color:#b9730a}
+:host([data-theme="dark"]) .ob-archive-favorite{color:#ffbe64}
+.ob-rec-archive-btn{margin-inline-start:4px}

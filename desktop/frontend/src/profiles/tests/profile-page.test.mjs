@@ -674,3 +674,101 @@ test('Local backup history remains available while independent version inventory
  verifyBackupButton(u).click();await until(()=>u.query('[role=dialog]').textContent.includes('passed integrity verification at this check'));
  assert.equal(verifyCalls,1);assert(reads>=3);
 });
+
+const archiveProfile=(extra={})=>vProfile({name:'Archive example',favorite:true,remark:'Local note',archived:false,...extra});
+const archiveButton=u=>u.buttons().find(b=>b.textContent==='Archive');
+const archiveTab=u=>u.buttons().find(b=>b.textContent==='Recycle Bin (Archive)');
+const restoreButton=u=>u.buttons().find(b=>b.textContent==='Restore to List');
+const confirmArchive=u=>u.buttons().find(b=>b.textContent==='Confirm Archive');
+const confirmRestore=u=>u.buttons().find(b=>b.textContent==='Confirm Restore');
+const modernArchiveBinding=(extra={})=>versionBinding({ListProfiles:async()=>[archiveProfile()],ListArchivedPreviewProfiles:async()=>[],ArchivePreviewProfile:async()=>{throw Error('unexpected archive')},RestoreArchivedPreviewProfile:async()=>{throw Error('unexpected restore')},...extra});
+test('Archive wire requires explicit partitions, exact opposite marker+revision only, and preserves other receipt metadata',async t=>{
+ const u=setup(t,{section:'profiles',locale:'en'});await until(()=>u.w.archiveModelFixture);
+ const f=u.w.archiveModelFixture,active=f.parseProfile(archiveProfile()),archived={...active,archived:true,revision:active.revision+1};
+ const b=modernArchiveBinding();
+ assert(f.supportsArchiveAction(b,active,true));assert(f.supportsArchiveAction(b,archived,false));assert(!f.supportsArchiveAction(b,{...active,archived:undefined},true));assert(!f.supportsArchiveAction(b,archived,true));assert(!f.supportsArchiveAction(b,{...active,remark:undefined},true));
+ assert.throws(()=>f.parseProfile({...active,archived:0}));assert.throws(()=>f.parseArchivedProfiles(null));assert.throws(()=>f.parseArchivedProfiles([active]));assert.throws(()=>f.parseArchivedProfiles([{...archived,archived:undefined}]));assert.throws(()=>f.parseArchivedProfiles([archived,archived]));
+ await assert.rejects(()=>f.readSnapshot({...b,ListProfiles:async()=>[{...active,archived:undefined}]}));await assert.rejects(()=>f.readSnapshot({...b,ListProfiles:async()=>[archived]}));await assert.rejects(()=>f.readSnapshot({...b,ListProfiles:async()=>null}));
+ assert.equal((await f.readSnapshot({ListProfiles:async()=>[{...active,archived:undefined}],ListGroups:async()=>[]})).profiles[0].archived,undefined);
+ await assert.rejects(()=>f.readSnapshot({ListProfiles:async()=>[archived],ListGroups:async()=>[]}));
+ const receipt=f.parseArchiveReceipt({profile:{...archived,dataDirId:'/private/identity'},durabilityUncertain:false},active,true);assert.equal(receipt.outcome,'archived');assert(!('dataDirId' in receipt.profile));
+ for(const p of [{...archived,id:id(997)},{...archived,name:'Changed'},{...archived,groupId:''},{...archived,family:'firefox'},{...archived,version:'151.0.1.0'},{...archived,kernelDigest:vDigest(9)},{...archived,revision:active.revision},{...archived,revision:active.revision+2},{...archived,archived:false},{...archived,archived:undefined},{...archived,favorite:false},{...archived,remark:'Changed'}])assert.throws(()=>f.parseArchiveReceipt({profile:p,durabilityUncertain:false},active,true));
+ assert.throws(()=>f.parseArchiveReceipt({profile:archived},active,true));
+ assert.equal(f.parseArchiveReceipt({profile:{...archived,archived:false,revision:archived.revision+1},durabilityUncertain:true},archived,false).outcome,'durability');
+ assert(f.coherentArchive({profiles:[active],groups:[]},[]));assert(!f.coherentArchive({profiles:[active],groups:[]},[archived]));
+ assert(f.confirmedArchiveObservation(receipt,{active:{profiles:[],groups:[]},archived:[archived]}));assert(!f.confirmedArchiveObservation(receipt,{active:{profiles:[active],groups:[]},archived:[archived]}));assert(!f.confirmedArchiveObservation(receipt,{active:{profiles:[],groups:[]},archived:[{...archived,revision:archived.revision+1}]}));
+ assert.throws(()=>f.parseFavoriteResult({profile:{...active,archived:true,favorite:false,revision:active.revision+1},durabilityUncertain:false},active,false));
+ assert.throws(()=>f.parseRemarkResult({profile:{...active,archived:true,remark:'Changed',revision:active.revision+1},durabilityUncertain:false},active,'Changed'));
+ assert.throws(()=>f.parseVersionReceipt({...vReceipt(active,vGeneration('151.0.1.0',vDigest(2))),after:{...active,version:'151.0.1.0',kernelDigest:vDigest(2),revision:active.revision+1,archived:true}},active,vGeneration('151.0.1.0',vDigest(2))));
+});
+test('Archive stays lazy, removes only the active row, retains favorite/note/pin; archived history permits only selected verification and restore never launches',async t=>{
+ const original=archiveProfile(),other=archiveProfile({id:id(98),name:'Other active',favorite:false,remark:'Other note'}),copy=vBackup(original,{id:id(800)});
+ let active=[original,other],archived=[],calls=[],archivedReads=0,stats=[],busy=[],finishArchive,finishActiveRead,finishArchivedRead,hold=false;
+ const b=modernArchiveBinding({
+   ListProfiles:async()=>hold?new Promise(r=>{finishActiveRead=()=>r(active)}):active,
+   ListArchivedPreviewProfiles:async()=>{archivedReads++;return hold?new Promise(r=>{finishArchivedRead=()=>r(archived)}):archived},
+   SetPreviewProfileFavorite:async()=>{throw Error('unexpected favorite')},SetPreviewProfileRemark:async()=>{throw Error('unexpected remark')},RenamePreviewProfile:async()=>{throw Error('unexpected rename')},
+   ListPreviewBackups:async idArg=>{assert.equal(idArg,original.id);return {backups:[copy],unrecognized:0}},
+   CreatePreviewProfileBackup:async()=>{throw Error('unexpected backup creation')},VerifyPreviewProfileBackup:async(...args)=>{calls.push(['verify',...args]);return copy},
+   ArchivePreviewProfile:async(...args)=>{calls.push(['archive',...args]);return new Promise(r=>{finishArchive=()=>{active=[other];archived=[{...original,archived:true,revision:original.revision+1}];hold=true;r({profile:{...archived[0],dataDirId:'/private/retained'},durabilityUncertain:false})}})},
+   RestoreArchivedPreviewProfile:async(...args)=>{calls.push(['restore',...args]);const restored={...archived[0],archived:false,revision:archived[0].revision+1};active=[restored,other];archived=[];return {profile:restored,durabilityUncertain:false}},
+ });
+ const u=setup(t,{section:'profiles',locale:'en',binding:b,onStats:s=>stats.push(s),onMutationBusyChange:v=>busy.push(v)});
+ await until(()=>archiveButton(u)&&!archiveButton(u).disabled&&stats.at(-1)?.profileCount===2);assert.equal(archivedReads,0);assert.equal(calls.length,0);
+ u.buttons().find(x=>x.textContent==='Favorites').click();await until(()=>u.query('tbody').children.length===1);
+ archiveButton(u).click();await until(()=>confirmArchive(u)&&!confirmArchive(u).disabled);assert.equal(calls.length,0);assert.match(u.query('[role=dialog]').textContent,/data and backups are retained/);
+ confirmArchive(u).click();confirmArchive(u).click();await until(()=>finishArchive&&busy.at(-1)===true);assert.deepEqual(calls,[['archive',original.id,original.revision]]);assert(archiveTab(u).disabled);assert(u.buttons().find(x=>x.textContent==='Cancel').disabled);
+ finishArchive();await until(()=>finishActiveRead&&finishArchivedRead);assert.equal(busy.at(-1),true);finishArchivedRead();await delay(30);assert.equal(busy.at(-1),true);
+ hold=false;finishActiveRead();await until(()=>!u.query('[role=dialog]')&&u.root.textContent.includes('Archived and confirmed by refreshed lists')&&stats.at(-1)?.profileCount===1);
+ assert.equal(u.query('tbody').children.length,0);assert.equal(calls.length,1);assert.equal(busy.at(-1),false);
+ archiveTab(u).click();await until(()=>restoreButton(u)&&!restoreButton(u).disabled);
+ assert.equal(u.query('table').getAttribute('aria-label'),'Archived Profiles');assert.match(u.query('tbody').textContent,/Archive example.*Local note/s);assert(!u.query('.ob-rec-bookmark'));assert(!u.query('.ob-rec-note-icon'));assert(!u.buttons().find(x=>x.textContent==='Quick Create'));assert(!u.buttons().find(x=>x.textContent==='Open Profile'));assert.equal(stats.at(-1).profileCount,1);assert.doesNotMatch(u.root.innerHTML,/private\/retained|private\/user\/data/);
+ u.buttons().find(x=>x.textContent==='Backup History').click();await until(()=>u.query('#ob-manual-backup-select')?.options.length===2);
+ assert(u.buttons().find(x=>x.textContent==='Update Version').disabled);assert(u.buttons().find(x=>x.textContent==='Rollback Version').disabled);assert(!createBackupButton(u));assert.match(u.query('[role=dialog]').textContent,/Archived profiles can only read existing backup history/);
+ selectOption(u.query('#ob-manual-backup-select'),copy.id);await until(()=>!verifyBackupButton(u).disabled);verifyBackupButton(u).click();
+ await until(()=>u.query('[role=dialog]').textContent.includes('passed integrity verification at this check'));u.buttons().find(x=>x.textContent==='Close').click();await until(()=>!u.query('[role=dialog]')&&!restoreButton(u).disabled);
+ restoreButton(u).click();await until(()=>confirmRestore(u)&&!confirmRestore(u).disabled);assert.equal(calls.length,2);assert.match(u.query('[role=dialog]').textContent,/does not restore a backup, change versions or launch a browser/);
+ confirmRestore(u).click();await until(()=>u.root.textContent.includes('Restored to the active list and confirmed')&&!u.query('[role=dialog]')&&stats.at(-1)?.profileCount===2);
+ assert.deepEqual(calls,[['archive',original.id,original.revision],['verify',original.id,copy.id],['restore',original.id,original.revision+1]]);assert.equal(archived.length,0);assert.equal(active[0].revision,original.revision+2);assert.equal(active[0].family,original.family);assert.equal(active[0].kernelDigest,original.kernelDigest);assert.equal(active[0].favorite,original.favorite);assert.equal(active[0].remark,original.remark);
+ u.buttons().find(x=>x.textContent==='Favorites').click();await until(()=>u.query('table').getAttribute('aria-label')==='Profile Management'&&u.query('tbody').children.length===1);
+ assert.match(u.query('tbody').textContent,/Archive example/);assert.equal(u.query('.ob-rec-bookmark').getAttribute('aria-pressed'),'true');
+});
+test('Archive and restore fail closed for running, unresolved recovery, failed marker scan, or crossed/malformed partitions',async t=>{
+ const active=archiveProfile(),old=archiveProfile({id:id(99),name:'Archived example',archived:true,revision:6});let markers=[],observed=[runStatus(active.id,'running')],invalid=false,overlap=false,failMarkers=false,calls=0;
+ const b=modernArchiveBinding({ListPreviewProcesses:async()=>observed,ListPreviewRecoveries:async()=>{if(failMarkers)throw Error('/private/recovery');return markers},
+   ListArchivedPreviewProfiles:async()=>invalid?[{...old,archived:undefined}]:overlap?[old,{...active,archived:true}]:[old],ArchivePreviewProfile:async()=>{calls++;throw Error('unexpected')},RestoreArchivedPreviewProfile:async()=>{calls++;throw Error('unexpected')}});
+ const u=setup(t,{section:'profiles',locale:'en',binding:b});await until(()=>archiveButton(u)&&u.root.textContent.includes('Observed running'));assert(archiveButton(u).disabled);
+ observed=[];markers=[{profileId:active.id,state:'required'},{profileId:old.id,state:'unknown'}];u.buttons().find(x=>x.textContent==='Refresh process status').click();await until(()=>u.root.textContent.includes('Recovery required'));assert(archiveButton(u).disabled);
+ archiveTab(u).click();await until(()=>restoreButton(u));assert(restoreButton(u).disabled);assert(u.buttons().find(x=>x.textContent==='Backup History').disabled);
+ markers=[];failMarkers=true;u.query('[aria-label=Refresh]').click();await until(()=>u.query('.ob-archive-table')?.getAttribute('aria-label')==='Archived Profiles'&&restoreButton(u).disabled&&!u.query('[aria-label=Refresh]').disabled);assert(restoreButton(u).disabled);
+ failMarkers=false;u.query('[aria-label=Refresh]').click();await until(()=>!restoreButton(u).disabled);
+ overlap=true;u.query('[aria-label=Refresh]').click();await until(()=>u.root.textContent.includes('Active and archived records are not coherently confirmed'));assert(restoreButton(u).disabled);assert.match(u.query('.ob-rec-footer').textContent,/Total —/);
+ overlap=false;invalid=true;u.query('[aria-label=Refresh]').click();await until(()=>u.root.textContent.includes('Could not read or confirm the archive list'));assert(restoreButton(u).disabled);assert.doesNotMatch(u.root.innerHTML,/private\/recovery/);assert.equal(calls,0);
+});
+test('Old host remains active-only; modern missing/mixed archive markers reject the active list and never enable actions',async t=>{
+ const old=makeProfile(4),modern=archiveProfile();const u=setup(t,{section:'profiles',locale:'en',binding:{ListProfiles:async()=>[old],ListGroups:async()=>[group]}});
+ await until(()=>u.query('tbody')?.children.length===1);assert(u.buttons().find(x=>x.textContent==='Recycle Bin').disabled);assert(!archiveButton(u));
+ for(const malformed of [[{...modern,archived:undefined}],[modern,{...old,archived:true}],null]){
+   u.open({section:'profiles',locale:'en',binding:modernArchiveBinding({ListProfiles:async()=>malformed})});
+   await until(()=>u.root.textContent.includes('Could not read local lists'));assert.equal(u.query('tbody').children.length,0);assert(!archiveButton(u));assert.match(u.query('.ob-rec-footer').textContent,/Total —/);
+ }
+});
+test('Archive transition stale, durability, unknown or mismatched observation remain distinct and never replay',async t=>{
+ for(const mode of ['stale','durability','transport','badReceipt','badReadback','overlap'])await t.test(mode,async st=>{
+   const original=archiveProfile();let active=[original],archived=[],calls=0,readActive=0,readArchive=0,busy=[];
+   const b=modernArchiveBinding({ListProfiles:async()=>{readActive++;return active},ListArchivedPreviewProfiles:async()=>{readArchive++;return archived},
+    ArchivePreviewProfile:async(id,revision)=>{
+      calls++;assert.equal(id,original.id);assert.equal(revision,original.revision);
+      if(mode==='stale'){active=[{...original,revision:original.revision+1}];throw 'preview record revision is stale'}
+      const next={...original,archived:true,revision:original.revision+1};active=mode==='overlap'?[original]:[];archived=mode==='badReadback'?[{...next,remark:'Unexpected change'}]:[next];
+      if(mode==='transport')throw Error('/private/archive-result');
+      return {profile:mode==='badReceipt'?{...next,kernelDigest:vDigest(9)}:next,durabilityUncertain:mode==='durability'}
+    }});
+   const u=setup(st,{section:'profiles',locale:'en',binding:b,onMutationBusyChange:v=>busy.push(v)});await until(()=>archiveButton(u)&&!archiveButton(u).disabled);
+   archiveButton(u).click();await until(()=>confirmArchive(u)&&!confirmArchive(u).disabled);confirmArchive(u).click();
+   const expected=mode==='stale'?'Profile revision changed':mode==='durability'?'Archive state change published, but disk durability is unconfirmed':'Archive state change result unconfirmed';
+   await until(()=>!u.query('[role=dialog]')&&u.root.textContent.includes(expected)&&busy.at(-1)===false);
+   assert.equal(calls,1);assert(readActive>=3);assert(readArchive>=2);assert.doesNotMatch(u.root.innerHTML,/private\/archive-result|Archived and confirmed by refreshed lists/);
+   await delay(20);assert.equal(calls,1);
+ });
+});

@@ -138,3 +138,27 @@ test('Built Wails manual backup and verify bridge sends only scoped metadata IDs
   assert.deepEqual(calls,[['create',id,7],['verify',id,copy.id]]);assert.doesNotMatch(root.innerHTML,/private\/ignored/);
   assert.equal(profile.revision,7);assert.equal(profile.version,'150.0.1.0');assert.equal(profile.favorite,true);assert.equal(profile.remark,'Local note');
 });
+
+test('Built Wails archive and restore bridge is explicit, startup lazy, locks both readbacks and never launches an archived record',async t=>{
+ const dom=new JSDOM(html,{runScripts:'outside-only',pretendToBeVisual:true,url:'https://fixture.invalid'}),w=dom.window;
+ w.matchMedia=()=>({matches:false,addEventListener(){},removeEventListener(){}});Object.defineProperty(w.navigator,'language',{value:'en-US'});
+ const id='f'.repeat(32),original={id,name:'Archive fixture',groupId:'',family:'chromium',version:'150.0.1.0',kernelDigest:'b'.repeat(64),revision:8,favorite:true,remark:'Local note',archived:false};
+ let active=[original],archived=[],archiveReads=0,calls=[],finishArchive,finishActive,finishArchived,hold=false;
+ w.go={main:{App:{ListKernelVersions:async()=>[],ListGroups:async()=>[],ListProfiles:async()=>hold?new Promise(r=>{finishActive=()=>r(active)}):active,
+   ListArchivedPreviewProfiles:async()=>{archiveReads++;return hold?new Promise(r=>{finishArchived=()=>r(archived)}):archived},ListPreviewProcesses:async()=>[],ListPreviewRecoveries:async()=>[],
+   StartPreviewProfile(){throw Error('unexpected launch')},StopPreviewProfile(){throw Error('unexpected stop')},
+   ArchivePreviewProfile(id,revision){calls.push(['archive',id,revision]);return new Promise(r=>{finishArchive=()=>{archived=[{...original,archived:true,revision:revision+1}];active=[];hold=true;r({profile:{...archived[0],dataDirId:'/private/identity'},durabilityUncertain:false})}})},
+   RestoreArchivedPreviewProfile:async(id,revision)=>{calls.push(['restore',id,revision]);active=[{...archived[0],archived:false,revision:revision+1}];archived=[];return {profile:active[0],durabilityUncertain:false}},
+ }}};
+ w.eval(js);t.after(()=>dom.window.close());const root=w.document.getElementById('app').shadowRoot,q=s=>root.querySelector(s),button=label=>[...root.querySelectorAll('button')].find(b=>b.textContent.trim()===label);
+ await until(()=>q('[data-shell-route=profiles]'));assert.equal(archiveReads,0);assert(!q('.ob-records'));q('[data-shell-route=profiles]').click();await until(()=>button('Archive')&&!button('Archive').disabled);assert.equal(archiveReads,0);
+ button('Archive').click();await until(()=>button('Confirm Archive')&&!button('Confirm Archive').disabled);assert.equal(calls.length,0);button('Confirm Archive').click();button('Confirm Archive').click();
+ await until(()=>finishArchive&&q('[data-shell-route=kernels]').disabled);assert.deepEqual(calls,[['archive',id,8]]);finishArchive();
+ await until(()=>finishActive&&finishArchived);assert(q('[data-shell-route=kernels]').disabled);assert(q('.ob-shell-menu-trigger').disabled);assert(button('Cancel').disabled);finishActive();await delay(25);assert(q('[data-shell-route=kernels]').disabled);hold=false;finishArchived();
+ await until(()=>root.textContent.includes('Archived and confirmed by refreshed lists')&&!q('[role=dialog]')&&!q('[data-shell-route=kernels]').disabled);assert.equal(q('tbody').children.length,0);assert.equal(calls.length,1);
+ button('Recycle Bin (Archive)').click();await until(()=>button('Restore to List')&&!button('Restore to List').disabled);assert(!button('Open Profile'));assert(!button('Quick Create'));assert(!q('.ob-rec-bookmark'));assert.doesNotMatch(root.innerHTML,/private\/identity/);
+ button('Restore to List').click();await until(()=>button('Confirm Restore')&&!button('Confirm Restore').disabled);assert.equal(calls.length,1);button('Confirm Restore').click();
+ await until(()=>root.textContent.includes('Restored to the active list and confirmed')&&!q('[data-shell-route=kernels]').disabled);assert.deepEqual(calls,[['archive',id,8],['restore',id,9]]);
+ assert.equal(archived.length,0);assert.equal(active[0].revision,10);assert.equal(active[0].kernelDigest,original.kernelDigest);assert.equal(active[0].favorite,original.favorite);assert.equal(active[0].remark,original.remark);
+ button('All Profiles').click();await until(()=>q('table').getAttribute('aria-label')==='Profile Management'&&q('tbody').children.length===1);assert(button('Open Profile'));assert.equal(calls.length,2);
+});

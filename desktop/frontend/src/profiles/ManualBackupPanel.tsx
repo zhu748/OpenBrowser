@@ -1,5 +1,5 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
-import type {Profile,ProfileBinding,Snapshot} from './data';
+import {isActiveProfile,type Profile,type ProfileBinding,type Snapshot} from './data';
 import {sameObservedProfile} from './favorite';
 import {backupLabels} from './backupLabels';
 import {canVerifyBackup,confirmedBackupObservation,manualBackupError,parseManualBackupReceipt,parseManualVerification,readBackupHistory,supportsBackupHistory,type BackupHistory,type ManualBackupOutcome} from './manualBackup';
@@ -13,7 +13,7 @@ export function ManualBackupPanel({binding,profile,locale,safe,onBusy,onBlock,on
   const [outcome,setOutcome]=useState<ManualBackupOutcome>(),[receipt,setReceipt]=useState<Backup>(),[reconcileFailed,setReconcileFailed]=useState(false);
   const mounted=useRef(false),ticket=useRef(0),sending=useRef(false),flight=useRef<Promise<BackupHistory>|undefined>(undefined);
   const callbacks=useRef({onBusy,onBlock,onReconcile});callbacks.current={onBusy,onBlock,onReconcile};
-  const supported=supportsBackupHistory(binding,profile),createSupported=supported&&typeof binding.CreatePreviewProfileBackup==='function',verifySupported=supported&&typeof binding.VerifyPreviewProfileBackup==='function';
+  const supported=supportsBackupHistory(binding,profile),createSupported=supported&&isActiveProfile(binding,profile)&&typeof binding.CreatePreviewProfileBackup==='function',verifySupported=supported&&typeof binding.VerifyPreviewProfileBackup==='function';
   const blocked=!!outcome&&outcome!=='created'&&outcome!=='verified';
   const load=useCallback(async()=>{
     if(sending.current||!supportsBackupHistory(binding,profile))return;
@@ -71,7 +71,7 @@ export function ManualBackupPanel({binding,profile,locale,safe,onBusy,onBlock,on
   const details=(b:Backup)=><dl className="ob-backup-details"><dt>{t.id}</dt><dd>{b.id}</dd><dt>{t.revision}</dt><dd>{b.revision}</dd><dt>{t.createdAt}</dt><dd>{b.createdAt}</dd><dt>{t.size}</dt><dd>{b.bytes} B</dd><dt>{t.digest}</dt><dd>{b.kernelDigest}</dd></dl>;
   return <div className="ob-version-fields ob-manual-backups">
     {!safe&&!running&&(!outcome||outcome==='created'||outcome==='verified')&&<p role="alert" className="ob-rec-error">{t.unsafe}</p>}
-    {(!createSupported||!verifySupported)&&<p role="status">{t.unavailable}</p>}
+    {((profile.archived!==true&&!createSupported)||!verifySupported)&&<p role="status">{t.unavailable}</p>}
     <div className="ob-backup-controls"><strong>{t.inventory}</strong><button className="ob-rec-btn" disabled={!supported||loading||!!running||blocked} onClick={()=>void load()}>{t.refresh}</button></div>
     {loading&&<p role="status" className="ob-rec-notice">{t.loading}</p>}{readError&&<p role="alert" className="ob-rec-error">{t.readError}</p>}
     {history&&<>{history.unrecognized>0&&<p className="ob-rec-notice">{t.unknown}: {history.unrecognized}</p>}
@@ -83,8 +83,8 @@ export function ManualBackupPanel({binding,profile,locale,safe,onBusy,onBlock,on
       </>}
     </>}
     <button type="button" className="ob-rec-btn" disabled={!allowVerify} onClick={()=>void run('verify')}>{t.verify}</button>
-    <label className="ob-version-check"><input type="checkbox" id="ob-manual-backup-consent" disabled={!ready||!createSupported} checked={consent} onChange={e=>setConsent(e.target.checked)}/>{t.consent}</label>
-    <button type="button" className="ob-rec-btn ob-rec-primary" disabled={!allowCreate} onClick={()=>void run('create')}>{t.create}</button>
+    {profile.archived!==true&&<><label className="ob-version-check"><input type="checkbox" id="ob-manual-backup-consent" disabled={!ready||!createSupported} checked={consent} onChange={e=>setConsent(e.target.checked)}/>{t.consent}</label>
+    <button type="button" className="ob-rec-btn ob-rec-primary" disabled={!allowCreate} onClick={()=>void run('create')}>{t.create}</button></>}
     {outcome&&<div role={outcome==='created'||outcome==='verified'?'status':'alert'} className={outcome==='created'||outcome==='verified'?'ob-rec-notice':'ob-rec-error'}>{t[outcome]}
       {receipt&&<><p>{t.receipt}: {receipt.version}</p>{details(receipt)}</>}
       {reconcileFailed&&<p>{t.reconcileFailed}</p>}</div>}

@@ -162,3 +162,44 @@ retry or inferred success from another newly observed backup. Existing
 version update/rollback rules and separate stage/apply confirmations remain
 unchanged. DOM/model fixtures are synthetic; native backup execution and
 native modal visual comparison are separate checks.
+
+## Reversible archive preview
+
+The original Recycle Bin entry is explicitly an archive, not a permanent
+deletion or data-retention/expiry mechanism. Optional ListArchivedPreviewProfiles,
+ArchivePreviewProfile(id, expectedRevision) and
+RestoreArchivedPreviewProfile(id, expectedRevision) expose disjoint active
+and archived metadata partitions with an explicit archived boolean.
+Archive history is a lazy independent read; the active startup list,
+shell profile count, group counts, search and favorites exclude archived
+records. Older hosts without the native archive method retain the disabled
+entry. An archive-capable host must return explicit false in active rows
+and true in archived rows; missing/mixed/duplicate or malformed partitions
+cannot confirm an archive operation. Contradictory overlapping IDs remain
+blocked for ordinary active-row mutations as well.
+
+Archiving and restoring are explicit confirmations and only available for
+a revision-matching profile with known stopped supervisor/recovery status.
+Opening the confirmation rereads both partitions plus process/recovery
+observations; committing uses the exact captured revision. The global
+navigation lock remains until the native result plus forced active,
+archived and process/recovery reads settle. The exact result must change
+only the archived marker and increment revision by one, preserving all
+other metadata including the kernel pin, favorite and note. Readback
+must include the exact new row in the intended partition, absent from the
+other, with disjoint observations. Published but unconfirmed durability,
+stale revision, malformed/unknown result and conflicting/readback failure
+stay distinct; no automatic retry or success inferred from a row move
+without a valid receipt. These are separate observations, not an atomic
+cross-partition snapshot.
+
+The archived grid is separate metadata-only search, filtering and paging.
+No ordinary rename, note/favorite edit, launch, automatic stop, version
+change, new backup, restore-from-backup, purge or permanent deletion is
+offered. Returning to the active list retains the same data and pin and
+never starts a browser. Only existing backup history and explicit scoped
+verification are available for a known stopped/recovery-safe archived
+profile; the backup modal does not expose creation or version transitions.
+Other profile mutation receipts also preserve an observed archived marker.
+Tests use synthetic fixtures and the built generated Wails wrapper, not real
+browser data or native execution.

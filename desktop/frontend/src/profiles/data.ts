@@ -2,6 +2,9 @@ import {validRemarkText} from './remarkText';
 export type ProfileBinding = {
   ListProfiles(): Promise<unknown>;
   ListGroups(): Promise<unknown>;
+  ListArchivedPreviewProfiles?():Promise<unknown>;
+  ArchivePreviewProfile?(id:string,expectedRevision:number):Promise<unknown>;
+  RestoreArchivedPreviewProfile?(id:string,expectedRevision:number):Promise<unknown>;
   ListInstalledKernels?():Promise<unknown>;
   CreatePreviewGroup?(name:string):Promise<unknown>;
   RenamePreviewGroup?(id:string,revision:number,name:string):Promise<unknown>;
@@ -21,7 +24,7 @@ export type ProfileBinding = {
   ApplyPreviewProfileRollback?(id:string,revision:number,backupID:string,stageID:string,kernel:string,digest:string,acceptPrerelease:boolean):Promise<unknown>;
 };
 export type Group = {id:string; name:string; revision:number};
-export type Profile = {id:string; name:string; groupId:string; family:'chromium'|'firefox'; version:string; kernelDigest?:string; revision:number; favorite?:boolean; remark?:string};
+export type Profile = {id:string; name:string; groupId:string; family:'chromium'|'firefox'; version:string; kernelDigest?:string; revision:number; favorite?:boolean; remark?:string; archived?:boolean};
 export type Snapshot = {profiles:Profile[]; groups:Group[]};
 export const maxRows = 10000;
 const idPattern = /^[0-9a-f]{32}$/;
@@ -37,11 +40,11 @@ export function parseGroup(x:unknown):Group {
 export function parseProfile(x:unknown):Profile {
   if (!rec(x)||!validID(x.id)||!validName(x.name)||!validRevision(x.revision)
       ||!(x.groupId===''||validID(x.groupId))||(x.family!=='chromium'&&x.family!=='firefox')
-      ||typeof x.version!=='string'||!versionPattern.test(x.version)||!/[0-9]/.test(x.version)||x.version.includes('..')||(x.favorite!==undefined&&typeof x.favorite!=='boolean')||(x.remark!==undefined&&!validRemarkText(x.remark))||(x.kernelDigest!==undefined&&(typeof x.kernelDigest!=='string'||!(/^[0-9a-f]{64}$/).test(x.kernelDigest)))) throw new Error('Invalid profile list');
+      ||typeof x.version!=='string'||!versionPattern.test(x.version)||!/[0-9]/.test(x.version)||x.version.includes('..')||(x.archived!==undefined&&typeof x.archived!=='boolean')||(x.favorite!==undefined&&typeof x.favorite!=='boolean')||(x.remark!==undefined&&!validRemarkText(x.remark))||(x.kernelDigest!==undefined&&(typeof x.kernelDigest!=='string'||!(/^[0-9a-f]{64}$/).test(x.kernelDigest)))) throw new Error('Invalid profile list');
   // Deliberately project the DTO: never retain dataDirId, path or any other backend-only metadata.
-  return {id:x.id,name:x.name,revision:x.revision,groupId:x.groupId,family:x.family,version:x.version,...(typeof x.kernelDigest==='string'?{kernelDigest:x.kernelDigest}:{}),...(typeof x.favorite==='boolean'?{favorite:x.favorite}:{}),...(typeof x.remark==='string'?{remark:x.remark}:{})};
+  return {id:x.id,name:x.name,revision:x.revision,groupId:x.groupId,family:x.family,version:x.version,...(typeof x.kernelDigest==='string'?{kernelDigest:x.kernelDigest}:{}),...(typeof x.favorite==='boolean'?{favorite:x.favorite}:{}),...(typeof x.remark==='string'?{remark:x.remark}:{}),...(typeof x.archived==='boolean'?{archived:x.archived}:{})};
 }
-function rows<T extends {id:string}>(raw:unknown,parse:(x:unknown)=>T):T[] {
+export function rows<T extends {id:string}>(raw:unknown,parse:(x:unknown)=>T):T[] {
   if (raw===null) return [];
   if (!Array.isArray(raw)||raw.length>maxRows) throw new Error('Invalid desktop list');
   const result = raw.map(parse);
@@ -51,15 +54,20 @@ function rows<T extends {id:string}>(raw:unknown,parse:(x:unknown)=>T):T[] {
 export function hasProfileBinding(binding:ProfileBinding|undefined):binding is ProfileBinding {
   return typeof binding?.ListProfiles==='function' && typeof binding?.ListGroups==='function';
 }
+// A native archive-capable host must identify the partition explicitly.
+export const archiveAware=(binding:ProfileBinding|undefined)=>typeof binding?.ListArchivedPreviewProfiles==='function'||typeof binding?.ArchivePreviewProfile==='function'||typeof binding?.RestoreArchivedPreviewProfile==='function';
+export const isActiveProfile=(binding:ProfileBinding|undefined,p:Profile)=>p.archived!==true&&(!archiveAware(binding)||p.archived===false);
 export async function readSnapshot(binding:ProfileBinding|undefined):Promise<Snapshot> {
   if(!hasProfileBinding(binding)) throw new Error('Missing desktop list binding');
   const [p,g] = await Promise.all([binding.ListProfiles(),binding.ListGroups()]);
   // The modern favorite-capable service guarantees non-nil arrays. Keep
   // old-host compatibility without treating a malformed modern null list
   // as proof of an empty favorite inventory.
-  if((typeof binding.SetPreviewProfileFavorite==='function'||typeof binding.SetPreviewProfileRemark==='function')&&(p===null||g===null))throw Error('Invalid desktop list');
+  if((typeof binding.SetPreviewProfileFavorite==='function'||typeof binding.SetPreviewProfileRemark==='function'||archiveAware(binding))&&(p===null||g===null))throw Error('Invalid desktop list');
   // A failed or malformed response must not publish a misleading partial inventory.
-  return {profiles:rows(p,parseProfile),groups:rows(g,parseGroup)};
+  const profiles=rows(p,parseProfile);
+  if(profiles.some(row=>!isActiveProfile(binding,row)))throw Error('Invalid active profile partition');
+  return {profiles,groups:rows(g,parseGroup)};
 }
 export function searchProfiles(snapshot:Snapshot, query:string, groupId:string|null,includeRemarks=false):Profile[] {
   const term=query.trim().toLocaleLowerCase();

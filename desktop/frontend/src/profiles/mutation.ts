@@ -1,4 +1,4 @@
-import {errorMessage,parseGroup,parseProfile,validName,type Group,type Profile,type ProfileBinding} from './data';
+import {errorMessage,parseGroup,parseProfile,isActiveProfile,archiveAware,validName,type Group,type Profile,type ProfileBinding} from './data';
 import {parseInventory,type InstalledKernel} from '../kernelInstall';
 export type DraftKind={kind:'group';row?:Group}|{kind:'profile';row?:Profile;initialGroup?:string};
 export type Generation=InstalledKernel&{kernel:'fingerprint-chromium'|'camoucat';tag:string;sha256:string;state:'verified'};
@@ -7,7 +7,7 @@ export type Outcome='saved'|'uncertain'|'stale'|'failed';
 export function supportsMutation(binding:ProfileBinding|undefined,kind:DraftKind):boolean{
   if(!binding)return false;
   if(kind.kind==='group')return typeof (kind.row?binding.RenamePreviewGroup:binding.CreatePreviewGroup)==='function';
-  if(kind.row)return typeof binding.RenamePreviewProfile==='function';
+  if(kind.row)return isActiveProfile(binding,kind.row)&&typeof binding.RenamePreviewProfile==='function';
   return typeof binding.CreatePreviewProfile==='function'&&typeof binding.ListInstalledKernels==='function';
 }
 export async function listVerifiedGenerations(binding:ProfileBinding|undefined):Promise<Generation[]>{
@@ -25,9 +25,9 @@ function result(raw:unknown,kind:DraftKind,draft:MutationDraft,binding:ProfileBi
   } else {
     const row=parseProfile(r.profile);
     if(row.name!==expected||row.groupId!==draft.groupId||(kind.row&&(
-      row.id!==kind.row.id||row.revision<=kind.row.revision||row.version!==kind.row.version||row.family!==kind.row.family||row.favorite!==kind.row.favorite||row.remark!==kind.row.remark||(kind.row.kernelDigest!==undefined&&row.kernelDigest!==kind.row.kernelDigest)
+      row.id!==kind.row.id||row.revision<=kind.row.revision||row.version!==kind.row.version||row.family!==kind.row.family||row.favorite!==kind.row.favorite||row.remark!==kind.row.remark||row.archived!==kind.row.archived||(kind.row.kernelDigest!==undefined&&row.kernelDigest!==kind.row.kernelDigest)
     )))throw new Error('Cannot confirm profile mutation');
-    if(!kind.row&&draft.generation&&(row.favorite===true||(typeof binding.SetPreviewProfileFavorite==='function'&&row.favorite!==false)||(row.remark!==undefined&&row.remark!=='')||(typeof binding.SetPreviewProfileRemark==='function'&&row.remark!=='')||(row.kernelDigest!==undefined&&row.kernelDigest!==draft.generation.sha256)||row.version!==draft.generation.tag||row.family!==(draft.generation.kernel==='fingerprint-chromium'?'chromium':'firefox')))throw new Error('Cannot confirm profile generation');
+    if(!kind.row&&draft.generation&&(row.archived===true||(archiveAware(binding)&&row.archived!==false)||row.favorite===true||(typeof binding.SetPreviewProfileFavorite==='function'&&row.favorite!==false)||(row.remark!==undefined&&row.remark!=='')||(typeof binding.SetPreviewProfileRemark==='function'&&row.remark!=='')||(row.kernelDigest!==undefined&&row.kernelDigest!==draft.generation.sha256)||row.version!==draft.generation.tag||row.family!==(draft.generation.kernel==='fingerprint-chromium'?'chromium':'firefox')))throw new Error('Cannot confirm profile generation');
   }
   return r.durabilityUncertain?'uncertain':'saved';
 }
