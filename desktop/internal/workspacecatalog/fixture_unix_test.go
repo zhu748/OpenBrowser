@@ -5,6 +5,7 @@ package workspacecatalog
 import (
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 )
 
@@ -63,4 +64,14 @@ func TestWorkspaceCatalogRejectsSymlinksAndPublicDirectory(t *testing.T) {
 			t.Fatal("linked database admitted")
 		}
 	})
+}
+
+// Unix must actually perform the fixture rename; no error is a substitute
+// for testing the application's root-replacement guard.
+func expectedOpenWorkspaceRenameDenied(error, string, string) bool { return false }
+
+func TestWorkspaceNativeRenameDenialClassification(t *testing.T) {
+	if expectedOpenWorkspaceRenameDenied(&os.LinkError{Op: "rename", Old: "workspace", New: "workspace-old", Err: syscall.EACCES}, "workspace", "workspace-old") {
+		t.Fatal("Unix permission failure accepted in lieu of a real replacement")
+	}
 }

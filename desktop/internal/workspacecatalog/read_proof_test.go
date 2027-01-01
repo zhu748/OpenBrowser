@@ -100,12 +100,55 @@ func TestWorkspaceStreamingReadRefusesLiveStateAndLayoutChanges(t *testing.T) {
 					t.Fatal(e)
 				}
 			case "root-identity":
-				if e := os.Rename(dir, dir+"-old"); e != nil {
+				// Some Windows configurations deny renaming a directory
+				// whose private data and lock handles remain open. This
+				// is an OS refusal, not an application rejection of a
+				// replacement that did not occur. Verify both cases.
+				beforeRoot, e := c.disk.root.Stat(".")
+				if e != nil {
 					t.Fatal(e)
 				}
+				beforeState, e := c.disk.proof.file.Stat()
+				if e != nil {
+					t.Fatal(e)
+				}
+				beforeLock, e := c.disk.lock.Stat()
+				if e != nil {
+					t.Fatal(e)
+				}
+				displaced := dir + "-old"
+				if _, e := os.Lstat(displaced); !errors.Is(e, os.ErrNotExist) {
+					t.Fatal("unexpected existing displacement target", e)
+				}
+				if e := os.Rename(dir, displaced); e != nil {
+					if !expectedOpenWorkspaceRenameDenied(e, dir, displaced) {
+						t.Fatal("unexpected native rename error", e)
+					}
+					assertBlockedWorkspaceRenamePreservesState(t, c, dir, displaced, body, beforeRoot, beforeState, beforeLock)
+					t.Log("Windows native ERROR_ACCESS_DENIED blocked root replacement; original root/state/lock identities and bytes retained, original row read successfully")
+					return
+				}
+				// Actually create a plausible replacement with the same
+				// exact file bytes and layout, not just a missing file.
+				// The prior opened directory remains displaced.
 				if e := os.Mkdir(dir, 0700); e != nil {
 					t.Fatal(e)
 				}
+				if e := os.WriteFile(filepath.Join(dir, stateName), body, 0600); e != nil {
+					t.Fatal(e)
+				}
+				if e := os.WriteFile(filepath.Join(dir, lockName), nil, 0600); e != nil {
+					t.Fatal(e)
+				}
+				replacement, e := c.disk.parent.Lstat(filepath.Base(dir))
+				if e != nil || os.SameFile(replacement, beforeRoot) {
+					t.Fatal("fixture did not replace root", e)
+				}
+				old, e := c.disk.parent.Lstat(filepath.Base(displaced))
+				if e != nil || !os.SameFile(old, beforeRoot) || !bytes.Equal(body, fixtureBytes(t, displaced)) {
+					t.Fatal("original directory not preserved after fixture rename", e)
+				}
+				t.Log("native fixture actually replaced root with identical state bytes and layout; checking read refusal")
 			case "mode":
 				if runtime.GOOS == "windows" {
 					t.Skip("Unix-mode fixture")
@@ -170,4 +213,73 @@ func TestWorkspaceStreamingStageProofRejectsSameSizeTamper(t *testing.T) {
 	if rows, e := c.Read([]string{idA}); !errors.Is(e, ErrCorrupt) || rows != nil {
 		t.Fatal("unknown leftover stage silently ignored", rows, e)
 	}
+}
+
+// A denied native rename must leave the visible names and held handles
+// referring to the exact original objects, with no displaced directory.
+// Check both read paths and the actual seeded row; no skip or mutation retry.
+func assertBlockedWorkspaceRenamePreservesState(t *testing.T, c *Catalog, dir, displaced string, body []byte, beforeRoot, beforeState, beforeLock os.FileInfo) {
+	t.Helper()
+	visible, e := c.disk.parent.Lstat(filepath.Base(dir))
+	if e != nil || !ordinaryDir(visible) || !os.SameFile(visible, beforeRoot) {
+		t.Fatal("denied rename changed visible root identity", e)
+	}
+	held, e := c.disk.root.Stat(".")
+	if e != nil || !os.SameFile(held, beforeRoot) {
+		t.Fatal("denied rename changed held root identity", e)
+	}
+	if _, e := os.Lstat(displaced); !errors.Is(e, os.ErrNotExist) {
+		t.Fatal("denied rename created displaced directory", e)
+	}
+	for _, check := range []struct {
+		name  string
+		prior os.FileInfo
+		held  *os.File
+	}{{stateName, beforeState, c.disk.proof.file}, {lockName, beforeLock, c.disk.lock}} {
+		named, e := c.disk.root.Lstat(check.name)
+		if e != nil || !os.SameFile(named, check.prior) {
+			t.Fatal("denied rename changed visible state or lock identity", e)
+		}
+		actual, e := check.held.Stat()
+		if e != nil || !os.SameFile(actual, check.prior) || actual.Size() != check.prior.Size() || !actual.ModTime().Equal(check.prior.ModTime()) {
+			t.Fatal("denied rename changed held state or lock metadata", e)
+		}
+	}
+	if !bytes.Equal(body, fixtureBytes(t, dir)) {
+		t.Fatal("denied rename changed original database bytes")
+	}
+	rows, e := c.Read([]string{idA})
+	if e != nil || len(rows) != 1 || rows[idA].TagRevision != 1 || len(rows[idA].Tags) != 1 || rows[idA].Tags[0] != "retained" || rows[idA].LastOpenedUTC != "" {
+		t.Fatal("denied rename lost original admitted row", rows, e)
+	}
+	if rows, e := c.Read(nil); e != nil || rows == nil || len(rows) != 0 {
+		t.Fatal("empty read of still-valid original state failed", e)
+	}
+	if original, e := c.state(); e != nil || !bytes.Equal(body, original) {
+		t.Fatal("denied rename lost original exact transaction bytes", e)
+	}
+}
+
+// Exercise the unchanged-state proof itself on every platform, without
+// claiming that the OS blocked a rename. The root-identity case above is
+// responsible for the real native operation and exact error classification.
+func TestWorkspaceBlockedRenameStateEvidence(t *testing.T) {
+	dir := privateFixture(t)
+	c := mustOpen(t, dir)
+	if _, e := c.SetTagsContext(context.Background(), idA, 0, []string{"retained"}); e != nil {
+		t.Fatal(e)
+	}
+	root, e := c.disk.root.Stat(".")
+	if e != nil {
+		t.Fatal(e)
+	}
+	state, e := c.disk.proof.file.Stat()
+	if e != nil {
+		t.Fatal(e)
+	}
+	lock, e := c.disk.lock.Stat()
+	if e != nil {
+		t.Fatal(e)
+	}
+	assertBlockedWorkspaceRenamePreservesState(t, c, dir, dir+"-old", fixtureBytes(t, dir), root, state, lock)
 }

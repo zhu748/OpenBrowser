@@ -85,3 +85,30 @@ func TestWorkspaceCatalogRejectsAccessibleWindowsFixture(t *testing.T) {
 		}
 	}
 }
+
+// Rename's LinkError carries the exact requested operation and paths. Only
+// the observed Windows native ERROR_ACCESS_DENIED is an accepted denial;
+// unrelated permission/sharing/path errors must fail the fixture.
+func expectedOpenWorkspaceRenameDenied(err error, from, to string) bool {
+	var link *os.LinkError
+	return errors.As(err, &link) && link.Op == "rename" && link.Old == from && link.New == to && errors.Is(link.Err, windows.ERROR_ACCESS_DENIED)
+}
+
+func TestWorkspaceNativeRenameDenialClassification(t *testing.T) {
+	from, to := "workspace", "workspace-old"
+	denied := &os.LinkError{Op: "rename", Old: from, New: to, Err: windows.ERROR_ACCESS_DENIED}
+	if !expectedOpenWorkspaceRenameDenied(denied, from, to) {
+		t.Fatal("exact native access denial not recognized")
+	}
+	for _, err := range []error{
+		windows.ERROR_ACCESS_DENIED,
+		&os.LinkError{Op: "rename", Old: from, New: to, Err: windows.ERROR_SHARING_VIOLATION},
+		&os.LinkError{Op: "rename", Old: from, New: to, Err: windows.ERROR_FILE_NOT_FOUND},
+		&os.LinkError{Op: "link", Old: from, New: to, Err: windows.ERROR_ACCESS_DENIED},
+		&os.LinkError{Op: "rename", Old: from, New: "other", Err: windows.ERROR_ACCESS_DENIED},
+	} {
+		if expectedOpenWorkspaceRenameDenied(err, from, to) {
+			t.Fatal("unrelated native error accepted", err)
+		}
+	}
+}
