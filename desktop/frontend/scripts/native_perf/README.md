@@ -209,9 +209,19 @@ wrapper argument test. They do not constitute native measurement evidence.
 Actual independent native results are established only by a validated CI
 manifest.
 
-The paired Linux workflow is now manual dispatch only after the actual hosted
-runner attempt demonstrated a legacy Electron sandbox prerequisite failure.
-This is a deliberate failed/blocked gate, not a waived requirement; run it
-again only in an eligible normally sandboxed disposable test environment.
-The separately named Wails-only workflow can report absolute native metrics
-without launching legacy Electron or implying a comparison.
+The paired Linux workflow still defaults to explicit manual dispatch after
+the actual Ubuntu 24.04 hosted attempt failed normal legacy sandbox startup.
+A one-shot, explicitly marked native alternative may run on the standard
+GitHub-hosted Ubuntu 22.04 x64 image: push benchmark/workflow changes on the
+migration branch with [verify-paired-jammy] in the head commit, or explicitly
+choose ubuntu-22.04 in manual dispatch. The image remains available before
+its announced 2027-04-17 retirement (see
+[runner retirement schedule](https://github.com/actions/runner-images/issues/14254)).
+This uses an ordinary nonroot user-namespace capability probe, then the
+same pinned unmodified Electron, WebKitGTK 4.1, private namespace wrapper,
+three alternating pairs, route/viewport/ownership/counter/cleanup evidence.
+No packaged or privileged sandbox helper is replaced, moved, installed
+or altered. Failed probe or native sandbox launch is incomplete, not a waived
+gate or a reason to retry with reduced security. The separately named
+Wails-only workflow can report absolute native metrics without implying a
+comparison.

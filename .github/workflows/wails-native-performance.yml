@@ -10,6 +10,17 @@ name: Wails paired native performance (Linux preview)
 # on every unrelated preview change. The separate Wails-only gate remains.
 on:
   workflow_dispatch:
+    inputs:
+      runner_image:
+        description: 'Standard GitHub-hosted image; ordinary native sandbox required'
+        type: choice
+        default: ubuntu-24.04
+        options: [ubuntu-24.04, ubuntu-22.04]
+  push:
+    branches: ['refactor/wails-go-react']
+    paths:
+      - '.github/workflows/wails-native-performance.yml'
+      - 'desktop/frontend/scripts/native_perf/**'
 
 permissions:
   contents: read
@@ -20,13 +31,14 @@ concurrency:
 
 jobs:
   linux-paired:
-    if: github.ref == 'refs/heads/refactor/wails-go-react'
-    runs-on: ubuntu-24.04
+    if: github.ref == 'refs/heads/refactor/wails-go-react' && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[verify-paired-jammy]'))
+    runs-on: ${{ github.event_name == 'push' && 'ubuntu-22.04' || inputs.runner_image || 'ubuntu-24.04' }}
     timeout-minutes: 45
     defaults:
       run:
         shell: bash
     env:
+      EXPECTED_RUNNER_IMAGE: ${{ github.event_name == 'push' && 'ubuntu-22.04' || inputs.runner_image || 'ubuntu-24.04' }}
       BASELINE_COMMIT: 229d6b4c08a5bb81076f5db9eed0b0a7a3cd207d
       PERF_ROOT: ${{ github.workspace }}/native-perf-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
@@ -38,12 +50,31 @@ jobs:
           set -euo pipefail
           [[ "$RUNNER_KIND" == github-hosted && "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 ]]
           [[ $(id -u) != 0 && $(uname -m) == x86_64 ]]
+          # Verify actual standard runner distribution; no silent image fallback.
+          . /etc/os-release
+          [[ "$ID" == ubuntu ]]
+          case "$EXPECTED_RUNNER_IMAGE" in
+            ubuntu-22.04) [[ "$VERSION_ID" == 22.04 ]];;
+            ubuntu-24.04) [[ "$VERSION_ID" == 24.04 ]];;
+            *) exit 2;;
+          esac
           sudo -n true
           # Keep source, tools and report outside the namespace-local /tmp and /run.
           root=$(realpath -m -- "$PERF_ROOT")
           case "$root" in /tmp|/tmp/*|/run|/run/*|/var/run|/var/run/*) exit 2;; esac
           mkdir -m 700 -- "$PERF_ROOT"
           mkdir -m 700 -- "$PERF_ROOT/bin"
+
+      - name: Probe ordinary unprivileged user namespace support on Jammy
+        id: jammy_userns
+        if: env.EXPECTED_RUNNER_IMAGE == 'ubuntu-22.04'
+        run: |
+          set -euo pipefail
+          [[ $(id -u) != 0 ]]
+          # Read-only capability probe: temporary user/PID/net namespace,
+          # no privileged helper modification, sysctl, host interface or
+          # app launch. Actual native sandboxes remain authoritative.
+          timeout 10s unshare --user --map-root-user --pid --net --fork /bin/true
 
       - name: Checkout exact preview commit
         id: preview_checkout
@@ -98,6 +129,10 @@ jobs:
             xvfb xauth dbus-x11 openbox wmctrl xdotool x11-apps imagemagick \
             gir1.2-gtk-3.0 gir1.2-atspi-2.0 at-spi2-core libatk-adaptor \
             python3-gi python3-pil python3-psutil iproute2 util-linux fonts-noto-cjk locales
+          if [[ "$EXPECTED_RUNNER_IMAGE" == ubuntu-22.04 ]]; then
+            # Jammy's ordinary native runtime package names (no t64 transition).
+            sudo apt-get install -y libnss3 libgbm1 libasound2
+          fi
           sudo locale-gen zh_CN.UTF-8
           pkg-config --exists gtk+-3.0 webkit2gtk-4.1
           /usr/bin/python3 -c 'import gi, PIL, psutil; gi.require_version("Atspi", "2.0"); from gi.repository import Atspi'
@@ -172,6 +207,7 @@ jobs:
         env:
           RUNNER_KIND: ${{ runner.environment }}
           RUNNER_GATE: ${{ steps.runner_guard.outcome }}
+          JAMMY_USERNS: ${{ steps.jammy_userns.outcome }}
           PREVIEW_CHECKOUT: ${{ steps.preview_checkout.outcome }}
           LEGACY_CHECKOUT: ${{ steps.legacy_checkout.outcome }}
           REVISIONS: ${{ steps.revisions.outcome }}
@@ -201,6 +237,8 @@ jobs:
               'RUNNER_GATE', 'PREVIEW_CHECKOUT', 'LEGACY_CHECKOUT', 'REVISIONS',
               'NODE_SETUP', 'GO_SETUP', 'PREREQUISITES', 'OFFLINE_TESTS', 'LEGACY_BUILD',
               'BINDINGS', 'FRONTEND', 'PREVIEW_BUILD', 'NATIVE_GATE')}
+          if os.environ['EXPECTED_RUNNER_IMAGE'] == 'ubuntu-22.04':
+              stages['jammy_userns'] = os.environ.get('JAMMY_USERNS', 'skipped')
           # Do not read or upload logs, workspace contents, captures, app data
           # or environment dumps. The harness writes a bounded report with
           # metadata, observed metrics and known diagnostics only.
@@ -249,6 +287,7 @@ jobs:
               report['error'] = 'Native manifest lacks the expected complete paired-run receipt.'
           report['ci'] = {'runner': os.environ['RUNNER_KIND'], 'runnerImage': os.environ.get('ImageOS', ''),
                           'runnerImageVersion': os.environ.get('ImageVersion', ''),
+                          'requestedRunnerImage': os.environ['EXPECTED_RUNNER_IMAGE'],
                           'previewRequestedCommit': os.environ['GITHUB_SHA'],
                           'legacyRequestedCommit': os.environ['BASELINE_COMMIT'], 'gates': stages}
           root.mkdir(mode=0o700, exist_ok=True)
