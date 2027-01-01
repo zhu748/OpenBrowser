@@ -164,7 +164,7 @@ func sharedPathWithin(root, path string) bool {
 // environment variables into browser launch or expand the guard allowlist.
 func fixedSharedShortSelector(value, name string) bool {
 	switch name {
-	case "TestLiveWebsiteAppearance", "TestLiveNativeAbnormalExitRecovery":
+	case "TestLiveWebsiteAppearance", "TestLiveNativeAbnormalExitRecovery", "TestLiveNativeTabs":
 		return value == "^"+name+"$"
 	default:
 		return false

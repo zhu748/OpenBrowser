@@ -417,7 +417,7 @@ func (s *sharedNativeSession) Guard(ctx context.Context) error { return guardSha
 
 func (s *sharedNativeSession) Prepare(ctx context.Context) error { return s.prepareProfiles(ctx, 2) }
 
-// Only the fixed native abnormal-exit test uses the single-profile variant.
+// Only fixed native abnormal-exit and tabs tests use the single-profile variant.
 func (s *sharedNativeSession) prepareProfiles(ctx context.Context, count int) error {
 	if count != 1 && count != 2 {
 		return errSharedWorkspace

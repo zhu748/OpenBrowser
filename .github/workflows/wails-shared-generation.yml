@@ -13,6 +13,7 @@ on:
       - 'desktop/internal/integration/runtime_soak_*'
       - 'desktop/internal/integration/website_appearance_*'
       - 'desktop/internal/integration/abnormal_exit_*'
+      - 'desktop/internal/integration/native_tabs_*'
   workflow_dispatch:
     inputs:
       repeat_cycles:
@@ -249,6 +250,69 @@ jobs:
         with:
           name: openbrowser-native-abnormal-exit-camoucat-linux-x64
           path: ${{ env.RUN_ROOT }}/abnormal-exit-upload/abnormal-exit.json
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Prepare fixed native tabs test dependencies (exclusive short opt-in)
+        if: >-
+          !cancelled() && github.event_name == 'push' && contains(github.event.head_commit.message, '[verify-native-tabs]') &&
+          !contains(github.event.head_commit.message, '[verify-website-appearance]') &&
+          !contains(github.event.head_commit.message, '[verify-abnormal-exit]') &&
+          !contains(github.event.head_commit.message, '[verify-50-cycles]') &&
+          runner.environment == 'github-hosted' && steps.runner_guard.outcome == 'success' &&
+          steps.checkout.outcome == 'success' && steps.revisions.outcome == 'success' &&
+          steps.go_setup.outcome == 'success' && steps.prerequisites.outcome == 'success' &&
+          steps.test_build.outcome == 'success' && steps.disk_gate.outcome == 'success' &&
+          steps.preparation.outcome == 'success' && steps.runtime.outcome == 'success' &&
+          steps.repeated_runtime.outcome == 'skipped' &&
+          steps.appearance_prerequisites.outcome == 'skipped' && steps.appearance_runtime.outcome == 'skipped' &&
+          steps.appearance_receipt.outcome == 'skipped' && steps.abnormal_exit_runtime.outcome == 'skipped' &&
+          steps.appearance_runtime.outputs.namespaceEntered == '' && steps.appearance_runtime.outputs.namespaceReturned == '' &&
+          steps.appearance_runtime.outputs.namespaceExitCode == '' && steps.appearance_receipt.outputs.cleanupConfirmed == ''
+        id: tabs_prerequisites
+        timeout-minutes: 4
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y xdotool python3-pyatspi at-spi2-core
+          (cd preview/desktop && go test -race -count=1 -run '^TestNativeTabsFixtureContract$' ./internal/integration)
+          PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 preview/desktop/internal/integration/native_tabs_report.py --self-test
+
+      - name: Observe two localhost tabs in one native Camoucat window
+        if: >-
+          !cancelled() && github.event_name == 'push' && contains(github.event.head_commit.message, '[verify-native-tabs]') &&
+          !contains(github.event.head_commit.message, '[verify-website-appearance]') &&
+          !contains(github.event.head_commit.message, '[verify-abnormal-exit]') &&
+          !contains(github.event.head_commit.message, '[verify-50-cycles]') &&
+          runner.environment == 'github-hosted' && steps.runner_guard.outcome == 'success' &&
+          steps.checkout.outcome == 'success' && steps.revisions.outcome == 'success' &&
+          steps.go_setup.outcome == 'success' && steps.prerequisites.outcome == 'success' &&
+          steps.test_build.outcome == 'success' && steps.disk_gate.outcome == 'success' &&
+          steps.preparation.outcome == 'success' && steps.runtime.outcome == 'success' &&
+          steps.repeated_runtime.outcome == 'skipped' &&
+          steps.appearance_prerequisites.outcome == 'skipped' && steps.appearance_runtime.outcome == 'skipped' &&
+          steps.appearance_receipt.outcome == 'skipped' && steps.abnormal_exit_runtime.outcome == 'skipped' &&
+          steps.appearance_runtime.outputs.namespaceEntered == '' && steps.appearance_runtime.outputs.namespaceReturned == '' &&
+          steps.appearance_runtime.outputs.namespaceExitCode == '' && steps.appearance_receipt.outputs.cleanupConfirmed == '' &&
+          steps.tabs_prerequisites.outcome == 'success'
+        id: tabs_runtime
+        timeout-minutes: 7
+        run: |
+          set -euo pipefail
+          timeout --kill-after=15s 6m bash preview/desktop/internal/integration/shared_generation_namespace.sh \
+            "$RUN_ROOT" "$GITHUB_SHA" tabs
+
+      - name: Validate independent native tabs receipt (exclusive opt-in required)
+        if: always() && github.event_name == 'push' && contains(github.event.head_commit.message, '[verify-native-tabs]') && runner.environment == 'github-hosted'
+        env:
+          TABS_OUTCOME: ${{ steps.tabs_runtime.outcome }}
+        run: PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 preview/desktop/internal/integration/native_tabs_report.py
+
+      - name: Upload only sanitized native tabs receipt
+        if: always() && github.event_name == 'push' && contains(github.event.head_commit.message, '[verify-native-tabs]') && runner.environment == 'github-hosted'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: openbrowser-native-tabs-camoucat-linux-x64
+          path: ${{ env.RUN_ROOT }}/tabs-upload/native-tabs.json
           if-no-files-found: warn
           retention-days: 14
 

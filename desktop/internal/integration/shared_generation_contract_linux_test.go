@@ -405,7 +405,7 @@ func TestSharedGenerationReleaseSelectionFailureClassification(t *testing.T) {
 // A short test must be selected by its exact isolated test selector. A
 // wildcard, prefix, another mode, or unset selector grants no short opt-in.
 func TestSharedGenerationFixedShortSelectors(t *testing.T) {
-	for _, name := range []string{"TestLiveWebsiteAppearance", "TestLiveNativeAbnormalExitRecovery"} {
+	for _, name := range []string{"TestLiveWebsiteAppearance", "TestLiveNativeAbnormalExitRecovery", "TestLiveNativeTabs"} {
 		if !fixedSharedShortSelector("^"+name+"$", name) {
 			t.Fatal("exact native selector rejected")
 		}
