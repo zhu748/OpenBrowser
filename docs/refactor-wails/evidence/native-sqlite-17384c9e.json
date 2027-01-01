@@ -1,0 +1,125 @@
+{
+  "schema": "ob-native-group-page-v1",
+  "commit": "17384c9eeea7c8b6ef01caeef1a6d757fefed018",
+  "data": "27 synthetic group metadata records; zero profiles; fresh private preview",
+  "locale": "en",
+  "theme": "light",
+  "viewport": [
+    1448,
+    960
+  ],
+  "network": "No browser downloads, catalog requests, external navigation or backend mocks; OS-level egress not audited.",
+  "steps": {
+    "seed": {
+      "groups": 27,
+      "profiles": 0,
+      "orderedNames": [
+        "Synthetic Project 24",
+        "Synthetic Project 02",
+        "Synthetic Project 04",
+        "Synthetic Project 14",
+        "Synthetic Project 08",
+        "Synthetic Project 01",
+        "Synthetic Project 03",
+        "Synthetic Project 13",
+        "Synthetic Project 17",
+        "Synthetic Project 20",
+        "Synthetic Project 16",
+        "Synthetic Project 25",
+        "Synthetic Project 26",
+        "Synthetic Project 07",
+        "Synthetic Project 09",
+        "Synthetic Project 23",
+        "Synthetic Project 27",
+        "Synthetic Project 22",
+        "Synthetic Project 19",
+        "Synthetic Project 05",
+        "Synthetic Project 18",
+        "Synthetic Project 06",
+        "Synthetic Project 12",
+        "Synthetic Project 10",
+        "Synthetic Project 15",
+        "Synthetic Project 21",
+        "Synthetic Project 11"
+      ],
+      "metadataProof": {
+        "preview-profiles-v1.lock": {
+          "size": 0,
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "preview-profiles-v1.json": {
+          "size": 3298,
+          "sha256": "f4fc634ef5f6fe69d3775b42eba4c3c5b684555de269c3af1304ced48a7d5217"
+        },
+        "browser-data": "empty-directory"
+      }
+    },
+    "precondition": {
+      "storeOpenedOnSyntheticGroups": true,
+      "total": 27,
+      "visibleNames": [
+        "Synthetic Project 24",
+        "Synthetic Project 02",
+        "Synthetic Project 04",
+        "Synthetic Project 14",
+        "Synthetic Project 08",
+        "Synthetic Project 01",
+        "Synthetic Project 03",
+        "Synthetic Project 13",
+        "Synthetic Project 17",
+        "Synthetic Project 20"
+      ]
+    },
+    "sqliteCheck": {
+      "verified": true,
+      "sourceSchema": 2,
+      "targetSchema": 1,
+      "counts": {
+        "Active profiles": 0,
+        "Archived profiles": 0,
+        "Groups": 27,
+        "Retired directory IDs": 0,
+        "Group import batches": 0,
+        "Group import receipt rows": 0,
+        "Profile import receipts": 0
+      },
+      "file": "sqlite-check.png",
+      "sha256": "c1ea4698d201dbf14f326265933a2949f66948ef0028c67b620efb17bff15302",
+      "geometry": {
+        "client": [
+          1448,
+          960
+        ],
+        "contentInClient": [
+          0,
+          0,
+          1448,
+          960
+        ],
+        "gdkScale": 1,
+        "boundsSource": "AT-SPI Document / X11 client drawable"
+      },
+      "action": "owned native check button"
+    },
+    "close": {
+      "exitCode": 0,
+      "normalWindowClose": true
+    },
+    "metadataAfter": {
+      "exactByteHashesUnchanged": true,
+      "browserDataEmpty": true
+    },
+    "workspaceRemoved": true
+  },
+  "errors": [],
+  "cleanupErrors": [],
+  "paginationObserved": false,
+  "paginationMode": "not_requested",
+  "sqliteClickAttempts": 1,
+  "sqliteClickAccepted": true,
+  "sqliteCheck": "verified",
+  "appSha256": "ae802df9591aa4904baffa63d960313711ff3450950cca2318516b617304ddfe",
+  "fixtureSha256": "7191bd2570737db351d2536cc684e513a8be156fb4fc0953c40254202e804cbb",
+  "sourceTree": "bfadc23157866dd48824b6de25cda3a0f118bd8d",
+  "passed": true
+}

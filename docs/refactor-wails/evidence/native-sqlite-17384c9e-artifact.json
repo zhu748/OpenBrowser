@@ -1,0 +1,33 @@
+{
+  "schema": "ob-verified-native-sqlite-only-artifact-receipt-v1",
+  "runId": 53197276107,
+  "jobId": 164736070982,
+  "artifactId": 18424467343,
+  "artifactURL": "https://github.com/zhu748/OpenBrowser/actions/runs/53197276107/artifacts/18424467343",
+  "expiredAt": "2027-01-15T20:47:27Z",
+  "sourceCommit": "17384c9eeea7c8b6ef01caeef1a6d757fefed018",
+  "sourceTree": "bfadc23157866dd48824b6de25cda3a0f118bd8d",
+  "localEquivalentCommit": "d1722a6361111ae4f1dca326ac9b64b3bec2985e",
+  "zipBytes": 177492,
+  "zipSha256": "e85a031ad6f31554d4426e179915f4e57a7dae4a602382d6e51062f6fc8c63fa",
+  "originalReceiptSha256": "acaa644a530c658fa041e1c5df371f748efd424cddde896175ed79e3c515db00",
+  "screenshot": {
+    "file": "sqlite-check.png",
+    "sha256": "c1ea4698d201dbf14f326265933a2949f66948ef0028c67b620efb17bff15302",
+    "dimensions": [
+      1448,
+      960
+    ]
+  },
+  "independentVerification": {
+    "githubArchiveSizeAndHash": true,
+    "exactReceiptSourceCommitAndTree": true,
+    "decodedScreenshotIntegrityAndSHA256": true,
+    "syntheticOpenedStorePrecondition": true,
+    "oneAcceptedNativeClick": true,
+    "sourceAndCandidateSchemaAndAllCountsMatched": true,
+    "normalCloseAndSyntheticSourceUnchanged": true,
+    "paginationNotRepeated": true
+  },
+  "scope": "Actual Ubuntu Wails read-only synthetic 27-group SQLite metadata equivalence observation. No persistent conversion, database activation, browser activity, user content, Windows interaction or full migration was tested."
+}

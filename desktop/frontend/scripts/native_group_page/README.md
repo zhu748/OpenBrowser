@@ -106,3 +106,19 @@ normal window exit and byte-identical synthetic metadata were verified.
 The selector now compares only `Atspi.Role.PUSH_BUTTON` directly under the
 visible named-landmark ancestry, never the locale/version-specific nickname.
 No coordinate click, broadened role set or second attempt.
+
+The strict enum correction was independently verified by the successful
+[17384c9e SQLite-only native run](https://github.com/zhu748/OpenBrowser/actions/runs/53197276107/job/164736070982).
+[Original receipt](../../../../docs/refactor-wails/evidence/native-sqlite-17384c9e.json),
+[independent artifact audit](../../../../docs/refactor-wails/evidence/native-sqlite-17384c9e-artifact.json),
+[artifact 18424467343](https://github.com/zhu748/OpenBrowser/actions/runs/53197276107/artifacts/18424467343):
+177,492-byte ZIP SHA-256 `e85a031ad6f31554d4426e179915f4e57a7dae4a602382d6e51062f6fc8c63fa`,
+owned 1448×960 PNG SHA-256 `c1ea4698d201dbf14f326265933a2949f66948ef0028c67b620efb17bff15302`.
+The original strict scope observed exactly one accepted native click and
+the actual result: source schema 2 / candidate schema 1, 27 groups, 0 active
+profiles, 0 archived profiles, and all four other receipt counts 0. The
+window closed normally (exit 0), original synthetic metadata hashes were
+unchanged, browser-data was empty, and cleanup succeeded. Pagination was
+not requested or repeated. This is one actual Ubuntu read-only observation,
+not full persistent SQLite migration, activation, Windows interaction or
+user-data migration acceptance.
