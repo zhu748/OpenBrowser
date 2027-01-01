@@ -4,11 +4,10 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
-	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"sync"
 )
@@ -22,79 +21,140 @@ const (
 // Store owns a dedicated directory and an exclusive, non-inheritable OS file
 // lock for its lifetime. Close must be called on desktop shutdown.
 type Store struct {
-	mu            sync.Mutex
-	root          *os.Root
-	dir           string
-	lock          *os.File
-	state         snapshot
-	closed        bool
-	replace       func(*Store, string) error
-	syncDirectory func(*os.Root, string) error
-	generations   map[string]*GenerationCandidate
+	mu                       sync.Mutex
+	root, parent, data       *os.Root
+	dir, parentDir, leaf     string
+	rootID, parentID, dataID os.FileInfo
+	activeDirs               map[string]*activeDirectoryIdentity
+	lock                     *os.File
+	state                    snapshot
+	proof                    stateProof
+	closed, invalid          bool
+	replace                  func(*Store, string) error
+	syncDirectory            func(*os.Root, string) error
+	beforePublish            func(*Store, string) error // test-only boundary fault
+	onStateProof             func()                     // test-only verification count
+	generations              map[string]*GenerationCandidate
 }
 
-// Open requires an absolute application-owned, deliberately separate preview
-// directory. Existing unidentified directories are refused, not initialized.
+// Open requires an absolute application-owned dedicated preview directory
+// under an already existing, trusted parent. It never creates unknown parents.
 func Open(dir string) (*Store, error) {
-	if !filepath.IsAbs(dir) {
+	return openWithParentSync(dir, syncDir)
+}
+
+func openWithParentSync(dir string, syncParent func(*os.Root, string) error) (*Store, error) {
+	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || filepath.Dir(dir) == dir {
 		return nil, ErrInvalid
 	}
-	if e := os.MkdirAll(dir, 0700); e != nil {
-		return nil, e
-	}
-	info, e := os.Lstat(dir)
-	if e != nil {
-		return nil, e
-	}
-	if !safeDir(info) {
+	parentDir, leaf := filepath.Dir(dir), filepath.Base(dir)
+	pi, e := os.Lstat(parentDir)
+	if e != nil || !safeDir(pi) {
 		return nil, ErrInvalid
 	}
-	dir, e = filepath.EvalSymlinks(dir)
+	// Canonicalize ancestors once (e.g. the standard macOS /var alias);
+	// the final parent and the store itself must be actual directories.
+	parentDir, e = filepath.EvalSymlinks(parentDir)
 	if e != nil {
 		return nil, e
 	}
-	r, e := os.OpenRoot(dir)
+	dir = filepath.Join(parentDir, leaf)
+	parent, e := os.OpenRoot(parentDir)
 	if e != nil {
 		return nil, e
 	}
-	s := &Store{root: r, dir: dir, replace: replaceState, syncDirectory: syncDir}
-	// Before creating even a lock file, refuse an unidentified nonempty
-	// directory (including a live legacy root entered by mistake).
-	if _, err := r.Lstat(stateName); errors.Is(err, os.ErrNotExist) {
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			_ = r.Close()
-			return nil, err
+	handedOff := false
+	defer func() {
+		if !handedOff {
+			_ = parent.Close()
 		}
-		// An existing lock may belong to a cooperating first-time writer.
-		// Defer any judgment about its pending staging file until locked.
-		var knownLock bool
-		for _, en := range entries {
-			knownLock = knownLock || en.Name() == lockName
-		}
-		if len(entries) > 0 && !knownLock {
-			_ = r.Close()
-			return nil, ErrCorrupt
-		}
-	} else if err != nil {
-		_ = r.Close()
-		return nil, err
+	}()
+	held, e := parent.Stat(".")
+	if e != nil || !safeDir(held) || !os.SameFile(pi, held) {
+		return nil, ErrInvalid
 	}
-	fail := func(e error) (*Store, error) { s.Close(); return nil, e }
-	// Only an absent lock can be created. Never open a nonregular path.
-	if info, e = r.Lstat(lockName); e == nil {
-		if !info.Mode().IsRegular() {
+	visible, e := os.Lstat(parentDir)
+	if e != nil || !safeDir(visible) || !os.SameFile(held, visible) {
+		return nil, ErrInvalid
+	}
+	created := false
+	if e = parent.Mkdir(leaf, 0700); e == nil {
+		created = true
+		if e = syncParent(parent, "."); e != nil {
+			return nil, e
+		}
+	} else if !errors.Is(e, os.ErrExist) {
+		return nil, e
+	}
+	info, e := parent.Lstat(leaf)
+	if e != nil || !safeDir(info) {
+		return nil, ErrInvalid
+	}
+	r, e := parent.OpenRoot(leaf)
+	if e != nil {
+		return nil, e
+	}
+	s := &Store{root: r, parent: parent, dir: dir, parentDir: parentDir, leaf: leaf, rootID: info, parentID: held, replace: replaceState, syncDirectory: syncDir, activeDirs: map[string]*activeDirectoryIdentity{}}
+	handedOff = true
+	fail := func(e error) (*Store, error) { _ = s.Close(); return nil, e }
+	if e = s.verifyRoot(); e != nil {
+		return fail(e)
+	}
+	// Inspect the pinned directory before creating a lock. An already
+	// initialized store with its lock missing is not a fresh store.
+	_, stateErr := r.Lstat(stateName)
+	_, lockErr := r.Lstat(lockName)
+	if stateErr != nil && !errors.Is(stateErr, os.ErrNotExist) {
+		return fail(stateErr)
+	}
+	if lockErr != nil && !errors.Is(lockErr, os.ErrNotExist) {
+		return fail(lockErr)
+	}
+	if errors.Is(lockErr, os.ErrNotExist) {
+		if stateErr == nil {
 			return fail(ErrCorrupt)
 		}
-	} else if !errors.Is(e, os.ErrNotExist) {
-		return fail(e)
+		entries, err := fs.ReadDir(r.FS(), ".")
+		if err != nil {
+			return fail(err)
+		}
+		var knownLock bool
+		if len(entries) != 0 {
+			// A cooperating initializer can create the lock between the
+			// initial Lstat and this read; never create a missing lock for
+			// an existing or otherwise unidentified store.
+			for _, en := range entries {
+				knownLock = knownLock || en.Name() == lockName
+			}
+			if !knownLock {
+				return fail(ErrCorrupt)
+			}
+		}
+		// A prior interrupted first mkdir may have failed its parent flush.
+		if !created {
+			if e = syncParent(parent, "."); e != nil {
+				return fail(e)
+			}
+		}
+		if e = s.verifyRoot(); e != nil {
+			return fail(e)
+		}
+		if knownLock {
+			s.lock, e = openRegular(r, lockName, os.O_RDWR)
+		} else {
+			s.lock, e = r.OpenFile(lockName, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+			if errors.Is(e, os.ErrExist) {
+				s.lock, e = openRegular(r, lockName, os.O_RDWR)
+			}
+		}
+	} else {
+		s.lock, e = openRegular(r, lockName, os.O_RDWR)
 	}
-	s.lock, e = r.OpenFile(lockName, os.O_CREATE|os.O_RDWR, 0600)
 	if e != nil {
 		return fail(e)
 	}
-	if info, e = s.lock.Stat(); e != nil || !info.Mode().IsRegular() {
-		return fail(ErrCorrupt)
+	if e = s.verifyLock(); e != nil {
+		return fail(e)
 	}
 	locked, e := lockExclusive(s.lock)
 	if e != nil {
@@ -103,9 +163,12 @@ func Open(dir string) (*Store, error) {
 	if !locked {
 		return fail(ErrBusy)
 	}
-	state, e := readState(r)
+	if e = s.verifyLock(); e != nil {
+		return fail(e)
+	}
+	body, proof, e := readFileProof(r, stateName, true)
 	if errors.Is(e, os.ErrNotExist) {
-		entries, e := os.ReadDir(dir)
+		entries, e := fs.ReadDir(r.FS(), ".")
 		if e != nil {
 			return fail(e)
 		}
@@ -115,16 +178,25 @@ func Open(dir string) (*Store, error) {
 			}
 		}
 		s.state = emptySnapshot()
-		if e = s.commit(s.state); e != nil {
+		if e = s.commit(s.state, nil); e != nil {
 			return fail(e)
 		}
 	} else if e != nil {
 		return fail(e)
 	} else {
+		state, e := decodeState(body)
+		if e != nil {
+			proof.release()
+			return fail(e)
+		}
 		s.state = state
+		s.proof = proof
+	}
+	if e = s.checkState(); e != nil {
+		return fail(e)
 	}
 	if info, e = r.Lstat(browserData); errors.Is(e, os.ErrNotExist) {
-		// Profiles must not point to newly recreated empty data after loss.
+		// Never recreate data after loss, including a retired directory.
 		if len(s.state.Profiles) > 0 || len(s.state.RetiredDataDirs) > 0 {
 			return fail(ErrCorrupt)
 		}
@@ -134,19 +206,33 @@ func Open(dir string) (*Store, error) {
 		if e = s.syncDirectory(r, "."); e != nil {
 			return fail(e)
 		}
-	} else if e != nil || !safeDir(info) {
+		info, e = r.Lstat(browserData)
+	}
+	if e != nil || !safeDir(info) {
 		return fail(ErrCorrupt)
 	}
+	s.dataID = info
+	s.data, e = r.OpenRoot(browserData)
+	if e != nil {
+		return fail(e)
+	}
+	if e = s.verifyIdentity(); e != nil {
+		return fail(e)
+	}
 	for _, p := range s.state.Profiles {
-		if info, e := r.Lstat(filepath.Join(browserData, p.DataDirID)); e != nil || !safeDir(info) {
-			return fail(ErrCorrupt)
+		i, e := s.rememberActive(p.DataDirID, nil)
+		if e != nil {
+			return fail(e)
 		}
+		s.activeDirs[p.DataDirID] = i
+	}
+	if e = s.checkState(); e != nil {
+		return fail(e)
 	}
 	return s, nil
 }
-
 func safeDir(info os.FileInfo) bool {
-	return info.IsDir() && info.Mode()&os.ModeSymlink == 0 && (runtime.GOOS == "windows" || info.Mode().Perm()&0022 == 0)
+	return info != nil && info.IsDir() && info.Mode()&os.ModeSymlink == 0 && owned(info, false)
 }
 func (s *Store) Close() error {
 	s.mu.Lock()
@@ -159,13 +245,29 @@ func (s *Store) Close() error {
 		c.release()
 	}
 	s.generations = nil
+	for id := range s.activeDirs {
+		s.forgetActive(id)
+	}
+	s.proof.release()
 	var errs []error
 	if s.lock != nil {
 		errs = append(errs, s.lock.Close())
 	}
-	errs = append(errs, s.root.Close())
+	if s.data != nil {
+		errs = append(errs, s.data.Close())
+	}
+	if s.root != nil {
+		errs = append(errs, s.root.Close())
+	}
+	if s.parent != nil {
+		errs = append(errs, s.parent.Close())
+	}
 	return errors.Join(errs...)
 }
+
+// DataRoot is the canonical configured path, not a capability or a proof
+// that it is currently attached. Resolve a revision-specific directory via
+// PrepareDataDir, PrepareDataDirs or CheckDataDirIdentity before using it.
 func (s *Store) DataRoot() string { return filepath.Join(s.dir, browserData) }
 func (s *Store) newID() (string, error) {
 	for i := 0; i < 16; i++ {
@@ -207,8 +309,8 @@ func (s *Store) newID() (string, error) {
 func (s *Store) ListGroups() ([]Group, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed {
-		return nil, ErrClosed
+	if e := s.checkState(); e != nil {
+		return nil, e
 	}
 	ids := slices.Sorted(maps.Keys(s.state.Groups))
 	result := make([]Group, 0, len(ids))
@@ -220,8 +322,8 @@ func (s *Store) ListGroups() ([]Group, error) {
 func (s *Store) GetGroup(id string) (Group, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed {
-		return Group{}, ErrClosed
+	if e := s.checkState(); e != nil {
+		return Group{}, e
 	}
 	g, ok := s.state.Groups[id]
 	if !ok {
@@ -232,8 +334,8 @@ func (s *Store) GetGroup(id string) (Group, error) {
 func (s *Store) CreateGroup(name string) (Group, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed {
-		return Group{}, ErrClosed
+	if e := s.checkState(); e != nil {
+		return Group{}, e
 	}
 	if !validName(name) {
 		return Group{}, ErrInvalid
@@ -248,7 +350,7 @@ func (s *Store) CreateGroup(name string) (Group, error) {
 	g := Group{ID: id, Name: name, Revision: 1}
 	next := s.state.copy()
 	next.Groups[id] = g
-	if err := s.commit(next); err != nil && !errors.Is(err, ErrDurabilityUncertain) {
+	if err := s.commit(next, nil); err != nil && !errors.Is(err, ErrDurabilityUncertain) {
 		return Group{}, err
 	} else {
 		return g, err
@@ -257,8 +359,8 @@ func (s *Store) CreateGroup(name string) (Group, error) {
 func (s *Store) UpdateGroup(id string, expected Revision, name string) (Group, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed {
-		return Group{}, ErrClosed
+	if e := s.checkState(); e != nil {
+		return Group{}, e
 	}
 	g, ok := s.state.Groups[id]
 	if !ok {
@@ -277,7 +379,7 @@ func (s *Store) UpdateGroup(id string, expected Revision, name string) (Group, e
 	g.Revision++
 	next := s.state.copy()
 	next.Groups[id] = g
-	if err := s.commit(next); err != nil && !errors.Is(err, ErrDurabilityUncertain) {
+	if err := s.commit(next, nil); err != nil && !errors.Is(err, ErrDurabilityUncertain) {
 		return Group{}, err
 	} else {
 		return g, err
@@ -286,8 +388,8 @@ func (s *Store) UpdateGroup(id string, expected Revision, name string) (Group, e
 func (s *Store) DeleteGroup(id string, expected Revision) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed {
-		return ErrClosed
+	if e := s.checkState(); e != nil {
+		return e
 	}
 	g, ok := s.state.Groups[id]
 	if !ok {
@@ -303,13 +405,13 @@ func (s *Store) DeleteGroup(id string, expected Revision) error {
 	}
 	next := s.state.copy()
 	delete(next.Groups, id)
-	return s.commit(next)
+	return s.commit(next, nil)
 }
 func (s *Store) ListProfiles() ([]Profile, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed {
-		return nil, ErrClosed
+	if e := s.checkState(); e != nil {
+		return nil, e
 	}
 	ids := slices.Sorted(maps.Keys(s.state.Profiles))
 	result := make([]Profile, 0, len(ids))
@@ -321,8 +423,8 @@ func (s *Store) ListProfiles() ([]Profile, error) {
 func (s *Store) GetProfile(id string) (Profile, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed {
-		return Profile{}, ErrClosed
+	if e := s.checkState(); e != nil {
+		return Profile{}, e
 	}
 	p, ok := s.state.Profiles[id]
 	if !ok {
@@ -344,8 +446,8 @@ func (s *Store) validateDraft(d ProfileDraft) error {
 func (s *Store) CreateProfile(d ProfileDraft) (Profile, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed {
-		return Profile{}, ErrClosed
+	if e := s.checkState(); e != nil {
+		return Profile{}, e
 	}
 	if e := s.validateDraft(d); e != nil {
 		return Profile{}, e
@@ -353,14 +455,12 @@ func (s *Store) CreateProfile(d ProfileDraft) (Profile, error) {
 	if len(s.state.Profiles)+len(s.state.RetiredDataDirs) >= maxRows {
 		return Profile{}, ErrCapacity
 	}
-	if info, err := s.root.Lstat(browserData); err != nil || !safeDir(info) {
-		return Profile{}, ErrCorrupt
-	}
 	id, e := s.newID()
 	if e != nil {
 		return Profile{}, e
 	}
-	var dataID, rel string
+	var dataID string
+	var reserved bool
 	for attempts := 0; attempts < 16; attempts++ {
 		dataID, e = s.newID()
 		if e != nil {
@@ -369,38 +469,64 @@ func (s *Store) CreateProfile(d ProfileDraft) (Profile, error) {
 		if dataID == id {
 			continue
 		}
-		rel = filepath.Join(browserData, dataID)
-		e = s.root.Mkdir(rel, 0700)
+		e = s.data.Mkdir(dataID, 0700)
 		if errors.Is(e, os.ErrExist) {
 			continue
 		}
 		if e != nil {
 			return Profile{}, e
 		}
+		reserved = true
 		break
 	}
-	if e != nil || dataID == id {
+	if !reserved {
 		return Profile{}, errors.New("unable to reserve isolated preview data directory")
 	}
-	if e = s.syncDirectory(s.root, browserData); e != nil {
+	info, e := s.visibleDataDirectory(dataID, nil, true)
+	if e != nil {
 		return Profile{}, e
 	}
+	pinned, e := s.data.Open(dataID)
+	if e != nil {
+		return Profile{}, e
+	}
+	defer pinned.Close()
+	st, e := pinned.Stat()
+	if e != nil || !privateCandidateDir(st) || !os.SameFile(info, st) {
+		return Profile{}, ErrCorrupt
+	}
+	if e = s.syncDirectory(s.data, "."); e != nil {
+		return Profile{}, e
+	}
+	active, e := s.rememberActive(dataID, info)
+	if e != nil {
+		return Profile{}, e
+	}
+	adopted := false
+	defer func() {
+		if !adopted {
+			active.release()
+		}
+	}()
 	p := Profile{ID: id, ProfileDraft: d, DataDirID: dataID, Revision: 1}
 	next := s.state.copy()
 	next.Profiles[id] = p
 	// An unpublished failure may leave a private empty directory. Never reuse
 	// or delete it speculatively; a later allocation uses exclusive mkdir.
-	if err := s.commit(next); err != nil && !errors.Is(err, ErrDurabilityUncertain) {
+	validate := func() error { _, e := s.visibleDataDirectory(dataID, info, true); return e }
+	if err := s.commit(next, validate); err != nil && !errors.Is(err, ErrDurabilityUncertain) {
 		return Profile{}, err
 	} else {
+		s.activeDirs[dataID] = active
+		adopted = true
 		return p, err
 	}
 }
 func (s *Store) UpdateProfile(id string, expected Revision, d ProfileDraft) (Profile, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed {
-		return Profile{}, ErrClosed
+	if e := s.checkState(); e != nil {
+		return Profile{}, e
 	}
 	p, ok := s.state.Profiles[id]
 	if !ok {
@@ -425,7 +551,7 @@ func (s *Store) UpdateProfile(id string, expected Revision, d ProfileDraft) (Pro
 	p.Revision++
 	next := s.state.copy()
 	next.Profiles[id] = p
-	if err := s.commit(next); err != nil && !errors.Is(err, ErrDurabilityUncertain) {
+	if err := s.commit(next, nil); err != nil && !errors.Is(err, ErrDurabilityUncertain) {
 		return Profile{}, err
 	} else {
 		return p, err
@@ -437,8 +563,8 @@ func (s *Store) UpdateProfile(id string, expected Revision, d ProfileDraft) (Pro
 func (s *Store) DeleteProfile(id string, expected Revision) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed {
-		return ErrClosed
+	if e := s.checkState(); e != nil {
+		return e
 	}
 	p, ok := s.state.Profiles[id]
 	if !ok {
@@ -450,7 +576,11 @@ func (s *Store) DeleteProfile(id string, expected Revision) error {
 	next := s.state.copy()
 	delete(next.Profiles, id)
 	next.RetiredDataDirs[p.DataDirID] = true
-	return s.commit(next)
+	e := s.commit(next, nil)
+	if e == nil || errors.Is(e, ErrDurabilityUncertain) {
+		s.forgetActive(p.DataDirID)
+	}
+	return e
 }
 
 // PrepareDataDir resolves only the persisted, revision-checked data ID. It
@@ -459,9 +589,19 @@ func (s *Store) DeleteProfile(id string, expected Revision) error {
 func (s *Store) PrepareDataDir(id string, expected Revision) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed {
-		return "", ErrClosed
+	if e := s.checkState(); e != nil {
+		return "", e
 	}
+	dir, e := s.prepareDataDir(id, expected)
+	if e != nil {
+		return "", e
+	}
+	if e = s.checkState(); e != nil {
+		return "", e
+	}
+	return dir, nil
+}
+func (s *Store) prepareDataDir(id string, expected Revision) (string, error) {
 	p, ok := s.state.Profiles[id]
 	if !ok {
 		return "", ErrNotFound
@@ -469,11 +609,56 @@ func (s *Store) PrepareDataDir(id string, expected Revision) (string, error) {
 	if p.Revision != expected {
 		return "", ErrStale
 	}
-	for _, name := range []string{browserData, filepath.Join(browserData, p.DataDirID)} {
-		info, e := s.root.Lstat(name)
-		if e != nil || !safeDir(info) {
-			return "", fmt.Errorf("%w: browser data directory missing or invalid", ErrCorrupt)
-		}
+	if _, e := s.checkActive(p.DataDirID); e != nil {
+		return "", e
 	}
 	return filepath.Join(s.DataRoot(), p.DataDirID), nil
+}
+
+// PrepareDataDirs resolves a bounded batch against one verified metadata
+// snapshot for recovery inventory. A missing key means that record's revision
+// or directory could not be verified; callers must treat it as unknown.
+// This is a trusted backend-only API, never a renderer path binding.
+func (s *Store) PrepareDataDirs(profiles []Profile) (map[string]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(profiles) > maxRows {
+		return nil, ErrCapacity
+	}
+	if e := s.checkState(); e != nil {
+		return nil, e
+	}
+	out := make(map[string]string, len(profiles))
+	for _, p := range profiles {
+		if dir, e := s.prepareDataDir(p.ID, p.Revision); e == nil {
+			out[p.ID] = dir
+		}
+	}
+	if e := s.checkState(); e != nil {
+		return nil, e
+	}
+	return out, nil
+}
+
+// CheckDataDirIdentity proves that a backend-held source directory is still
+// the current visible, revision-specific managed data directory. It is not
+// proof of process lease ownership; callers must hold that independently.
+func (s *Store) CheckDataDirIdentity(id string, expected Revision, held *os.Root) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e := s.checkState(); e != nil {
+		return e
+	}
+	if _, e := s.prepareDataDir(id, expected); e != nil {
+		return e
+	}
+	if held == nil {
+		return ErrCorrupt
+	}
+	info, e := held.Stat(".")
+	p := s.state.Profiles[id]
+	if e != nil || !safeDir(info) || !os.SameFile(s.activeDirs[p.DataDirID].info, info) {
+		return ErrCorrupt
+	}
+	return s.checkState()
 }

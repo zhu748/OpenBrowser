@@ -2,6 +2,7 @@ package profiledb
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,27 +14,59 @@ import (
 
 const maxStateSize = 32 << 20
 
-func readState(r *os.Root) (snapshot, error) {
-	info, e := r.Lstat(stateName)
+// A state proof holds the actual file open to prevent identity reuse and
+// records exact bytes, not merely the cached snapshot's revision numbers.
+type stateProof struct {
+	info   os.FileInfo
+	digest [32]byte
+	file   *os.File
+}
+
+func (p *stateProof) release() {
+	if p.file != nil {
+		_ = p.file.Close()
+	}
+	*p = stateProof{}
+}
+func (p stateProof) matches(other stateProof) bool {
+	return p.info != nil && other.info != nil && os.SameFile(p.info, other.info) && p.digest == other.digest
+}
+func readFileProof(r *os.Root, name string, retainBody bool) ([]byte, stateProof, error) {
+	f, e := openRegular(r, name, os.O_RDONLY)
 	if e != nil {
-		return snapshot{}, e
+		return nil, stateProof{}, e
 	}
-	if !info.Mode().IsRegular() || info.Size() > maxStateSize {
-		return snapshot{}, ErrCorrupt
+	fail := func(e error) ([]byte, stateProof, error) { _ = f.Close(); return nil, stateProof{}, e }
+	before, e := f.Stat()
+	if e != nil || !privateRegular(before) || before.Size() < 0 || before.Size() > maxStateSize {
+		return fail(ErrCorrupt)
 	}
-	f, e := r.Open(stateName)
+	var body []byte
+	var n int64
+	var digest [32]byte
+	if retainBody {
+		body, e = io.ReadAll(io.LimitReader(f, maxStateSize+1))
+		n = int64(len(body))
+		digest = sha256.Sum256(body)
+	} else {
+		h := sha256.New()
+		n, e = io.Copy(h, io.LimitReader(f, maxStateSize+1))
+		copy(digest[:], h.Sum(nil))
+	}
 	if e != nil {
-		return snapshot{}, e
+		return fail(e)
 	}
-	defer f.Close()
-	actual, e := f.Stat()
-	if e != nil || !actual.Mode().IsRegular() || !os.SameFile(info, actual) {
-		return snapshot{}, ErrCorrupt
+	after, e := f.Stat()
+	if e != nil || !privateRegular(after) || !os.SameFile(before, after) || before.Size() != n || after.Size() != before.Size() || !before.ModTime().Equal(after.ModTime()) || !singleLink(f, after) {
+		return fail(ErrCorrupt)
 	}
-	body, e := io.ReadAll(io.LimitReader(f, maxStateSize+1))
-	if e != nil {
-		return snapshot{}, e
+	visible, e := r.Lstat(name)
+	if e != nil || !privateRegular(visible) || !os.SameFile(after, visible) || visible.Size() != after.Size() || !visible.ModTime().Equal(after.ModTime()) {
+		return fail(ErrCorrupt)
 	}
+	return body, stateProof{info: after, digest: digest, file: f}, nil
+}
+func decodeState(body []byte) (snapshot, error) {
 	if len(body) > maxStateSize || !utf8.Valid(body) || !uniqueJSONKeys(body) {
 		return snapshot{}, ErrCorrupt
 	}
@@ -49,10 +82,43 @@ func readState(r *os.Root) (snapshot, error) {
 	if !s.validate() {
 		return snapshot{}, ErrCorrupt
 	}
-	if _, e = d.Token(); e != io.EOF {
+	if _, e := d.Token(); e != io.EOF {
 		return snapshot{}, ErrCorrupt
 	}
 	return s, nil
+}
+
+// State freshness is exact and bounded. Reads compare authoritative bytes to
+// the proof retained by the still-held lifetime lock; an intervening local
+// replacement is never silently adopted as this Store's state.
+func (s *Store) checkState() error {
+	if e := s.verifyIdentity(); e != nil {
+		return e
+	}
+	if s.onStateProof != nil {
+		s.onStateProof()
+	}
+	_, actual, e := readFileProof(s.root, stateName, false)
+	defer actual.release()
+	if s.proof.file == nil {
+		if !errors.Is(e, os.ErrNotExist) {
+			return ErrCorrupt
+		}
+	} else if e != nil || !s.proof.matches(actual) {
+		return ErrCorrupt
+	}
+	if e = s.verifyIdentity(); e != nil {
+		return e
+	}
+	return nil
+}
+func (s *Store) verifyStage(name string, prior stateProof) error {
+	_, actual, e := readFileProof(s.root, name, false)
+	defer actual.release()
+	if e != nil || !prior.matches(actual) {
+		return ErrCorrupt
+	}
+	return nil
 }
 
 // Reject duplicate object keys before Go's JSON decoder can silently
@@ -108,12 +174,17 @@ func uniqueJSONKeys(body []byte) bool {
 	return e == io.EOF
 }
 
-// commit validates and writes one consistent snapshot; failed replacement
-// never exposes candidate state. Post-publication fsync uncertainty is reported
-// explicitly, with the authoritative published state visible to callers.
-func (s *Store) commit(next snapshot) error {
+// commit validates and writes one consistent snapshot. The optional trusted
+// validator checks any data directory identity used by the new pointer.
+// Every replacement is bound to the exact prior state and exact synced
+// stage. A successful rename whose visible result cannot be proven is
+// distinct from confirmed publication with an uncertain directory flush.
+func (s *Store) commit(next snapshot, validate func() error) error {
 	if !next.validate() {
 		return ErrInvalid
+	}
+	if e := s.checkState(); e != nil {
+		return e
 	}
 	body, e := json.Marshal(next)
 	if e != nil {
@@ -131,7 +202,11 @@ func (s *Store) commit(next snapshot) error {
 	if e != nil {
 		return e
 	}
-	defer s.root.Remove(stage)
+	initial, e := f.Stat()
+	if e != nil || !privateRegular(initial) || !singleLink(f, initial) {
+		_ = f.Close()
+		return ErrCorrupt
+	}
 	n, writeErr := f.Write(body)
 	if writeErr == nil && n != len(body) {
 		writeErr = io.ErrShortWrite
@@ -140,15 +215,83 @@ func (s *Store) commit(next snapshot) error {
 	if writeErr == nil {
 		syncErr = f.Sync()
 	}
-	if e = errors.Join(writeErr, syncErr, f.Close()); e != nil {
+	// In the rare incomplete-write case preserve the private staging file;
+	// it is not authoritative and must never be replayed.
+	if e = errors.Join(writeErr, syncErr); e != nil {
+		_ = f.Close()
 		return e
+	}
+	_, stageProof, e := readFileProof(s.root, stage, false)
+	if e = errors.Join(e, f.Close()); e != nil {
+		stageProof.release()
+		return e
+	}
+	if !os.SameFile(initial, stageProof.info) || stageProof.digest != sha256.Sum256(body) {
+		stageProof.release()
+		return ErrCorrupt
+	}
+	published := false
+	defer func() {
+		if !published {
+			// Never remove a file merely because it has the staging name.
+			// Preserve it if its identity/content or the prior state changed.
+			if s.checkState() == nil && s.verifyStage(stage, stageProof) == nil && s.verifyIdentity() == nil {
+				_ = s.root.Remove(stage)
+			}
+			stageProof.release()
+		}
+	}()
+	if s.beforePublish != nil {
+		if e = s.beforePublish(s, stage); e != nil {
+			return e
+		}
+	}
+	if e = s.checkState(); e != nil {
+		return e
+	}
+	if e = s.verifyStage(stage, stageProof); e != nil {
+		return e
+	}
+	if validate != nil {
+		if e = validate(); e != nil {
+			return e
+		}
+	}
+	// Verify again immediately before the native root-relative rename.
+	if e = s.checkState(); e != nil {
+		return e
+	}
+	if e = s.verifyStage(stage, stageProof); e != nil {
+		return e
+	}
+	if e = s.verifyIdentity(); e != nil {
+		return e
+	}
+	if validate != nil {
+		if e = validate(); e != nil {
+			return e
+		}
 	}
 	if e = s.replace(s, stage); e != nil {
 		return e
 	}
+	published = true
+	s.proof.release()
+	s.proof = stageProof
 	s.state = next
-	if e = s.syncDirectory(s.root, "."); e != nil {
-		return fmt.Errorf("%w: %v", ErrDurabilityUncertain, e)
+	syncErr = s.syncDirectory(s.root, ".")
+	if e = s.checkState(); e != nil {
+		s.invalid = true
+		return fmt.Errorf("%w: %v", ErrPublicationUnconfirmed, e)
+	}
+	if validate != nil {
+		if e = validate(); e != nil {
+			s.invalid = true
+			return fmt.Errorf("%w: %v", ErrPublicationUnconfirmed, e)
+		}
+	}
+	if syncErr != nil {
+		return fmt.Errorf("%w: %v", ErrDurabilityUncertain, syncErr)
 	}
 	return nil
 }

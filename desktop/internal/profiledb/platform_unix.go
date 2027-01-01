@@ -29,3 +29,21 @@ func syncDir(r *os.Root, name string) error {
 	defer f.Close()
 	return f.Sync()
 }
+
+func owned(i os.FileInfo, private bool) bool {
+	st, ok := i.Sys().(*syscall.Stat_t)
+	if !ok || st.Uid != uint32(os.Geteuid()) {
+		return false
+	}
+	if private {
+		return i.Mode().Perm()&0077 == 0
+	}
+	return i.Mode().Perm()&0022 == 0
+}
+func regularOpen(r *os.Root, name string, flags int) (*os.File, error) {
+	return r.OpenFile(name, flags|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+}
+func singleLink(_ *os.File, i os.FileInfo) bool {
+	st, ok := i.Sys().(*syscall.Stat_t)
+	return ok && st.Nlink == 1
+}

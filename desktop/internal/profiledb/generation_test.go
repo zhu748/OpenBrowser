@@ -289,7 +289,7 @@ func TestGenerationPostPublicationUncertainty(t *testing.T) {
 	s, root, p, c := prepared(t)
 	realSync := s.syncDirectory
 	s.syncDirectory = func(r *os.Root, name string) error {
-		if name == "." {
+		if r == s.root && name == "." {
 			return errors.New("injected metadata sync failure")
 		}
 		return realSync(r, name)

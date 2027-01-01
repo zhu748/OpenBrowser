@@ -22,24 +22,25 @@ const (
 )
 
 var (
-	ErrClosed              = errors.New("preview profile store closed")
-	ErrBusy                = errors.New("preview profile store already open")
-	ErrNotFound            = errors.New("preview record not found")
-	ErrStale               = errors.New("preview record revision is stale")
-	ErrInvalid             = errors.New("invalid preview record")
-	ErrGroupInUse          = errors.New("group still has profiles")
-	ErrFamilyChange        = errors.New("create a new profile for a different browser family")
-	ErrGenerationRequired  = errors.New("kernel pin changes require a verified copy-on-write data generation")
-	ErrGenerationUnchanged = errors.New("selected kernel generation is already pinned")
-	ErrCandidatePending    = errors.New("a data generation candidate is already pending for this profile")
-	ErrCandidateInvalid    = errors.New("invalid, stale or consumed data generation candidate")
-	ErrCandidateValidation = errors.New("data generation candidate validation failed")
-	ErrCorrupt             = errors.New("preview store unavailable; original files were preserved")
-	ErrDurabilityUncertain = errors.New("change published; disk durability could not be confirmed")
-	ErrCapacity            = errors.New("preview store capacity reached")
-	idPattern              = regexp.MustCompile(`^[0-9a-f]{32}$`)
-	versionPattern         = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._+-]{0,119}$`)
-	kernelDigestPattern    = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	ErrClosed                 = errors.New("preview profile store closed")
+	ErrBusy                   = errors.New("preview profile store already open")
+	ErrNotFound               = errors.New("preview record not found")
+	ErrStale                  = errors.New("preview record revision is stale")
+	ErrInvalid                = errors.New("invalid preview record")
+	ErrGroupInUse             = errors.New("group still has profiles")
+	ErrFamilyChange           = errors.New("create a new profile for a different browser family")
+	ErrGenerationRequired     = errors.New("kernel pin changes require a verified copy-on-write data generation")
+	ErrGenerationUnchanged    = errors.New("selected kernel generation is already pinned")
+	ErrCandidatePending       = errors.New("a data generation candidate is already pending for this profile")
+	ErrCandidateInvalid       = errors.New("invalid, stale or consumed data generation candidate")
+	ErrCandidateValidation    = errors.New("data generation candidate validation failed")
+	ErrCorrupt                = errors.New("preview store unavailable; original files were preserved")
+	ErrDurabilityUncertain    = errors.New("change published; disk durability could not be confirmed")
+	ErrPublicationUnconfirmed = errors.New("preview state publication could not be confirmed; reconcile before retrying")
+	ErrCapacity               = errors.New("preview store capacity reached")
+	idPattern                 = regexp.MustCompile(`^[0-9a-f]{32}$`)
+	versionPattern            = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._+-]{0,119}$`)
+	kernelDigestPattern       = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
 type Revision = uint64
@@ -68,6 +69,9 @@ type Profile struct {
 	ProfileDraft
 	DataDirID string   `json:"dataDirId"`
 	Revision  Revision `json:"revision"`
+	// Favorite is local display metadata, never a browser setting or pin.
+	// Omission in existing schema-2 snapshots means false.
+	Favorite bool `json:"favorite,omitempty"`
 }
 
 type snapshot struct {

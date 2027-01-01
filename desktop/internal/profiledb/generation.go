@@ -4,7 +4,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"runtime"
 )
 
 // GenerationCandidate is a single-use, process-local capability that only a
@@ -35,8 +34,8 @@ func (c *GenerationCandidate) TargetPin() KernelPin     { return c.target }
 func (s *Store) PrepareGeneration(id string, expected Revision, target KernelPin) (*GenerationCandidate, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed {
-		return nil, ErrClosed
+	if e := s.checkState(); e != nil {
+		return nil, e
 	}
 	p, ok := s.state.Profiles[id]
 	if !ok {
@@ -63,36 +62,33 @@ func (s *Store) PrepareGeneration(id string, expected Revision, target KernelPin
 	if len(s.state.Profiles)+len(s.state.RetiredDataDirs) >= maxRows {
 		return nil, ErrCapacity
 	}
-	rootInfo, e := s.root.Lstat(browserData)
-	if e != nil || !safeDir(rootInfo) {
-		return nil, ErrCorrupt
+	rootInfo := s.dataID
+	source, e := s.checkActive(p.DataDirID)
+	if e != nil {
+		return nil, e
 	}
-	srcRel := filepath.Join(browserData, p.DataDirID)
-	source, e := s.root.Lstat(srcRel)
-	if e != nil || !safeDir(source) {
-		return nil, ErrCorrupt
-	}
-	var dataID, rel string
+	var dataID string
+	var reserved bool
 	for attempt := 0; attempt < 16; attempt++ {
 		dataID, e = s.newID()
 		if e != nil {
 			return nil, e
 		}
-		rel = filepath.Join(browserData, dataID)
-		e = s.root.Mkdir(rel, 0700)
+		e = s.data.Mkdir(dataID, 0700)
 		if errors.Is(e, os.ErrExist) {
 			continue
 		}
 		if e != nil {
 			return nil, e
 		}
+		reserved = true
 		break
 	}
-	if e != nil || dataID == "" {
+	if !reserved {
 		return nil, ErrCandidateInvalid
 	}
-	info, e := s.root.Lstat(rel)
-	if e != nil || !privateCandidateDir(info) {
+	info, e := s.visibleDataDirectory(dataID, nil, true)
+	if e != nil {
 		return nil, ErrCandidateInvalid
 	}
 	c := &GenerationCandidate{source: p, target: target, dataDirID: dataID, sourceDir: filepath.Join(s.DataRoot(), p.DataDirID), dir: filepath.Join(s.DataRoot(), dataID), rootIdentity: rootInfo, sourceIdentity: source, candidateIdentity: info}
@@ -103,9 +99,9 @@ func (s *Store) PrepareGeneration(id string, expected Revision, target KernelPin
 		name string
 		old  os.FileInfo
 	}{
-		{browserData, rootInfo}, {srcRel, source}, {rel, info},
+		{".", rootInfo}, {p.DataDirID, source}, {dataID, info},
 	} {
-		f, e := s.root.Open(item.name)
+		f, e := s.data.Open(item.name)
 		if e != nil {
 			c.release()
 			return nil, ErrCandidateInvalid
@@ -121,9 +117,17 @@ func (s *Store) PrepareGeneration(id string, expected Revision, target KernelPin
 		c.release()
 		return nil, ErrCandidateInvalid
 	}
-	if e = s.syncDirectory(s.root, browserData); e != nil {
+	if e = s.syncDirectory(s.data, "."); e != nil {
 		c.release()
 		return nil, e
+	}
+	if e = s.checkState(); e != nil {
+		c.release()
+		return nil, e
+	}
+	if !s.candidateDirectoriesMatch(c) {
+		c.release()
+		return nil, ErrCandidateInvalid
 	}
 	if s.generations == nil {
 		s.generations = make(map[string]*GenerationCandidate)
@@ -133,25 +137,31 @@ func (s *Store) PrepareGeneration(id string, expected Revision, target KernelPin
 }
 
 func privateCandidateDir(info os.FileInfo) bool {
-	return safeDir(info) && (runtime.GOOS == "windows" || info.Mode().Perm()&0077 == 0)
+	return safeDir(info) && owned(info, true)
 }
 func (s *Store) candidateDirectoriesMatch(c *GenerationCandidate) bool {
-	if !idPattern.MatchString(c.source.DataDirID) || !idPattern.MatchString(c.dataDirID) || c.source.DataDirID == c.dataDirID ||
-		c.sourceDir != filepath.Join(s.DataRoot(), c.source.DataDirID) || c.dir != filepath.Join(s.DataRoot(), c.dataDirID) {
+	if c == nil || s.verifyIdentity() != nil || !idPattern.MatchString(c.source.DataDirID) || !idPattern.MatchString(c.dataDirID) || c.source.DataDirID == c.dataDirID ||
+		c.sourceDir != filepath.Join(s.DataRoot(), c.source.DataDirID) || c.dir != filepath.Join(s.DataRoot(), c.dataDirID) || s.dataID == nil || c.rootIdentity == nil || !os.SameFile(s.dataID, c.rootIdentity) {
 		return false
 	}
-	for _, check := range []struct {
-		name     string
+	if len(c.pinned) != 3 {
+		return false
+	}
+	for n, check := range []struct {
+		id       string
 		identity os.FileInfo
 		private  bool
 	}{
-		{browserData, c.rootIdentity, false},
-		{filepath.Join(browserData, c.source.DataDirID), c.sourceIdentity, false},
-		{filepath.Join(browserData, c.dataDirID), c.candidateIdentity, true},
+		{".", c.rootIdentity, false}, {c.source.DataDirID, c.sourceIdentity, false}, {c.dataDirID, c.candidateIdentity, true},
 	} {
-		info, e := s.root.Lstat(check.name)
-		if e != nil || !safeDir(info) || check.identity == nil || !os.SameFile(check.identity, info) || (check.private && !privateCandidateDir(info)) {
+		st, e := c.pinned[n].Stat()
+		if e != nil || !safeDir(st) || check.identity == nil || !os.SameFile(st, check.identity) || (check.private && !privateCandidateDir(st)) {
 			return false
+		}
+		if check.id != "." {
+			if _, e = s.visibleDataDirectory(check.id, check.identity, check.private); e != nil {
+				return false
+			}
 		}
 	}
 	return true
@@ -200,6 +210,9 @@ func (s *Store) CommitGeneration(c *GenerationCandidate, validate func(dir strin
 	}
 	delete(s.generations, c.source.ID)
 	defer c.release()
+	if e := s.checkState(); e != nil {
+		return Profile{}, e
+	}
 	p, ok := s.state.Profiles[c.source.ID]
 	if !ok {
 		return Profile{}, ErrNotFound
@@ -239,10 +252,13 @@ func (s *Store) CommitGeneration(c *GenerationCandidate, validate func(dir strin
 	if !s.candidateDirectoriesMatch(c) {
 		return Profile{}, ErrCandidateInvalid
 	}
-	if e := s.syncDirectory(s.root, filepath.Join(browserData, c.dataDirID)); e != nil {
+	if e := s.checkState(); e != nil {
 		return Profile{}, e
 	}
-	if e := s.syncDirectory(s.root, browserData); e != nil {
+	if e := s.syncDirectory(s.data, c.dataDirID); e != nil {
+		return Profile{}, e
+	}
+	if e := s.syncDirectory(s.data, "."); e != nil {
 		return Profile{}, e
 	}
 	if !s.candidateDirectoriesMatch(c) {
@@ -255,9 +271,61 @@ func (s *Store) CommitGeneration(c *GenerationCandidate, validate func(dir strin
 	next := s.state.copy()
 	next.Profiles[p.ID] = p
 	next.RetiredDataDirs[c.source.DataDirID] = true
-	if e := s.commit(next); e != nil && !errors.Is(e, ErrDurabilityUncertain) {
+	active, e := s.rememberActive(c.dataDirID, c.candidateIdentity)
+	if e != nil {
+		return Profile{}, e
+	}
+	adopted := false
+	defer func() {
+		if !adopted {
+			active.release()
+		}
+	}()
+	identityCheck := func() error {
+		if !s.candidateDirectoriesMatch(c) {
+			return ErrCandidateInvalid
+		}
+		return nil
+	}
+	if e := s.commit(next, identityCheck); e != nil && !errors.Is(e, ErrDurabilityUncertain) {
 		return Profile{}, e
 	} else {
+		s.forgetActive(c.source.DataDirID)
+		s.activeDirs[c.dataDirID] = active
+		adopted = true
 		return p, e
 	}
+}
+
+// CheckGenerationDirectory lets trusted backup orchestration prove its opened
+// destination is exactly the current, reserved, unpublished candidate before
+// and after copying. It must not be called from CommitGeneration's validator,
+// which already holds the Store mutex. The stopped-data lease is separate.
+func (s *Store) CheckGenerationDirectory(c *GenerationCandidate, held *os.Root) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e := s.checkState(); e != nil {
+		return e
+	}
+	if c == nil || s.generations[c.source.ID] != c || held == nil {
+		return ErrCandidateInvalid
+	}
+	p, ok := s.state.Profiles[c.source.ID]
+	if !ok {
+		return ErrNotFound
+	}
+	if e := checkRevision(p.Revision, c.source.Revision); e != nil {
+		return e
+	}
+	if p != c.source || !s.candidateDirectoriesMatch(c) {
+		return ErrCandidateInvalid
+	}
+	actual, e := held.Stat(".")
+	if e != nil || !privateCandidateDir(actual) || !os.SameFile(actual, c.candidateIdentity) {
+		return ErrCandidateInvalid
+	}
+	if !s.candidateDirectoriesMatch(c) {
+		return ErrCandidateInvalid
+	}
+	return s.checkState()
 }
