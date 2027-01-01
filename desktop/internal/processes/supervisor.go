@@ -1,0 +1,405 @@
+// Package processes owns local browser processes launched by the Go desktop
+// host. This is a backend-only interface: adapters resolve trusted executable
+// and profile paths, not the renderer. No shell or arbitrary flags are exposed.
+package processes
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+type Family string
+
+const (
+	Chromium Family = "chromium"
+	Firefox  Family = "firefox"
+)
+
+var (
+	ErrClosed  = errors.New("process supervisor is shutting down")
+	ErrBusy    = errors.New("profile or data directory already in use")
+	ErrUnknown = errors.New("profile has no known process")
+)
+
+type LaunchSpec struct {
+	ProfileID  string
+	Family     Family
+	Executable string
+	DataDir    string
+}
+
+type State string
+
+const (
+	Running  State = "running"
+	Stopping State = "stopping"
+	Exited   State = "exited"
+	Failed   State = "failed"
+)
+
+type Status struct {
+	ProfileID string    `json:"profileId"`
+	Family    Family    `json:"family"`
+	State     State     `json:"state"`
+	PID       int       `json:"pid"`
+	StartedAt time.Time `json:"startedAt"`
+	EndedAt   time.Time `json:"endedAt,omitzero"`
+	// ExitCode is meaningful only in a terminal state; -1 denotes a signal or an unknown exit code.
+	ExitCode int    `json:"exitCode"`
+	Detail   string `json:"detail,omitempty"`
+}
+
+type Event struct {
+	Sequence uint64 `json:"sequence"`
+	Status   Status `json:"status"`
+}
+
+type run struct {
+	status    Status
+	process   *child
+	lock      *os.File
+	done      chan struct{}
+	stopTimer *time.Timer
+	stopErr   error
+	dir       string
+}
+
+const recentLimit = 128
+
+type Supervisor struct {
+	mu                   sync.Mutex
+	kernelRoot, dataRoot string
+	grace                time.Duration
+	closed               bool
+	active               map[string]*run
+	recent               []Status
+	subs                 map[chan Event]struct{}
+	sequence             uint64
+}
+
+func New(kernelRoot, dataRoot string) (*Supervisor, error) {
+	k, err := canon(kernelRoot, true)
+	if err != nil {
+		return nil, fmt.Errorf("kernel root: %w", err)
+	}
+	d, err := canon(dataRoot, true)
+	if err != nil {
+		return nil, fmt.Errorf("data root: %w", err)
+	}
+	if within(k, d) || within(d, k) || samePath(k, d) {
+		return nil, errors.New("kernel and user data roots must be disjoint")
+	}
+	return &Supervisor{kernelRoot: k, dataRoot: d, grace: 3 * time.Second, active: map[string]*run{}, subs: map[chan Event]struct{}{}}, nil
+}
+
+func canon(path string, dir bool) (string, error) {
+	if !filepath.IsAbs(path) {
+		return "", errors.New("absolute path required")
+	}
+	p, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return "", err
+	}
+	fi, err := os.Stat(p)
+	if err != nil {
+		return "", err
+	}
+	if dir && !fi.IsDir() {
+		return "", errors.New("not a directory")
+	}
+	if !dir && (!fi.Mode().IsRegular() || (runtime.GOOS != "windows" && fi.Mode().Perm()&0111 == 0) || (runtime.GOOS == "windows" && !strings.EqualFold(filepath.Ext(p), ".exe"))) {
+		return "", errors.New("not a browser executable")
+	}
+	return filepath.Clean(p), nil
+}
+
+func samePath(a, b string) bool {
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
+}
+
+func within(root, p string) bool {
+	rel, err := filepath.Rel(root, p)
+	return err == nil && rel != "." && rel != ".." && !filepath.IsAbs(rel) && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func (s *Supervisor) resolve(spec LaunchSpec) (string, string, []string, error) {
+	if strings.TrimSpace(spec.ProfileID) == "" || len(spec.ProfileID) > 256 || strings.ContainsAny(spec.ProfileID, "\x00\r\n") {
+		return "", "", nil, errors.New("invalid profile ID")
+	}
+	exe, e := canon(spec.Executable, false)
+	if e != nil {
+		return "", "", nil, fmt.Errorf("executable: %w", e)
+	}
+	dir, e := canon(spec.DataDir, true)
+	if e != nil {
+		return "", "", nil, fmt.Errorf("data directory: %w", e)
+	}
+	if !within(s.kernelRoot, exe) || !within(s.dataRoot, dir) {
+		return "", "", nil, errors.New("launch paths outside managed roots")
+	}
+	var args []string
+	switch spec.Family {
+	case Chromium:
+		args = []string{"--user-data-dir=" + dir}
+	case Firefox:
+		args = []string{"--no-remote", "--profile", dir}
+	default:
+		return "", "", nil, errors.New("unsupported browser family")
+	}
+	return exe, dir, args, nil
+}
+
+// Start admits an already installed browser from trusted private storage. The
+// admission context does not own the lifetime of a successfully started browser.
+func (s *Supervisor) Start(ctx context.Context, spec LaunchSpec) (Status, error) {
+	if err := ctx.Err(); err != nil {
+		return Status{}, err
+	}
+	exe, dir, args, err := s.resolve(spec)
+	if err != nil {
+		return Status{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return Status{}, ErrClosed
+	}
+	if _, ok := s.active[spec.ProfileID]; ok {
+		return Status{}, ErrBusy
+	}
+	for _, r := range s.active {
+		if samePath(r.dir, dir) || within(dir, r.dir) || within(r.dir, dir) {
+			return Status{}, ErrBusy
+		}
+	}
+	lock, err := lease(dir)
+	if err != nil {
+		return Status{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		_ = lock.Close()
+		return Status{}, err
+	}
+	proc, err := spawn(exe, args)
+	if err != nil {
+		return Status{}, errors.Join(fmt.Errorf("launch browser: %w", err), lock.Close())
+	}
+	r := &run{status: Status{ProfileID: spec.ProfileID, Family: spec.Family, State: Running, PID: proc.pid(), StartedAt: time.Now().UTC()}, process: proc, lock: lock, done: make(chan struct{}), dir: dir}
+	for i, st := range s.recent {
+		if st.ProfileID == spec.ProfileID {
+			s.recent = append(s.recent[:i], s.recent[i+1:]...)
+			break
+		}
+	}
+	s.active[spec.ProfileID] = r
+	s.emit(r.status)
+	go s.reap(r)
+	return r.status, nil
+}
+
+func lease(dir string) (*os.File, error) {
+	base, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer base.Close()
+	// The inode is intentionally retained. Deleting it after unlocking opens a
+	// race between existing and replacement lock files in different managers.
+	f, err := base.OpenFile(".openbrowser-supervisor.lock", os.O_RDWR|os.O_CREATE, 0600)
+	if err != nil {
+		return nil, err
+	}
+	if err := lockFile(f); err != nil {
+		return nil, errors.Join(err, f.Close())
+	}
+	return f, nil
+}
+
+func (s *Supervisor) reap(r *run) {
+	code, waitErr := r.process.wait()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r.stopTimer != nil {
+		r.stopTimer.Stop()
+	}
+	r.stopErr = errors.Join(r.stopErr, waitErr, r.lock.Close())
+	r.status.ExitCode = code
+	r.status.EndedAt = time.Now().UTC()
+	expected := r.status.State == Stopping
+	r.status.State = Exited
+	if r.stopErr != nil {
+		r.status.State = Failed
+		r.status.Detail = r.stopErr.Error()
+	} else if code != 0 && !expected {
+		r.status.State = Failed
+		r.status.Detail = fmt.Sprintf("browser exited with code %d", code)
+	}
+	delete(s.active, r.status.ProfileID)
+	if len(s.recent) == recentLimit {
+		s.recent = append(s.recent[:0], s.recent[1:]...)
+	}
+	s.recent = append(s.recent, r.status)
+	s.emit(r.status)
+	close(r.done)
+	s.finishSubscriptions()
+}
+
+func (s *Supervisor) beginStop(r *run) {
+	if r.status.State == Stopping {
+		return
+	}
+	r.status.State = Stopping
+	s.emit(r.status)
+	r.stopErr = errors.Join(r.stopErr, r.process.requestStop())
+	r.stopTimer = time.AfterFunc(s.grace, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.active[r.status.ProfileID] == r {
+			r.stopErr = errors.Join(r.stopErr, r.process.force())
+		}
+	})
+}
+
+func (s *Supervisor) waitStop(ctx context.Context, r *run) error {
+	select {
+	case <-r.done:
+		return r.stopErr
+	case <-ctx.Done():
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.active[r.status.ProfileID] != r {
+			return r.stopErr
+		}
+		r.stopErr = errors.Join(r.stopErr, r.process.force())
+		return errors.Join(ctx.Err(), r.stopErr)
+	}
+}
+
+// Stop first requests a graceful exit. After the grace period or an earlier
+// deadline, it forces termination of the owned process group/job. A context
+// error means that cleanup was requested but has not yet been confirmed.
+func (s *Supervisor) Stop(ctx context.Context, id string) error {
+	s.mu.Lock()
+	r := s.active[id]
+	if r == nil {
+		defer s.mu.Unlock()
+		for _, st := range s.recent {
+			if st.ProfileID == id {
+				return nil
+			}
+		}
+		return ErrUnknown
+	}
+	s.beginStop(r)
+	s.mu.Unlock()
+	return s.waitStop(ctx, r)
+}
+
+// Shutdown closes admission before requesting shutdown of all active browsers
+// concurrently. A second call can wait for cleanup after an earlier timeout.
+func (s *Supervisor) Shutdown(ctx context.Context) error {
+	s.mu.Lock()
+	s.closed = true
+	runs := make([]*run, 0, len(s.active))
+	for _, r := range s.active {
+		runs = append(runs, r)
+		s.beginStop(r)
+	}
+	s.finishSubscriptions()
+	s.mu.Unlock()
+	var errs []error
+	for _, r := range runs {
+		if err := s.waitStop(ctx, r); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", r.status.ProfileID, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (s *Supervisor) Status(id string) (Status, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r := s.active[id]; r != nil {
+		return r.status, true
+	}
+	for _, st := range s.recent {
+		if st.ProfileID == id {
+			return st, true
+		}
+	}
+	return Status{}, false
+}
+
+// List returns active processes plus up to 128 recently finished profiles.
+func (s *Supervisor) List() []Status {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]Status, 0, len(s.recent)+len(s.active))
+	out = append(out, s.recent...)
+	for _, r := range s.active {
+		out = append(out, r.status)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ProfileID < out[j].ProfileID })
+	return out
+}
+
+// Subscribe never blocks a browser on a slow observer. The oldest buffered
+// event is replaced on overflow; gaps in Sequence tell a client to refresh List.
+func (s *Supervisor) Subscribe(buffer int) (<-chan Event, func()) {
+	if buffer < 1 {
+		buffer = 1
+	} else if buffer > 1024 {
+		buffer = 1024
+	}
+	ch := make(chan Event, buffer)
+	s.mu.Lock()
+	if s.closed {
+		close(ch)
+	} else {
+		s.subs[ch] = struct{}{}
+	}
+	s.mu.Unlock()
+	return ch, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if _, ok := s.subs[ch]; ok {
+			delete(s.subs, ch)
+			close(ch)
+		}
+	}
+}
+
+func (s *Supervisor) emit(st Status) {
+	s.sequence++
+	e := Event{s.sequence, st}
+	for ch := range s.subs {
+		select {
+		case ch <- e:
+		default:
+			select {
+			case <-ch:
+			default:
+			}
+			ch <- e
+		}
+	}
+}
+func (s *Supervisor) finishSubscriptions() {
+	if s.closed && len(s.active) == 0 {
+		for ch := range s.subs {
+			delete(s.subs, ch)
+			close(ch)
+		}
+	}
+}

@@ -1,0 +1,414 @@
+package processes
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// Only the copy inside each test's isolated kernel root takes the helper
+// path. Helpers have a hard lifetime cap even if the test runner is killed.
+func TestMain(m *testing.M) {
+	if strings.HasPrefix(filepath.Base(os.Args[0]), "test-browser") {
+		os.Exit(fixture(os.Args[1:]))
+	}
+	os.Exit(m.Run())
+}
+
+func fixture(args []string) int {
+	if len(args) == 2 && args[0] == "helper-child" {
+		dir := args[1]
+		f, err := os.OpenFile(filepath.Join(dir, "helper.lease"), os.O_CREATE|os.O_RDWR, 0600)
+		if err != nil {
+			return 21
+		}
+		defer f.Close()
+		if err := lockFile(f); err != nil {
+			return 22
+		}
+		if err := os.WriteFile(filepath.Join(dir, "helper.ready"), nil, 0600); err != nil {
+			return 23
+		}
+		time.Sleep(30 * time.Second)
+		return 0
+	}
+	var dir string
+	if len(args) == 1 && strings.HasPrefix(args[0], "--user-data-dir=") {
+		dir = strings.TrimPrefix(args[0], "--user-data-dir=")
+	}
+	if len(args) == 3 && args[0] == "--no-remote" && args[1] == "--profile" {
+		dir = args[2]
+	}
+	if dir == "" {
+		return 11
+	}
+	content, _ := json.Marshal(args)
+	if err := os.WriteFile(filepath.Join(dir, "args.json"), content, 0600); err != nil {
+		return 12
+	}
+	mode, _ := os.ReadFile(filepath.Join(dir, "mode"))
+	if string(mode) == "heartbeat" {
+		f, e := os.OpenFile(filepath.Join(dir, "heartbeat"), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0600)
+		if e != nil {
+			return 25
+		}
+		defer f.Close()
+		for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(15 * time.Millisecond) {
+			if _, e := f.Write([]byte("x")); e != nil {
+				return 26
+			}
+		}
+		return 0
+	}
+	if string(mode) == "ignore-term" {
+		signal.Ignore(syscall.SIGTERM)
+		if err := os.WriteFile(filepath.Join(dir, "ignores-term.ready"), nil, 0600); err != nil {
+			return 24
+		}
+	}
+	if string(mode) == "crash" {
+		return 17
+	}
+	if string(mode) == "tree" || string(mode) == "detached-leader" {
+		e, _ := os.Executable()
+		c := exec.Command(e, "helper-child", dir)
+		if err := c.Start(); err != nil {
+			return 13
+		}
+		if string(mode) == "detached-leader" {
+			deadline := time.Now().Add(5 * time.Second)
+			for time.Now().Before(deadline) {
+				if _, err := os.Stat(filepath.Join(dir, "helper.ready")); err == nil {
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			return 0
+		}
+		defer func() { _ = c.Process.Kill(); _ = c.Wait() }()
+	}
+	time.Sleep(30 * time.Second)
+	return 0
+}
+
+type env struct {
+	s         *Supervisor
+	k, d, exe string
+}
+
+func setup(t *testing.T) *env {
+	t.Helper()
+	root := t.TempDir()
+	k, d := filepath.Join(root, "kernels"), filepath.Join(root, "profiles")
+	for _, dir := range []string{k, d} {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exe := filepath.Join(k, "test-browser app")
+	if runtime.GOOS == "windows" {
+		exe += ".exe"
+	}
+	src, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(src, exe); err != nil {
+		b, err := os.ReadFile(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(exe, b, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err := New(k, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.grace = 120 * time.Millisecond
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		defer cancel()
+		if err := s.Shutdown(ctx); err != nil {
+			t.Errorf("cleanup: %v", err)
+		}
+	})
+	return &env{s, k, d, exe}
+}
+func (e *env) spec(t *testing.T, id, mode string, f Family) LaunchSpec {
+	t.Helper()
+	d := filepath.Join(e.d, "data "+id)
+	if err := os.Mkdir(d, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if mode != "" {
+		if err := os.WriteFile(filepath.Join(d, "mode"), []byte(mode), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return LaunchSpec{ProfileID: id, Executable: e.exe, DataDir: d, Family: f}
+}
+func eventually(t *testing.T, what string, check func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		if check() {
+			return
+		}
+		time.Sleep(8 * time.Millisecond)
+	}
+	t.Fatalf("timed out: %s", what)
+}
+func TestProfileIsolationArgumentsAndLifecycle(t *testing.T) {
+	e := setup(t)
+	for _, f := range []Family{Chromium, Firefox} {
+		spec := e.spec(t, string(f), "", f)
+		events, unsub := e.s.Subscribe(8)
+		st, err := e.s.Start(t.Context(), spec)
+		if err != nil || st.State != Running || st.PID <= 0 {
+			t.Fatalf("%+v, %v", st, err)
+		}
+		var argv []string
+		eventually(t, "arguments", func() bool {
+			b, err := os.ReadFile(filepath.Join(spec.DataDir, "args.json"))
+			return err == nil && json.Unmarshal(b, &argv) == nil
+		})
+		dir, err := filepath.EvalSymlinks(spec.DataDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"--user-data-dir=" + dir}
+		if f == Firefox {
+			want = []string{"--no-remote", "--profile", dir}
+		}
+		if !reflect.DeepEqual(argv, want) {
+			t.Fatalf("arguments: %q", argv)
+		}
+		if err := e.s.Stop(t.Context(), spec.ProfileID); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.s.Stop(t.Context(), spec.ProfileID); err != nil {
+			t.Fatal(err)
+		}
+		var seq uint64
+		for _, phase := range []State{Running, Stopping, Exited} {
+			select {
+			case ev := <-events:
+				if ev.Status.State != phase || ev.Sequence <= seq {
+					t.Fatalf("event: %+v", ev)
+				}
+				seq = ev.Sequence
+			case <-time.After(2 * time.Second):
+				t.Fatalf("missing event %s", phase)
+			}
+		}
+		unsub()
+		unsub()
+		end, ok := e.s.Status(spec.ProfileID)
+		if !ok || end.State != Exited || end.EndedAt.IsZero() {
+			t.Fatalf("status: %+v", end)
+		}
+	}
+}
+func TestSingleWinnerAndCrossSupervisorLease(t *testing.T) {
+	e := setup(t)
+	spec := e.spec(t, "same", "", Chromium)
+	var wg sync.WaitGroup
+	var wins, busy atomic.Int32
+	for i := 0; i < 24; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := e.s.Start(t.Context(), spec)
+			if err == nil {
+				wins.Add(1)
+			} else if errors.Is(err, ErrBusy) {
+				busy.Add(1)
+			} else {
+				t.Errorf("start: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+	if wins.Load() != 1 || busy.Load() != 23 {
+		t.Fatalf("wins=%d busy=%d", wins.Load(), busy.Load())
+	}
+	alias := spec
+	alias.ProfileID = "other"
+	if _, err := e.s.Start(t.Context(), alias); !errors.Is(err, ErrBusy) {
+		t.Fatalf("alias: %v", err)
+	}
+	other, err := New(e.k, e.d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Shutdown(t.Context())
+	other.grace = e.s.grace
+	if _, err := other.Start(t.Context(), alias); !errors.Is(err, ErrBusy) {
+		t.Fatalf("second supervisor: %v", err)
+	}
+	if err := e.s.Stop(t.Context(), spec.ProfileID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.Start(t.Context(), alias); err != nil {
+		t.Fatalf("released lease: %v", err)
+	}
+}
+
+func TestCrashRecordedAndRestartAllowed(t *testing.T) {
+	e := setup(t)
+	spec := e.spec(t, "crash", "crash", Firefox)
+	if _, err := e.s.Start(t.Context(), spec); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "crash is visible", func() bool { v, _ := e.s.Status(spec.ProfileID); return v.State == Failed && v.ExitCode == 17 })
+	if err := os.Remove(filepath.Join(spec.DataDir, "mode")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.s.Start(t.Context(), spec); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(e.s.List()); n != 1 {
+		t.Fatalf("expected one status for reused ID, got %d", n)
+	}
+}
+
+func TestTreeDiesWhenLeaderStopsOrExits(t *testing.T) {
+	for _, mode := range []string{"tree", "detached-leader"} {
+		t.Run(mode, func(t *testing.T) {
+			e := setup(t)
+			spec := e.spec(t, "family", mode, Chromium)
+			if _, err := e.s.Start(t.Context(), spec); err != nil {
+				t.Fatal(err)
+			}
+			eventually(t, "descendant is alive", func() bool { _, err := os.Stat(filepath.Join(spec.DataDir, "helper.ready")); return err == nil })
+			if mode == "tree" {
+				if err := e.s.Stop(t.Context(), spec.ProfileID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			eventually(t, "leader has exited", func() bool { st, _ := e.s.Status(spec.ProfileID); return st.State == Exited })
+			f, err := os.OpenFile(filepath.Join(spec.DataDir, "helper.lease"), os.O_RDWR, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			eventually(t, "descendant released its OS lock", func() bool { return lockFile(f) == nil })
+		})
+	}
+}
+func TestManagedRootsAndCancellation(t *testing.T) {
+	e := setup(t)
+	spec := e.spec(t, "paths", "", Firefox)
+	outside := t.TempDir()
+	if _, err := New(e.k, e.k); err == nil {
+		t.Fatal("accepted overlapping roots")
+	}
+	temp := spec
+	temp.DataDir = outside
+	if _, err := e.s.Start(t.Context(), temp); err == nil {
+		t.Fatal("accepted external profile")
+	}
+	temp = spec
+	temp.Executable = filepath.Base(spec.Executable)
+	if _, err := e.s.Start(t.Context(), temp); err == nil {
+		t.Fatal("accepted PATH lookup")
+	}
+	temp = spec
+	temp.Family = "other"
+	if _, err := e.s.Start(t.Context(), temp); err == nil {
+		t.Fatal("accepted unknown family")
+	}
+	temp = spec
+	temp.DataDir = e.d
+	if _, err := e.s.Start(t.Context(), temp); err == nil {
+		t.Fatal("accepted entire profiles root")
+	}
+	alias := filepath.Join(e.d, "outside")
+	if err := os.Symlink(outside, alias); err == nil {
+		temp = spec
+		temp.DataDir = alias
+		if _, err := e.s.Start(t.Context(), temp); err == nil {
+			t.Fatal("accepted symlink escape")
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := e.s.Start(ctx, spec); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled admission: %v", err)
+	}
+	if err := e.s.Stop(t.Context(), "absent"); !errors.Is(err, ErrUnknown) {
+		t.Fatalf("unknown: %v", err)
+	}
+}
+func TestShutdownClosesAdmissionAndSlowSubscription(t *testing.T) {
+	e := setup(t)
+	ch, unsub := e.s.Subscribe(1)
+	defer unsub()
+	var last LaunchSpec
+	for i := 0; i < 4; i++ {
+		last = e.spec(t, fmt.Sprint(i), "", Chromium)
+		if _, err := e.s.Start(t.Context(), last); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	if err := e.s.Shutdown(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.s.Start(t.Context(), last); !errors.Is(err, ErrClosed) {
+		t.Fatalf("shutdown admission: %v", err)
+	}
+	for _, st := range e.s.List() {
+		if st.State != Exited {
+			t.Fatalf("%+v", st)
+		}
+	}
+	ev, open := <-ch
+	if !open || ev.Sequence < 12 || ev.Status.State != Exited {
+		t.Fatalf("last event: %+v", ev)
+	}
+	if _, open := <-ch; open {
+		t.Fatal("expected closed event channel")
+	}
+}
+
+func TestCancelledStopStillCleansUnresponsiveBrowser(t *testing.T) {
+	e := setup(t)
+	stubborn := e.spec(t, "stubborn", "ignore-term", Chromium)
+	peer := e.spec(t, "peer", "", Firefox)
+	if _, err := e.s.Start(t.Context(), stubborn); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.s.Start(t.Context(), peer); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "unresponsive fixture ready", func() bool {
+		_, err := os.Stat(filepath.Join(stubborn.DataDir, "ignores-term.ready"))
+		return err == nil
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := e.s.Stop(ctx, stubborn.ProfileID); err != nil && !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	eventually(t, "unresponsive browser forced down", func() bool { st, _ := e.s.Status(stubborn.ProfileID); return st.State == Exited })
+	if st, _ := e.s.Status(peer.ProfileID); st.State != Running {
+		t.Fatalf("unrelated profile affected: %+v", st)
+	}
+}
