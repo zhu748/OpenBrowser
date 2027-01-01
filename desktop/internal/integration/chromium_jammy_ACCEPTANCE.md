@@ -53,3 +53,13 @@ private tmpfs and the PID namespace is bounded by disposable runner teardown.
 No binary, private data, arbitrary stderr, raw kernel logs or credentials are
 uploaded. A failure before the runtime receipt (namespace setup etc.) is
 still a failed native gate, not a pass or a connected test fallback.
+
+Revision 2 of the runtime receipt distinguishes the fixed per-cycle isolation,
+previous native ownership record, same profile inode, complete
+`CheckedExecutable` integrity/launch-path check, expected path equality and
+actual supervisor Start stages. It preserves typed, allowlisted failure codes
+only; unknown failures remain unclassified. A failing cycle retains its exact
+first failed stage. Separate failure cleanup fields record whether the
+supervisor shutdown returned nil, the separate stopped-data lease/identity
+was proved, and the isolation postflight was observed. They never override
+the overall two-cycle gate or claim a prior native run passed.

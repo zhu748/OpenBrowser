@@ -66,15 +66,83 @@ func jammyWorkspace() (string, string, error) {
 }
 
 type jammyReceipt struct {
-	Schema           string             `json:"schema"`
-	Status           string             `json:"status"`
-	Identity         sharedIdentity     `json:"identity"`
-	Phases           []sharedPhase      `json:"phases"`
-	CyclesStarted    int                `json:"cyclesStarted"`
-	CyclesCompleted  int                `json:"cyclesCompleted"`
-	FailurePhase     string             `json:"failurePhase,omitempty"`
-	Diagnostics      []sharedDiagnostic `json:"diagnostics,omitempty"`
-	CleanupConfirmed bool               `json:"cleanupConfirmed"`
+	Schema           string               `json:"schema"`
+	Status           string               `json:"status"`
+	Identity         sharedIdentity       `json:"identity"`
+	Phases           []sharedPhase        `json:"phases"`
+	CyclesStarted    int                  `json:"cyclesStarted"`
+	CyclesCompleted  int                  `json:"cyclesCompleted"`
+	FailurePhase     string               `json:"failurePhase,omitempty"`
+	FailureCode      string               `json:"failureCode,omitempty"`
+	Diagnostics      []sharedDiagnostic   `json:"diagnostics,omitempty"`
+	CleanupConfirmed bool                 `json:"cleanupConfirmed"`
+	FailureCleanup   *jammyFailureCleanup `json:"failureCleanup,omitempty"`
+}
+
+// These are three separate observations, not the two-cycle acceptance gate.
+// A successful supervisor shutdown alone does not prove a possibly incomplete
+// admission's watchdog lost ownership. The stopped lease adds a point-in-time
+// owner check; the postflight separately re-observes the isolated environment.
+type jammyFailureCleanup struct {
+	SupervisorShutdownReturnedNil bool `json:"supervisorShutdownReturnedNil"`
+	StoppedLeaseConfirmed         bool `json:"stoppedLeaseConfirmed"`
+	IsolationPostflightConfirmed  bool `json:"isolationPostflightConfirmed"`
+}
+
+var errJammyExecutablePath = errors.New("Chromium expected executable path differs")
+var errJammyPreviousStatus = errors.New("Chromium previous owned lifecycle receipt unconfirmed")
+var errJammyProfileIdentity = errors.New("Chromium owned profile identity unconfirmed")
+var errJammyStartReceipt = errors.New("Chromium native start receipt unconfirmed")
+
+// Fixed typed classifications only. No raw path, browser text, error string,
+// URL, process ID or per-file name is ever serialized or printed.
+func jammyFailureCode(err error) string {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, kernels.ErrIntegrity):
+		return "kernel_integrity_rejected"
+	case errors.Is(err, kernels.ErrLaunchPathTooLong):
+		return "kernel_launch_path_rejected"
+	case errors.Is(err, errJammyExecutablePath):
+		return "expected_executable_path_mismatch"
+	case errors.Is(err, errJammyPreviousStatus):
+		return "previous_owned_status_unconfirmed"
+	case errors.Is(err, errJammyProfileIdentity):
+		return "profile_identity_unconfirmed"
+	case errors.Is(err, errJammyStartReceipt):
+		return "supervisor_start_receipt_unconfirmed"
+	case errors.Is(err, processes.ErrRecoveryRequired):
+		return "supervisor_recovery_required"
+	case errors.Is(err, processes.ErrBusy):
+		return "supervisor_busy"
+	case errors.Is(err, processes.ErrClosed):
+		return "supervisor_closed"
+	case errors.Is(err, processes.ErrUnknown):
+		return "supervisor_unknown"
+	case errors.Is(err, processes.ErrElevatedBrowserHost):
+		return "supervisor_host_rejected"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "deadline_exceeded"
+	case errors.Is(err, context.Canceled):
+		return "context_canceled"
+	case errors.Is(err, os.ErrPermission):
+		return "permission_denied"
+	case errors.Is(err, os.ErrNotExist):
+		return "required_entry_missing"
+	case errors.Is(err, errSharedIsolation):
+		return "isolation_unproved"
+	case errors.Is(err, errSharedCapacity):
+		return "capacity_insufficient"
+	case errors.Is(err, errSharedWorkspace):
+		return "workspace_unconfirmed"
+	case errors.Is(err, errSharedArtifact):
+		return "artifact_unconfirmed"
+	case errors.Is(err, errSharedLifecycle):
+		return "owned_lifecycle_unconfirmed"
+	default:
+		return "unclassified"
+	}
 }
 
 // Write only controlled phase names and allowlisted diagnostics, even on failure.
@@ -96,12 +164,13 @@ func jammyRecorder(t *testing.T, dir, name, schema string, id sharedIdentity) (*
 		r.Phases = append(r.Phases, sharedPhase{namePhase, err == nil, time.Since(start).Milliseconds()})
 		if err != nil {
 			r.FailurePhase = namePhase
+			r.FailureCode = jammyFailureCode(err)
 		}
 		if e := writeSharedJSON(dir, name, r, false); e != nil {
 			t.Fatal("cannot update sanitized Chromium receipt")
 		}
 		if err != nil {
-			t.Fatalf("Chromium short gate incomplete: %s", namePhase)
+			t.Fatalf("Chromium short gate incomplete: %s (%s)", namePhase, r.FailureCode)
 		}
 	}
 }
@@ -156,14 +225,20 @@ func TestPrepareChromiumJammyShort(t *testing.T) {
 			return e
 		}
 		m, e := store.Install(ctx, selected, nil)
-		if e != nil || !verifyJammyManifest(m) {
+		if e != nil {
+			return e
+		}
+		if !verifyJammyManifest(m) {
 			return errSharedArtifact
 		}
 		return nil
 	})
 	phase("reverify_exact_tree", func() error {
 		m, e := store.Verify(ctx, jammyRef)
-		if e != nil || !verifyJammyManifest(m) {
+		if e != nil {
+			return e
+		}
+		if !verifyJammyManifest(m) {
 			return errSharedArtifact
 		}
 		_, e = store.CheckedExecutable(ctx, jammyRef)
@@ -228,7 +303,7 @@ func TestLiveChromiumJammyShort(t *testing.T) {
 	if err != nil {
 		t.Fatal("binary identity unconfirmed")
 	}
-	r, phase := jammyRecorder(t, out, "chromium-runtime.json", "ob-chromium-jammy-runtime-v1", id)
+	r, phase := jammyRecorder(t, out, "chromium-runtime.json", "ob-chromium-jammy-runtime-v2", id)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	phase("isolation_preflight", func() error { return guardSharedIsolation(ctx) })
@@ -259,7 +334,10 @@ func TestLiveChromiumJammyShort(t *testing.T) {
 			return e
 		}
 		m, e := store.Verify(ctx, jammyRef)
-		if e != nil || !verifyJammyManifest(m) {
+		if e != nil {
+			return e
+		}
+		if !verifyJammyManifest(m) {
 			return errSharedArtifact
 		}
 		exe, e = store.CheckedExecutable(ctx, jammyRef)
@@ -292,41 +370,87 @@ func TestLiveChromiumJammyShort(t *testing.T) {
 		manager, e = processes.NewWithStartupDiagnostics(filepath.Join(storeDir, "versions"), dataRoot)
 		return e
 	})
-	shutdownDone := false
-	defer func() {
-		if shutdownDone {
-			return
-		}
-		c, done := context.WithTimeout(context.Background(), 20*time.Second)
-		defer done()
-		if e := manager.Shutdown(c); e != nil {
-			t.Error("owned cleanup not confirmed")
-		}
-	}()
 	identity := func() error {
 		fi, e := os.Lstat(dir)
 		if e != nil || !privateSharedDir(dir) || !os.SameFile(fi, original) {
-			return errSharedWorkspace
+			return errJammyProfileIdentity
 		}
 		return nil
 	}
+	stoppedLease := func() error {
+		if e := identity(); e != nil {
+			return e
+		}
+		lease, e := processes.AcquireStoppedDataLease(dataRoot, dir)
+		if e != nil {
+			return e
+		}
+		f, e := lease.Root().Stat(".")
+		if e != nil || !os.SameFile(f, original) {
+			return errors.Join(errJammyProfileIdentity, lease.Close())
+		}
+		return errors.Join(lease.Validate(), lease.Close())
+	}
+	shutdownDone := false
+	defer func() {
+		if r.Status == "passed" {
+			return
+		}
+		// Independent best effort even on an early phase failure. Do not
+		// change the failed phase or elevate this to complete acceptance.
+		c, done := context.WithTimeout(context.Background(), 20*time.Second)
+		defer done()
+		if !shutdownDone {
+			shutdownDone = manager.Shutdown(c) == nil
+		}
+		r.FailureCleanup = &jammyFailureCleanup{SupervisorShutdownReturnedNil: shutdownDone}
+		if shutdownDone {
+			r.FailureCleanup.StoppedLeaseConfirmed = stoppedLease() == nil
+		}
+		post, cancelPost := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancelPost()
+		r.FailureCleanup.IsolationPostflightConfirmed = guardSharedIsolation(post) == nil
+		if !r.FailureCleanup.SupervisorShutdownReturnedNil || !r.FailureCleanup.StoppedLeaseConfirmed || !r.FailureCleanup.IsolationPostflightConfirmed {
+			t.Error("independent failure cleanup or isolation observation unconfirmed")
+		}
+	}()
 	profileID := "chromium-jammy-owned"
 	var previous processes.Status
 	for i := 1; i <= 2; i++ {
 		var started processes.Status
+		phase(fmt.Sprintf("cycle_%d_isolation_preflight", i), func() error { return guardSharedIsolation(ctx) })
+		phase(fmt.Sprintf("cycle_%d_previous_owned_status", i), func() error {
+			current, ok := manager.Status(profileID)
+			if i == 1 {
+				if ok {
+					return errJammyPreviousStatus
+				}
+				return nil
+			}
+			if !ok || !sharedExited(previous, current) {
+				return errJammyPreviousStatus
+			}
+			return nil
+		})
+		phase(fmt.Sprintf("cycle_%d_profile_identity", i), identity)
+		var candidate string
+		phase(fmt.Sprintf("cycle_%d_executable_verification", i), func() error {
+			// CheckedExecutable already performs full store.Verify followed by
+			// checked installed launch-path validation (no duplicate tree scan).
+			var e error
+			candidate, e = store.CheckedExecutable(ctx, jammyRef)
+			return e
+		})
+		phase(fmt.Sprintf("cycle_%d_expected_executable_path", i), func() error {
+			if candidate != exe {
+				return errJammyExecutablePath
+			}
+			return nil
+		})
 		phase(fmt.Sprintf("cycle_%d_start", i), func() error {
-			if e := guardSharedIsolation(ctx); e != nil {
-				return e
-			}
-			if e := identity(); e != nil {
-				return e
-			}
-			m, e := store.CheckedExecutable(ctx, jammyRef)
-			if e != nil || m != exe {
-				return errSharedArtifact
-			}
 			c, done := context.WithTimeout(ctx, 30*time.Second)
 			defer done()
+			var e error
 			started, e = manager.Start(c, processes.LaunchSpec{ProfileID: profileID, Family: processes.Chromium, Executable: exe, DataDir: dir, OpenBlankPage: true})
 			if e != nil {
 				if status, ok := manager.Status(profileID); ok && status.ProfileID == profileID && status.Family == processes.Chromium && status.StartedAt.After(previous.StartedAt) {
@@ -336,7 +460,7 @@ func TestLiveChromiumJammyShort(t *testing.T) {
 			}
 			r.CyclesStarted++
 			if !jammyRunning(started) || !started.StartedAt.After(previous.StartedAt) || started.PID == previous.PID {
-				return errSharedLifecycle
+				return errJammyStartReceipt
 			}
 			return nil
 		})
@@ -372,15 +496,7 @@ func TestLiveChromiumJammyShort(t *testing.T) {
 				return errSharedLifecycle
 			}
 			r.observeDiagnostics(i, s)
-			if e := identity(); e != nil {
-				return e
-			}
-			lease, e := processes.AcquireStoppedDataLease(dataRoot, dir)
-			if e != nil {
-				return e
-			}
-			e = errors.Join(lease.Validate(), lease.Close())
-			if e != nil {
+			if e := stoppedLease(); e != nil {
 				return e
 			}
 			entries, e := os.ReadDir(dir)
@@ -394,7 +510,10 @@ func TestLiveChromiumJammyShort(t *testing.T) {
 	}
 	phase("exact_tree_reverified", func() error {
 		m, e := store.Verify(ctx, jammyRef)
-		if e != nil || !verifyJammyManifest(m) {
+		if e != nil {
+			return e
+		}
+		if !verifyJammyManifest(m) {
 			return errSharedArtifact
 		}
 		return nil
@@ -460,5 +579,30 @@ func TestChromiumJammyOwnedLiveObservation(t *testing.T) {
 	}
 	if jammyExactProcess("/usr/bin/true", s) {
 		t.Fatal("accepted substituted executable")
+	}
+}
+
+func TestChromiumJammyFailureCodes(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{nil, ""},
+		{errors.Join(kernels.ErrIntegrity, errors.New("fixture-private-path")), "kernel_integrity_rejected"},
+		{kernels.ErrLaunchPathTooLong, "kernel_launch_path_rejected"},
+		{errJammyExecutablePath, "expected_executable_path_mismatch"},
+		{errJammyProfileIdentity, "profile_identity_unconfirmed"},
+		{errJammyPreviousStatus, "previous_owned_status_unconfirmed"},
+		{errJammyStartReceipt, "supervisor_start_receipt_unconfirmed"},
+		{errors.Join(processes.ErrRecoveryRequired, os.ErrPermission), "supervisor_recovery_required"},
+		{processes.ErrBusy, "supervisor_busy"},
+		{context.DeadlineExceeded, "deadline_exceeded"},
+		{os.ErrPermission, "permission_denied"},
+		{errSharedIsolation, "isolation_unproved"},
+		{errors.New("fixture-private-path"), "unclassified"},
+	} {
+		if got := jammyFailureCode(tc.err); got != tc.want {
+			t.Fatalf("wanted fixed code %q, got %q", tc.want, got)
+		}
 	}
 }

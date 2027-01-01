@@ -92,14 +92,14 @@ jobs:
           prep=json.loads((root/'reports/chromium-prep.json').read_text())
           runtime=json.loads((root/'reports/chromium-runtime.json').read_text())
           assert prep['schema']=='ob-chromium-jammy-prep-v1' and prep['status']=='verified' and prep['cyclesStarted']==prep['cyclesCompleted']==0
-          assert runtime['schema']=='ob-chromium-jammy-runtime-v1' and runtime['status']=='passed' and runtime['cyclesStarted']==runtime['cyclesCompleted']==2 and runtime['cleanupConfirmed'] is True
+          assert runtime['schema']=='ob-chromium-jammy-runtime-v2' and runtime['status']=='passed' and runtime['cyclesStarted']==runtime['cyclesCompleted']==2 and runtime['cleanupConfirmed'] is True
           prep_names=['fresh_disposable_storage','exact_official_release','install_verified_archive','reverify_exact_tree','seal_prepared_receipt']
           runtime_names=['isolation_preflight','native_nested_namespace_preflight','exact_prepared_generation','native_loader_dependencies','fresh_owned_profile','owned_supervisor']
           for i in (1,2):
-            runtime_names += [f'cycle_{i}_{suffix}' for suffix in ('start','observed_owned_live','confirm_owned_stop')]
+            runtime_names += [f'cycle_{i}_{suffix}' for suffix in ('isolation_preflight','previous_owned_status','profile_identity','executable_verification','expected_executable_path','start','observed_owned_live','confirm_owned_stop')]
           runtime_names+=['exact_tree_reverified','owned_shutdown','isolation_postflight']
           for receipt,names in ((prep,prep_names),(runtime,runtime_names)):
-            assert receipt['identity']==expect and not receipt.get('failurePhase')
+            assert receipt['identity']==expect and not receipt.get('failurePhase') and not receipt.get('failureCode') and 'failureCleanup' not in receipt
             assert [p['name'] for p in receipt['phases']]==names and all(p['passed'] is True and p['durationMs']>=0 for p in receipt['phases'])
           assert all(p['durationMs']>=7000 for p in runtime['phases'] if p['name'].endswith('_observed_owned_live'))
           PY
