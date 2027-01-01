@@ -1,3 +1,4 @@
+import {evaluateBuiltEntry} from './evaluate-built-entry.mjs';
 /** Run after npm run build. The real entry point uses only test-injected Wails DTOs here. */
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -16,7 +17,7 @@ async function until(fn){for(let i=0;i<400;i++){if(fn())return;await delay(10)}a
 async function open(t,binding){
   const dom=new JSDOM(html,{runScripts:'outside-only',pretendToBeVisual:true,url:'https://fixture.invalid'});
   const w=dom.window;w.matchMedia=()=>({matches:false,addEventListener(){},removeEventListener(){}});
-  Object.defineProperty(w.navigator,'language',{value:'en-US'});w.go={main:{App:binding}};w.eval(js);
+  Object.defineProperty(w.navigator,'language',{value:'en-US'});w.go={main:{App:binding}};evaluateBuiltEntry(w,js);
   const root=w.document.getElementById('app').shadowRoot;
   t.after(()=>dom.window.close()); // test ends only after a terminal task (no lingering polling)
   await until(()=>root.querySelector('#kernel-title'));

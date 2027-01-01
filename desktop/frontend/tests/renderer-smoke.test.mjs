@@ -1,3 +1,4 @@
+import {evaluateBuiltEntry} from './evaluate-built-entry.mjs';
 // Exercises the *built* React UI; this is a DOM interaction test, not a live Wails or pixel test.
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -21,7 +22,7 @@ async function open(binding,{locale='zh-CN',dark=false}={}) {
   w.matchMedia=()=>({matches:dark,addEventListener() {},removeEventListener() {}});
   Object.defineProperty(w.navigator,'language',{value:locale});
   if(binding)w.go={main:{App:binding}};
-  w.eval(js);
+  evaluateBuiltEntry(w,js);
   const root=w.document.getElementById('app').shadowRoot;
   await until(()=>root?.querySelector('#kernel-title'));
   const queryButton=()=>root.querySelector('.km-field-engine + .km-field-action-align button');

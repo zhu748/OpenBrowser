@@ -1,3 +1,4 @@
+import {evaluateBuiltEntry} from '../../../tests/evaluate-built-entry.mjs';
 // Requires npm run build beforehand. Exercises actual Wails generated wrappers
 // and parent-navigation mutation lock through the built application entry.
 import fs from 'node:fs/promises';
@@ -17,7 +18,7 @@ test('Built root forwards explicit create via Wails bridge and keeps draft mount
   let rows=[],called=[],finish;
   w.go={main:{App:{ListKernelVersions:async()=>[],ListGroups:async()=>rows,ListProfiles:async()=>[],
     CreatePreviewGroup(name){called.push(name);return new Promise(resolve=>{finish=()=>{rows=[{id:'f'.repeat(32),name,revision:1}];resolve({group:rows[0],durabilityUncertain:false});};});}}}};
-  w.eval(js);t.after(()=>dom.window.close());
+  evaluateBuiltEntry(w,js);t.after(()=>dom.window.close());
   const root=w.document.getElementById('app').shadowRoot;
   const button=name=>({Groups:'groups',Kernels:'kernels',Profiles:'profiles'}[name]?root.querySelector(`[data-shell-route="${{Groups:'groups',Kernels:'kernels',Profiles:'profiles'}[name]}"]`):[...root.querySelectorAll('button')].find(b=>b.textContent.trim()===name));
   await until(()=>button('Groups'));button('Groups').click();
@@ -43,7 +44,7 @@ test('Built entry retains an unconfirmed launch across kernel navigation and gat
   w.go={main:{App:{ListKernelVersions:async()=>[],ListGroups:async()=>[],ListProfiles:async()=>[profile],ListPreviewProcesses:async()=>observed,
     StartPreviewProfile(id,revision){calls.push(['start',id,revision]);return new Promise((_,reject)=>{rejectStart=reject;});},
     StopPreviewProfile:async id=>{calls.push(['stop',id]);observed=[{...run,state:'exited',endedAt:'2026-12-01T12:00:05Z'}]}}}};
-  w.eval(js);t.after(()=>dom.window.close());
+  evaluateBuiltEntry(w,js);t.after(()=>dom.window.close());
   const root=w.document.getElementById('app').shadowRoot;
   const button=name=>({Groups:'groups',Kernels:'kernels',Profiles:'profiles'}[name]?root.querySelector(`[data-shell-route="${{Groups:'groups',Kernels:'kernels',Profiles:'profiles'}[name]}"]`):[...root.querySelectorAll('button')].find(b=>b.textContent.trim()===name));
   await until(()=>button('Profiles'));button('Profiles').click();
@@ -67,7 +68,7 @@ test('Built Wails entry keeps definitive path refusal across navigation and only
   w.go={main:{App:{ListKernelVersions:async()=>[],ListGroups:async()=>[],ListProfiles:async()=>[profile],ListPreviewProcesses:async()=>observed,ListPreviewRecoveries:async()=>[],
     StartPreviewProfile:async(id,revision)=>{calls.push(['start',id,revision]);if(!corrected)throw 'preview_launch_path_too_long';observed=[run];return run;},
     StopPreviewProfile:async()=>{throw Error('unexpected stop')}}}};
-  w.eval(js);t.after(()=>dom.window.close());const root=w.document.getElementById('app').shadowRoot;
+  evaluateBuiltEntry(w,js);t.after(()=>dom.window.close());const root=w.document.getElementById('app').shadowRoot;
   const button=name=>({Kernels:'kernels',Profiles:'profiles'}[name]?root.querySelector(`[data-shell-route="${{Kernels:'kernels',Profiles:'profiles'}[name]}"]`):[...root.querySelectorAll('button')].find(b=>b.textContent.trim()===name));
   await until(()=>button('Profiles'));button('Profiles').click();await until(()=>button('Open Profile')&&!button('Open Profile').disabled);button('Open Profile').click();
   await until(()=>root.textContent.includes('Launch blocked: Windows kernel install path is too long')&&!button('Kernels').disabled);
@@ -87,7 +88,7 @@ test('Built root sends only the explicit favorite CAS through the native wrapper
   const id='e'.repeat(32),original={id,name:'Local favorite fixture',groupId:'',family:'chromium',version:'150.0.1',kernelDigest:'a'.repeat(64),revision:4,favorite:false};let row=original,calls=[],finishWrite,finishRead,waitingRead=false;
   w.go={main:{App:{ListKernelVersions:async()=>[],ListGroups:async()=>[],ListProfiles:async()=>waitingRead?new Promise(resolve=>{finishRead=()=>resolve([row])}):[row],
     SetPreviewProfileFavorite(id,revision,favorite){calls.push([id,revision,favorite]);return new Promise(resolve=>{finishWrite=()=>{row={...row,revision:revision+1,favorite};waitingRead=true;resolve({profile:{...row,dataDirId:'/private/identity'},durabilityUncertain:false})}})}}}};
-  w.eval(js);t.after(()=>dom.window.close());const root=w.document.getElementById('app').shadowRoot,q=s=>root.querySelector(s);
+  evaluateBuiltEntry(w,js);t.after(()=>dom.window.close());const root=w.document.getElementById('app').shadowRoot,q=s=>root.querySelector(s);
   await until(()=>q('[data-shell-route=profiles]'));assert.equal(q('.ob-records'),null);q('[data-shell-route=profiles]').click();await until(()=>q('.ob-rec-bookmark')&&!q('.ob-rec-bookmark').disabled);
   assert.equal(q('.ob-rec-bookmark').getAttribute('aria-pressed'),'false');q('.ob-rec-bookmark').click();q('.ob-rec-bookmark').click();await until(()=>finishWrite&&q('[data-shell-route=kernels]').disabled);assert.deepEqual(calls,[[id,4,true]]);assert.equal(q('.ob-rec-bookmark').getAttribute('aria-pressed'),'false');
   finishWrite();await until(()=>finishRead);assert(q('[data-shell-route=kernels]').disabled);assert(q('.ob-shell-menu-trigger').disabled);q('[data-shell-route=kernels]').click();assert.equal(q('[data-shell-route=profiles]').getAttribute('aria-current'),'page');assert.equal(q('.ob-rec-bookmark').getAttribute('aria-pressed'),'false');
@@ -101,7 +102,7 @@ test('Built native remark CAS sends only literal note and revision, keeps naviga
   const id='b'.repeat(32),original={id,name:'Local note fixture',groupId:'',family:'chromium',version:'150.0.1',kernelDigest:'a'.repeat(64),revision:7,favorite:true,remark:'Old display note'};let row=original,calls=[],finishWrite,finishRead,waitingRead=false;
   w.go={main:{App:{ListKernelVersions:async()=>[],ListGroups:async()=>[],ListProfiles:async()=>waitingRead?new Promise(resolve=>{finishRead=()=>resolve([row])}):[row],SetPreviewProfileFavorite(){throw Error('unexpected favorite')},
     SetPreviewProfileRemark(id,revision,remark){calls.push([id,revision,remark]);return new Promise(resolve=>{finishWrite=()=>{row={...row,revision:revision+1,remark};waitingRead=true;resolve({profile:{...row,dataDirId:'/private/ignored'},durabilityUncertain:false})}})}}}};
-  w.eval(js);t.after(()=>dom.window.close());const root=w.document.getElementById('app').shadowRoot,q=s=>root.querySelector(s),button=label=>[...q('.ob-rec-remark-dialog').querySelectorAll('button')].find(b=>b.textContent.trim()===label);
+  evaluateBuiltEntry(w,js);t.after(()=>dom.window.close());const root=w.document.getElementById('app').shadowRoot,q=s=>root.querySelector(s),button=label=>[...q('.ob-rec-remark-dialog').querySelectorAll('button')].find(b=>b.textContent.trim()===label);
   await until(()=>q('[data-shell-route=profiles]'));assert.equal(q('.ob-records'),null);q('[data-shell-route=profiles]').click();await until(()=>q('.ob-rec-note-icon')&&!q('.ob-rec-note-icon').disabled);
   assert.equal(q('.ob-rec-note-preview').textContent,original.remark);q('.ob-rec-note-icon').click();await until(()=>q('#ob-rec-remark-text'));assert(button('Save').disabled);assert.equal(calls.length,0);
   const field=q('#ob-rec-remark-text'),set=value=>{Object.getOwnPropertyDescriptor(w.HTMLTextAreaElement.prototype,'value').set.call(field,value);field.dispatchEvent(new w.Event('input',{bubbles:true}))};set('https://fixture.invalid');await until(()=>q('#ob-rec-remark-invalid'));assert(button('Save').disabled);assert.equal(calls.length,0);
@@ -123,7 +124,7 @@ test('Built Wails manual backup and verify bridge sends only scoped metadata IDs
     CreatePreviewProfileBackup(id,revision){calls.push(['create',id,revision]);return new Promise(r=>{finishCreate=()=>{history=[copy];hold=true;r({backup:copy,durabilityUncertain:false})}})},
     VerifyPreviewProfileBackup:async(id,backupID)=>{calls.push(['verify',id,backupID]);return copy},
   }}};
-  w.eval(js);t.after(()=>dom.window.close());const root=w.document.getElementById('app').shadowRoot,q=s=>root.querySelector(s),button=label=>[...root.querySelectorAll('button')].find(b=>b.textContent.trim()===label);
+  evaluateBuiltEntry(w,js);t.after(()=>dom.window.close());const root=w.document.getElementById('app').shadowRoot,q=s=>root.querySelector(s),button=label=>[...root.querySelectorAll('button')].find(b=>b.textContent.trim()===label);
   await until(()=>q('[data-shell-route=profiles]'));q('[data-shell-route=profiles]').click();await until(()=>button('Manage Backups')&&!button('Manage Backups').disabled);
   assert.equal(calls.length,0);button('Manage Backups').click();await until(()=>q('#ob-manual-backup-consent')&&!q('#ob-manual-backup-consent').disabled);
   assert(button('Create local backup').disabled);assert(button('Verify selected backup').disabled);assert.match(q('[role=dialog]').textContent,/not additionally encrypted at rest/);
@@ -150,7 +151,7 @@ test('Built Wails archive and restore bridge is explicit, startup lazy, locks bo
    ArchivePreviewProfile(id,revision){calls.push(['archive',id,revision]);return new Promise(r=>{finishArchive=()=>{archived=[{...original,archived:true,revision:revision+1}];active=[];hold=true;r({profile:{...archived[0],dataDirId:'/private/identity'},durabilityUncertain:false})}})},
    RestoreArchivedPreviewProfile:async(id,revision)=>{calls.push(['restore',id,revision]);active=[{...archived[0],archived:false,revision:revision+1}];archived=[];return {profile:active[0],durabilityUncertain:false}},
  }}};
- w.eval(js);t.after(()=>dom.window.close());const root=w.document.getElementById('app').shadowRoot,q=s=>root.querySelector(s),button=label=>[...root.querySelectorAll('button')].find(b=>b.textContent.trim()===label);
+ evaluateBuiltEntry(w,js);t.after(()=>dom.window.close());const root=w.document.getElementById('app').shadowRoot,q=s=>root.querySelector(s),button=label=>[...root.querySelectorAll('button')].find(b=>b.textContent.trim()===label);
  await until(()=>q('[data-shell-route=profiles]'));assert.equal(archiveReads,0);assert(!q('.ob-records'));q('[data-shell-route=profiles]').click();await until(()=>button('Archive')&&!button('Archive').disabled);assert.equal(archiveReads,0);
  button('Archive').click();await until(()=>button('Confirm Archive')&&!button('Confirm Archive').disabled);assert.equal(calls.length,0);button('Confirm Archive').click();button('Confirm Archive').click();
  await until(()=>finishArchive&&q('[data-shell-route=kernels]').disabled);assert.deepEqual(calls,[['archive',id,8]]);finishArchive();
@@ -173,7 +174,7 @@ test('Built modern snapshot readback holds favorite CAS navigation lock and malf
    ListProfiles:async()=>{splitReads++;return [row]},ListGroups:async()=>{splitReads++;return []},
    SetPreviewProfileFavorite(id,revision,favorite){calls.push([id,revision,favorite]);return new Promise(r=>{finishWrite=()=>{row={...row,revision:revision+1,favorite};hold=true;r({profile:row,durabilityUncertain:false})}})},
  }}};
- w.eval(js);t.after(()=>dom.window.close());const root=w.document.getElementById('app').shadowRoot,q=s=>root.querySelector(s);
+ evaluateBuiltEntry(w,js);t.after(()=>dom.window.close());const root=w.document.getElementById('app').shadowRoot,q=s=>root.querySelector(s);
  await until(()=>q('[data-shell-route=profiles]'));q('[data-shell-route=profiles]').click();await until(()=>q('.ob-rec-bookmark')&&!q('.ob-rec-bookmark').disabled);
  assert.equal(atomicReads,1);assert.equal(splitReads,0);q('.ob-rec-bookmark').click();await until(()=>finishWrite&&q('[data-shell-route=kernels]').disabled);assert.deepEqual(calls,[[id,6,true]]);
  finishWrite();await until(()=>finishRead);assert(q('[data-shell-route=kernels]').disabled);assert(q('.ob-shell-menu-trigger').disabled);assert.equal(q('.ob-rec-bookmark').getAttribute('aria-pressed'),'false');hold=false;finishRead();
@@ -196,7 +197,7 @@ test('Built Wails empty-project removal is separately reviewed, named, checked b
    ListProfiles:async()=>{splitReads++;return [p]},ListGroups:async()=>{splitReads++;return groups},
    DeleteEmptyPreviewGroup(id,revision){calls.push([id,revision]);return new Promise(r=>{finishDelete=()=>{groups=[other];phase='post';r({id,deleted:true,durabilityUncertain:false,path:'/private/ignored'})}})},
  }}};
- w.eval(js);t.after(()=>dom.window.close());const root=w.document.getElementById('app').shadowRoot,q=s=>root.querySelector(s),button=label=>[...root.querySelectorAll('button')].find(b=>b.textContent.trim()===label);
+ evaluateBuiltEntry(w,js);t.after(()=>dom.window.close());const root=w.document.getElementById('app').shadowRoot,q=s=>root.querySelector(s),button=label=>[...root.querySelectorAll('button')].find(b=>b.textContent.trim()===label);
  await until(()=>q('[data-shell-route=groups]'));assert(!q('.ob-records'));assert.equal(archiveReads,0);q('[data-shell-route=groups]').click();
  const review=q1=>q('button[aria-label="Review Removal · '+q1+'"]');await until(()=>review(project.name)&&!review(project.name).disabled);assert(review(other.name).disabled);assert.equal(activeReads,1);assert.equal(archiveReads,0);
  review(project.name).click();await until(()=>q('[role=dialog]')?.textContent.includes('No profile references were found'));assert.equal(calls.length,0);assert(button('Confirm Removal').disabled);
@@ -228,7 +229,7 @@ test('Built entry restores the Opened tab and running metric using verified curr
     StartPreviewProfile:async(...args)=>{calls.push(['start',...args]);throw Error('Unexpected start')},
     StopPreviewProfile:async id=>{calls.push(['stop',id]);observed=observed.map(row=>row.profileId===id?run(rows[0],'exited'):row)},
   }}};
-  w.eval(js);t.after(()=>dom.window.close());
+  evaluateBuiltEntry(w,js);t.after(()=>dom.window.close());
   const root=w.document.getElementById('app').shadowRoot,q=s=>root.querySelector(s),button=name=>[...root.querySelectorAll('button')].find(b=>b.textContent.trim()===name);
   const body=()=>q('.ob-rec-table tbody'),running=()=>q('[data-stat=running]'),opened=()=>button('Opened');
   const names=()=>[...body().querySelectorAll('.ob-rec-name')].map(x=>x.textContent);
@@ -284,7 +285,7 @@ test('Built entry restores explicit page selection and moves only reviewed proje
       return Promise.resolve(move());
     }
   }}};
-  w.eval(js);t.after(()=>dom.window.close());
+  evaluateBuiltEntry(w,js);t.after(()=>dom.window.close());
   const root=w.document.getElementById('app').shadowRoot,q=s=>root.querySelector(s),button=name=>[...root.querySelectorAll('button')].find(b=>b.textContent.trim()===name);
   const checkbox=name=>q('[aria-label="Select profile · '+name+'"]');
   const setSelect=(element,value)=>{element.value=value;element.dispatchEvent(new w.Event('change',{bubbles:true}))};

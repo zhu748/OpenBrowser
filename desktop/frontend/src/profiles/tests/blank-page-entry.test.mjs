@@ -1,3 +1,4 @@
+import {evaluateBuiltEntry} from '../../../tests/evaluate-built-entry.mjs';
 // The built React/Wails entry is the caller's actual UI. Native responses here
 // are controlled fixtures, not a real-browser page or a native desktop test.
 import fs from 'node:fs/promises';
@@ -13,7 +14,7 @@ const fixture=(id,name,openBlankPage=false)=>({id:id.repeat(32),name,groupId:'',
 function open(t,App){
   const dom=new JSDOM(html,{runScripts:'outside-only',pretendToBeVisual:true,url:'https://fixture.invalid'}),w=dom.window;
   w.matchMedia=()=>({matches:false,addEventListener(){},removeEventListener(){}});Object.defineProperty(w.navigator,'language',{value:'en-US'});
-  w.go={main:{App:{ListKernelVersions:async()=>[],...App}}};w.eval(js);t.after(()=>dom.window.close());
+  w.go={main:{App:{ListKernelVersions:async()=>[],...App}}};evaluateBuiltEntry(w,js);t.after(()=>dom.window.close());
   const root=w.document.getElementById('app').shadowRoot,q=s=>root.querySelector(s);
   const blank=name=>[...root.querySelectorAll('button')].find(b=>b.getAttribute('aria-label')==='Request blank page at startup · '+name);
   return {root,q,blank};

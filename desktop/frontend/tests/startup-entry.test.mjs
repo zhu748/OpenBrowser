@@ -1,3 +1,4 @@
+import {evaluateBuiltEntry} from './evaluate-built-entry.mjs';
 // Actual built entry, synthetic native transport: operation counts and DOM
 // presence only. Not a wall-clock, native performance, or pixel measurement.
 import assert from 'node:assert/strict';
@@ -25,7 +26,7 @@ async function open(t,binding){
   const dom=new JSDOM(html,{runScripts:'outside-only',pretendToBeVisual:true,url:'https://fixture.invalid',virtualConsole:console}),w=dom.window;
   // Controlled monotonic clock proves expiry without CI timing assumptions.
   let now=100;Object.defineProperty(w.performance,'now',{value:()=>now});
-  w.matchMedia=()=>({matches:false,addEventListener(){},removeEventListener(){}});Object.defineProperty(w.navigator,'language',{value:'en-US'});w.go={main:{App:binding}};w.eval(js);
+  w.matchMedia=()=>({matches:false,addEventListener(){},removeEventListener(){}});Object.defineProperty(w.navigator,'language',{value:'en-US'});w.go={main:{App:binding}};evaluateBuiltEntry(w,js);
   const host=w.document.getElementById('app'),root=host.shadowRoot,q=s=>root.querySelector(s);
   await until(()=>q('#kernel-title'));t.after(()=>{w.close();assert.deepEqual(errors,[])});
   async function nav(route){const button=q(`[data-shell-route="${route}"]`);assert(button&&!button.disabled,route);button.click();await until(()=>button.getAttribute('aria-current')==='page')}

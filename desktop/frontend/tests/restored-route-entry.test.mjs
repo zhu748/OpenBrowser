@@ -1,3 +1,4 @@
+import {evaluateBuiltEntry} from './evaluate-built-entry.mjs';
 // Exercise the actual production entry, Wails JS wrappers and workbench routing
 // with synthetic in-memory native methods. No external services, file chooser,
 // local data, browser processes, credentials or native runtime are involved.
@@ -54,7 +55,7 @@ async function open(t,binding,{locale='en-US',dark=false}={}){
   w.matchMedia=()=>({matches:dark,addEventListener(){},removeEventListener(){}});
   Object.defineProperty(w.navigator,'language',{value:locale});
   if(binding)w.go={main:{App:binding}};
-  w.eval(js);
+  evaluateBuiltEntry(w,js);
   const root=w.document.getElementById('app').shadowRoot,q=s=>root.querySelector(s);
   await until(()=>q('#kernel-title')&&q('[data-shell-route=kernels]')?.getAttribute('aria-current')==='page','Kernel entry did not mount');
   t.after(()=>{w.close();assert.deepEqual(errors,[],'Unexpected production-entry runtime errors')});
