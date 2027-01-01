@@ -9,7 +9,7 @@ import time
 # The harness adds the adjacent native_visual directory to sys.path.
 from linux_native import Native, Atspi, output
 from policy import (GateError, Control, WindowEvidence, IMPORT_TITLE, CHOOSER_TITLES,
-                    action_index, control_matches, focused_location, parse_window_properties,
+                    action_index, canonical_role, control_matches, focused_location, parse_window_properties,
                     prove_owned_modal, require, unique)
 
 BUTTON_ROLES = frozenset(("push-button", "toggle-button", "menu-item"))
@@ -45,7 +45,7 @@ def walk(root, limit=3000):
 
 
 def role(node):
-    return node.get_role().value_nick
+    return canonical_role(node.get_role(), Atspi.Role)
 
 
 def state(node, name):
@@ -115,11 +115,8 @@ class MigrationNative(Native):
         require(iface is not None and bool(Atspi.Action.do_action(iface, index)), "native_action_rejected")
 
     def click_product(self, name, root=None):
-        # Reuse the established native visual adapter's enum-based AT-SPI
-        # button action when the reviewed product control is already showing.
-        # The scoped/scroll-aware path below is needed for below-fold controls.
-        if root is None and self.button((name,)):
-            return
+        # Exact enum identity plus expected label and independently verified
+        # action, including controls below the fold. Never accept <other>.
         node = self.get_control(name, BUTTON_ROLES, root)
         self.invoke(node, name, BUTTON_ROLES)
 
@@ -144,6 +141,7 @@ class MigrationNative(Native):
             try:
                 c=describe(node)
                 result.append({"name":name,"role":c.role if c.role in allowed_roles else "<other>",
+                               "roleEnum":int(node.get_role()),
                                "visible":c.visible,"showing":c.showing,"enabled":c.enabled,
                                "checked":c.checked,"actionCount":len(c.actions)})
             except Exception:

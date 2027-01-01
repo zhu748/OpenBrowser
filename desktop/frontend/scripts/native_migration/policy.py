@@ -12,6 +12,27 @@ GROUP_CONSENT = "我已核对名称，确认将这些分组添加到预览。"
 GROUP_NAMES = ("迁移测试 A", "迁移测试 B")
 
 
+
+# Resolve reviewed roles from the actual GI enum identity, not value_nick.
+# Ubuntu accessibility evidence showed product push buttons with a nickname
+# outside the fixed vocabulary even though enum-based visual navigation worked.
+ROLE_ENUMS = {
+    "PUSH_BUTTON":"push-button", "TOGGLE_BUTTON":"toggle-button", "MENU_ITEM":"menu-item",
+    "CHECK_BOX":"check-box", "HEADING":"heading", "LABEL":"label", "TEXT":"text",
+    "ENTRY":"entry", "SECTION":"section", "PANEL":"panel", "GROUPING":"grouping",
+    "DOCUMENT_WEB":"document-web", "DOCUMENT_FRAME":"document-frame",
+    "STATUS_BAR":"status-bar", "STATUS":"status", "ALERT":"alert", "TABLE":"table",
+    "FILE_CHOOSER":"file-chooser", "DIALOG":"dialog", "FRAME":"frame",
+    "COMBO_BOX":"combo-box", "PUSH_BUTTON_MENU":"push-button-menu", "PARAGRAPH":"paragraph",
+}
+
+def canonical_role(value, enum_type):
+    for member_name, canonical in ROLE_ENUMS.items():
+        member = getattr(enum_type, member_name, None)
+        if member is not None and member == value:
+            return canonical
+    return "<other>"
+
 class GateError(RuntimeError):
     """Only fixed non-sensitive reason codes are exported to the receipt."""
 

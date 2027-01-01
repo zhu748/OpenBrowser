@@ -1,7 +1,7 @@
 import unittest
 from dataclasses import replace
 from policy import (Control, GateError, WindowEvidence, SNAPSHOT_TITLE, STAGE_TITLE,
-                    action_index, focused_location, parse_window_properties,
+                    action_index, canonical_role, focused_location, parse_window_properties,
                     prove_owned_modal, unique, control_matches, verify_review_manifest)
 
 
@@ -27,6 +27,28 @@ class PolicyTests(unittest.TestCase):
         for bad in ("", text + text, text.replace("0x100a", "unknown"), text.replace("51", "not-a-pid")):
             with self.assertRaises(GateError):
                 parse_window_properties(bad)
+
+    def test_exact_enum_not_nickname_controls_authorized_roles(self):
+        class Role:
+            PUSH_BUTTON = object()
+            TOGGLE_BUTTON = object()
+            MENU_ITEM = object()
+            CHECK_BOX = object()
+            FILE_CHOOSER = object()
+            DIALOG = object()
+            OTHER = object()
+        self.assertEqual(canonical_role(Role.PUSH_BUTTON, Role), "push-button")
+        self.assertEqual(canonical_role(Role.CHECK_BOX, Role), "check-box")
+        self.assertEqual(canonical_role(Role.FILE_CHOOSER, Role), "file-chooser")
+        self.assertEqual(canonical_role(Role.DIALOG, Role), "dialog")
+        self.assertEqual(canonical_role(Role.OTHER, Role), "<other>")
+        self.assertEqual(canonical_role("push-button", Role), "<other>")
+        self.assertEqual(canonical_role(None, Role), "<other>")
+        disabled = Control("exact", canonical_role(Role.PUSH_BUTTON, Role), True, True, False)
+        self.assertTrue(control_matches(disabled, "exact", {"push-button"}))
+        with self.assertRaises(GateError):
+            action_index(disabled, ("click",))
+        self.assertFalse(control_matches(replace(disabled, role=canonical_role(Role.OTHER, Role)), "exact", {"push-button"}))
 
     def test_control_needs_exact_name_unique_role_and_usable_action(self):
         ok = Control("选择快照并预检", "push-button", True, True, True, actions=("click",))
