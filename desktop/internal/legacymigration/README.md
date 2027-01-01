@@ -18,27 +18,32 @@
 
 **认证和密钥边界：** `Browserapp/credential-crypto.js` 定义 OBS1（原 Electron safeStorage，受当前操作系统、原账户及系统凭据库约束）、OBE1（原 AES-GCM 封装，依赖正确已有密钥及版本兼容）、历史无头数据三类。当前代码只在 SQLite 内部按前四字节**计数**。两个头不证明能解密、数据有效或密钥已迁移。无头也不代表已知明文 JSON，可能损坏或为未知格式。不得新生密钥去尝试解锁现有资料、猜测口令、将原密钥或原记录传给前端，也不把读取失败当作删除或空数据授权。后续需要授权的原宿主/同系统账号使用既有安全解锁机制，准备最小化、持久化加密的迁移交换档，才能考虑转换。未解锁或异常的记录只留原备份、报告聚合阻塞；不执行配置。迁移介质和系统密钥备份要分开、由用户掌握。
 
-## 二、当前实现：原生 SQLite 一致恢复点
-
-后端 API：
+## 二、当前实现：精确描述符绑定的离线 SQLite 一致恢复点（后端，不接 UI）
 
 ```go
-report, err := legacymigration.BackupOfflineCopy(
+receipt, err := legacymigration.BackupOfflineCopyVerified(
     ctx, frozenArtifactDir, privateSnapshotDir, true,
 )
+// BackupOfflineCopy 仍是报告兼容包装，仅返回 receipt.Report。
 ```
 
-四个参数是可信迁移流程提供的**既有**明确目录和离线确认，不是任意前端绑定。离线布尔值只是确认先决条件，不能检测或证明旧程序已经关闭。选择旧程序及所有相关进程均退出后由授权备份流程创建的一次静态文件组；不要将任何实际 live root 路径传进来。源目录必须只有 `openbrowser-data.db`、可选 `-wal`、`-shm`；有 `-journal`、额外文件/目录、缺主库或非普通文件则拒绝。只支持当前普通 legacy tables；更早/其它 layout 须另行设计。源和目标不能重叠，目标为私有空闲本地目录（Unix 0700，无共享权限；Windows 须由调用方保证 per-user ACL）；不要使用网络共享盘。
+四个参数必须由可信迁移流程提供**既有、明确、分别选定**的目录和离线确认，而不是任意前端路径。布尔值不能证明旧程序已关闭、来源真实或有全部历史提交。先经授权在旧程序及关联进程完全退出后准备一次独立的 DB-only 静态文件组；不得传实际使用中的旧根、自动发现旧目录或尝试修复源。源目录只能含 `openbrowser-data.db`、可选 WAL/SHM；不接受 rollback journal、其它文件/目录、非普通文件、硬链接、reparse point 或不同文件系统的输入。目标必须是分开的、已经存在且经实际权限验证的私有本地目录。Unix 检查当前所有者、0700 类私有权限和所支持的本地文件系统；Windows 验证本地 ACL-capable 卷和实际 owner/DACL，仅当前用户、SYSTEM、Administrators 可获得权限，并要求正常继承，**不改写现有 ACL**。未知文件系统、共享盘、ACL 无法验证时拒绝。
+
+初始安全后端限制：单次源文件组/任一逻辑 SQLite 文件不超过 **128 MiB**，所有活跃 scratch（包括删除未关闭对象）合计 512 MiB，单次最多 12 个 scratch 对象，进程内一次仅执行一项备份。已有只读 planner 的 8 GiB 文件上限并不扩张此写入恢复上限。超限、取消、异常 WAL 或 schema 停止，原始文件组保留。
 
 处理顺序：
 
-1. 限定源的路径、文件类型、布局和 8 GiB 文件组上限；只打开普通文件数据（源不使用 SQLite 连接，也不会创建、改写 WAL/SHM 或 SQLite 锁）。
-2. 在私有目标内的新临时目录中复制同一冻结主库和 WAL，SHM 只检查身份/哈希不复制（SQLite 负责重建临时 WAL 索引）。此操作只是原生恢复 API 的暂存输入，**不是把裸主库文件当备份**。每个读操作按初始大小限定并检查身份和 mtime，复制后与最终发布前重复 SHA-256 验证整个源文件组；仍须依赖独立冻结保证，无法抵御恶意改写又回滚的并发进程。验证 WAL 的基本格式和大小；暂存 WAL 若有物理帧，要求 SQLite `wal_checkpoint(PASSIVE)` 识别并完整 checkpoint 可恢复的提交帧，拒绝无法恢复任何提交帧的可疑文件。SQLite 正常忽略陈旧或未提交帧；不能证明源损坏前的所有历史提交都还存在，部分截断 WAL 保守拒绝，保留全部原件供单独修复。
-3. 通过 pure-Go SQLite 驱动真实支持的 `sql.Conn.Raw → NewBackup → Step(128) → Finish` 复制暂存 SQLite 数据库到受控临时输出。不是文件拼接、忽略 WAL 的 URI 或删除原 WAL。
-4. 仅在输出上执行 SQLite `wal_checkpoint(TRUNCATE)`、`journal_mode=DELETE`，关闭后要求没有 WAL/journal/SHM。核验实际为普通 legacy tables，必要字段存在，执行 SQLite `integrity_check(1)`，最后用固定查询读取聚合行数及加密头计数。不输出 ID、名称、字段、路径、凭据、配置、自由错误串或原始记录内容。
-5. 输出文件同步；在同一私有目录使用硬链接原子发布固定 `legacy-sqlite-snapshot.sqlite`，已有目标不覆盖。Unix 同步目录；Windows 文件句柄已同步，目录断电一致性未进行真机验证。错误只返回受控类型；发布后同步失败返回 `ErrDurability`，必须核对结果而不是盲重试。临时目录在正常返回/错误时删除；突然终止可能留下私有暂存文件，单独处置不得触及正式原件。
+1. 固定选定路径、规范路径、打开的源与目标目录身份；通过根相对直接文件句柄只读抓取原主库、WAL，SHM 只核对哈希。源不进行 SQLite 打开、锁或写操作。每个文件使用初始身份、大小、mtime、实际文件类型和单链接检查；前后重复全文件 SHA-256 与可见目录身份检查。SQLite 只恢复这个经检查的静态副本，不能据此声称真实活库一致。
+2. 私有目标内 `O_EXCL` 创建 scratch 句柄，写入数据库内容前即移除名字（Windows 可能在关闭句柄时完成删除）。主库/WAL 描述符独立验哈希；SQLite 不接触任何绝对路径、真实文件名、源文件描述符或 arbitrary SQL。固定 modernc.org/sqlite v1.64.0 官方 `vfs.Register` 只为一次操作注册，逻辑文件名限于 `source.sqlite`、`snapshot.sqlite` 和它们的普通 WAL/journal，禁用 super-journal 和未知路径；所有访问、扩展、截断、同步和逻辑删除在受限私有句柄/VFS 映射上完成。取消和 IO/配额错误不能回退到路径打开。
+3. 官方 writable VFS 不提供共享内存；依赖该版本明确支持的独占锁定 WAL（连接在首次读取前设置 `locking_mode=EXCLUSIVE`，一连接）。固定 `wal_checkpoint(PASSIVE)` 要求有物理帧的 WAL 识别并完整 checkpoint 可恢复的提交帧，再通过 `sql.Conn.Raw → NewBackup → Step(128) → Finish` 一致恢复。没有自己解析并拼接 WAL、回退裸主库、解密、执行记录内容或忽略无法恢复的全部帧。
+4. 输出仅在私有 VFS 内 `wal_checkpoint(TRUNCATE)`、`journal_mode=DELETE`、`query_only=ON`；执行固定 schema/`integrity_check(1)` 和聚合查询，不读取记录内容到 Go/界面。检查查询前后（关闭连接后）的同一输出描述符哈希、单独主库头和无输出 sidecar。复制最终确切输出到私有目标根相对独占创建的**唯一有名**暂存文件，校验并 flush；源/目标及暂存文件身份、源文件组和输出哈希再次核对。
+5. 在固定目标根上 `Root.Link` 原子无覆盖发布 `legacy-sqlite-snapshot.sqlite`；核验实际可见目标是同一暂存 inode/文件身份、字节哈希正确、目录仍是原目标并无 sidecar。仅移除已确认属于本操作的临时链接，绝不 `RemoveAll`、删除替代目录或自动重试；不明确的暂存/发布保留在私有目录。Unix 持有根句柄同步目录；Windows flush 文件但不能证明目录持久化，明确返回已核验可见的 `ErrDurability` 及回执，不假称断电安全。任何已尝试发布但无法确认身份/内容的结果返回 `ErrPublicationUnconfirmed` **且没有回执**。发布后确认不因调用方刚取消而虚报普通失败；需再独立核验，不忽略安全错误。
 
-**安全说明：** 备份是本地私有、包含原样数据库数据的恢复点，可能包含历史未加密记录、原有加密数据、数据库内未清理页及敏感元数据。它不是安全的传送文件，不应上传、分享、作为附件、进入日志或返回给前端。实际迁移前必须明确选择合适本地加密介质/经过授权的备份加密方案；当前 helper 不另行解密或重写任何记录。即使聚合报表正常，也不能宣称完成用户数据迁移。
+`SnapshotReceipt` 只含 `Report` 聚合、固定源文件组 SHA-256、已发布快照 SHA-256 与字节数。摘要不是来源证明、签名或用户批准。随后独立调用既有 `PlanFromSnapshot`，其精确只读 VFS 绑定同一 `SourceSHA256` 并生成只读计划摘要；无 `Apply`。现有 SQLite 备份文件包含敏感原始记录（包括 opaque/encrypted 及可能的明文旧记录），**本包不另外加密**，仅保留在已核验的私有目录，不分享、上传、输出原始路径/内容或用于解密/登录。老旧凭据系统、其它文件域、实际浏览器数据不在这个恢复点范围内。
+
+**用户可见入口仍明确阻塞：** 该版本 `vfs.Register` 自带的 SQLite 临时文件机制使用内部内存，不能由此 VFS 强制总进程 RAM 上限。已限制输入/文件/并行/SQL/parser/cache，仅固定恢复和检查操作，不运行任意 SQL、VACUUM、排序导入或执行配置。但这不是恶意数据库或空间/断电情形的进程资源保证。接入真正 native picker 前须验证受限的独立 worker 和完整 Native Windows/macOS 行为（包括 delete-pending scratch、真实 ACL、目录 flush/恢复）；UI 必须再次明示冻结 DB-only 副本及敏感本地保存，生成私有新 checkout ID，只输出已验证报告/计划摘要，异常/无回执不自动重新执行。不暴露本 API 给渲染器，不允许解密、应用、导入真实凭据、覆盖或删除原源。
+
+合成 WAL/SHM 验证仍通过 SQLite 原生 NewRestore 验证提交行、opaque BLOB 字节、文件组不变；新增精确快照与计划哈希、源/目标路径替换、硬链接、超限、VFS 未知逻辑名称/写入上限、无覆盖、已知同步错误、发布后篡改和取消测试。Windows 原生测试需要实际 CI，交叉编译不能代替验证。
 
 ## 三、私有快照元数据 dry-run（已实现；没有 Apply）
 

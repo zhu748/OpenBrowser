@@ -41,7 +41,7 @@ func fixtureSnapshot(t *testing.T, populate func(*sql.DB)) string {
 	populate(db)
 	db.Close()
 	dest := privateDir(t)
-	if _, e := BackupOfflineCopy(context.Background(), source, dest, true); e != nil {
+	if _, e := BackupOfflineCopy(context.Background(), source, dest, true); !backupVisible(e) {
 		t.Fatal(e)
 	}
 	return dest

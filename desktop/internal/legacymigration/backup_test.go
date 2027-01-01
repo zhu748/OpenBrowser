@@ -16,13 +16,13 @@ import (
 	"modernc.org/sqlite"
 )
 
-func privateDir(t *testing.T) string {
-	t.Helper()
-	p := t.TempDir()
-	if e := os.Chmod(p, 0700); e != nil {
-		t.Fatal(e)
+// Windows can prove a file flush and visible exact link, not portable
+// directory durability. Explicitly require the expected warning there.
+func backupVisible(e error) bool {
+	if runtime.GOOS == "windows" {
+		return errors.Is(e, ErrDurability)
 	}
-	return p
+	return e == nil
 }
 func read(t *testing.T, path string) []byte {
 	t.Helper()
@@ -139,7 +139,7 @@ func TestBackupRestoresCommittedWALAndOpaqueRows(t *testing.T) {
 	dest := privateDir(t)
 	got, e := BackupOfflineCopy(ctx, src, dest, true)
 	want := Report{Profiles: 3, ActiveProfiles: 2, TrashedProfiles: 1, Groups: 1, Extensions: 1, Assignments: 1, MetaRows: 1, ProfileDecodeFailures: 1, RecordDecodeFailures: 1, SafeStorageHeaders: 1, AESHeaders: 1, OtherPayload: 1}
-	if e != nil || got != want {
+	if !backupVisible(e) || got != want {
 		t.Fatalf("aggregate report mismatch %+v %v", got, e)
 	}
 	encoded, e := json.Marshal(got)
@@ -239,14 +239,14 @@ func TestCleanDatabaseAndMissingSHM(t *testing.T) {
 	db := fixtureDB(t, filepath.Join(src, LegacyDatabase))
 	execSQL(t, db, "INSERT INTO profiles(id,name,trashed,data) VALUES('a','fixture',NULL,'not inspected')")
 	db.Close()
-	if got, e := BackupOfflineCopy(ctx, src, privateDir(t), true); e != nil || got.Profiles != 1 || got.UnclassifiedTrashStatus != 1 || got.OtherPayload != 1 {
+	if got, e := BackupOfflineCopy(ctx, src, privateDir(t), true); !backupVisible(e) || got.Profiles != 1 || got.UnclassifiedTrashStatus != 1 || got.OtherPayload != 1 {
 		t.Fatal(got, e)
 	}
 	frozen, _ := makeFrozenWAL(t)
 	if e := os.Remove(filepath.Join(frozen, shmName)); e != nil {
 		t.Fatal(e)
 	}
-	if got, e := BackupOfflineCopy(ctx, frozen, privateDir(t), true); e != nil || got.Profiles != 3 {
+	if got, e := BackupOfflineCopy(ctx, frozen, privateDir(t), true); !backupVisible(e) || got.Profiles != 3 {
 		t.Fatal(got, e)
 	}
 	if _, e := os.Stat(filepath.Join(frozen, shmName)); !errors.Is(e, os.ErrNotExist) {
@@ -292,16 +292,23 @@ func TestRefuseUnconfirmedLiveRootJournalAndOverlap(t *testing.T) {
 func TestCohortContentChangeSameSizeAndMtime(t *testing.T) {
 	ctx := context.Background()
 	src, _ := makeFrozenWAL(t)
-	root, e := os.OpenRoot(src)
+	root, e := openBackupRoot(src, false)
 	if e != nil {
 		t.Fatal(e)
 	}
-	defer root.Close()
-	initial, e := scan(root)
+	defer root.root.Close()
+	initial, e := scan(root.root)
 	if e != nil {
 		t.Fatal(e)
 	}
-	hashes, e := capture(ctx, root, initial, t.TempDir())
+	dest, e := os.OpenRoot(privateDir(t))
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer dest.Close()
+	v := newBackupVFS(ctx, dest)
+	defer v.finish()
+	hashes, e := captureBackupCohort(ctx, root, initial, v)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -321,7 +328,7 @@ func TestCohortContentChangeSameSizeAndMtime(t *testing.T) {
 			t.Fatal("test failed to recreate same source identity/size/mtime", e)
 		}
 	}
-	if e = verifyCohort(ctx, root, initial, hashes); !errors.Is(e, ErrSourceChanged) {
+	if e = verifyBackupSource(ctx, root, initial, hashes); !errors.Is(e, ErrSourceChanged) {
 		t.Fatal("content substitution accepted", e)
 	}
 }
@@ -435,7 +442,7 @@ func TestConcurrentSnapshotPublicationNeverOverwrites(t *testing.T) {
 	close(results)
 	n := 0
 	for e := range results {
-		if e == nil {
+		if backupVisible(e) {
 			n++
 		} else if !errors.Is(e, ErrDestinationExists) {
 			t.Fatal(e)

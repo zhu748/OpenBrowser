@@ -7,7 +7,6 @@ package legacymigration
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/binary"
 	"errors"
 	"io"
 	"os"
@@ -176,105 +175,4 @@ func hashFile(ctx context.Context, r *os.Root, name string, expected os.FileInfo
 	}
 	copy(result[:], h.Sum(nil))
 	return result, nil
-}
-
-// Capture the durable DB + optional WAL together. SQLite will rebuild its
-// transient shared-memory index in staging. Verify bytes again before any
-// recovery begins; this detects accidental changes but is not a substitute
-// for the caller's independent guarantee of quiescence.
-func capture(ctx context.Context, src *os.Root, initial cohort, stage string) (map[string][32]byte, error) {
-	hashes := map[string][32]byte{}
-	for _, name := range []string{LegacyDatabase, walName, shmName} {
-		info, ok := initial[name]
-		if !ok {
-			continue
-		}
-		if name == shmName {
-			sum, e := hashFile(ctx, src, name, info, nil)
-			if e != nil {
-				return nil, e
-			}
-			hashes[name] = sum
-			continue
-		}
-		f, e := os.OpenFile(filepath.Join(stage, name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-		if e != nil {
-			return nil, ErrBackup
-		}
-		sum, readErr := hashFile(ctx, src, name, info, f)
-		closeErr := f.Close()
-		if readErr != nil {
-			return nil, readErr
-		}
-		if closeErr != nil {
-			return nil, ErrBackup
-		}
-		hashes[name] = sum
-	}
-	if e := verifyCohort(ctx, src, initial, hashes); e != nil {
-		return nil, e
-	}
-	// SQLite owns page/WAL validation. Additional minimal header check avoids
-	// silently ignoring an unexpected nonempty WAL beside a rollback-mode DB.
-	db, e := os.Open(filepath.Join(stage, LegacyDatabase))
-	if e != nil {
-		return nil, ErrBackup
-	}
-	var header [100]byte
-	_, e = io.ReadFull(db, header[:])
-	db.Close()
-	if e != nil || string(header[:16]) != "SQLite format 3\x00" {
-		return nil, ErrIntegrity
-	}
-	if w, ok := initial[walName]; ok && w.Size() > 0 {
-		if header[18] != 2 || header[19] != 2 {
-			return nil, ErrSourceLayout
-		}
-		pageSize := uint32(binary.BigEndian.Uint16(header[16:18]))
-		if pageSize == 1 {
-			pageSize = 65536
-		}
-		if pageSize < 512 || pageSize > 65536 || pageSize&(pageSize-1) != 0 {
-			return nil, ErrIntegrity
-		}
-		wf, e := os.Open(filepath.Join(stage, walName))
-		if e != nil {
-			return nil, ErrBackup
-		}
-		var wh [32]byte
-		_, e = io.ReadFull(wf, wh[:])
-		wf.Close()
-		if e != nil {
-			return nil, ErrIntegrity
-		}
-		magic := binary.BigEndian.Uint32(wh[:4])
-		// The actual checkpoint/backup is done by SQLite; only fail
-		// closed on plainly malformed/truncated artifact headers here.
-		if (magic != 0x377f0682 && magic != 0x377f0683) || binary.BigEndian.Uint32(wh[4:8]) != 3007000 ||
-			binary.BigEndian.Uint32(wh[8:12]) != pageSize || (w.Size()-32)%int64(pageSize+24) != 0 {
-			return nil, ErrIntegrity
-		}
-	}
-	return hashes, nil
-}
-
-func verifyCohort(ctx context.Context, src *os.Root, initial cohort, hashes map[string][32]byte) error {
-	for _, name := range []string{LegacyDatabase, walName, shmName} {
-		info, ok := initial[name]
-		if !ok {
-			continue
-		}
-		sum, e := hashFile(ctx, src, name, info, nil)
-		if e != nil {
-			return e
-		}
-		if sum != hashes[name] {
-			return ErrSourceChanged
-		}
-	}
-	after, e := scan(src)
-	if e != nil || !sameCohort(initial, after) {
-		return ErrSourceChanged
-	}
-	return nil
 }
