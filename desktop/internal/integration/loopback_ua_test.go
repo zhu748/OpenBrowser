@@ -44,6 +44,115 @@ type loopbackUAServer struct {
 	http                                *http.Server
 	mu                                  sync.Mutex
 	round                               *loopbackUARound
+	diagMu                              sync.Mutex
+	diagnostics                         loopbackUAPhaseCounts
+}
+
+// Only fixed, bounded counters for this owned disposable loopback fixture.
+// No target, address, header value, path, page data, diagnostic string or raw
+// browser identity can enter this report. These are handler observations,
+// not a receipt, launch certification, or reason to relax validation.
+type loopbackUAPhaseCounts struct {
+	GetSeen                          uint16 `json:"getSeen"`
+	PostSeen                         uint16 `json:"postSeen"`
+	OtherMethodSeen                  uint16 `json:"otherMethodSeen"`
+	NavigationAccepted               uint16 `json:"navigationAccepted"`
+	ReceiptAccepted                  uint16 `json:"receiptAccepted"`
+	RejectedRequestShape             uint16 `json:"rejectedRequestShape"`
+	RejectedUAHeader                 uint16 `json:"rejectedUAHeader"`
+	RejectedNavigationMeta           uint16 `json:"rejectedNavigationMeta"`
+	RejectedNavigationState          uint16 `json:"rejectedNavigationState"`
+	RejectedReceiptMeta              uint16 `json:"rejectedReceiptMeta"`
+	RejectedReceiptBody              uint16 `json:"rejectedReceiptBody"`
+	RejectedReceiptState             uint16 `json:"rejectedReceiptState"`
+	RejectedReceiptUAHeaderMismatch  uint16 `json:"rejectedReceiptUaHeaderMismatch"`
+	RejectedReceiptChallengeMismatch uint16 `json:"rejectedReceiptChallengeMismatch"`
+	RejectedOtherRoute               uint16 `json:"rejectedOtherRoute"`
+}
+
+const loopbackDiagnosticLimit uint16 = 1000
+
+type loopbackDiagnosticOutcome uint8
+
+const (
+	diagNavigationAccepted loopbackDiagnosticOutcome = iota
+	diagReceiptAccepted
+	diagRequestShape
+	diagUAHeader
+	diagNavigationMeta
+	diagNavigationState
+	diagReceiptMeta
+	diagReceiptBody
+	diagReceiptState
+	diagReceiptUAHeaderMismatch
+	diagReceiptChallengeMismatch
+	diagOtherRoute
+)
+
+func (s *loopbackUAServer) recordDiagnostic(method string, outcome loopbackDiagnosticOutcome) {
+	s.diagMu.Lock()
+	defer s.diagMu.Unlock()
+	bump := func(v *uint16) {
+		if *v < loopbackDiagnosticLimit {
+			*v++
+		}
+	}
+	d := &s.diagnostics
+	switch method {
+	case http.MethodGet:
+		bump(&d.GetSeen)
+	case http.MethodPost:
+		bump(&d.PostSeen)
+	default:
+		bump(&d.OtherMethodSeen)
+	}
+	switch outcome {
+	case diagNavigationAccepted:
+		bump(&d.NavigationAccepted)
+	case diagReceiptAccepted:
+		bump(&d.ReceiptAccepted)
+	case diagRequestShape:
+		bump(&d.RejectedRequestShape)
+	case diagUAHeader:
+		bump(&d.RejectedUAHeader)
+	case diagNavigationMeta:
+		bump(&d.RejectedNavigationMeta)
+	case diagNavigationState:
+		bump(&d.RejectedNavigationState)
+	case diagReceiptMeta:
+		bump(&d.RejectedReceiptMeta)
+	case diagReceiptBody:
+		bump(&d.RejectedReceiptBody)
+	case diagReceiptState:
+		bump(&d.RejectedReceiptState)
+	case diagReceiptUAHeaderMismatch:
+		bump(&d.RejectedReceiptUAHeaderMismatch)
+	case diagReceiptChallengeMismatch:
+		bump(&d.RejectedReceiptChallengeMismatch)
+	case diagOtherRoute:
+		bump(&d.RejectedOtherRoute)
+	}
+}
+func (s *loopbackUAServer) diagnosticSnapshot() loopbackUAPhaseCounts {
+	s.diagMu.Lock()
+	defer s.diagMu.Unlock()
+	return s.diagnostics
+}
+func (s *loopbackUAServer) logDiagnostics(t *testing.T, cycle int) {
+	t.Helper()
+	// Serialization is deterministic and always bounded; no maps or strings
+	// from the HTTP request or browser can become part of the log.
+	report := struct {
+		Schema string                `json:"schema"`
+		Cycle  int                   `json:"cycle"`
+		Counts loopbackUAPhaseCounts `json:"counts"`
+	}{"ob-loopback-default-ua-diagnostics-v1", cycle, s.diagnosticSnapshot()}
+	data, e := json.Marshal(report)
+	if e != nil {
+		t.Error("loopback diagnostic serialization failed")
+		return
+	}
+	t.Logf("loopback-default-ua-diagnostics %s", data)
 }
 
 func uaRandomToken() (string, error) {
@@ -80,6 +189,9 @@ func (s *loopbackUAServer) arm() (<-chan loopbackUAObservation, error) {
 	if s.round != nil && !s.round.complete {
 		return nil, errors.New("previous loopback UA receipt is incomplete")
 	}
+	s.diagMu.Lock()
+	s.diagnostics = loopbackUAPhaseCounts{}
+	s.diagMu.Unlock()
 	s.round = &loopbackUARound{challenge: challenge, result: make(chan loopbackUAObservation, 1)}
 	return s.round.result, nil
 }
@@ -170,11 +282,13 @@ func (s *loopbackUAServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil || host != "127.0.0.1" || r.Host != s.host || r.URL.IsAbs() || r.URL.RawQuery != "" || r.URL.ForceQuery || r.URL.Fragment != "" || r.URL.RawPath != "" {
+		s.recordDiagnostic(r.Method, diagRequestShape)
 		http.Error(w, "invalid loopback request", http.StatusForbidden)
 		return
 	}
 	httpUA, ok := uaSingleHeader(r, "User-Agent")
 	if !ok || !uaPrintable(httpUA) {
+		s.recordDiagnostic(r.Method, diagUAHeader)
 		http.Error(w, "invalid request receipt", http.StatusBadRequest)
 		return
 	}
@@ -185,6 +299,7 @@ func (s *loopbackUAServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			!uaAllowedFetch(r, "Sec-Fetch-Site", "none", "same-origin") ||
 			!uaAllowedFetch(r, "Sec-Fetch-Mode", "navigate") ||
 			!uaAllowedFetch(r, "Sec-Fetch-Dest", "document") {
+			s.recordDiagnostic(r.Method, diagNavigationMeta)
 			http.Error(w, "invalid navigation", http.StatusForbidden)
 			return
 		}
@@ -192,10 +307,12 @@ func (s *loopbackUAServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer s.mu.Unlock()
 		round := s.round
 		if round == nil || round.complete || round.httpUA != "" {
+			s.recordDiagnostic(r.Method, diagNavigationState)
 			http.Error(w, "inactive navigation", http.StatusConflict)
 			return
 		}
 		round.httpUA = httpUA
+		s.recordDiagnostic(r.Method, diagNavigationAccepted)
 		// All interpolated strings are locally generated hex/path literals;
 		// the nonce also binds the only permitted inline script.
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'nonce-"+round.challenge+"'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
@@ -208,6 +325,7 @@ func (s *loopbackUAServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			!uaAllowedFetch(r, "Sec-Fetch-Site", "same-origin") ||
 			!uaAllowedFetch(r, "Sec-Fetch-Mode", "same-origin", "cors") ||
 			!uaAllowedFetch(r, "Sec-Fetch-Dest", "empty") {
+			s.recordDiagnostic(r.Method, diagReceiptMeta)
 			http.Error(w, "invalid receipt origin", http.StatusForbidden)
 			return
 		}
@@ -215,20 +333,34 @@ func (s *loopbackUAServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		defer body.Close()
 		challenge, navigatorUA, err := uaReceiptBody(body)
 		if err != nil {
+			s.recordDiagnostic(r.Method, diagReceiptBody)
 			http.Error(w, "invalid receipt", http.StatusBadRequest)
 			return
 		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		round := s.round
-		if round == nil || round.complete || round.httpUA == "" || round.httpUA != httpUA || round.challenge != challenge {
+		if round == nil || round.complete || round.httpUA == "" {
+			s.recordDiagnostic(r.Method, diagReceiptState)
+			http.Error(w, "inactive or mismatched receipt", http.StatusConflict)
+			return
+		}
+		if round.httpUA != httpUA {
+			s.recordDiagnostic(r.Method, diagReceiptUAHeaderMismatch)
+			http.Error(w, "inactive or mismatched receipt", http.StatusConflict)
+			return
+		}
+		if round.challenge != challenge {
+			s.recordDiagnostic(r.Method, diagReceiptChallengeMismatch)
 			http.Error(w, "inactive or mismatched receipt", http.StatusConflict)
 			return
 		}
 		round.complete = true
+		s.recordDiagnostic(r.Method, diagReceiptAccepted)
 		round.result <- uaObservation(httpUA, navigatorUA)
 		w.WriteHeader(http.StatusNoContent)
 	default:
+		s.recordDiagnostic(r.Method, diagOtherRoute)
 		http.NotFound(w, r)
 	}
 }
@@ -285,6 +417,12 @@ func runLoopbackDefaultUA(t *testing.T, ctx context.Context, manager *processes.
 		t.Fatal("could not bind private loopback UA server")
 	}
 	defer s.http.Close()
+	diagnosticCycle := 0
+	defer func() {
+		if diagnosticCycle != 0 {
+			s.logDiagnostics(t, diagnosticCycle)
+		}
+	}()
 	dir, err := os.MkdirTemp(profilesRoot, "u-")
 	if err != nil {
 		t.Fatal("could not create isolated UA test profile")
@@ -317,6 +455,7 @@ func runLoopbackDefaultUA(t *testing.T, ctx context.Context, manager *processes.
 		if e != nil {
 			t.Fatal(e)
 		}
+		diagnosticCycle = cycle + 1
 		startCtx, startCancel := context.WithTimeout(ctx, 30*time.Second)
 		state, e := manager.Start(startCtx, processes.LaunchSpec{ProfileID: profileID, Family: family, Executable: exe, DataDir: dir})
 		startCancel()
@@ -376,6 +515,8 @@ func runLoopbackDefaultUA(t *testing.T, ctx context.Context, manager *processes.
 			t.Fatal("UA profile identity changed after cleanup")
 		}
 		observations = append(observations, got)
+		s.logDiagnostics(t, diagnosticCycle)
+		diagnosticCycle = 0
 	}
 	if observations[0] != observations[1] {
 		t.Fatal("observed default HTTP or navigator UA changed after same-profile restart")

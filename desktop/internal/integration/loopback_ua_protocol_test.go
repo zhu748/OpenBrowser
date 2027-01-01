@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/zhu748/OpenBrowser/desktop/internal/processes"
@@ -137,9 +138,16 @@ func TestLoopbackDefaultUAReceiptProtocol(t *testing.T) {
 	if got := fixtureUAResponse(s, fixtureUARequest(s, http.MethodPost, s.receiptPath, body)).Code; got != http.StatusConflict {
 		t.Fatal("duplicate receipt accepted", got)
 	}
+	wantFirst := loopbackUAPhaseCounts{GetSeen: 10, PostSeen: 17, NavigationAccepted: 1, ReceiptAccepted: 1, RejectedRequestShape: 4, RejectedUAHeader: 2, RejectedNavigationMeta: 3, RejectedReceiptMeta: 5, RejectedReceiptBody: 7, RejectedReceiptState: 2, RejectedReceiptUAHeaderMismatch: 1, RejectedReceiptChallengeMismatch: 1}
+	if got := s.diagnosticSnapshot(); got != wantFirst {
+		t.Fatal("unexpected first-round phase counts", got)
+	}
 	round2, err := s.arm()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if got := s.diagnosticSnapshot(); got != (loopbackUAPhaseCounts{}) {
+		t.Fatal("diagnostics persisted into next round", got)
 	}
 	if s.round.challenge == firstChallenge {
 		t.Fatal("restart challenge reused")
@@ -160,6 +168,43 @@ func TestLoopbackDefaultUAReceiptProtocol(t *testing.T) {
 		}
 	default:
 		t.Fatal("restart receipt missing")
+	}
+	if got := s.diagnosticSnapshot(); got != (loopbackUAPhaseCounts{GetSeen: 1, PostSeen: 2, NavigationAccepted: 1, ReceiptAccepted: 1, RejectedReceiptChallengeMismatch: 1}) {
+		t.Fatal("unexpected second-round phase counts", got)
+	}
+}
+
+func TestLoopbackDefaultUADiagnosticsBoundedAndNoRequestData(t *testing.T) {
+	s := &loopbackUAServer{host: "127.0.0.1:12345", origin: "http://127.0.0.1:12345", pagePath: "/fixture", receiptPath: "/fixture/receipt"}
+	if _, err := s.arm(); err != nil {
+		t.Fatal(err)
+	}
+	secret := "PRIVATE_SYNTHETIC_REQUEST_SENTINEL"
+	// Unknown method, route and UA contents must never enter the fixed
+	// counters even when numerous concurrent requests hit the fixture.
+	var group sync.WaitGroup
+	for range 10 {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			for range 120 {
+				r := fixtureUARequest(s, secret, "/"+secret, "")
+				r.Header.Set("User-Agent", secret)
+				if got := fixtureUAResponse(s, r).Code; got != http.StatusNotFound {
+					t.Error("unexpected route response", got)
+				}
+				_ = s.diagnosticSnapshot()
+			}
+		}()
+	}
+	group.Wait()
+	got := s.diagnosticSnapshot()
+	if got != (loopbackUAPhaseCounts{OtherMethodSeen: loopbackDiagnosticLimit, RejectedOtherRoute: loopbackDiagnosticLimit}) {
+		t.Fatal("diagnostic count failed saturation", got)
+	}
+	b, err := json.Marshal(got)
+	if err != nil || len(b) > 1024 || strings.Contains(string(b), secret) || strings.Contains(string(b), s.host) || strings.Contains(string(b), s.pagePath) {
+		t.Fatal("diagnostic serialization was not bounded and sanitized", err)
 	}
 }
 
