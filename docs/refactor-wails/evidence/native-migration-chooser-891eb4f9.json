@@ -1,0 +1,122 @@
+{
+  "schema": "ob-native-group-migration-v1",
+  "commit": "891eb4f9a156e73e54bfbf5e6abcf158251a4ed2",
+  "status": "incomplete",
+  "phases": [
+    {
+      "name": "native_prerequisites",
+      "passed": true,
+      "durationMs": 239
+    },
+    {
+      "name": "synthetic_snapshot_and_stage",
+      "passed": true,
+      "durationMs": 50
+    },
+    {
+      "name": "initial_empty_preview",
+      "passed": true,
+      "durationMs": 2803
+    },
+    {
+      "name": "native_snapshot_chooser_and_review",
+      "passed": false,
+      "durationMs": 10965
+    }
+  ],
+  "scope": "real production Wails/GTK chooser and accessible controls; synthetic SQLite and private preview configuration only",
+  "limits": [
+    "Two synthetic group names, one Ubuntu Linux x64 runtime, zh-CN light theme.",
+    "No original user data, full legacy migration, credentials, browser launch, other OS or power-loss claims.",
+    "Private X11/DBus/HOME; no external navigation. Network namespace not asserted."
+  ],
+  "appSha256": "285f62efcf1d9ffd1cee86fc001b5ae0e97f34a0dd6f1df1aceaa6e6dee72370",
+  "fixtureSha256": "9afd6b7abc172026e5b86c97aed361a388f202b5aef936b4bda8b8bafb95c5ff",
+  "cliSha256": "ae7cce49dd6a9ad79b6779e4a6143addfbab1c57e5501ab9d716af7e83d8817d",
+  "sourceSHA256": "c518dcfc63eb068759a6b3cdfd310bc43fc7e35aea76a83e3512fa2b16e3abad",
+  "planSHA256": "6d8abcba19f9e2da432afc65b883e537689171dc781def371f820f7e9c78724f",
+  "manifestSHA256": "781816afa9af61d20120c7f866f160e4952f1636c8147abb609a4a87bdaa9859",
+  "reviewedGroupCount": 2,
+  "syntheticSourceFileCount": 3,
+  "nativeDiagnostic": {
+    "reviewedControls": [
+      {
+        "name": "窗口管理",
+        "role": "push-button",
+        "roleEnum": 43,
+        "visible": true,
+        "showing": true,
+        "enabled": false,
+        "checked": false,
+        "actionCount": 1
+      },
+      {
+        "name": "项目管理",
+        "role": "push-button",
+        "roleEnum": 43,
+        "visible": true,
+        "showing": true,
+        "enabled": false,
+        "checked": false,
+        "actionCount": 1
+      },
+      {
+        "name": "本地工作区菜单",
+        "role": "combo-box",
+        "roleEnum": 11,
+        "visible": true,
+        "showing": true,
+        "enabled": false,
+        "checked": false,
+        "actionCount": 1
+      },
+      {
+        "name": "旧版数据迁移预检",
+        "role": "<other>",
+        "roleEnum": 110,
+        "visible": true,
+        "showing": true,
+        "enabled": true,
+        "checked": false,
+        "actionCount": 1
+      },
+      {
+        "name": "旧版数据迁移预检",
+        "role": "heading",
+        "roleEnum": 83,
+        "visible": true,
+        "showing": true,
+        "enabled": true,
+        "checked": false,
+        "actionCount": 1
+      },
+      {
+        "name": "我确认将选择一份独立、已验证的离线 SQLite 快照目录，而非正在使用的数据目录。",
+        "role": "check-box",
+        "roleEnum": 7,
+        "visible": true,
+        "showing": true,
+        "enabled": false,
+        "checked": false,
+        "actionCount": 1
+      }
+    ],
+    "reviewedDialogs": [
+      {
+        "title": "Select a private reviewed group metadata staging directory",
+        "ownedAppSeen": true,
+        "atspiMatches": 0,
+        "x11Matches": 0
+      },
+      {
+        "title": "Select a verified offline SQLite snapshot directory",
+        "ownedAppSeen": true,
+        "atspiMatches": 1,
+        "x11Matches": 1
+      }
+    ]
+  },
+  "failurePhase": "native_snapshot_chooser_and_review",
+  "failureStep": "owned_snapshot_chooser",
+  "failureCode": "control_not_operable"
+}

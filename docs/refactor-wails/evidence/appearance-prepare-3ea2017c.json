@@ -1,0 +1,70 @@
+{
+  "schema": "ob-shared-generation-ci-v1",
+  "status": "incomplete",
+  "target": {
+    "kernel": "camoucat",
+    "tag": "v159.0-beta.54",
+    "os": "linux",
+    "arch": "amd64",
+    "assetName": "camoucat-159.0-beta.54-lin.x86_64.zip",
+    "assetBytes": 1736981392,
+    "archiveSha256": "120c0be0073fb6918fd4af8b0c643cc43454146e39546c59b9b2ae41881e4336",
+    "treeSha256": "714a52225b64f06c3728dca4e7ca0ce5fcfe737cb531b58f3f4852d1f2b2ef22",
+    "testOnlyPrerelease": true
+  },
+  "previewRequestedCommit": "3ea2017c7e4363b9d520495f329f2e12d9ffbd46",
+  "testBinarySha256": "cb1dee7b1d70eed7a5d9df05f42ed975bf02c70628a360de1141770248941efa",
+  "gates": {
+    "runner_gate": "success",
+    "checkout": "success",
+    "revisions": "success",
+    "go_setup": "success",
+    "prerequisites": "success",
+    "test_build": "success",
+    "disk_gate": "success",
+    "preparation": "failure",
+    "runtime": "skipped"
+  },
+  "prepare": {
+    "schema": "ob-shared-generation-prep-v1",
+    "status": "incomplete",
+    "identity": {
+      "commit": "3ea2017c7e4363b9d520495f329f2e12d9ffbd46",
+      "testBinarySha256": "cb1dee7b1d70eed7a5d9df05f42ed975bf02c70628a360de1141770248941efa",
+      "target": {
+        "kernel": "camoucat",
+        "tag": "v159.0-beta.54",
+        "os": "linux",
+        "arch": "amd64",
+        "assetName": "camoucat-159.0-beta.54-lin.x86_64.zip",
+        "assetBytes": 1736981392,
+        "archiveSha256": "120c0be0073fb6918fd4af8b0c643cc43454146e39546c59b9b2ae41881e4336",
+        "treeSha256": "714a52225b64f06c3728dca4e7ca0ce5fcfe737cb531b58f3f4852d1f2b2ef22",
+        "testOnlyPrerelease": true
+      }
+    },
+    "phases": [
+      {
+        "name": "disposable_storage_and_capacity",
+        "passed": true,
+        "durationMs": 0
+      },
+      {
+        "name": "exact_official_release_selected",
+        "passed": false,
+        "durationMs": 19
+      }
+    ],
+    "failurePhase": "exact_official_release_selected"
+  },
+  "runtime": null,
+  "runner": "github-hosted",
+  "runnerImage": "ubuntu24",
+  "runnerImageVersion": "20261129.29.1",
+  "limitations": [
+    "Local process/data-directory ownership and immutable generation only; no browser content, identity/session/cookie behavior, fingerprint, performance, UI parity or long-run guarantee.",
+    "Ordinary native sandbox preserved; no other engine/OS, no connected runtime fallback.",
+    "Normal bounded Stop API and confirmed owned cleanup; does not assert signal-only graceful exit."
+  ],
+  "error": "No complete isolated shared-generation lifecycle receipt; inspect preparation/runtime gates and safe phase observations."
+}
