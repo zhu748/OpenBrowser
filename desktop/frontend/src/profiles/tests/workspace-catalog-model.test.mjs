@@ -36,7 +36,7 @@ test('Catalog rows are exact typed, non-secret metadata and reject malformed rev
   assert.deepEqual(readCatalogRow(cat(a,[],0,time)),cat(a,[],0,time));
   for(const change of [
     r=>r.id='bad',r=>r.id='A'.repeat(32),r=>r.tags=null,r=>r.tags=['dup','dup'],r=>r.tags=['bad\u202e'],r=>r.tagRevision=0,r=>r.tagRevision=-1,r=>r.tagRevision=1.2,r=>r.tagRevision='2',r=>r.tagRevision=Number.MAX_SAFE_INTEGER+1,
-    r=>r.lastOpenedUTC=null,r=>r.lastOpenedUTC='2027-02-30T12:34:56Z',r=>r.lastOpenedUTC='yesterday',r=>r.lastOpenedUTC='2027-01-01T12:34:56+00:00'
+    r=>r.id='a'.repeat(32)+'\n',r=>r.lastOpenedUTC='0001-01-01T00:00:00Z',r=>r.lastOpenedUTC='2027-01-01T12:00:00.100Z',r=>r.lastOpenedUTC='2027-01-01T12:00:00Z\n',r=>r.lastOpenedUTC=null,r=>r.lastOpenedUTC='2027-02-30T12:34:56Z',r=>r.lastOpenedUTC='yesterday',r=>r.lastOpenedUTC='2027-01-01T12:34:56+00:00'
   ]){const value=structuredClone(row);change(value);assert.throws(()=>readCatalogRow(value),invalid,change.toString())}
 });
 
@@ -89,4 +89,18 @@ test('Explicit tag:: search matches only catalog labels case-insensitively and c
   assert.deepEqual(searchProfiles(snap,'beta',''),[b]);
   assert.deepEqual(searchProfiles({...snap,catalog:undefined},'tag::work',null),[]);
   assert.deepEqual(searchProfiles({...snap,catalog:undefined},'alpha',null),[a]);
+});
+
+test('Table sort honors Unicode/collation, actual UTC nanoseconds and stable ties; never mutates the source or fabricates a last opening',async()=>{
+  const {orderRows,knownOpening,nextOrder}=await load('tableOrder');
+  const src=[{id:'a',name:'Tag 10'},{id:'b',name:'Tag 2'},{id:'c',name:'tag 2'},{id:'d',name:'Alpha'}];
+  const dates={a:'2027-01-01T12:00:00.000000018Z',b:'2027-01-01T12:00:00.000000019Z',c:'2027-01-01T12:00:00.000000018Z'};
+  const get=id=>knownOpening(dates[id],undefined)?.key,ids=a=>a.map(p=>p.id).join('');
+  assert.equal(knownOpening(undefined,undefined),undefined);assert.equal(knownOpening('wrong',dates.a).source,'observed');
+  assert.equal(knownOpening(dates.a,dates.b).source,'observed');assert.equal(knownOpening(dates.b,dates.b).source,'recorded');
+  let order=nextOrder(null,'name');assert.equal(ids(orderRows(src,order,'en',get)),'dbca');
+  order=nextOrder(order,'name');assert.equal(ids(orderRows(src,order,'en',get)),'abcd');
+  assert.equal(nextOrder(order,'name'),null);assert.equal(orderRows(src,null,'en',get),src);
+  order=nextOrder(order,'lastOpened');assert.equal(ids(orderRows(src,order,'en',get)),'acbd');assert.equal(ids(orderRows(src,nextOrder(order,'lastOpened'),'en',get)),'bacd');
+  assert.equal(ids(src),'abcd');
 });

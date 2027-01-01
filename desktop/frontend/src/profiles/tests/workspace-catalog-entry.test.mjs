@@ -31,9 +31,10 @@ function fixture(overrides={},remove=[]){
   ]));
   return {binding,only:name=>calls.filter(row=>row[0]===name).map(row=>JSON.parse(JSON.stringify(row.slice(1))))};
 }
-async function open(t,binding){
+async function open(t,binding,configure=()=>{}){
   const errors=[],console=new VirtualConsole();console.on('jsdomError',e=>errors.push(e));
   const dom=new JSDOM(html,{url:'https://fixture.invalid/',runScripts:'outside-only',pretendToBeVisual:true,virtualConsole:console}),w=dom.window;
+  configure(w);
   w.matchMedia=()=>({matches:false,addEventListener(){},removeEventListener(){}});Object.defineProperty(w.navigator,'language',{value:'en-US'});
   w.go={main:{App:binding}};evaluateBuiltEntry(w,js);
   const root=w.document.getElementById('app').shadowRoot,q=s=>root.querySelector(s);
@@ -166,4 +167,24 @@ test('Tag conflicts, transport and malformed receipts or readbacks are never rep
     }
     await delay(30);assert.equal(writes,1);
   });
+});
+
+test('Built legacy table sort cycles on existing headers; unknown history stays last and only the inert order preference survives a WebView reopen',async t=>{
+  const key='openbrowser.preview.profile-table.order.v1';
+  const f=fixture({GetPreviewProfileSnapshot:async()=>snapshot(rawCatalog([catalogRow(alpha),catalogRow(beta,[],0,newTime)]),[beta,alpha])});
+  const u=await open(t,f.binding,w=>w.localStorage.setItem(key,'bad:order'));
+  const click=async(u,field,order,names)=>{
+    const b=u.q('[data-sort="'+field+'"]');assert(b&&!b.disabled);b.click();
+    await until(()=>b.parentElement.getAttribute('aria-sort')===order&&u.names().join(',')===names.join(','));
+  };
+  const H='[aria-sort]';
+  assert.equal(u.q(H),null);assert.deepEqual(u.names(),['Beta','Alpha']);
+  await click(u,'name','ascending',['Alpha','Beta']);await click(u,'name','descending',['Beta','Alpha']);await click(u,'name',null,['Beta','Alpha']);
+  assert.equal(u.w.localStorage.getItem(key),null);
+  await click(u,'lastOpened','ascending',['Beta','Alpha']);await click(u,'lastOpened','descending',['Beta','Alpha']);
+  const saved=u.w.localStorage.getItem(key);assert.equal(saved,'lastOpened:descending');assert(!saved.includes(beta.id));
+  const reopened=await open(t,f.binding,w=>w.localStorage.setItem(key,saved));
+  assert.equal(reopened.q(H).textContent,'Last opened');assert.equal(reopened.q(H).getAttribute('aria-sort'),'descending');
+  const offline=await open(t,f.binding,w=>Object.defineProperty(w,'localStorage',{get(){throw Error('Storage unavailable')}}));
+  await click(offline,'name','ascending',['Alpha','Beta']);assert.equal(f.only('StartPreviewProfile').length+f.only('SetPreviewProfileTags').length,0);
 });

@@ -8,7 +8,7 @@ import {supportsMutation,type DraftKind,type Outcome} from './mutation';
 import {usePreviewProcesses,type ProcessController} from './usePreviewProcesses';
 import {ProcessActionCell} from './ProcessActionCell';
 import {processLabels} from './processLabels';
-import {activeStatus,observedOpened,processTime} from './processData';
+import {activeStatus,observedOpened} from './processData';
 import {VersionManager} from './VersionManager';
 import {supportsVersionManagement} from './versionData';
 import {versionLabels} from './versionLabels';
@@ -36,6 +36,7 @@ import {blankPageLabels,canSetBlankPage} from './blankPage';
 import {useBlankPageMutation} from './useBlankPageMutation';
 import {batchEligible,MAX_BATCH_MOVE,supportsBatchMove} from './batchMove';
 import {BatchMoveDialog,BatchMoveNotice,batchMoveLabels} from './BatchMoveDialog';
+import {knownOpening,nextOrder,orderRows,readTableOrder,rememberTableOrder,type SortField} from './tableOrder';
 import {TagEditor} from './TagEditor';
 import {useTagMutation} from './useTagMutation';
 import {sameTagView,tagQuery,type CatalogRow} from './workspaceCatalog';
@@ -140,14 +141,20 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
   // Preserve the existing Last opened column; never invent historical data
   // for a profile that the current local manager has not actually observed.
   const lastStartFormat=useMemo(()=>{const language=locale.toLowerCase().split('-')[0];return new Intl.DateTimeFormat(language==='en'?'en':language==='ru'?'ru':'zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'})},[locale]);
+  const [order,setOrder]=useState(readTableOrder);
+  const changeOrder=(field:SortField)=>{const next=nextOrder(order,field);setOrder(next);rememberTableOrder(next);setPage(1);setSelection(null)};
+  const openings=useMemo(()=>{
+    const found=new Map<string,NonNullable<ReturnType<typeof knownOpening>>>();
+    for(const row of snapshot?.profiles??[]){
+      const observed=processes.phase==='ready'&&!processes.uncertain.has(row.id)?processes.rows.get(row.id)?.startedAt:undefined;
+      const entry=knownOpening(snapshot?.catalog?.rows.get(row.id)?.lastOpenedUTC,observed);if(entry)found.set(row.id,entry);
+    }
+    return found;
+  },[snapshot,processes.phase,processes.rows,processes.uncertain]);
   const lastStart=(row:Profile)=>{
-    const observed=processes.phase==='ready'&&!processes.uncertain.has(row.id)?processes.rows.get(row.id):undefined;
-    const parsed=processTime(observed?.startedAt);
-    const saved=snapshot?.catalog?.rows.get(row.id)?.lastOpenedUTC,stored=processTime(saved);
-    if(saved&&stored&&(!parsed||stored.key>=parsed.key))return <time dateTime={saved} title={tagText.history}>{lastStartFormat.format(stored.date)}</time>;
-    return observed&&parsed?<time dateTime={observed.startedAt} title={pt.lastObservedStart}>{lastStartFormat.format(parsed.date)}</time>:t.notKnown;
+    const entry=openings.get(row.id);
+    return entry?<time dateTime={entry.time} title={entry.source==='recorded'?tagText.history:pt.lastObservedStart}>{lastStartFormat.format(entry.date)}</time>:t.notKnown;
   };
-
   const byGroup=useMemo(()=>new Map(snapshot?.groups.map(g=>[g.id,g.name])??[]),[snapshot]);
   const groupCounts=useMemo(()=>countByGroup(snapshot?.profiles??[]),[snapshot]);
   // A group removed during a refresh is explicitly unavailable, not converted to "all".
@@ -156,7 +163,8 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
   const remarksKnown=useMemo(()=>knowsRemarks(snapshot,binding),[snapshot,binding]);
   const anyKnownRemark=remarksKnown||!!snapshot?.profiles.some(p=>typeof p.remark==='string');
   const openedIDs=phase==='ready'&&!openedChecking&&!archiveConflicts.size?openedObservation:undefined;
-  const profiles=useMemo(()=>snapshot&&showProfiles?searchProfiles(snapshot,query,currentGroup,remarksKnown).filter(row=>(!favoritesOnly||favoritesKnown&&row.favorite===true)&&(!openedOnly||openedIDs?.has(row.id)===true)):[],[snapshot,showProfiles,query,currentGroup,favoritesOnly,favoritesKnown,remarksKnown,openedOnly,openedIDs]);
+  const filteredProfiles=useMemo(()=>snapshot&&showProfiles?searchProfiles(snapshot,query,currentGroup,remarksKnown).filter(row=>(!favoritesOnly||favoritesKnown&&row.favorite===true)&&(!openedOnly||openedIDs?.has(row.id)===true)):[],[snapshot,showProfiles,query,currentGroup,favoritesOnly,favoritesKnown,remarksKnown,openedOnly,openedIDs]);
+  const profiles=useMemo(()=>orderRows(filteredProfiles,order,locale,id=>openings.get(id)?.key),[filteredProfiles,order,locale,openings]);
   const groups=useMemo(()=>snapshot&&!showProfiles?searchGroups(snapshot,query):[],[snapshot,showProfiles,query]);
   const tagSearchUnavailable=!!snapshot&&showProfiles&&tagQuery(query)!==null&&!snapshot.catalog;
   const listKnown=!!snapshot&&!tagSearchUnavailable&&(!showProfiles||(!favoritesOnly||favoritesKnown)&&(!openedOnly||openedIDs!==undefined));
@@ -186,7 +194,7 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
   // explicitly reviewed Move to project operation. No hidden page/route
   // selection, no browser action, no legacy split-inventory mutation.
   const batchAvailable=active!==false&&showProfiles&&!archiveOpen&&!favoritesOnly&&!openedOnly&&!missingGroup&&snapshot?.consistency==='atomic'&&supportsBatchMove(binding)&&snapshot.groups.length>0;
-  const batchScope=JSON.stringify([section,detail?.id??null,currentGroup,query,page,size,archiveOpen,favoritesOnly,openedOnly]);
+  const batchScope=JSON.stringify([section,detail?.id??null,currentGroup,query,page,size,archiveOpen,favoritesOnly,openedOnly,order]);
   const eligibleVisible=batchAvailable&&phase==='ready'?(visible as Profile[]).filter(row=>batchEligible(row)&&!archiveConflicts.has(row.id)):[];
   const selectedRows=selection?.binding===binding&&selection?.scope===batchScope&&selection.rows.every(row=>eligibleVisible.some(current=>sameObservedProfile(current,row)))?selection.rows:[];
   useLayoutEffect(()=>{if(selection&&(selection.binding!==binding||selection.scope!==batchScope||selectedRows.length!==selection.rows.length))setSelection(null)},[binding,batchScope,selection,selectedRows.length]);
@@ -362,7 +370,7 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
     <div className="ob-rec-table-scroll" aria-busy={busy}>
       <table className="ob-rec-table" aria-label={showProfiles?t.profiles:t.groups}>
         <thead><tr>{showProfiles?
-            [t.number,t.profileName,t.operation,t.remark,t.tags,t.project,t.lastOpened,t.other].map((x,i)=><th key={i} scope="col">{i===0&&batchAvailable&&visible.length>0?<span className="ob-rec-batch-column"><input type="checkbox" aria-label={batchText.selectAll} title={batchText.limit} checked={pageSelected} ref={node=>{if(node)node.indeterminate=!pageSelected&&selectedRows.length>0}} disabled={!batchCanSelect||eligibleVisible.length===0||eligibleVisible.length>MAX_BATCH_MOVE} onChange={event=>selectPage(event.target.checked)}/>{x}</span>:i===3&&anyKnownRemark?<span className="ob-rec-note-header">{x}<button type="button" className="ob-rec-note-eye" aria-label={showRemarks?rt.hide:rt.show} title={showRemarks?rt.hide:rt.show} aria-pressed={showRemarks} disabled={viewLocked} onClick={()=>setShowRemarks(v=>!v)}><NoteEyeIcon visible={showRemarks}/></button></span>:x}</th>):
+            [t.number,t.profileName,t.operation,t.remark,t.tags,t.project,t.lastOpened,t.other].map((x,i)=><th key={i} scope="col" aria-sort={i===(order?.field==='name'?1:order?.field==='lastOpened'?6:-1)?order?.direction:undefined}>{i===1||i===6?<button type="button" className="ob-rec-sort" data-sort={i===1?'name':'lastOpened'} title={x+' · '+t.sort} disabled={viewLocked||!!editor||!!versionEditor||phase!=='ready'} onClick={()=>changeOrder(i===1?'name':'lastOpened')}>{x}<svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.2"><path className="up" d="m3 5 3-3 3 3"/><path className="down" d="m3 7 3 3 3-3"/></svg></button>:i===0&&batchAvailable&&visible.length>0?<span className="ob-rec-batch-column"><input type="checkbox" aria-label={batchText.selectAll} title={batchText.limit} checked={pageSelected} ref={node=>{if(node)node.indeterminate=!pageSelected&&selectedRows.length>0}} disabled={!batchCanSelect||eligibleVisible.length===0||eligibleVisible.length>MAX_BATCH_MOVE} onChange={event=>selectPage(event.target.checked)}/>{x}</span>:i===3&&anyKnownRemark?<span className="ob-rec-note-header">{x}<button type="button" className="ob-rec-note-eye" aria-label={showRemarks?rt.hide:rt.show} title={showRemarks?rt.hide:rt.show} aria-pressed={showRemarks} disabled={viewLocked} onClick={()=>setShowRemarks(v=>!v)}><NoteEyeIcon visible={showRemarks}/></button></span>:x}</th>):
             [t.groupInfo,t.operation,t.groupCount,t.other].map((x,i)=><th key={i} scope="col">{x}</th>)}</tr></thead>
         <tbody>{showProfiles?(visible as Profile[]).map(row=><tr key={row.id}>
           <td>{batchAvailable?<span className="ob-rec-batch-column"><input type="checkbox" aria-label={batchText.select+' · '+row.name} title={batchText.limit} checked={selectedRows.some(selected=>selected.id===row.id)} disabled={!batchCanSelect||!eligibleVisible.some(current=>current.id===row.id)||selectedRows.length>=MAX_BATCH_MOVE&&!selectedRows.some(selected=>selected.id===row.id)} onChange={event=>selectRow(row,event.target.checked)}/>{t.notKnown}</span>:t.notKnown}</td><th scope="row"><span className="ob-rec-name">{row.name}</span><small title={t.version} className="ob-rec-version">{row.family==='chromium'?'Chromium':'Firefox'} {row.version}</small></th>

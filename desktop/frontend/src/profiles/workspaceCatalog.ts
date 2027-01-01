@@ -20,10 +20,13 @@ export function validTags(value:unknown):value is string[]{
   }
   return true;
 }
+// Mirror Go's normalized RFC3339Nano catalog bytes (no fractional zero
+// padding, no zero time). A process DTO is a different, independent source.
+function validStoredOpening(t:string){return t===''||t!=='0001-01-01T00:00:00Z'&&t.endsWith('Z')&&!/\.\d*0Z$/.test(t)&&!!processTime(t)}
 export function readCatalogRow(raw:unknown):CatalogRow{
   const r=record(raw);
-  if(typeof r.id!=='string'||!id.test(r.id)||typeof r.tagRevision!=='number'||!Number.isSafeInteger(r.tagRevision)||r.tagRevision<0||!validTags(r.tags)||
-    r.tagRevision===0&&r.tags.length!==0||typeof r.lastOpenedUTC!=='string'||r.lastOpenedUTC!==''&&!processTime(r.lastOpenedUTC))return fail();
+  if(typeof r.id!=='string'||r.id.length!==32||!id.test(r.id)||typeof r.tagRevision!=='number'||!Number.isSafeInteger(r.tagRevision)||r.tagRevision<0||!validTags(r.tags)||
+    r.tagRevision===0&&r.tags.length!==0||typeof r.lastOpenedUTC!=='string'||!validStoredOpening(r.lastOpenedUTC))return fail();
   return {id:r.id,tags:[...r.tags],tagRevision:r.tagRevision,lastOpenedUTC:r.lastOpenedUTC};
 }
 export function readCatalog(raw:unknown,profileIDs:readonly string[]):WorkspaceCatalog{

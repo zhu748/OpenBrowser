@@ -334,3 +334,11 @@ holds only local display labels and the latest successful managed start. It
 does not import old tags/history or change identity, browser preferences,
 accounts or profile revisions. This is a bounded active SQLite subdomain,
 not a claim that all persistence moved to SQLite.
+
+The original name and last-opened header controls cycle ascending, descending,
+and unsorted. Name sorting uses the selected UI locale and numeric collation.
+Opening order uses the same RFC3339 nanosecond observation as the displayed
+time; unknowns are last in both directions and ties preserve response order.
+Only the column and direction may be remembered in origin-local WebView
+storage. Sorting never changes a profile, and clears the bounded batch
+selection. The old numerical window ID remains unavailable, not reconstructed.

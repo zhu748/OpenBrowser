@@ -152,3 +152,8 @@
 .ob-rec-batch-move-dialog #ob-batch-project{margin-block-start:4px}
 
 .ob-rec-tags-cell{display:flex;align-items:center;flex-wrap:wrap;gap:4px}.ob-rec-tag{display:inline-block;max-width:100%;overflow-wrap:anywhere;border:1px solid var(--rec-line,currentColor);border-radius:4px;padding:1px 5px;font-size:12px}
+.ob-rec-sort{border:0;background:transparent;color:inherit;font:inherit;padding:0;display:inline-flex;align-items:center;gap:4px;cursor:pointer}
+.ob-rec-sort svg{opacity:.48}
+.ob-rec-sort:focus-visible{outline:2px solid var(--ob-accent,#0a98e8);outline-offset:2px}
+th[aria-sort] .ob-rec-sort svg{opacity:1;color:var(--ob-accent,#0a98e8)}
+th[aria-sort=ascending] .ob-rec-sort .down,th[aria-sort=descending] .ob-rec-sort .up{opacity:.22}
