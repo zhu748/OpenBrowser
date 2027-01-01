@@ -5,9 +5,9 @@
 ## 一、Windows x64 预览安装包
 
 已验证的一个阶段性安装包来自 Windows 原生 CI：
-[Windows preview installer · run 53178093256](https://github.com/zhu748/OpenBrowser/actions/runs/53178093256)（[安装包下载](https://github.com/zhu748/OpenBrowser/actions/runs/53178093256/artifacts/18417376917)）。
+[Windows preview installer · run 53187017156](https://github.com/zhu748/OpenBrowser/actions/runs/53187017156)（[安装包下载](https://github.com/zhu748/OpenBrowser/actions/runs/53187017156/artifacts/18420242844)）。
 
-它确切对应分支的提交 `8106b06239500c699366bc988cbd4f10a3ad428c`，不包含此后追加的所有页面和修复。GitHub Actions 工件有保留期限；今后更新的预览包应以更新的通过原生测试的工作流及随包 JSON 清单为准。
+它包含本次可选分组名称迁移，确切对应 `2ca06b58c299722aeaf42b5833dbc1e88f063abc`，源码树为 `e181c2ad9cf0afa2a1720352e7e8af5336558890`，不自动等同分支将来的最新提交。该 GitHub 工件保留至 2027-01-15 19:22 UTC；今后更新的预览包应以更新的通过原生测试的工作流及随包 JSON 清单为准。
 
 下载 ZIP 后解压，使用 PowerShell 验证安装程序的 SHA-256：
 
@@ -16,7 +16,7 @@ Get-FileHash -Algorithm SHA256 -LiteralPath .\OpenBrowser-Migration-Preview-x64-
 ```
 
 本次包的 Setup.exe SHA-256：
-`b6080e362517bc19731bd39c91e083756c7823553f7a3c660aacc208cca6a9be`。
+`ef447d59c8b74fb4000ab774adcd18892018a10decf092c1a054605dd4c8b5b8`。
 
 - 安装包未签名，校验值不是 Authenticode 签名。只在可信、隔离的测试环境中运行，不要关闭系统安全验证或使用管理员身份强行运行内核。
 - 依赖现有兼容 WebView2 Runtime；预览不私自下载运行时或请求管理员权限。

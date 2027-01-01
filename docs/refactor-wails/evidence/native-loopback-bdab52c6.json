@@ -1,0 +1,269 @@
+{
+  "schema": "ob-native-run-sanitized-observation-v1",
+  "workflowRunId": 53187105223,
+  "branch": "refactor/wails-go-react",
+  "headCommit": "bdab52c64b0d4746aed52f3e2286a7bc4821fd61",
+  "source": "https://github.com/zhu748/OpenBrowser/actions/runs/53187105223",
+  "runConclusion": "failure",
+  "cells": [
+    {
+      "os": "ubuntu-latest",
+      "kernel": "fingerprint-chromium",
+      "jobId": 164703768047,
+      "jobConclusion": "failure",
+      "tag": "158.0.8127.107",
+      "archiveSha256": "c2a1f0aae7e04b66a9e3603275399a15c56fc701658fd9a563e0e075c8050963",
+      "verifiedInstall": true,
+      "lifecycle": {
+        "planned": 1,
+        "attempted": 1,
+        "passed": 0,
+        "duration": "257ms"
+      },
+      "defaultLoopbackUA": {
+        "planned": 2,
+        "attempted": 1,
+        "passed": 0,
+        "completeReceipt": false,
+        "failureCode": "owned_browser_exited_before_receipt"
+      },
+      "failureCodes": [
+        "sandbox_unavailable",
+        "namespace_restricted",
+        "fatal_check"
+      ],
+      "classification": "native runtime sandbox prerequisites not satisfied; fixture saw no handled request",
+      "jobUrl": "https://github.com/zhu748/OpenBrowser/actions/runs/53187105223/job/164703768047",
+      "treeSha256": null,
+      "phaseDiagnostics": [
+        {
+          "schema": "ob-loopback-default-ua-diagnostics-v1",
+          "cycle": 1,
+          "counts": {
+            "getSeen": 0,
+            "postSeen": 0,
+            "otherMethodSeen": 0,
+            "navigationAccepted": 0,
+            "receiptAccepted": 0,
+            "rejectedRequestShape": 0,
+            "rejectedUAHeader": 0,
+            "rejectedNavigationMeta": 0,
+            "rejectedNavigationState": 0,
+            "rejectedReceiptMeta": 0,
+            "rejectedReceiptOriginCount": 0,
+            "rejectedReceiptOriginMismatch": 0,
+            "rejectedReceiptContentType": 0,
+            "rejectedReceiptFetchMeta": 0,
+            "rejectedReceiptBody": 0,
+            "rejectedReceiptState": 0,
+            "rejectedReceiptUaHeaderMismatch": 0,
+            "rejectedReceiptChallengeMismatch": 0,
+            "rejectedOtherRoute": 0
+          }
+        }
+      ]
+    },
+    {
+      "os": "ubuntu-latest",
+      "kernel": "camoucat",
+      "jobId": 164703768359,
+      "jobConclusion": "success",
+      "tag": "v159.0-beta.54",
+      "archiveSha256": "120c0be0073fb6918fd4af8b0c643cc43454146e39546c59b9b2ae41881e4336",
+      "testOnlyPrerelease": true,
+      "verifiedInstall": true,
+      "lifecycle": {
+        "planned": 1,
+        "attempted": 1,
+        "passed": 1,
+        "duration": "8.816s"
+      },
+      "defaultLoopbackUA": {
+        "planned": 2,
+        "attempted": 2,
+        "passed": 2,
+        "completeReceipt": true,
+        "report": {
+          "schema": "ob-loopback-default-ua-v1",
+          "family": "firefox",
+          "mode": "native-default-only",
+          "observations": [
+            {
+              "httpSha256": "e2d9ed1403c0a0cb5b802cfa88a7e7795f7c732f038e4e756d68f9385a9fc1e8",
+              "httpBytes": 70,
+              "navigatorSha256": "e2d9ed1403c0a0cb5b802cfa88a7e7795f7c732f038e4e756d68f9385a9fc1e8",
+              "navigatorBytes": 70,
+              "httpMatchesNavigator": true
+            },
+            {
+              "httpSha256": "e2d9ed1403c0a0cb5b802cfa88a7e7795f7c732f038e4e756d68f9385a9fc1e8",
+              "httpBytes": 70,
+              "navigatorSha256": "e2d9ed1403c0a0cb5b802cfa88a7e7795f7c732f038e4e756d68f9385a9fc1e8",
+              "navigatorBytes": 70,
+              "httpMatchesNavigator": true
+            }
+          ],
+          "cleanupConfirmed": true
+        }
+      },
+      "failureCodes": [],
+      "classification": "same disposable Camoucat profile produced valid local HTTP+JavaScript default-UA receipts on both actual owned launches, equal summaries, confirmed cleanup; distinct native lifecycle also passed",
+      "jobUrl": "https://github.com/zhu748/OpenBrowser/actions/runs/53187105223/job/164703768359",
+      "treeSha256": null,
+      "phaseDiagnostics": [
+        {
+          "schema": "ob-loopback-default-ua-diagnostics-v1",
+          "cycle": 1,
+          "counts": {
+            "getSeen": 1,
+            "postSeen": 1,
+            "otherMethodSeen": 0,
+            "navigationAccepted": 1,
+            "receiptAccepted": 1,
+            "rejectedRequestShape": 0,
+            "rejectedUAHeader": 0,
+            "rejectedNavigationMeta": 0,
+            "rejectedNavigationState": 0,
+            "rejectedReceiptMeta": 0,
+            "rejectedReceiptOriginCount": 0,
+            "rejectedReceiptOriginMismatch": 0,
+            "rejectedReceiptContentType": 0,
+            "rejectedReceiptFetchMeta": 0,
+            "rejectedReceiptBody": 0,
+            "rejectedReceiptState": 0,
+            "rejectedReceiptUaHeaderMismatch": 0,
+            "rejectedReceiptChallengeMismatch": 0,
+            "rejectedOtherRoute": 0
+          }
+        },
+        {
+          "schema": "ob-loopback-default-ua-diagnostics-v1",
+          "cycle": 2,
+          "counts": {
+            "getSeen": 1,
+            "postSeen": 1,
+            "otherMethodSeen": 0,
+            "navigationAccepted": 1,
+            "receiptAccepted": 1,
+            "rejectedRequestShape": 0,
+            "rejectedUAHeader": 0,
+            "rejectedNavigationMeta": 0,
+            "rejectedNavigationState": 0,
+            "rejectedReceiptMeta": 0,
+            "rejectedReceiptOriginCount": 0,
+            "rejectedReceiptOriginMismatch": 0,
+            "rejectedReceiptContentType": 0,
+            "rejectedReceiptFetchMeta": 0,
+            "rejectedReceiptBody": 0,
+            "rejectedReceiptState": 0,
+            "rejectedReceiptUaHeaderMismatch": 0,
+            "rejectedReceiptChallengeMismatch": 0,
+            "rejectedOtherRoute": 0
+          }
+        }
+      ]
+    },
+    {
+      "os": "windows-latest",
+      "kernel": "camoucat",
+      "jobId": 164703768413,
+      "jobConclusion": "failure",
+      "tag": null,
+      "archiveSha256": null,
+      "verifiedInstall": false,
+      "lifecycle": {
+        "planned": 1,
+        "attempted": 0,
+        "passed": 0
+      },
+      "defaultLoopbackUA": {
+        "planned": 2,
+        "attempted": 0,
+        "passed": 0,
+        "completeReceipt": false,
+        "failureCode": "native_host_prerequisites"
+      },
+      "failureCodes": [
+        "native_host_prerequisites"
+      ],
+      "classification": "non-elevated Windows host prerequisite blocked execution before catalog selection",
+      "jobUrl": "https://github.com/zhu748/OpenBrowser/actions/runs/53187105223/job/164703768413",
+      "treeSha256": null,
+      "phaseDiagnostics": []
+    },
+    {
+      "os": "windows-latest",
+      "kernel": "fingerprint-chromium",
+      "jobId": 164703768368,
+      "jobConclusion": "failure",
+      "tag": "158.0.8127.107",
+      "archiveSha256": "c075b5a28cb07cf1729bd3d85768c8839b839b4202d70e50a030ac41b367056f",
+      "verifiedInstall": true,
+      "lifecycle": {
+        "planned": 1,
+        "attempted": 1,
+        "passed": 1,
+        "duration": "7.464s"
+      },
+      "defaultLoopbackUA": {
+        "planned": 2,
+        "attempted": 1,
+        "passed": 0,
+        "completeReceipt": false,
+        "failureCode": "local_receipt_wait_timeout"
+      },
+      "failureCodes": [
+        "local_receipt_wait_timeout"
+      ],
+      "classification": "single native cycle passed; fixture handled no request; actual startup-page tab and UA not observed",
+      "jobUrl": "https://github.com/zhu748/OpenBrowser/actions/runs/53187105223/job/164703768368",
+      "treeSha256": null,
+      "phaseDiagnostics": [
+        {
+          "schema": "ob-loopback-default-ua-diagnostics-v1",
+          "cycle": 1,
+          "counts": {
+            "getSeen": 0,
+            "postSeen": 0,
+            "otherMethodSeen": 0,
+            "navigationAccepted": 0,
+            "receiptAccepted": 0,
+            "rejectedRequestShape": 0,
+            "rejectedUAHeader": 0,
+            "rejectedNavigationMeta": 0,
+            "rejectedNavigationState": 0,
+            "rejectedReceiptMeta": 0,
+            "rejectedReceiptOriginCount": 0,
+            "rejectedReceiptOriginMismatch": 0,
+            "rejectedReceiptContentType": 0,
+            "rejectedReceiptFetchMeta": 0,
+            "rejectedReceiptBody": 0,
+            "rejectedReceiptState": 0,
+            "rejectedReceiptUaHeaderMismatch": 0,
+            "rejectedReceiptChallengeMismatch": 0,
+            "rejectedOtherRoute": 0
+          }
+        }
+      ]
+    }
+  ],
+  "totals": {
+    "lifecycle": {
+      "planned": 4,
+      "attempted": 3,
+      "passed": 2
+    },
+    "defaultLoopbackUA": {
+      "planned": 8,
+      "attempted": 4,
+      "passed": 2
+    }
+  },
+  "limitations": [
+    "Ubuntu Camoucat test-only prerelease confirms native default User-Agent equality between HTTP request and navigator on the same disposable profile across two owned browser starts; it does not establish custom settings, randomization, other versions, other hosts, all web APIs, third-party behavior, or long-run stability.",
+    "The native lifecycle counters and default-UA receipt counters measure separate tests.",
+    "Windows Chromium native default-UA probe handled no local request; not proof of default UA or its persistence, despite successful lifecycle smoke.",
+    "Windows Firefox/Camoucat host gate and Linux Chromium sandbox prerequisite remained intact.",
+    "Only fixed phase counts, canonical receipt digests/length/equality and public release identity retained. No raw logs, original browser identities, URLs of local test fixtures, paths or secrets. Tree digest not printed in workflow logs."
+  ]
+}
