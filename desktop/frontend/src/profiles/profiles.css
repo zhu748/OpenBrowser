@@ -88,3 +88,20 @@
 .ob-version-check{display:flex;gap:8px;align-items:flex-start;font-weight:400!important}
 .ob-version-check input{width:auto;min-height:auto;margin-top:4px;flex-shrink:0}
 .ob-version-fields p{margin:0;overflow-wrap:anywhere;color:var(--ob-muted)}
+
+
+/* Original 768x382 empty-state card proportions from native old workbench,
+   with neutral vector illustration rather than old vendor logos/live rows. */
+.ob-rec-profile-empty{flex:1;display:grid;place-items:center;padding:18px 24px;min-height:0}
+.ob-rec-empty-card{position:relative;isolation:isolate;display:flex;align-items:center;gap:38px;padding:32px;box-sizing:border-box;width:min(768px,100%);min-height:382px;border:1px solid var(--ob-line);border-radius:12px;overflow:hidden;background:linear-gradient(150deg,var(--ob-panel) 55%,#e5f5ff 100%)}
+:host([data-theme="dark"]) .ob-rec-empty-card{background:radial-gradient(ellipse at 100% 0%,#073b60 0%,var(--ob-panel) 50%)}
+.ob-rec-empty-copy{position:relative;z-index:1;flex:0 1 342px;min-width:0}
+.ob-rec-empty-copy>svg{display:block;margin-bottom:15px;color:var(--ob-fg)}
+.ob-rec-empty-copy h2{font-size:16px;line-height:1.5;margin:0 0 10px;color:var(--ob-fg)}
+.ob-rec-empty-copy p{font-size:14px;line-height:1.6;margin:0 0 15px;color:var(--ob-muted)}
+.ob-rec-empty-create{min-height:34px;background:var(--ob-chip)}
+.ob-rec-empty-diagram{position:absolute;pointer-events:none;right:-2px;bottom:-2px;width:min(46%,354px);height:auto;color:var(--ob-muted)}
+.ob-rec-empty-diagram svg{display:block;width:100%;height:auto}
+.ob-rec-art-bg{fill:var(--ob-panel)}
+@media(max-width:850px){.ob-rec-empty-card{min-height:250px;padding:24px}.ob-rec-empty-copy{flex-basis:56%}}
+@media(max-width:640px){.ob-rec-empty-card{min-height:200px}.ob-rec-empty-copy{flex-basis:100%}.ob-rec-empty-diagram{display:none}}

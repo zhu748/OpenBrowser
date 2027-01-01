@@ -12,6 +12,7 @@ import {activeStatus} from './processData';
 import {VersionManager} from './VersionManager';
 import {supportsVersionManagement} from './versionData';
 import {versionLabels} from './versionLabels';
+import {EmptyProfileIllustration} from './EmptyProfileIllustration';
 
 export type Section = 'profiles'|'groups';
 export type ProfileStats={profileCount?:number;runningCount?:number};
@@ -141,7 +142,9 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
       {busy&&!snapshot&&<p className="ob-rec-empty" role="status">{t.loading}</p>}
       {phase==='error'&&<p className={snapshot?'ob-rec-error':'ob-rec-empty ob-rec-error'} role="alert">{snapshot?t.readStale:t.readFailed}</p>}
       {phase==='ready'&&missingGroup&&<p className="ob-rec-error" role="status">{t.unknownGroup}</p>}
-      {emptyState&&!missingGroup&&<p className="ob-rec-empty">{query.trim()||currentGroup!==null?t.noMatch:showProfiles?t.emptyProfiles:t.emptyGroups}</p>}
+      {emptyState&&!missingGroup&&(showProfiles&&!query.trim()&&currentGroup===null?
+        <EmptyProfileIllustration title={t.emptyProfiles} description={m.localOnly} createLabel={m.newProfile} canCreate={canCreate} onCreate={()=>openEditor(createKind)}/>:
+        <p className="ob-rec-empty">{query.trim()||currentGroup!==null?t.noMatch:t.emptyGroups}</p>)}
     </div>
     <footer className="ob-rec-footer"><span aria-live="polite">{t.total} {snapshot?total:t.notKnown}</span>
       <label><select aria-label={t.each} value={size} disabled={!snapshot} onChange={e=>{setSize(Number(e.target.value));setPage(1);}}>{PAGE_SIZES.map(value=><option value={value} key={value}>{value} {t.each}</option>)}</select></label>
