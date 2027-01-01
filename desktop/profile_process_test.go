@@ -1,0 +1,93 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zhu748/OpenBrowser/desktop/internal/kernels"
+	"github.com/zhu748/OpenBrowser/desktop/internal/processes"
+	"github.com/zhu748/OpenBrowser/desktop/internal/profiledb"
+)
+
+type executableFixture struct {
+	profileInstallFixture
+	checked int
+	exe     string
+}
+
+func (s *executableFixture) Inspect(ref kernels.InstallRef) (kernels.Installed, error) {
+	if s.err != nil {
+		return kernels.Installed{}, s.err
+	}
+	return s.installed, nil
+}
+func (s *executableFixture) CheckedExecutable(ctx context.Context, ref kernels.InstallRef) (string, error) {
+	s.checked++
+	if s.err != nil {
+		return "", s.err
+	}
+	return s.exe, nil
+}
+
+type processFixture struct {
+	calls   int
+	spec    processes.LaunchSpec
+	stopped string
+	closed  bool
+}
+
+func (s *processFixture) Start(ctx context.Context, spec processes.LaunchSpec) (processes.Status, error) {
+	s.calls++
+	s.spec = spec
+	return processes.Status{ProfileID: spec.ProfileID, Family: spec.Family, State: processes.Running, PID: 123, StartedAt: time.Now()}, nil
+}
+func (s *processFixture) Stop(_ context.Context, id string) error { s.stopped = id; return nil }
+func (s *processFixture) Shutdown(context.Context) error          { s.closed = true; return nil }
+func (s *processFixture) List() []processes.Status                { return nil }
+func TestPreviewLaunchUsesOnlyPinnedVerifiedPaths(t *testing.T) {
+	store, e := profiledb.Open(t.TempDir())
+	if e != nil {
+		t.Fatal(e)
+	}
+	digest := strings.Repeat("a", 64)
+	p, e := store.CreateProfile(profiledb.ProfileDraft{Name: "Synthetic", Family: profiledb.Chromium, Version: "158.0.8127.107", KernelDigest: digest})
+	if e != nil {
+		t.Fatal(e)
+	}
+	a := NewApp(catalogFixture{})
+	a.profiles.store = store
+	f := &executableFixture{profileInstallFixture: profileInstallFixture{installed: kernels.Installed{Ref: kernels.InstallRef{Kernel: kernels.FingerprintChromium, SHA256: digest}, Tag: "wrong"}}, exe: filepath.Join(t.TempDir(), "test-fixture")}
+	a.tasks.store = f
+	manager := &processFixture{}
+	a.processes.manager = manager
+	defer a.shutdown(context.Background())
+	if _, err := a.StartPreviewProfile(p.ID, p.Revision+1); !errors.Is(err, profiledb.ErrStale) {
+		t.Fatalf("wrong stale error %v", err)
+	}
+	if _, err := a.StartPreviewProfile(p.ID, p.Revision); err == nil {
+		t.Fatal("mismatched version accepted")
+	}
+	if f.checked != 0 || manager.calls != 0 {
+		t.Fatal("unsafe path checked/launched")
+	}
+	f.installed.Tag = p.Version
+	v, err := a.StartPreviewProfile(p.ID, p.Revision)
+	if err != nil || v.State != "running" || manager.calls != 1 {
+		t.Fatalf("%+v %v", v, err)
+	}
+	data, err := store.PrepareDataDir(p.ID, p.Revision)
+	if err != nil || manager.spec.DataDir != data || manager.spec.Executable != f.exe || manager.spec.ProfileID != p.ID {
+		t.Fatalf("incorrect launch binding: %+v %v", manager.spec, err)
+	}
+	if e := a.StopPreviewProfile(p.ID); e != nil || manager.stopped != p.ID {
+		t.Fatalf("stop mismatch %v", e)
+	}
+	a.shutdown(context.Background())
+	if !manager.closed {
+		t.Fatal("manager not closed on shutdown")
+	}
+}

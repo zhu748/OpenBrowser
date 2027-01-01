@@ -13,22 +13,26 @@ type CatalogService interface {
 }
 
 type App struct {
-	ctx      context.Context
-	cancel   context.CancelFunc
-	catalog  CatalogService
-	tasks    *kernelTasks
-	profiles *profileState
+	ctx       context.Context
+	cancel    context.CancelFunc
+	catalog   CatalogService
+	tasks     *kernelTasks
+	profiles  *profileState
+	processes *processState
+	settings  *settingsState
 }
 
 func NewApp(catalog CatalogService) *App {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &App{ctx: ctx, cancel: cancel, catalog: catalog, tasks: newKernelTasks(), profiles: &profileState{}}
+	return &App{ctx: ctx, cancel: cancel, catalog: catalog, tasks: newKernelTasks(), profiles: &profileState{}, processes: &processState{}, settings: &settingsState{}}
 }
 
 func (a *App) shutdown(_ context.Context) {
 	a.cancel()
+	a.closeProcesses()
 	a.waitKernelTasks(5 * time.Second)
 	a.closeProfiles()
+	a.closeSettings()
 }
 
 // ListKernelVersions exposes exactly the current host's verified official

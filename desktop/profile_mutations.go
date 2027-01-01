@@ -42,6 +42,9 @@ func (a *App) CreatePreviewGroup(name string) (GroupMutation, error) {
 	}
 	a.profiles.operations.Lock()
 	defer a.profiles.operations.Unlock()
+	if err = a.ctx.Err(); err != nil {
+		return GroupMutation{}, err
+	}
 	return groupResult(s.CreateGroup(name))
 }
 func (a *App) RenamePreviewGroup(id string, expected uint64, name string) (GroupMutation, error) {
@@ -51,6 +54,9 @@ func (a *App) RenamePreviewGroup(id string, expected uint64, name string) (Group
 	}
 	a.profiles.operations.Lock()
 	defer a.profiles.operations.Unlock()
+	if err = a.ctx.Err(); err != nil {
+		return GroupMutation{}, err
+	}
 	return groupResult(s.UpdateGroup(id, expected, name))
 }
 func familyKernel(family string) (kernels.KernelID, error) {
@@ -83,6 +89,9 @@ func (a *App) CreatePreviewProfile(name, groupID, family, version, digest string
 	defer cancel()
 	a.profiles.operations.Lock()
 	defer a.profiles.operations.Unlock()
+	if err = ctx.Err(); err != nil {
+		return ProfileMutation{}, err
+	}
 	ref := kernels.InstallRef{Kernel: kernel, SHA256: digest}
 	installed, err := verifier.Verify(ctx, ref)
 	if err != nil {
@@ -103,6 +112,9 @@ func (a *App) RenamePreviewProfile(id string, expected uint64, name, groupID str
 	}
 	a.profiles.operations.Lock()
 	defer a.profiles.operations.Unlock()
+	if err = a.ctx.Err(); err != nil {
+		return ProfileMutation{}, err
+	}
 	p, err := s.GetProfile(id)
 	if err != nil {
 		return ProfileMutation{}, err

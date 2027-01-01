@@ -22,6 +22,10 @@ export function GetKernelInstallStatus(arg1) {
   return window['go']['main']['App']['GetKernelInstallStatus'](arg1);
 }
 
+export function GetPreviewSettings() {
+  return window['go']['main']['App']['GetPreviewSettings']();
+}
+
 export function ListGroups() {
   return window['go']['main']['App']['ListGroups']();
 }
@@ -34,6 +38,10 @@ export function ListKernelVersions(arg1) {
   return window['go']['main']['App']['ListKernelVersions'](arg1);
 }
 
+export function ListPreviewProcesses() {
+  return window['go']['main']['App']['ListPreviewProcesses']();
+}
+
 export function ListProfiles() {
   return window['go']['main']['App']['ListProfiles']();
 }
@@ -44,4 +52,16 @@ export function RenamePreviewGroup(arg1, arg2, arg3) {
 
 export function RenamePreviewProfile(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['RenamePreviewProfile'](arg1, arg2, arg3, arg4);
+}
+
+export function StartPreviewProfile(arg1, arg2) {
+  return window['go']['main']['App']['StartPreviewProfile'](arg1, arg2);
+}
+
+export function StopPreviewProfile(arg1) {
+  return window['go']['main']['App']['StopPreviewProfile'](arg1);
+}
+
+export function UpdatePreviewSettings(arg1, arg2, arg3) {
+  return window['go']['main']['App']['UpdatePreviewSettings'](arg1, arg2, arg3);
 }

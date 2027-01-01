@@ -1,0 +1,169 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/zhu748/OpenBrowser/desktop/internal/kernels"
+	"github.com/zhu748/OpenBrowser/desktop/internal/processes"
+	"github.com/zhu748/OpenBrowser/desktop/internal/profiledb"
+)
+
+// A preview profile can launch only the exact locally verified release it
+// previously selected. The renderer may not pass executable paths, flags,
+// URLs, credentials, identity overrides, or raw browser configuration.
+type executableStore interface {
+	Inspect(kernels.InstallRef) (kernels.Installed, error)
+	CheckedExecutable(context.Context, kernels.InstallRef) (string, error)
+}
+type processService interface {
+	Start(context.Context, processes.LaunchSpec) (processes.Status, error)
+	Stop(context.Context, string) error
+	Shutdown(context.Context) error
+	List() []processes.Status
+}
+type processState struct {
+	mu      sync.Mutex
+	manager processService
+}
+type ProfileProcessView struct {
+	ProfileID          string `json:"profileId"`
+	State              string `json:"state"`
+	PID                int    `json:"pid"`
+	ExitCode           int    `json:"exitCode"`
+	StartedAt          string `json:"startedAt"`
+	EndedAt            string `json:"endedAt,omitempty"`
+	Detail             string `json:"detail,omitempty"`
+	CleanupUnconfirmed bool   `json:"cleanupUnconfirmed,omitempty"`
+}
+
+func processView(s processes.Status) ProfileProcessView {
+	var ended string
+	if !s.EndedAt.IsZero() {
+		ended = s.EndedAt.UTC().Format(time.RFC3339Nano)
+	}
+	return ProfileProcessView{ProfileID: s.ProfileID, State: string(s.State), PID: s.PID, ExitCode: s.ExitCode, StartedAt: s.StartedAt.UTC().Format(time.RFC3339Nano), EndedAt: ended, Detail: s.Detail, CleanupUnconfirmed: s.CleanupUnconfirmed}
+}
+func (a *App) processManager(s *profiledb.Store) (processService, error) {
+	p := a.processes
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if err := a.ctx.Err(); err != nil {
+		return nil, err
+	}
+	if p.manager != nil {
+		return p.manager, nil
+	}
+	root, err := previewDataRoot()
+	if err != nil {
+		return nil, err
+	}
+	manager, err := processes.New(filepath.Join(root, "kernels", "versions"), s.DataRoot())
+	if err != nil {
+		return nil, err
+	}
+	p.manager = manager
+	return p.manager, nil
+}
+
+// StartPreviewProfile resolves the record by its optimistic revision under
+// the same business lock as metadata changes. Browser data and installed
+// package identity are fixed; start never upgrades or regenerates them.
+func (a *App) StartPreviewProfile(id string, revision uint64) (ProfileProcessView, error) {
+	s, err := a.profileStore()
+	if err != nil {
+		return ProfileProcessView{}, err
+	}
+	installs, err := a.installStore()
+	if err != nil {
+		return ProfileProcessView{}, err
+	}
+	verifier, ok := installs.(executableStore)
+	if !ok {
+		return ProfileProcessView{}, errors.New("verified executable service unavailable")
+	}
+	ctx, cancel := context.WithTimeout(a.ctx, 10*time.Minute)
+	defer cancel()
+	a.profiles.operations.Lock()
+	defer a.profiles.operations.Unlock()
+	if err = ctx.Err(); err != nil {
+		return ProfileProcessView{}, err
+	}
+	p, err := s.GetProfile(id)
+	if err != nil {
+		return ProfileProcessView{}, err
+	}
+	if p.Revision != revision {
+		return ProfileProcessView{}, profiledb.ErrStale
+	}
+	kernel, err := familyKernel(string(p.Family))
+	if err != nil {
+		return ProfileProcessView{}, err
+	}
+	ref := kernels.InstallRef{Kernel: kernel, SHA256: p.KernelDigest}
+	installed, err := verifier.Inspect(ref)
+	if err != nil {
+		return ProfileProcessView{}, err
+	}
+	if installed.Ref != ref || installed.Tag != p.Version {
+		return ProfileProcessView{}, errors.New("locked release generation no longer matches profile")
+	}
+	exe, err := verifier.CheckedExecutable(ctx, ref)
+	if err != nil {
+		return ProfileProcessView{}, err
+	}
+	dir, err := s.PrepareDataDir(id, revision)
+	if err != nil {
+		return ProfileProcessView{}, err
+	}
+	manager, err := a.processManager(s)
+	if err != nil {
+		return ProfileProcessView{}, err
+	}
+	state, err := manager.Start(ctx, processes.LaunchSpec{ProfileID: id, Family: processes.Family(p.Family), Executable: exe, DataDir: dir})
+	if err != nil {
+		return ProfileProcessView{}, err
+	}
+	return processView(state), nil
+}
+func (a *App) StopPreviewProfile(id string) error {
+	a.processes.mu.Lock()
+	m := a.processes.manager
+	a.processes.mu.Unlock()
+	if m == nil {
+		return processes.ErrUnknown
+	}
+	ctx, cancel := context.WithTimeout(a.ctx, 15*time.Second)
+	defer cancel()
+	return m.Stop(ctx, id)
+}
+func (a *App) ListPreviewProcesses() []ProfileProcessView {
+	a.processes.mu.Lock()
+	m := a.processes.manager
+	a.processes.mu.Unlock()
+	rows := []ProfileProcessView{}
+	if m != nil {
+		for _, v := range m.List() {
+			rows = append(rows, processView(v))
+		}
+	}
+	return rows
+}
+func (a *App) closeProcesses() {
+	a.processes.mu.Lock()
+	m := a.processes.manager
+	a.processes.mu.Unlock()
+	if m == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := m.Shutdown(ctx); err != nil {
+		fmt.Fprintln(os.Stderr, "OpenBrowser preview: browser cleanup not confirmed; profile may need recovery", err)
+	}
+}
