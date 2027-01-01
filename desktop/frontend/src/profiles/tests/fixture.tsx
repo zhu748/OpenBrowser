@@ -1,5 +1,9 @@
 import {createRoot} from 'react-dom/client';
 import {ProfileGroupPage,type ProfileGroupPageProps} from '../ProfileGroupPage';
+import {parseFavoriteResult,confirmedFavoriteObservation,knowsFavorites,canSetFavorite} from '../favorite';
+import {parseProfile} from '../data';
+import {saveDraft} from '../mutation';
+import {parseVersionReceipt} from '../versionData';
 import css from '../profiles.css?inline';
 const host=document.getElementById('app')!;
 host.dataset.theme='dark';
@@ -9,4 +13,4 @@ style.textContent=css;
 const mount=document.createElement('div');
 root.append(style,mount);
 const react=createRoot(mount);
-Object.assign(window,{renderProfileFixture:(props:ProfileGroupPageProps)=>react.render(<ProfileGroupPage {...props}/>),unmountProfileFixture:()=>react.unmount()});
+Object.assign(window,{renderProfileFixture:(props:ProfileGroupPageProps)=>react.render(<ProfileGroupPage {...props}/>),unmountProfileFixture:()=>react.unmount(),favoriteModelFixture:{parseFavoriteResult,confirmedFavoriteObservation,knowsFavorites,canSetFavorite,parseProfile,saveDraft,parseVersionReceipt}});

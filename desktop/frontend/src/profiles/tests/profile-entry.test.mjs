@@ -80,3 +80,17 @@ test('Built Wails entry keeps definitive path refusal across navigation and only
   assert.deepEqual(calls,[['start',id,4],['start',id,4]]);
   assert.doesNotMatch(root.querySelector('.ob-rec-process-status').textContent,/Launch blocked/);
 });
+
+test('Built root sends only the explicit favorite CAS through the native wrapper and preserves pending readback navigation lock',async t=>{
+  const dom=new JSDOM(html,{runScripts:'outside-only',pretendToBeVisual:true,url:'https://fixture.invalid'}),w=dom.window;
+  w.matchMedia=()=>({matches:false,addEventListener(){},removeEventListener(){}});Object.defineProperty(w.navigator,'language',{value:'en-US'});
+  const id='e'.repeat(32),original={id,name:'Local favorite fixture',groupId:'',family:'chromium',version:'150.0.1',kernelDigest:'a'.repeat(64),revision:4,favorite:false};let row=original,calls=[],finishWrite,finishRead,waitingRead=false;
+  w.go={main:{App:{ListKernelVersions:async()=>[],ListGroups:async()=>[],ListProfiles:async()=>waitingRead?new Promise(resolve=>{finishRead=()=>resolve([row])}):[row],
+    SetPreviewProfileFavorite(id,revision,favorite){calls.push([id,revision,favorite]);return new Promise(resolve=>{finishWrite=()=>{row={...row,revision:revision+1,favorite};waitingRead=true;resolve({profile:{...row,dataDirId:'/private/identity'},durabilityUncertain:false})}})}}}};
+  w.eval(js);t.after(()=>dom.window.close());const root=w.document.getElementById('app').shadowRoot,q=s=>root.querySelector(s);
+  await until(()=>q('[data-shell-route=profiles]'));assert.equal(q('.ob-records'),null);q('[data-shell-route=profiles]').click();await until(()=>q('.ob-rec-bookmark')&&!q('.ob-rec-bookmark').disabled);
+  assert.equal(q('.ob-rec-bookmark').getAttribute('aria-pressed'),'false');q('.ob-rec-bookmark').click();q('.ob-rec-bookmark').click();await until(()=>finishWrite&&q('[data-shell-route=kernels]').disabled);assert.deepEqual(calls,[[id,4,true]]);assert.equal(q('.ob-rec-bookmark').getAttribute('aria-pressed'),'false');
+  finishWrite();await until(()=>finishRead);assert(q('[data-shell-route=kernels]').disabled);assert(q('.ob-shell-menu-trigger').disabled);q('[data-shell-route=kernels]').click();assert.equal(q('[data-shell-route=profiles]').getAttribute('aria-current'),'page');assert.equal(q('.ob-rec-bookmark').getAttribute('aria-pressed'),'false');
+  waitingRead=false;finishRead();await until(()=>q('.ob-rec-bookmark')?.getAttribute('aria-pressed')==='true'&&!q('[data-shell-route=kernels]').disabled);assert.match(root.textContent,/Favorite marker saved and read back/);assert.doesNotMatch(root.innerHTML,/private\/identity/);
+  [...root.querySelectorAll('button')].find(b=>b.textContent==='Favorites').click();await until(()=>q('.ob-rec-table tbody')?.children.length===1);q('[data-shell-route=kernels]').click();await until(()=>q('[data-shell-route=kernels]').getAttribute('aria-current')==='page');q('[data-shell-route=profiles]').click();await until(()=>q('[data-shell-route=profiles]').getAttribute('aria-current')==='page');assert.equal(calls.length,1);assert.equal(row.kernelDigest,original.kernelDigest);assert.equal(row.version,original.version);assert.equal(row.groupId,original.groupId);
+});

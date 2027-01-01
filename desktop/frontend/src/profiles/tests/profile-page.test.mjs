@@ -23,7 +23,7 @@ function setup(t,props){
   const open=(next)=>w.renderProfileFixture(next);
   t.after(()=>{w.unmountProfileFixture();w.close()});
   open(props);
-  return {root,open,query:(q)=>root.querySelector(q),buttons:()=>Array.from(root.querySelectorAll('button'))};
+  return {w,root,open,query:(q)=>root.querySelector(q),buttons:()=>Array.from(root.querySelectorAll('button'))};
 }
 test('No runtime list service, no fabricated records or counts',async t=>{
   const ui=setup(t,{section:'profiles',locale:'en'});
@@ -434,4 +434,73 @@ test('Project search stays in compact header, persistent preview notices remain 
   assert.match(u.query('.ob-rec-advisories [role=note]').textContent,/preview/i);assert(u.buttons().find(b=>b.textContent==='Refresh process status'));
   markerFails=true;u.buttons().find(b=>b.textContent==='Refresh process status').click();await until(()=>u.query('[role=alert]'));
   assert(u.query('[role=alert]').compareDocumentPosition(u.query('.ob-rec-table-scroll'))&4,'recovery alert precedes scrollable data');assert.doesNotMatch(u.root.innerHTML,/private\/marker/);
+});
+
+const favoriteProfile=(n,extra={})=>makeProfile(n,{kernelDigest:'a'.repeat(64),favorite:false,...extra});
+const favButton=(u,n)=>u.query(`tbody tr:nth-child(${n}) .ob-rec-bookmark`);
+const favTab=u=>u.buttons().find(b=>b.textContent==='Favorites');
+const allTab=u=>u.buttons().find(b=>b.textContent==='All Profiles');
+test('Favorite DTO and receipt require exact identity, pin, revision and boolean; absent old fields stay unknown',async t=>{
+  const u=setup(t,{section:'profiles',locale:'en'});const f=u.w.favoriteModelFixture;
+  const prior=f.parseProfile(favoriteProfile(1)),next=f.parseProfile(favoriteProfile(1,{favorite:true,revision:2}));
+  assert.equal(prior.favorite,false);assert.equal(f.parseProfile(makeProfile(1)).favorite,undefined);
+  for(const favorite of [null,'true',1,[],{}])assert.throws(()=>f.parseProfile(favoriteProfile(1,{favorite})));
+  const raw={profile:{...next,path:'/private/x'},durabilityUncertain:false};const receipt=f.parseFavoriteResult(raw,prior,true);
+  assert.equal(receipt.outcome,'saved');assert.equal(receipt.profile.favorite,true);assert.equal(receipt.profile.path,undefined);assert(f.confirmedFavoriteObservation(receipt,{profiles:[next],groups:[]}));
+  assert(!f.confirmedFavoriteObservation(receipt,{profiles:[{...next,revision:3}],groups:[]}));assert(!f.confirmedFavoriteObservation(receipt,{profiles:[{...next,favorite:false}],groups:[]}));assert(!f.confirmedFavoriteObservation(receipt,undefined));
+  assert.equal(f.parseFavoriteResult({...raw,durabilityUncertain:true},prior,true).outcome,'durability');
+  for(const profile of [{...next,id:id(999)},{...next,name:'Other name'},{...next,groupId:''},{...next,family:'firefox'},{...next,version:'151.0.1'},{...next,kernelDigest:'b'.repeat(64)},{...next,revision:1},{...next,revision:3},{...next,favorite:false},{...next,favorite:undefined}])assert.throws(()=>f.parseFavoriteResult({...raw,profile},prior,true));
+  assert.throws(()=>f.parseFavoriteResult({...raw,durabilityUncertain:'false'},prior,true));assert.throws(()=>f.parseFavoriteResult(raw,prior,false));assert.throws(()=>f.parseFavoriteResult(raw,{...prior,favorite:undefined},true));
+  assert(!f.canSetFavorite({SetPreviewProfileFavorite(){}},{...prior,kernelDigest:undefined}));assert(!f.canSetFavorite({},prior));assert(!f.knowsFavorites({profiles:[],groups:[]},{}));assert(f.knowsFavorites({profiles:[],groups:[]},{SetPreviewProfileFavorite(){}}));
+});
+test('Old, partial and read-only favorite observations never invent mutation capability or a complete subset',async t=>{
+  const rows=[makeProfile(1),makeProfile(2)];const old={ListProfiles:async()=>rows,ListGroups:async()=>[group]};let calls=0;
+  const u=setup(t,{section:'profiles',locale:'en',binding:old});await until(()=>u.query('tbody')?.children.length===2);
+  assert(favTab(u).disabled);assert.equal(u.query('.ob-rec-bookmark'),null);favTab(u).click();assert.equal(u.query('tbody').children.length,2);
+  const readonly={ListProfiles:async()=>[favoriteProfile(3,{favorite:true}),favoriteProfile(4)],ListGroups:async()=>[group]};
+  u.open({section:'profiles',locale:'en',binding:readonly});await until(()=>!favTab(u).disabled&&favButton(u,1));assert(favButton(u,1).disabled);assert.equal(favButton(u,1).getAttribute('aria-pressed'),'true');favTab(u).click();await until(()=>u.query('tbody').children.length===1);assert.match(u.query('tbody').textContent,/window 3/);
+  const partial={ListProfiles:async()=>[favoriteProfile(5,{favorite:true}),makeProfile(6)],ListGroups:async()=>[group],SetPreviewProfileFavorite(){calls++;throw Error('unexpected')}};
+  u.open({section:'profiles',locale:'en',binding:partial});await until(()=>u.root.textContent.includes('Favorite metadata has not been fully read'));assert(favTab(u).disabled);assert.equal(u.query('tbody').children.length,0);assert.match(u.query('.ob-rec-footer').textContent,/Total —/);assert(!u.root.textContent.includes('No favorite profiles'));
+  allTab(u).click();await until(()=>u.query('tbody').children.length===2);assert(favButton(u,1).disabled);assert.equal(favButton(u,2),null);assert.equal(calls,0);
+  u.open({section:'profiles',locale:'en',binding:{...partial,ListProfiles:async()=>null}});await until(()=>u.root.textContent.includes('Could not read local lists'));assert(favTab(u).disabled);assert.equal(u.query('.ob-rec-bookmark'),null);
+});
+test('Favorites intersects group selection and local search; group detail uses its own scoped filter without writes',async t=>{
+  const other={id:id(502),name:'Other project',revision:1};let writes=0;
+  const rows=[favoriteProfile(1,{favorite:true}),favoriteProfile(2),favoriteProfile(3,{favorite:true,groupId:other.id}),favoriteProfile(4,{favorite:true,groupId:''})];
+  const b={ListProfiles:async()=>rows,ListGroups:async()=>[group,other],SetPreviewProfileFavorite(){writes++;throw Error('unexpected')}};
+  const u=setup(t,{section:'profiles',locale:'en',binding:b});await until(()=>favTab(u)&&!favTab(u).disabled);favTab(u).click();await until(()=>u.query('tbody').children.length===3);assert.equal(favTab(u).getAttribute('aria-pressed'),'true');assert(u.buttons().find(b=>b.textContent==='Quick Create').disabled);
+  selectOption(u.query('[aria-label="Filter by project"]'),group.id);await until(()=>u.query('tbody').children.length===1);assert.match(u.query('tbody').textContent,/window 1/);
+  setInput(u.query('.ob-rec-toolbar input'),'window 2');await until(()=>u.query('.ob-rec-empty')?.textContent==='No matching favorite profiles');allTab(u).click();await until(()=>u.query('tbody').children.length===1);assert.match(u.query('tbody').textContent,/window 2/);assert.equal(u.query('[aria-label="Filter by project"]').value,group.id);
+  u.open({section:'groups',locale:'en',binding:b});await until(()=>u.query('.ob-rec-group-header')&&u.query('tbody').children.length===2);u.buttons().find(b=>b.textContent==='View details').click();await until(()=>u.query('.ob-rec-tabs')&&u.query('tbody').children.length===2);favTab(u).click();await until(()=>u.query('tbody').children.length===1);assert.match(u.query('tbody').textContent,/window 1/);assert.equal(writes,0);
+});
+test('Favorite button sends only exact identity/revision/boolean; pending readback keeps old marker and blocks direct replay',async t=>{
+  let rows=[favoriteProfile(1),favoriteProfile(2,{favorite:true})],calls=[],writeFinish,readFinish,readPending=false,reads=0;const busy=[];
+  const b={ListProfiles:async()=>{reads++;return readPending?new Promise(resolve=>{readFinish=()=>resolve(rows)}):rows},ListGroups:async()=>[group],SetPreviewProfileFavorite(id,revision,favorite){calls.push([id,revision,favorite]);return new Promise(resolve=>{writeFinish=()=>{rows=rows.map(p=>p.id===id?{...p,favorite,revision:revision+1}:p);readPending=true;resolve({profile:rows.find(p=>p.id===id),durabilityUncertain:false})}})}};
+  const u=setup(t,{section:'profiles',locale:'en',binding:b,onMutationBusyChange:b=>busy.push(b)});await until(()=>favButton(u,1)&&!favButton(u,1).disabled);
+  assert.equal(favButton(u,1).getAttribute('aria-pressed'),'false');favButton(u,1).click();favButton(u,1).click();await until(()=>writeFinish&&favButton(u,1).disabled);assert.deepEqual(calls,[[rows[0].id,1,true]]);assert.deepEqual(busy,[true]);assert.equal(favButton(u,1).getAttribute('aria-pressed'),'false');assert(favButton(u,2).disabled);assert(favTab(u).disabled);
+  writeFinish();await until(()=>readFinish);assert.equal(favButton(u,1).getAttribute('aria-pressed'),'false');assert.deepEqual(busy,[true]);assert(favButton(u,1).disabled);readPending=false;readFinish();await until(()=>favButton(u,1)?.getAttribute('aria-pressed')==='true'&&!favButton(u,1).disabled);assert.deepEqual(busy,[true,false]);assert.match(u.root.textContent,/Favorite marker saved and read back/);assert.equal(reads,2);
+  favTab(u).click();await until(()=>u.query('tbody').children.length===2);writeFinish=undefined;readFinish=undefined;favButton(u,1).click();await until(()=>writeFinish);assert.deepEqual(calls[1],[rows[0].id,2,false]);writeFinish();await until(()=>readFinish);readPending=false;readFinish();await until(()=>u.query('tbody').children.length===1);assert.match(u.query('tbody').textContent,/window 2/);assert.deepEqual(busy,[true,false,true,false]);assert.equal(calls.length,2);assert.equal(reads,3);
+});
+test('Favorite conflicts, durability uncertainty and malformed/unknown results stay distinct, never replay or change pin',async t=>{
+  let rows=[favoriteProfile(1)],calls=[],readFails=false;const original=rows[0],b={ListProfiles:async()=>{if(readFails)throw Error('/private/list');return rows},ListGroups:async()=>[group],SetPreviewProfileFavorite:async(id,revision,favorite)=>{calls.push([id,revision,favorite]);if(calls.length===1){rows=[{...rows[0],name:'External label',revision:2}];throw 'preview record revision is stale'}if(calls.length===2){rows=[{...rows[0],favorite,revision:revision+1}];return {profile:rows[0],durabilityUncertain:true}}if(calls.length===3)return {profile:{...rows[0],favorite,revision:revision+1,kernelDigest:'b'.repeat(64)},durabilityUncertain:false};rows=[{...rows[0],favorite,revision:revision+1}];readFails=true;throw Error('/private/favorite-response')}};
+  const u=setup(t,{section:'profiles',locale:'en',binding:b});await until(()=>favButton(u,1)&&!favButton(u,1).disabled);
+  favButton(u,1).click();await until(()=>u.root.textContent.includes('profile changed elsewhere')&&!favButton(u,1).disabled);assert.match(u.query('tbody').textContent,/External label/);assert.equal(favButton(u,1).getAttribute('aria-pressed'),'false');assert.deepEqual(calls[0],[original.id,1,true]);
+  favButton(u,1).click();await until(()=>u.root.textContent.includes('disk durability is unconfirmed')&&!favButton(u,1).disabled);assert.equal(favButton(u,1).getAttribute('aria-pressed'),'true');assert.deepEqual(calls[1],[original.id,2,true]);
+  favButton(u,1).click();await until(()=>u.root.textContent.includes('Could not confirm favorite save outcome')&&!favButton(u,1).disabled);assert.equal(favButton(u,1).getAttribute('aria-pressed'),'true');assert.deepEqual(calls[2],[original.id,3,false]);assert.equal(calls.length,3);
+  favButton(u,1).click();await until(()=>u.root.textContent.includes('Could not confirm favorite save outcome')&&u.root.textContent.includes('last successfully loaded')&&favButton(u,1).disabled);assert.equal(favButton(u,1).getAttribute('aria-pressed'),'true');assert.doesNotMatch(u.root.innerHTML,/private\/favorite-response|private\/list/);assert.equal(rows[0].kernelDigest,original.kernelDigest);assert.equal(rows[0].version,original.version);assert.equal(rows[0].groupId,original.groupId);assert.equal(calls.length,4);
+  readFails=false;u.query('[aria-label="Refresh"]').click();await until(()=>favButton(u,1)?.getAttribute('aria-pressed')==='false'&&!favButton(u,1).disabled);assert.equal(calls.length,4);
+});
+
+test('Existing rename, creation and version receipt validation cannot silently alter a known favorite marker',async t=>{
+  const u=setup(t,{section:'profiles',locale:'en'}),f=u.w.favoriteModelFixture;
+  const prior=f.parseProfile(vProfile({favorite:true})),kind={kind:'profile',row:prior},draft={name:'Renamed display',groupId:prior.groupId};
+  const changed={...prior,name:draft.name,revision:prior.revision+1};
+  const binding={RenamePreviewProfile:async()=>({profile:changed,durabilityUncertain:false})};
+  assert.equal(await f.saveDraft(binding,kind,draft),'saved');
+  for(const favorite of [false,undefined])assert.equal(await f.saveDraft({RenamePreviewProfile:async()=>({profile:{...changed,favorite},durabilityUncertain:false})},kind,draft),'failed');
+  const target=vGeneration('151.0.1.0',vDigest(2)),raw=vReceipt(prior,target);assert.equal(f.parseVersionReceipt(raw,prior,target).after.favorite,true);
+  assert.throws(()=>f.parseVersionReceipt({...raw,after:{...raw.after,favorite:false}},prior,target));assert.throws(()=>f.parseVersionReceipt({...raw,before:{...raw.before,favorite:undefined}},prior,target));
+  const created={...prior,id:id(1000),name:'New display',revision:1,version:target.tag,kernelDigest:target.sha256};const createDraft={name:created.name,groupId:created.groupId,generation:target};
+  assert.equal(await f.saveDraft({ListInstalledKernels:async()=>[],CreatePreviewProfile:async()=>({profile:created,durabilityUncertain:false})},{kind:'profile'},createDraft),'failed');
+  assert.equal(await f.saveDraft({ListInstalledKernels:async()=>[],CreatePreviewProfile:async()=>({profile:{...created,favorite:false},durabilityUncertain:false})},{kind:'profile'},createDraft),'saved');
 });

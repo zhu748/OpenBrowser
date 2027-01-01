@@ -6,6 +6,7 @@ export type ProfileBinding = {
   RenamePreviewGroup?(id:string,revision:number,name:string):Promise<unknown>;
   CreatePreviewProfile?(name:string,groupID:string,family:string,version:string,digest:string):Promise<unknown>;
   RenamePreviewProfile?(id:string,revision:number,name:string,groupID:string):Promise<unknown>;
+  SetPreviewProfileFavorite?(id:string,expectedRevision:number,favorite:boolean):Promise<unknown>;
   StartPreviewProfile?(id:string,revision:number):Promise<unknown>;
   StopPreviewProfile?(id:string):Promise<unknown>;
   ListPreviewProcesses?():Promise<unknown>;
@@ -16,7 +17,7 @@ export type ProfileBinding = {
   ApplyPreviewProfileRollback?(id:string,revision:number,backupID:string,stageID:string,kernel:string,digest:string,acceptPrerelease:boolean):Promise<unknown>;
 };
 export type Group = {id:string; name:string; revision:number};
-export type Profile = {id:string; name:string; groupId:string; family:'chromium'|'firefox'; version:string; kernelDigest?:string; revision:number};
+export type Profile = {id:string; name:string; groupId:string; family:'chromium'|'firefox'; version:string; kernelDigest?:string; revision:number; favorite?:boolean};
 export type Snapshot = {profiles:Profile[]; groups:Group[]};
 export const maxRows = 10000;
 const idPattern = /^[0-9a-f]{32}$/;
@@ -32,9 +33,9 @@ export function parseGroup(x:unknown):Group {
 export function parseProfile(x:unknown):Profile {
   if (!rec(x)||!validID(x.id)||!validName(x.name)||!validRevision(x.revision)
       ||!(x.groupId===''||validID(x.groupId))||(x.family!=='chromium'&&x.family!=='firefox')
-      ||typeof x.version!=='string'||!versionPattern.test(x.version)||!/[0-9]/.test(x.version)||x.version.includes('..')||(x.kernelDigest!==undefined&&(typeof x.kernelDigest!=='string'||!(/^[0-9a-f]{64}$/).test(x.kernelDigest)))) throw new Error('Invalid profile list');
+      ||typeof x.version!=='string'||!versionPattern.test(x.version)||!/[0-9]/.test(x.version)||x.version.includes('..')||(x.favorite!==undefined&&typeof x.favorite!=='boolean')||(x.kernelDigest!==undefined&&(typeof x.kernelDigest!=='string'||!(/^[0-9a-f]{64}$/).test(x.kernelDigest)))) throw new Error('Invalid profile list');
   // Deliberately project the DTO: never retain dataDirId, path or any other backend-only metadata.
-  return {id:x.id,name:x.name,revision:x.revision,groupId:x.groupId,family:x.family,version:x.version,...(typeof x.kernelDigest==='string'?{kernelDigest:x.kernelDigest}:{})};
+  return {id:x.id,name:x.name,revision:x.revision,groupId:x.groupId,family:x.family,version:x.version,...(typeof x.kernelDigest==='string'?{kernelDigest:x.kernelDigest}:{}),...(typeof x.favorite==='boolean'?{favorite:x.favorite}:{})};
 }
 function rows<T extends {id:string}>(raw:unknown,parse:(x:unknown)=>T):T[] {
   if (raw===null) return [];
@@ -49,6 +50,10 @@ export function hasProfileBinding(binding:ProfileBinding|undefined):binding is P
 export async function readSnapshot(binding:ProfileBinding|undefined):Promise<Snapshot> {
   if(!hasProfileBinding(binding)) throw new Error('Missing desktop list binding');
   const [p,g] = await Promise.all([binding.ListProfiles(),binding.ListGroups()]);
+  // The modern favorite-capable service guarantees non-nil arrays. Keep
+  // old-host compatibility without treating a malformed modern null list
+  // as proof of an empty favorite inventory.
+  if(typeof binding.SetPreviewProfileFavorite==='function'&&(p===null||g===null))throw Error('Invalid desktop list');
   // A failed or malformed response must not publish a misleading partial inventory.
   return {profiles:rows(p,parseProfile),groups:rows(g,parseGroup)};
 }

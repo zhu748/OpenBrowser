@@ -70,6 +70,8 @@ export function SelectPreviewExtension(arg1:string):Promise<main.ExtensionSelect
 
 export function SelectPreviewMigrationPlan(arg1:boolean):Promise<main.MigrationSelection>;
 
+export function SetPreviewProfileFavorite(arg1:string,arg2:number,arg3:boolean):Promise<main.ProfileMutation>;
+
 export function StagePreviewProfileRollback(arg1:string,arg2:number,arg3:string,arg4:string,arg5:string,arg6:boolean):Promise<main.PreviewRollbackStage>;
 
 export function StartPreviewProfile(arg1:string,arg2:number):Promise<main.ProfileProcessView>;

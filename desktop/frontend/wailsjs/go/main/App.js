@@ -130,6 +130,10 @@ export function SelectPreviewMigrationPlan(arg1) {
   return window['go']['main']['App']['SelectPreviewMigrationPlan'](arg1);
 }
 
+export function SetPreviewProfileFavorite(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SetPreviewProfileFavorite'](arg1, arg2, arg3);
+}
+
 export function StagePreviewProfileRollback(arg1, arg2, arg3, arg4, arg5, arg6) {
   return window['go']['main']['App']['StagePreviewProfileRollback'](arg1, arg2, arg3, arg4, arg5, arg6);
 }

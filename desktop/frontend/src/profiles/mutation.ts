@@ -25,9 +25,9 @@ function result(raw:unknown,kind:DraftKind,draft:MutationDraft):Outcome{
   } else {
     const row=parseProfile(r.profile);
     if(row.name!==expected||row.groupId!==draft.groupId||(kind.row&&(
-      row.id!==kind.row.id||row.revision<=kind.row.revision||row.version!==kind.row.version||row.family!==kind.row.family||(kind.row.kernelDigest!==undefined&&row.kernelDigest!==kind.row.kernelDigest)
+      row.id!==kind.row.id||row.revision<=kind.row.revision||row.version!==kind.row.version||row.family!==kind.row.family||row.favorite!==kind.row.favorite||(kind.row.kernelDigest!==undefined&&row.kernelDigest!==kind.row.kernelDigest)
     )))throw new Error('Cannot confirm profile mutation');
-    if(!kind.row&&draft.generation&&((row.kernelDigest!==undefined&&row.kernelDigest!==draft.generation.sha256)||row.version!==draft.generation.tag||row.family!==(draft.generation.kernel==='fingerprint-chromium'?'chromium':'firefox')))throw new Error('Cannot confirm profile generation');
+    if(!kind.row&&draft.generation&&(row.favorite===true||(row.kernelDigest!==undefined&&row.kernelDigest!==draft.generation.sha256)||row.version!==draft.generation.tag||row.family!==(draft.generation.kernel==='fingerprint-chromium'?'chromium':'firefox')))throw new Error('Cannot confirm profile generation');
   }
   return r.durabilityUncertain?'uncertain':'saved';
 }

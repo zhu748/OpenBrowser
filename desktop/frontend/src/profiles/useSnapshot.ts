@@ -24,7 +24,7 @@ export function useSnapshot(binding:ProfileBinding|undefined){
     publish({binding,phase:'loading',snapshot:before.snapshot});
     try {
       const snapshot=await flight.promise;
-      if(mounted.current&&ticket===serial.current&&owner.current===binding)publish({binding,snapshot,phase:'ready',observedSince:flight.started});
+      if(mounted.current&&ticket===serial.current&&owner.current===binding){publish({binding,snapshot,phase:'ready',observedSince:flight.started});return snapshot;}
     } catch {
       // Backend errors may contain paths. Do not surface raw errors, or
       // republish a previous observation as fresh after a failed read.
