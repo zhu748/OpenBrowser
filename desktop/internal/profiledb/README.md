@@ -1,15 +1,17 @@
 # 新架构独立预览环境存储
-`profiledb` 是 Go 原生、无外部依赖的独立预览数据层。仅存储明确创建的本地测试环境名称、分组、浏览器类型和用户明确选择的版本，以及随机 ID 和版本修订号。没有旧数据解密、用户凭据、代理、运行时注入或内核下载逻辑。
+`profiledb` 是 Go 原生、无外部依赖的独立预览数据层。仅存储明确创建的本地测试环境名称、分组、浏览器类型、用户明确选择的版本及已核验安装代的 SHA-256 摘要，以及随机 ID 和版本修订号。没有旧数据解密、用户凭据、代理、运行时注入或内核下载逻辑。
 
 ## 后端契约
 
 - `Open(dir)`：只允许可信本地应用指定的绝对独立目录；持有 OS 独占锁，退出调用 `Close()`。未知非空目录拒绝初始化；旧版数据库不读取。目录定位不得由前端任意传入。主文件不完整不能静默创建新库。
 - 分组：`CreateGroup(name)`、`GetGroup(id)`、`ListGroups()`、`UpdateGroup(id, expectedRevision, name)`、`DeleteGroup(id, expectedRevision)`。不删除仍被引用的分组。
-- 窗口：`CreateProfile(ProfileDraft{Name, GroupID, Family, Version})`、`GetProfile(id)`、`ListProfiles()`、`UpdateProfile(id, expectedRevision, draft)`、`DeleteProfile(id, expectedRevision)`。GroupID 为空即未分组；必须指定 Chromium/Firefox 和明确版本标签。版本只是持久化选择，不代表已下载、已验证或兼容。调用方还需从受信任发行版本清单核验。
+- 窗口：`CreateProfile(ProfileDraft{Name, GroupID, Family, Version, KernelDigest})`、`GetProfile(id)`、`ListProfiles()`、`UpdateProfile(id, expectedRevision, draft)`、`DeleteProfile(id, expectedRevision)`。GroupID 为空即未分组；必须指定 Chromium/Firefox、明确版本标签和安装代的归档 SHA-256（恰好 64 个小写十六进制字符）。三者作为同一窗口记录的一次原子提交，不能单独覆盖或自动重选；同标签的不同摘要也必须由显式更新与 revision 校验产生。字段仅持久化用户明确选择，不代表已下载、已验证或兼容。调用方必须从可信已安装发行代中核验对应关系，不能接受前端任意提交的摘要。
 - 每条记录初始 revision=1；真实更新递增，内容相同保持 revision 和磁盘内容不变，写入必须携带前次读取的修订号。冲突返回 `ErrStale`。直接删除 profile 仅删除元数据，保留实际数据目录和已退役 ID。不同浏览器系列不允许在同一个数据目录上改类型。
 - `DataRoot()` 提供 Supervisor 所需的受控根目录；`PrepareDataDir(id, revision)` 确认目录仍在且合法（创建 profile 时已通过独占 mkdir 分配）。不允许用任意前端路径。集成启动服务还需要在同一业务锁下核验版本、进程和 revision，避免修改/删除与启动交错；运行中版本切换须明确阻止或协调。
 
 ## 一致性与验证边界
+
+内部快照 schema=2，沿用已有的预览文件名；预览 schema=1 或缺少摘要的 profile 均拒绝打开，原文件和目录保持不变。不得静默选取当前版本或将任意摘要补写旧记录；实验旧库需要另行明确迁移或选择新的空预览目录。
 
 最多 10,000 个分组和 10,000 个活动/退役窗口标识；32 MiB 元数据上限。只包含上述非凭据字段，应用私有目录（Unix 0600/0700；Windows 继承应用目录 ACL）。提交先验证全快照、同步独占暂存文件，再同目录原子替换。Linux/macOS 同步目录；Windows 使用同目录 MoveFileExW 写通替换，不允许跨卷复制。元数据或同步错误明确通知；如果替换成功后目录同步失败，`ErrDurabilityUncertain` 表示新状态已对读取者可见，不应自动重复创建；先读回核对。数据目录先于元数据创建，失败可能留下未引用的私有空目录，它不会被自动删除或再次分配。数据目录一旦缺失/失效，启动或打开数据库直接失败，不静默重建。
 

@@ -14,10 +14,11 @@ import (
 type Family string
 
 const (
-	Chromium     Family = "chromium"
-	Firefox      Family = "firefox"
-	maxRows             = 10000
-	maxRevisions uint64 = 1<<53 - 1 // exact on both Go and JS sides
+	Chromium      Family = "chromium"
+	Firefox       Family = "firefox"
+	schemaVersion        = 2
+	maxRows              = 10000
+	maxRevisions  uint64 = 1<<53 - 1 // exact on both Go and JS sides
 )
 
 var (
@@ -33,6 +34,7 @@ var (
 	ErrCapacity            = errors.New("preview store capacity reached")
 	idPattern              = regexp.MustCompile(`^[0-9a-f]{32}$`)
 	versionPattern         = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._+-]{0,119}$`)
+	kernelDigestPattern    = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
 type Revision = uint64
@@ -44,13 +46,16 @@ type Group struct {
 }
 
 // ProfileDraft contains no arbitrary arguments, fingerprint override, path,
-// authentication data, or executable. Version is an explicit release label,
-// not a path and not proof that the release is installed or trusted.
+// authentication data, or executable. Version is an explicit release label.
+// KernelDigest is the installed generation's archive SHA-256, as verified
+// by the trusted service that calls the store. Neither is proof on its own
+// that the corresponding generation is installed or safe to run.
 type ProfileDraft struct {
-	Name    string `json:"name"`
-	GroupID string `json:"groupId"`
-	Family  Family `json:"family"`
-	Version string `json:"version"`
+	Name         string `json:"name"`
+	GroupID      string `json:"groupId"`
+	Family       Family `json:"family"`
+	Version      string `json:"version"`
+	KernelDigest string `json:"kernelDigest"`
 }
 
 type Profile struct {
@@ -68,7 +73,7 @@ type snapshot struct {
 }
 
 func emptySnapshot() snapshot {
-	return snapshot{Schema: 1, Groups: map[string]Group{}, Profiles: map[string]Profile{}, RetiredDataDirs: map[string]bool{}}
+	return snapshot{Schema: schemaVersion, Groups: map[string]Group{}, Profiles: map[string]Profile{}, RetiredDataDirs: map[string]bool{}}
 }
 func (s snapshot) copy() snapshot {
 	n := emptySnapshot()
@@ -91,7 +96,7 @@ func validDraft(d ProfileDraft) bool {
 		(d.GroupID == "" || idPattern.MatchString(d.GroupID)) &&
 		(d.Family == Chromium || d.Family == Firefox) &&
 		versionPattern.MatchString(d.Version) && strings.ContainsAny(d.Version, "0123456789") &&
-		!strings.Contains(d.Version, "..")
+		!strings.Contains(d.Version, "..") && kernelDigestPattern.MatchString(d.KernelDigest)
 }
 func validRevision(rev Revision) bool { return rev > 0 && rev <= maxRevisions }
 func checkRevision(current, expected Revision) error {
@@ -104,7 +109,7 @@ func checkRevision(current, expected Revision) error {
 	return nil
 }
 func (s snapshot) validate() bool {
-	if s.Schema != 1 || s.Groups == nil || s.Profiles == nil || s.RetiredDataDirs == nil ||
+	if s.Schema != schemaVersion || s.Groups == nil || s.Profiles == nil || s.RetiredDataDirs == nil ||
 		len(s.Groups) > maxRows || len(s.Profiles)+len(s.RetiredDataDirs) > maxRows {
 		return false
 	}

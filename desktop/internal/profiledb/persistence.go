@@ -40,7 +40,13 @@ func readState(r *os.Root) (snapshot, error) {
 	d := json.NewDecoder(bytes.NewReader(body))
 	d.DisallowUnknownFields()
 	var s snapshot
-	if d.Decode(&s) != nil || !s.validate() {
+	if d.Decode(&s) != nil {
+		return snapshot{}, ErrCorrupt
+	}
+	if s.Schema != schemaVersion {
+		return snapshot{}, fmt.Errorf("%w: unsupported preview schema %d (expected %d); explicit migration required", ErrCorrupt, s.Schema, schemaVersion)
+	}
+	if !s.validate() {
 		return snapshot{}, ErrCorrupt
 	}
 	if _, e = d.Token(); e != io.EOF {

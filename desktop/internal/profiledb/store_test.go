@@ -33,7 +33,7 @@ func content(t *testing.T, p string) []byte {
 	return b
 }
 func simple() ProfileDraft {
-	return ProfileDraft{Name: "测试窗口", Family: Chromium, Version: "145.0.12.9"}
+	return ProfileDraft{Name: "测试窗口", Family: Chromium, Version: "145.0.12.9", KernelDigest: strings.Repeat("a", 64)}
 }
 
 func TestRoundTripAndStableData(t *testing.T) {
@@ -72,6 +72,7 @@ func TestRoundTripAndStableData(t *testing.T) {
 		t.Fatal("no-op changed committed state", e)
 	}
 	d.Version = "146.0.1.0"
+	d.KernelDigest = strings.Repeat("b", 64)
 	d.Name = "改名"
 	p2, e := s.UpdateProfile(p.ID, p.Revision, d)
 	if e != nil || p2.Revision != p.Revision+1 || p2.DataDirID != p.DataDirID {
@@ -300,6 +301,8 @@ func TestReplacementFailurePreservesState(t *testing.T) {
 	}
 	d := p.ProfileDraft
 	d.Name = "not committed"
+	d.Version = "150.1"
+	d.KernelDigest = strings.Repeat("c", 64)
 	if next, e := s.UpdateProfile(p.ID, p.Revision, d); !errors.Is(e, replacementError) || next.ID != "" {
 		t.Fatal(next, e)
 	}
@@ -329,6 +332,8 @@ func TestPostPublicationFailureTruthful(t *testing.T) {
 	s.syncDirectory = func(*os.Root, string) error { return errors.New("injected directory sync failure") }
 	d := p.ProfileDraft
 	d.Name = "published"
+	d.Version = "150.2"
+	d.KernelDigest = strings.Repeat("d", 64)
 	p2, e := s.UpdateProfile(p.ID, p.Revision, d)
 	if !errors.Is(e, ErrDurabilityUncertain) || p2.Revision != p.Revision+1 {
 		t.Fatal(p2, e)
@@ -492,5 +497,130 @@ func TestAbruptExitHelper(t *testing.T) {
 			t.Fatal(e)
 		}
 		os.Exit(0) // intentionally do not call Close
+	}
+}
+
+func TestKernelPinInvalidDigestLeavesStateAndDirectoriesUntouched(t *testing.T) {
+	s, root := fresh(t)
+	p, err := s.CreateProfile(simple())
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := content(t, filepath.Join(root, stateName))
+	for _, bad := range []string{"", strings.Repeat("a", 63), strings.Repeat("a", 65), strings.Repeat("A", 64), "sha256:" + strings.Repeat("a", 64), strings.Repeat("g", 64), strings.Repeat("0", 64) + " "} {
+		d := p.ProfileDraft
+		d.KernelDigest = bad
+		if _, err := s.CreateProfile(d); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("invalid creation digest accepted: %q: %v", bad, err)
+		}
+		d.Version = "150.3"
+		if _, err := s.UpdateProfile(p.ID, p.Revision, d); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("invalid update digest accepted: %q: %v", bad, err)
+		}
+	}
+	current, err := s.GetProfile(p.ID)
+	if err != nil || current != p || !bytes.Equal(before, content(t, filepath.Join(root, stateName))) {
+		t.Fatal("invalid pin changed state", err)
+	}
+	entries, err := os.ReadDir(s.DataRoot())
+	if err != nil || len(entries) != 1 {
+		t.Fatal("invalid pin created isolated data directories", entries, err)
+	}
+}
+
+func TestExplicitSameTagGenerationReplacementAndRename(t *testing.T) {
+	s, root := fresh(t)
+	p, err := s.CreateProfile(simple())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A separately verified release with the same tag is a different
+	// generation, not an automatic upgrade. Make that edit explicitly.
+	d := p.ProfileDraft
+	d.KernelDigest = strings.Repeat("f", 64)
+	p2, err := s.UpdateProfile(p.ID, p.Revision, d)
+	if err != nil || p2.Revision != p.Revision+1 || p2.Version != p.Version || p2.KernelDigest != d.KernelDigest || p2.DataDirID != p.DataDirID {
+		t.Fatal(p2, err)
+	}
+	d = p2.ProfileDraft
+	d.Name = "renamed"
+	p3, err := s.UpdateProfile(p2.ID, p2.Revision, d)
+	if err != nil || p3.Revision != p2.Revision+1 || p3.KernelDigest != p2.KernelDigest || p3.Version != p2.Version {
+		t.Fatal(p3, err)
+	}
+	if err = s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	other, err := Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	actual, err := other.GetProfile(p.ID)
+	if err != nil || actual != p3 {
+		t.Fatal(actual, err)
+	}
+}
+
+func TestUnpinnedOrOldPreviewSchemaPreserved(t *testing.T) {
+	s, root := fresh(t)
+	p, err := s.CreateProfile(simple())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := s.PrepareDataDir(p.ID, p.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(dir, "retained")
+	if err = os.WriteFile(marker, []byte("preserve"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	state := filepath.Join(root, stateName)
+	valid := content(t, state)
+	var old map[string]any
+	if err = json.Unmarshal(valid, &old); err != nil {
+		t.Fatal(err)
+	}
+	old["schema"] = 1
+	v1, err := json.Marshal(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old["schema"] = schemaVersion
+	entry := old["profiles"].(map[string]any)[p.ID].(map[string]any)
+	delete(entry, "kernelDigest")
+	v2Missing, err := json.Marshal(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range [][]byte{v1, v2Missing} {
+		if err = os.WriteFile(state, bad, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if other, err := Open(root); !errors.Is(err, ErrCorrupt) {
+			if other != nil {
+				other.Close()
+			}
+			t.Fatalf("unbound store opened: %v", err)
+		}
+		if !bytes.Equal(bad, content(t, state)) || string(content(t, marker)) != "preserve" {
+			t.Fatal("incompatible schema overwritten")
+		}
+	}
+	if err = os.WriteFile(state, valid, 0600); err != nil {
+		t.Fatal(err)
+	}
+	other, err := Open(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	actual, err := other.GetProfile(p.ID)
+	if err != nil || actual != p {
+		t.Fatal(actual, err)
 	}
 }
