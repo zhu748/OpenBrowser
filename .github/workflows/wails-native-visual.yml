@@ -14,6 +14,7 @@ on:
       - 'desktop/frontend/src/migration/**'
       - 'desktop/frontend/src/accounts/**'
       - 'desktop/frontend/src/templates/**'
+      - 'desktop/frontend/src/localapi/**'
   workflow_dispatch:
 
 permissions:
@@ -65,7 +66,7 @@ jobs:
           dbus-run-session -- xvfb-run -a -s '-screen 0 1920x1080x24 -dpi 96' sh -eu -c '
             openbox >/dev/null 2>&1 & wm=$!
             trap "kill $wm 2>/dev/null || true" EXIT
-            /usr/bin/python3 frontend/scripts/native_visual/capture.py ./OpenBrowser-preview "$RUNNER_TEMP/visual-fixture" "$RUNNER_TEMP/native-preview" --include-proxies --include-extension-migration --include-catalogs
+            /usr/bin/python3 frontend/scripts/native_visual/capture.py ./OpenBrowser-preview "$RUNNER_TEMP/visual-fixture" "$RUNNER_TEMP/native-preview" --include-proxies --include-extension-migration --include-catalogs --include-local-api
           '
           /usr/bin/python3 frontend/scripts/native_visual/compare.py "$RUNNER_TEMP/legacy-verified" "$RUNNER_TEMP/native-preview" "$RUNNER_TEMP/native-preview/comparison.json"
       - if: runner.os == 'Windows'
@@ -78,7 +79,7 @@ jobs:
           python -m pip install pillow pywin32 pywinauto==0.6.9 psutil
           go build -tags desktop,production -ldflags "-s -w -H windowsgui" -o OpenBrowser-preview.exe .
           go build -o "$env:RUNNER_TEMP/visual-fixture.exe" ./frontend/scripts/native_visual/fixture
-          python frontend/scripts/native_visual/capture.py .\OpenBrowser-preview.exe "$env:RUNNER_TEMP/visual-fixture.exe" "$env:RUNNER_TEMP/native-preview" --allow-temporary-display-change --include-proxies --include-extension-migration --include-catalogs
+          python frontend/scripts/native_visual/capture.py .\OpenBrowser-preview.exe "$env:RUNNER_TEMP/visual-fixture.exe" "$env:RUNNER_TEMP/native-preview" --allow-temporary-display-change --include-proxies --include-extension-migration --include-catalogs --include-local-api
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python frontend/scripts/native_visual/compare.py "$env:RUNNER_TEMP/legacy-verified" "$env:RUNNER_TEMP/native-preview" "$env:RUNNER_TEMP/native-preview/comparison.json"
       - if: failure() && runner.os == 'Windows'
@@ -89,7 +90,7 @@ jobs:
           if (!(Test-Path $manifest)) { exit 0 }
           $m=Get-Content $manifest -Raw | ConvertFrom-Json
           if (!($m.pages | Where-Object { $_.error -like '*cannot prove a complete unscaled document*' })) { exit 0 }
-          python frontend/scripts/native_visual/capture.py .\OpenBrowser-preview.exe "$env:RUNNER_TEMP/visual-fixture.exe" "$env:RUNNER_TEMP/native-preview-1000x700" --viewport 1000x700 --include-proxies --include-extension-migration --include-catalogs
+          python frontend/scripts/native_visual/capture.py .\OpenBrowser-preview.exe "$env:RUNNER_TEMP/visual-fixture.exe" "$env:RUNNER_TEMP/native-preview-1000x700" --viewport 1000x700 --include-proxies --include-extension-migration --include-catalogs --include-local-api
       - if: always() && runner.os == 'Windows'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

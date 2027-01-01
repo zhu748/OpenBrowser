@@ -166,7 +166,7 @@ def cleanup_workspace(tmp, proc, ui, errors, theme):
 
 def capture(args):
     size = args.viewport
-    pages = capture_pages(args.include_proxies, args.include_extension_migration, args.include_catalogs)
+    pages = capture_pages(args.include_proxies, args.include_extension_migration, args.include_catalogs, args.include_local_api)
     out, app, fixture = [p.resolve() for p in (args.out, args.app, args.fixture)]
     out.mkdir(mode=0o700)  # Never overwrite or reuse an output directory.
     report = {"schema": SCHEMA, "platform":sys.platform,
@@ -245,6 +245,8 @@ if __name__ == "__main__":
                    help="capture restored empty extension inventory and read-only migration preflight without choosing files")
     p.add_argument("--include-catalogs", action="store_true",
                    help="capture empty local account catalog and inert window configuration reference templates only")
+    p.add_argument("--include-local-api", action="store_true",
+                   help="capture the read-only local API landing page only after confirming disabled state; never enable service")
     p.add_argument("--viewport", type=parse_viewport, default=SIZE)
     p.add_argument("--allow-temporary-display-change", action="store_true",
                    help="Windows GitHub-hosted disposable runner only; restore prior display mode")

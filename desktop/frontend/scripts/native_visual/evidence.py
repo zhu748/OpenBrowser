@@ -22,10 +22,12 @@ OPTIONAL_PAGES = {
     "migration": (None, ("迁移预演",), "旧版数据迁移预检"),
     "accounts": ("/account/list", ("平台账号",), "暂无平台账号"),
     "windowtemplates": ("/templates", ("窗口模板",), "暂无模板"),
+    # Read-only loopback preview intentionally has different semantics than legacy /api-keys.
+    "localapi": (None, ("API & AI MCP",), "已关闭"),
 }
 
 
-def capture_pages(include_proxies=False, include_extension_migration=False, include_catalogs=False):
+def capture_pages(include_proxies=False, include_extension_migration=False, include_catalogs=False, include_local_api=False):
     pages = dict(PAGES)
     if include_proxies:
         pages["proxies"] = OPTIONAL_PAGES["proxies"]
@@ -33,6 +35,8 @@ def capture_pages(include_proxies=False, include_extension_migration=False, incl
         pages.update((name, OPTIONAL_PAGES[name]) for name in ("extensions", "migration"))
     if include_catalogs:
         pages.update((name, OPTIONAL_PAGES[name]) for name in ("accounts", "windowtemplates"))
+    if include_local_api:
+        pages["localapi"] = OPTIONAL_PAGES["localapi"]
     return pages
 
 
@@ -120,9 +124,9 @@ def compare(base_dir, new_dir, *, trusted_baselines=BASE_MANIFEST_SHA256, legacy
         raise ValueError("legacy baseline recorded failures")
     legacy, preview = unique(old["pages"], "route"), unique(new["pages"], "section")
     sections = new.get("sections", list(PAGES))
-    if sections not in [list(capture_pages(p,e,c)) for p in (False,True) for e in (False,True) for c in (False,True)]:
+    if sections not in [list(capture_pages(p,e,c,l)) for p in (False,True) for e in (False,True) for c in (False,True) for l in (False,True)]:
         raise ValueError("unknown or ambiguous requested section set")
-    pages = capture_pages("proxies" in sections, "extensions" in sections, "accounts" in sections)
+    pages = capture_pages("proxies" in sections, "extensions" in sections, "accounts" in sections, "localapi" in sections)
     if any(s not in pages or t not in THEMES for s,t in preview):
         raise ValueError("unexpected native page entry outside requested section set")
     results = []

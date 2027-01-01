@@ -144,6 +144,14 @@ class Gate(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"requested section"):
             self.compare()
 
+    def test_local_api_capture_requires_default_disabled_marker_and_no_legacy_comparison(self):
+        self.assertEqual(OPTIONAL_PAGES["localapi"],(None,("API & AI MCP",),"已关闭"))
+        self.new["sections"] = list(capture_pages(False,False,False,True))
+        self.save()
+        report=self.compare()
+        self.assertEqual(len(report["pages"]),10)
+        self.assertEqual(sum(r["status"]=="unverified" for r in report["pages"]),2)
+
     def test_cleanup_errors_do_not_relabel_capture(self):
         self.new["cleanupErrors"] = ["owned browser still closing"]
         self.save()
