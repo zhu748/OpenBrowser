@@ -38,12 +38,20 @@ export function CancelPreviewMigrationProfile(arg1) {
   return window['go']['main']['App']['CancelPreviewMigrationProfile'](arg1);
 }
 
+export function CheckKernelUpdates() {
+  return window['go']['main']['App']['CheckKernelUpdates']();
+}
+
 export function CheckPreviewMetadataSQLite() {
   return window['go']['main']['App']['CheckPreviewMetadataSQLite']();
 }
 
 export function CheckPreviewProxy(arg1, arg2) {
   return window['go']['main']['App']['CheckPreviewProxy'](arg1, arg2);
+}
+
+export function ClearPreviewKernelCache() {
+  return window['go']['main']['App']['ClearPreviewKernelCache']();
 }
 
 export function ClosePreviewProfileTab(arg1, arg2) {
@@ -200,6 +208,10 @@ export function OpenPreviewProfileTab(arg1, arg2) {
 
 export function RandomizePreviewProfileFingerprint(arg1, arg2) {
   return window['go']['main']['App']['RandomizePreviewProfileFingerprint'](arg1, arg2);
+}
+
+export function RemovePreviewKernel(arg1, arg2) {
+  return window['go']['main']['App']['RemovePreviewKernel'](arg1, arg2);
 }
 
 export function RenamePreviewGroup(arg1, arg2, arg3) {

@@ -1046,6 +1046,22 @@ export namespace main {
 	        this.prerelease = source["prerelease"];
 	    }
 	}
+	export class KernelCacheClearReceipt {
+	    removed: number;
+	    failures?: string[];
+	    status: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new KernelCacheClearReceipt(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.removed = source["removed"];
+	        this.failures = source["failures"];
+	        this.status = source["status"];
+	    }
+	}
 	export class KernelCacheStats {
 	    status: string;
 	    totals?: kernels.CacheStats;
@@ -1139,6 +1155,46 @@ export namespace main {
 		    }
 		    return a;
 		}
+	}
+	export class KernelRemovalReceipt {
+	    kernel: string;
+	    sha256: string;
+	    removed: boolean;
+	    durabilityUncertain: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new KernelRemovalReceipt(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.kernel = source["kernel"];
+	        this.sha256 = source["sha256"];
+	        this.removed = source["removed"];
+	        this.durabilityUncertain = source["durabilityUncertain"];
+	    }
+	}
+	export class KernelUpdate {
+	    kernel: string;
+	    latestStable?: string;
+	    latestPrerelease?: string;
+	    installed: string[];
+	    updateAvailable: boolean;
+	    status: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new KernelUpdate(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.kernel = source["kernel"];
+	        this.latestStable = source["latestStable"];
+	        this.latestPrerelease = source["latestPrerelease"];
+	        this.installed = source["installed"];
+	        this.updateAvailable = source["updateAvailable"];
+	        this.status = source["status"];
+	    }
 	}
 	export class KernelVersion {
 	    kernel: string;

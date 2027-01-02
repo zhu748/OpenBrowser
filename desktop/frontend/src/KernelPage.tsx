@@ -1,6 +1,6 @@
 import { useReducer, useRef, useState } from 'react';
 import { initial, kernelIDs, readCatalog, reducer, type Kernel, type Version } from './catalog';
-import { isActive, isVerified, rowKey, type KernelBinding } from './kernelInstall';
+import { isActive, isVerified, rowKey, type KernelBinding, type InstalledKernel } from './kernelInstall';
 import { useKernelInstall } from './useKernelInstall';
 import { installStrings } from './installStrings';
 import {kernelFootprint,formatMiB} from './kernelFootprint';
@@ -24,6 +24,28 @@ export function KernelPage({binding,t,pageVisible=true}:{binding?:KernelBinding;
   const inst=useKernelInstall(binding),{inventory,inventoryAvailable,installerAvailable,job,occupied}=inst;
   const busy = m.state==='loading';
   const noHost = typeof binding?.ListKernelVersions !== 'function';
+  const [maintenance,setMaintenance]=useState<{removing?:string;updating?:boolean;note?:string}>({});
+  const checkUpdates=async()=>{
+    if(!binding?.CheckKernelUpdates||maintenance.updating)return;
+    setMaintenance({updating:true});
+    try{
+      const raw=await binding.CheckKernelUpdates();const rows=Array.isArray(raw)?raw as {kernel:string;latestStable?:string;updateAvailable?:boolean;status:string}[]:[];
+      const notes=rows.filter(r=>r.updateAvailable&&r.latestStable).map(r=>k.updateAvailable(label(r.kernel as Kernel),r.latestStable!));
+      setMaintenance({note:rows.some(r=>r.status!=='ok')&&notes.length===0?k.updateUnavailable:notes.length?notes.join(' · '):k.updateNone});
+    }catch{setMaintenance({note:k.updateUnavailable});}
+  };
+  const clearCache=async()=>{
+    if(!binding?.ClearPreviewKernelCache)return;
+    setMaintenance({});
+    try{const r=await binding.ClearPreviewKernelCache() as {removed:number;status:string;failures?:string[]};setMaintenance({note:r.status==='cleared'?k.clearDone(r.removed):r.status==='partial'?k.clearFailed:k.clearBusy});}
+    catch{setMaintenance({note:k.clearFailed});}
+  };
+  const removeKernel=async(row:InstalledKernel)=>{
+    if(!binding?.RemovePreviewKernel||!row.kernel||!row.sha256)return;
+    setMaintenance({removing:rowKey(row)});
+    try{await binding.RemovePreviewKernel(row.kernel,row.sha256);setMaintenance({});void inst.refreshInventory();}
+    catch(e){setMaintenance({note:String(e&&typeof e==='object'&&'message'in e?e.message:'').includes('referenced')?k.removeInUse:k.removeFailed});}
+  };
   const refresh = async () => {
     setConfirmation(null);
     const serial = ++ticket.current;
@@ -63,7 +85,7 @@ export function KernelPage({binding,t,pageVisible=true}:{binding?:KernelBinding;
     <header className="km-header"><div className="km-header-main">
       <div className="km-header-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 15h3M1 9h3M1 15h3"/></svg></div>
       <div className="km-header-copy"><h1 id="kernel-title">{t.title}</h1><p className="km-subtitle">{t.subtitle}</p></div></div>
-      <div className="km-header-actions"><button className="km-btn km-btn-secondary" disabled={!inventoryAvailable||inventory.pending} onClick={()=>void inst.refreshInventory()}><svg className="km-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"/></svg>{t.refresh}</button>
+      <div className="km-header-actions">{typeof binding?.CheckKernelUpdates==='function'&&<button className="km-btn km-btn-secondary" disabled={occupied} title={k.checkUpdates} onClick={()=>void checkUpdates()}>{maintenance.updating?k.updateWorking:k.checkUpdates}</button>}{typeof binding?.ClearPreviewKernelCache==='function'&&<button className="km-btn km-btn-secondary" disabled={occupied} title={k.clearCacheTitle} onClick={()=>void clearCache()}>{k.clearCache}</button>}<button className="km-btn km-btn-secondary" disabled={!inventoryAvailable||inventory.pending} onClick={()=>void inst.refreshInventory()}><svg className="km-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"/></svg>{t.refresh}</button>
         <button className="km-btn km-btn-primary km-header-download" onClick={focusDownload}><DownloadIcon/>{t.download}</button>
       </div>
     </header>
@@ -91,8 +113,9 @@ export function KernelPage({binding,t,pageVisible=true}:{binding?:KernelBinding;
         <div className="km-empty-actions"><button className="km-btn km-btn-primary km-btn-sm" onClick={focusDownload}>{t.download}</button><button className="km-btn km-btn-secondary km-btn-sm" {...disabled}>{t.choose}</button></div>
       </div>}
       {!emptyInventory&&visible?.length===0&&!!freshInventory&&<p className="km-empty-state km-empty-compact">{k.inventoryEmpty}</p>}
-      {!!visible?.length&&<ul className="km-list">{visible.map(row=><li className="km-row" key={rowKey(row)}><div className="km-row-main"><div className="km-row-info"><div className="km-row-headline"><strong className="km-row-name">{row.kernel?label(row.kernel):k.unknown} {row.tag||'—'}</strong><span className={'km-tag '+(row.state==='verified'?'km-tag-success':'km-tag-neutral')}>{k[row.state]}</span></div>{row.payloadBytes!==undefined&&<div className="km-row-path">{updateText.size}: {(row.payloadBytes/1048576).toFixed(1)} MiB</div>}{row.sha256&&<div className="km-row-path">SHA-256: {row.sha256.slice(0,12)}…</div>}</div></div></li>)}</ul>}
+      {!!visible?.length&&<ul className="km-list">{visible.map(row=><li className="km-row" key={rowKey(row)}><div className="km-row-main"><div className="km-row-info"><div className="km-row-headline"><strong className="km-row-name">{row.kernel?label(row.kernel):k.unknown} {row.tag||'—'}</strong><span className={'km-tag '+(row.state==='verified'?'km-tag-success':'km-tag-neutral')}>{k[row.state]}</span>{row.state==='verified'&&row.kernel&&row.sha256&&typeof binding?.RemovePreviewKernel==='function'&&<button type="button" className="km-btn km-btn-secondary km-btn-sm" disabled={occupied||maintenance.removing===rowKey(row)} title={k.removeTitle} onClick={()=>void removeKernel(row)}>{maintenance.removing===rowKey(row)?k.removeBusy:k.remove}</button>}</div>{row.payloadBytes!==undefined&&<div className="km-row-path">{updateText.size}: {(row.payloadBytes/1048576).toFixed(1)} MiB</div>}{row.sha256&&<div className="km-row-path">SHA-256: {row.sha256.slice(0,12)}…</div>}</div></div></li>)}</ul>}
       {footprint&&(footprint.measured>0||footprint.unknown>0)&&<p className="km-card-desc km-footprint" title={updateText.scope}>{updateText.footprint}: <strong>{footprint.measured?formatMiB(footprint.bytes):updateText.unavailable}</strong> · {footprint.measured} {updateText.measured}{footprint.unknown>0?' · '+footprint.unknown+' '+updateText.unmeasured:''}</p>}
+      {maintenance.note&&<p className="km-card-desc" role="status">{maintenance.note}</p>}
       {all&&<KernelCachePanel binding={binding} rows={all} available={!inventory.pending&&!inventory.failed&&!occupied} t={t}/>}
       {all&&<KernelCapabilitiesPanel binding={binding} rows={all} available={pageVisible&&!inventory.pending&&!inventory.failed&&!occupied} t={t}/>}
       <p className="km-card-desc km-availability-note">{k.unavailableActions}</p>

@@ -9,10 +9,12 @@ const zh={
   publication_unconfirmed:'无法确认安装后的可见版本。已请求重新校验库存；请勿重复安装或手动删除文件。',
   beginError:'未能确认安装任务是否开始。请先检查已安装版本；不会自动重试。',monitorError:'暂时无法确认安装状态，正在尝试重新读取。',
   cancelError:'取消请求未确认。正在重新读取状态。',cancel:'取消下载',resume:'继续下载',retry:'重试安装',
-  unavailableActions:'本地注册、默认切换、卸载和自动更新尚未接入。'
+  remove:'删除',removeTitle:'删除此已安装版本；仍被环境引用时不可删除。下载缓存不受影响。',removeInUse:'仍有环境（含已归档）使用此版本，无法删除。',removeFailed:'未能删除：版本正在使用或操作正在进行。',removeBusy:'处理中…',clearCache:'清理下载缓存',clearCacheTitle:'删除已下载的安装包和未完成的下载；已安装版本不受影响。',clearDone:(n:number)=>`已清理 ${n} 个文件`,clearBusy:'安装进行中，暂时无法清理。',clearFailed:'部分文件未能删除。',checkUpdates:'检查更新',updateAvailable:(k:string,v:string)=>`${k} 有新版本 ${v}`,updateNone:'所有内核均为最新。',updateUnavailable:'暂时无法获取官方版本列表。',updateWorking:'正在检查…',
+  unavailableActions:'本地注册和默认切换尚未接入。'
 };
 type InstallStrings=typeof zh;
 const en:InstallStrings={
+  remove:'Remove',removeTitle:'Delete this installed version; unavailable while profiles reference it. The download cache is kept.',removeInUse:'Profiles (including archived ones) still use this version.',removeFailed:'Could not remove: the version is in use or an operation is running.',removeBusy:'Working…',clearCache:'Clear download cache',clearCacheTitle:'Delete downloaded archives and partial downloads; installed versions are kept.',clearDone:(n:number)=>`Removed ${n} files`,clearBusy:'An installation is running; the cache cannot be cleared now.',clearFailed:'Some files could not be removed.',checkUpdates:'Check for updates',updateAvailable:(k:string,v:string)=>`${k} has a newer version ${v}`,updateNone:'All kernels are up to date.',updateUnavailable:'The official version list is unavailable right now.',updateWorking:'Checking…',
   inventoryUnavailable:'Installed-version service is unavailable.',inventoryEmpty:'No installed kernels.',inventoryLoading:'Reading installed versions…',
   inventoryError:'Could not read installed versions.',inventoryStale:'Refresh failed. Showing the last loaded versions.',verified:'Verified',corrupt:'Integrity error',unverified:'Unverified',unknown:'Status unavailable',
   installedMatch:'Installed',preConfirm:'Prereleases can be unstable. Install this prerelease?',confirm:'Confirm prerelease installation',cancelConfirmation:'Back',
@@ -25,6 +27,7 @@ const en:InstallStrings={
   unavailableActions:'Local registration, default changes, removal and automatic updates are not connected.'
 };
 const ru:InstallStrings={
+  remove:'Удалить',removeTitle:'Удалить эту установленную версию; недоступно, пока на неё ссылаются окна. Кэш загрузок сохраняется.',removeInUse:'Окна (включая архивные) всё ещё используют эту версию.',removeFailed:'Не удалось удалить: версия используется или выполняется операция.',removeBusy:'Обработка…',clearCache:'Очистить кэш загрузок',clearCacheTitle:'Удалить скачанные архивы и незавершённые загрузки; установленные версии сохраняются.',clearDone:(n:number)=>`Удалено файлов: ${n}`,clearBusy:'Идёт установка; кэш нельзя очистить.',clearFailed:'Некоторые файлы не удалось удалить.',checkUpdates:'Проверить обновления',updateAvailable:(k:string,v:string)=>`${k}: доступна новая версия ${v}`,updateNone:'Все ядра актуальны.',updateUnavailable:'Список официальных версий сейчас недоступен.',updateWorking:'Проверка…',
   inventoryUnavailable:'Служба установленных версий недоступна.',inventoryEmpty:'Нет установленных ядер.',inventoryLoading:'Чтение установленных версий…',
   inventoryError:'Не удалось прочитать установленные версии.',inventoryStale:'Обновление не удалось. Показан последний список.',verified:'Проверено',corrupt:'Ошибка целостности',unverified:'Не проверено',unknown:'Статус недоступен',
   installedMatch:'Установлено',preConfirm:'Предварительные версии могут быть нестабильными. Установить?',confirm:'Подтвердить установку предварительной версии',cancelConfirmation:'Назад',

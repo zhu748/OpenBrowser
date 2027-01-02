@@ -26,9 +26,13 @@ export function CancelPreviewMigrationGroupStage(arg1:string):Promise<void>;
 
 export function CancelPreviewMigrationProfile(arg1:string):Promise<void>;
 
+export function CheckKernelUpdates():Promise<Array<main.KernelUpdate>>;
+
 export function CheckPreviewMetadataSQLite():Promise<main.PreviewMetadataSQLiteCheck>;
 
 export function CheckPreviewProxy(arg1:string,arg2:string):Promise<main.ProxyCheckResult>;
+
+export function ClearPreviewKernelCache():Promise<main.KernelCacheClearReceipt>;
 
 export function ClosePreviewProfileTab(arg1:string,arg2:string):Promise<void>;
 
@@ -107,6 +111,8 @@ export function ListProfiles():Promise<Array<main.ProfileView>>;
 export function OpenPreviewProfileTab(arg1:string,arg2:string):Promise<main.PreviewTab>;
 
 export function RandomizePreviewProfileFingerprint(arg1:string,arg2:number):Promise<main.FingerprintMutation>;
+
+export function RemovePreviewKernel(arg1:string,arg2:string):Promise<main.KernelRemovalReceipt>;
 
 export function RenamePreviewGroup(arg1:string,arg2:number,arg3:string):Promise<main.GroupMutation>;
 
