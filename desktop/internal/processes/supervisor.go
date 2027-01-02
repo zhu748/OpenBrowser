@@ -30,6 +30,12 @@ var (
 	ErrUnknown             = errors.New("profile has no known process")
 	ErrRecoveryRequired    = errors.New("previous browser cleanup was not confirmed; profile recovery required")
 	ErrElevatedBrowserHost = errors.New("Windows Firefox/Camoucat requires a non-elevated OpenBrowser host; reopen normally, not as administrator")
+	// ErrHostResources reports that the host cannot afford another browser
+	// process tree right now. Launching anyway would make the kernel crash on
+	// its first thread creation, so admission refuses instead. The check is
+	// implemented per platform (see host_budget_*.go); hosts without a
+	// readable budget never return it.
+	ErrHostResources = errors.New("insufficient host resources to launch another browser")
 )
 
 type LaunchSpec struct {

@@ -3,16 +3,10 @@
 package processes
 
 import (
-	"errors"
 	"os"
 	"strconv"
 	"strings"
 )
-
-// ErrHostResources reports that the host cannot afford another browser
-// process tree right now. Launching anyway would make the kernel crash on
-// its first thread creation, so admission refuses instead.
-var ErrHostResources = errors.New("insufficient host resources to launch another browser")
 
 // threadReserve is the headroom one launch needs on top of the threads that
 // already exist. Measured: Fingerprint Chromium ~130 threads, Camoucat ~70.
