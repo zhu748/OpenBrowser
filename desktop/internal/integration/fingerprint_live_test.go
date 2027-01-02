@@ -566,3 +566,71 @@ func TestRealKernelDevToolsTabs(t *testing.T) {
 		t.Fatal("non-http URL accepted")
 	}
 }
+
+// TestRealKernelCookiesRoundTrip writes cookies into a running Fingerprint
+// Chromium profile through the DevTools protocol, reads them back, and
+// verifies a malformed set is rejected as a whole.
+func TestRealKernelCookiesRoundTrip(t *testing.T) {
+	chromium := os.Getenv("OPENBROWSER_TEST_FP_CHROMIUM")
+	if chromium == "" {
+		t.Skip("set OPENBROWSER_TEST_FP_CHROMIUM to run")
+	}
+	dataRoot := t.TempDir()
+	sup, err := processes.NewWithStartupDiagnostics(filepath.Dir(chromium), dataRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		ctx, c := context.WithTimeout(context.Background(), 20*time.Second)
+		defer c()
+		_ = sup.Shutdown(ctx)
+	}()
+	dir := filepath.Join(dataRoot, "cookies")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	id := strings.Repeat("b", 32)
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	if _, err := sup.Start(ctx, processes.LaunchSpec{ProfileID: id, Family: processes.Chromium, Executable: chromium, DataDir: dir, Automation: true, OpenBlankPage: true}); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		if st, ok := sup.Status(id); ok && st.DebugPort != 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("debug port not observed")
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	want := []processes.Cookie{
+		{Name: "session", Value: "s1", Domain: "example.test", Path: "/", HTTPOnly: true, Secure: true, SameSite: "Lax"},
+		{Name: "persistent", Value: "p1", Domain: ".example.test", Path: "/app", Expires: float64(time.Now().Add(72 * time.Hour).Unix())},
+	}
+	if err := sup.ImportCookies(ctx, id, want); err != nil {
+		t.Fatal(err)
+	}
+	got, err := sup.ExportCookies(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]processes.Cookie{}
+	for _, k := range got {
+		byName[k.Name] = k
+	}
+	for _, w := range want {
+		g, ok := byName[w.Name]
+		if !ok || g.Value != w.Value || g.Domain != w.Domain || g.Path != w.Path || g.HTTPOnly != w.HTTPOnly || g.Secure != w.Secure {
+			t.Fatalf("cookie %s not round-tripped: %+v", w.Name, g)
+		}
+	}
+	bad := append(append([]processes.Cookie{}, want...), processes.Cookie{Name: "", Domain: "x.test", Value: "v"})
+	if err := sup.ImportCookies(ctx, id, bad); err == nil {
+		t.Fatal("malformed cookie set accepted")
+	}
+	if err := sup.ImportCookies(ctx, "0123456789abcdef0123456789abcdef", want); err == nil {
+		t.Fatal("import into a profile without an endpoint accepted")
+	}
+}

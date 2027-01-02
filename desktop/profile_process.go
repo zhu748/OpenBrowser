@@ -29,8 +29,8 @@ type processService interface {
 	List() []processes.Status
 }
 type processState struct {
-	// bridges holds loopback proxy bridges by proxy record ID for running
-	// authenticated proxies; each closes when its last profile exits.
+	// bridges holds loopback proxy bridges by profile ID; each closes when
+	// its profile exits or the application shuts down.
 	bridges map[string]func()
 	mu      sync.Mutex
 	manager processService
@@ -136,14 +136,14 @@ func (a *App) StartPreviewProfile(id string, revision uint64) (ProfileProcessVie
 	// The runtime plan is derived from the stored identity on every launch.
 	// Launch never writes the identity back; an invalid stored identity is a
 	// launch refusal, not a silent fallback.
-	proxy, closer, err := a.launchProxy(p.ProxyID)
+	proxy, closer, err := a.launchProxy(id, p.ProxyID)
 	if err != nil {
 		return ProfileProcessView{}, publicPreviewProcessError(err, errPreviewLaunchUnavailable)
 	}
 	plan, err := kernelcfg.Plan(p.Fingerprint, p.Version, filepath.Dir(exe), proxy)
 	if err != nil {
 		if closer != nil {
-			a.releaseBridge(p.ProxyID, closer)
+			a.releaseBridge(id, closer)
 		}
 		return ProfileProcessView{}, publicPreviewProcessError(fingerprintBoundaryError(err), errPreviewLaunchUnavailable)
 	}
@@ -156,12 +156,12 @@ func (a *App) StartPreviewProfile(id string, revision uint64) (ProfileProcessVie
 	state, err := manager.Start(ctx, spec)
 	if err != nil {
 		if closer != nil {
-			a.releaseBridge(p.ProxyID, closer)
+			a.releaseBridge(id, closer)
 		}
 		return ProfileProcessView{}, publicPreviewProcessError(err, errPreviewLaunchUnavailable)
 	}
 	if closer != nil {
-		a.closeBridgeOnExit(manager, id, p.ProxyID, closer)
+		a.closeBridgeOnExit(manager, id, closer)
 	}
 	view := processView(state)
 	if state.State == processes.Running {
@@ -209,6 +209,14 @@ func (a *App) closeProcesses() {
 	defer cancel()
 	if err := m.Shutdown(ctx); err != nil {
 		fmt.Fprintln(os.Stderr, "OpenBrowser preview: browser cleanup not confirmed; profile may need recovery", err)
+	}
+	// Close any proxy bridge that outlived its profile's exit event.
+	a.processes.mu.Lock()
+	bridges := a.processes.bridges
+	a.processes.bridges = nil
+	a.processes.mu.Unlock()
+	for _, close := range bridges {
+		close()
 	}
 }
 

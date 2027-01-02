@@ -33,6 +33,8 @@ export type ProfileBinding = {
   SetPreviewProfileFingerprint?(id:string,expectedRevision:number,cfg:unknown):Promise<unknown>;
   SetPreviewProfileProxy?(id:string,expectedRevision:number,proxyID:string):Promise<unknown>;
   PurgeArchivedPreviewProfile?(id:string,expectedRevision:number,confirmedName:string):Promise<unknown>;
+  ExportPreviewProfileCookies?(id:string):Promise<unknown>;
+  ImportPreviewProfileCookies?(id:string,cookies:unknown):Promise<unknown>;
   ListPreviewProfileTabs?(id:string):Promise<unknown>;
   OpenPreviewProfileTab?(id:string,url:string):Promise<unknown>;
   ClosePreviewProfileTab?(id:string,target:string):Promise<unknown>;

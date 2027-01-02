@@ -1,11 +1,12 @@
-import {useEffect,useRef,useState,type FormEvent} from 'react';
+import {useEffect,useRef,useState,type ChangeEvent,type FormEvent} from 'react';
 import type {Profile,ProfileBinding} from './data';
 import type {TabsLabels} from './tabsLabels';
 
 export type PreviewTab={id:string;url:string;title:string};
-export type TabsBinding={ListPreviewProfileTabs:(id:string)=>Promise<unknown>;OpenPreviewProfileTab:(id:string,url:string)=>Promise<unknown>;ClosePreviewProfileTab:(id:string,target:string)=>Promise<unknown>};
+export type TabsBinding={ExportPreviewProfileCookies?:(id:string)=>Promise<unknown>;ImportPreviewProfileCookies?:(id:string,cookies:unknown)=>Promise<unknown>;ListPreviewProfileTabs:(id:string)=>Promise<unknown>;OpenPreviewProfileTab:(id:string,url:string)=>Promise<unknown>;ClosePreviewProfileTab:(id:string,target:string)=>Promise<unknown>};
 type TabsHost=ProfileBinding&TabsBinding;
 export const tabsCapable=(b:ProfileBinding|undefined):b is TabsHost=>typeof b?.ListPreviewProfileTabs==='function'&&typeof b?.OpenPreviewProfileTab==='function'&&typeof b?.ClosePreviewProfileTab==='function';
+const parseCookies=(raw:unknown):{name:string;value:string;domain:string;path:string}[]=>{if(!Array.isArray(raw))throw new Error('cookies');return raw.flatMap(c=>c&&typeof c==='object'&&typeof (c as {name?:unknown}).name==='string'&&typeof (c as {value?:unknown}).value==='string'&&typeof (c as {domain?:unknown}).domain==='string'?[{name:(c as {name:string}).name,value:(c as {value:string}).value,domain:(c as {domain:string}).domain,path:typeof (c as {path?:unknown}).path==='string'?(c as {path:string}).path:'/'}]:[]);};
 const rec=(x:unknown):x is Record<string,unknown>=>typeof x==='object'&&x!==null;
 const parseTabs=(raw:unknown):PreviewTab[]=>{
   if(!Array.isArray(raw))throw new Error('Invalid tab list');
@@ -45,6 +46,22 @@ export function TabsDialog({binding,row,t,safe,busy,onClose}:{binding:ProfileBin
     catch{setError(true);}
     finally{setPending(false);}
   };
+  const file=useRef<HTMLInputElement>(null);
+  const [cookieNote,setCookieNote]=useState<string|null>(null);
+  const exportCookies=async()=>{
+    if(!binding.ExportPreviewProfileCookies||pending)return;
+    setPending(true);setCookieNote(null);
+    try{const list=parseCookies(await binding.ExportPreviewProfileCookies(row.id));const blob=new Blob([JSON.stringify(list,null,2)],{type:'application/json'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=`openbrowser-cookies-${row.name.replace(/[^\w.-]+/g,'_')}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);setCookieNote(t.cookiesExported(list.length));}
+    catch{setCookieNote(t.cookiesFailed);}
+    finally{setPending(false);}
+  };
+  const importCookies=async(e:ChangeEvent<HTMLInputElement>)=>{
+    const f=e.target.files?.[0];e.target.value='';if(!f||!binding.ImportPreviewProfileCookies||pending||f.size>16*1024*1024)return;
+    setPending(true);setCookieNote(null);
+    try{const list=parseCookies(JSON.parse(await f.text()));await binding.ImportPreviewProfileCookies(row.id,list);setCookieNote(t.cookiesImported(list.length));}
+    catch{setCookieNote(t.cookiesInvalid);}
+    finally{setPending(false);}
+  };
   return <div className="ob-rec-modal-backdrop"><div className="ob-rec-draft ob-rec-tabs-dialog" ref={dialog} role="dialog" aria-modal="true" aria-labelledby="ob-rec-tabs-title" onKeyDown={e=>{
     if(e.key==='Escape'&&!pending){e.preventDefault();onClose();return;}
     if(e.key==='Tab'){
@@ -59,6 +76,9 @@ export function TabsDialog({binding,row,t,safe,busy,onClose}:{binding:ProfileBin
     {failed&&<p role="alert">{t.unavailable}</p>}
     {tabs&&tabs.length===0&&<p role="status">{t.empty}</p>}
     {tabs&&tabs.length>0&&<ul className="ob-rec-tabs-list">{tabs.map(tab=><li key={tab.id}><span className="ob-rec-tab-title">{tab.title||t.untitled}</span><span className="ob-rec-tab-url">{tab.url}</span><button type="button" className="ob-rec-btn" disabled={pending||!safe} aria-label={t.close+' · '+(tab.title||tab.url)} onClick={()=>void close(tab.id)}>{t.close}</button></li>)}</ul>}
+    {(binding.ExportPreviewProfileCookies||binding.ImportPreviewProfileCookies)&&<div className="ob-rec-tabs-open"><label>{t.cookies}</label>
+      <div className="ob-rec-draft-actions">{binding.ExportPreviewProfileCookies&&<button type="button" className="ob-rec-btn" disabled={pending||!safe} onClick={()=>void exportCookies()}>{t.exportCookies}</button>}{binding.ImportPreviewProfileCookies&&<><input ref={file} type="file" accept="application/json,.json" hidden onChange={e=>void importCookies(e)}/><button type="button" className="ob-rec-btn" disabled={pending||!safe} onClick={()=>file.current?.click()}>{t.importCookies}</button></>}</div>
+      {cookieNote&&<p role="status">{cookieNote}</p>}</div>}
     <form onSubmit={e=>void open(e)} className="ob-rec-tabs-open">
       <label htmlFor="ob-rec-tab-url">{t.open}</label>
       <input id="ob-rec-tab-url" ref={input} value={url} placeholder="https://" onChange={e=>{setUrl(e.target.value);setError(false);}} disabled={pending||!safe} autoComplete="off" spellCheck={false}/>

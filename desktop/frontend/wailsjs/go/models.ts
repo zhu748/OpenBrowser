@@ -1745,6 +1745,34 @@ export namespace main {
 		    return a;
 		}
 	}
+	export class PreviewCookie {
+	    name: string;
+	    value: string;
+	    domain: string;
+	    path: string;
+	    expires: number;
+	    httpOnly: boolean;
+	    secure: boolean;
+	    session: boolean;
+	    sameSite?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PreviewCookie(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.value = source["value"];
+	        this.domain = source["domain"];
+	        this.path = source["path"];
+	        this.expires = source["expires"];
+	        this.httpOnly = source["httpOnly"];
+	        this.secure = source["secure"];
+	        this.session = source["session"];
+	        this.sameSite = source["sameSite"];
+	    }
+	}
 	export class PreviewMetadataSQLiteCheck {
 	    status: string;
 	    sourceSchema?: number;

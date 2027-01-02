@@ -70,7 +70,7 @@ func (a *App) SetPreviewProfileProxy(id string, expected uint64, proxyID string)
 // authenticated proxy is fronted by an in-process loopback bridge so the
 // credentials never reach the browser; the returned closer must run when the
 // browser process has exited.
-func (a *App) launchProxy(proxyID string) (*kernelcfg.Proxy, func(), error) {
+func (a *App) launchProxy(profileID, proxyID string) (*kernelcfg.Proxy, func(), error) {
 	if proxyID == "" {
 		return nil, nil, nil
 	}
@@ -101,38 +101,23 @@ func (a *App) launchProxy(proxyID string) (*kernelcfg.Proxy, func(), error) {
 		a.processes.bridges = map[string]func(){}
 	}
 	closer := func() { _ = bridge.Close() }
-	a.processes.bridges[proxyID] = closer
+	// Each profile owns its bridge; the registry exists so shutdown can
+	// close whatever is still open.
+	a.processes.bridges[profileID] = closer
 	a.processes.mu.Unlock()
 	return &kernelcfg.Proxy{Scheme: "http", Host: "127.0.0.1", Port: portOf(bridge.Addr())}, closer, nil
 }
 
-// releaseBridge closes the bridge unless it is still referenced by another
-// running profile.
-func (a *App) releaseBridge(proxyID string, closer func()) {
+// releaseBridge closes the bridge serving one profile; every profile owns
+// exactly one bridge, so no reference counting is needed.
+func (a *App) releaseBridge(profileID string, closer func()) {
 	if closer == nil {
 		return
 	}
 	a.processes.mu.Lock()
-	m := a.processes.manager
-	if m == nil || !a.bridgeInUse(m, proxyID) {
-		delete(a.processes.bridges, proxyID)
-		a.processes.mu.Unlock()
-		closer()
-		return
-	}
+	delete(a.processes.bridges, profileID)
 	a.processes.mu.Unlock()
-}
-
-func (a *App) bridgeInUse(m processService, proxyID string) bool {
-	for _, st := range m.List() {
-		if st.State == processes.Running {
-			p, err := a.profiles.store.GetProfile(st.ProfileID)
-			if err == nil && p.ProxyID == proxyID {
-				return true
-			}
-		}
-	}
-	return false
+	closer()
 }
 
 func portOf(addr string) int {
@@ -152,7 +137,7 @@ type eventSource interface {
 
 // closeBridgeOnExit closes the bridge serving a profile once its browser
 // process has left the running state, or when the application shuts down.
-func (a *App) closeBridgeOnExit(m processService, profileID, proxyID string, closer func()) {
+func (a *App) closeBridgeOnExit(m processService, profileID string, closer func()) {
 	done := a.ctx.Done()
 	if src, ok := m.(eventSource); ok {
 		events, cancel := src.Subscribe(64)
@@ -161,15 +146,15 @@ func (a *App) closeBridgeOnExit(m processService, profileID, proxyID string, clo
 			for {
 				select {
 				case <-done:
-					a.releaseBridge(proxyID, closer)
+					a.releaseBridge(profileID, closer)
 					return
 				case ev, ok := <-events:
 					if !ok {
-						a.releaseBridge(proxyID, closer)
+						a.releaseBridge(profileID, closer)
 						return
 					}
 					if ev.Status.ProfileID == profileID && ev.Status.State != processes.Running {
-						a.releaseBridge(proxyID, closer)
+						a.releaseBridge(profileID, closer)
 						return
 					}
 				}
@@ -183,11 +168,11 @@ func (a *App) closeBridgeOnExit(m processService, profileID, proxyID string, clo
 		for {
 			select {
 			case <-done:
-				a.releaseBridge(proxyID, closer)
+				a.releaseBridge(profileID, closer)
 				return
 			case <-ticker.C:
 				if !running(m, profileID) {
-					a.releaseBridge(proxyID, closer)
+					a.releaseBridge(profileID, closer)
 					return
 				}
 			}

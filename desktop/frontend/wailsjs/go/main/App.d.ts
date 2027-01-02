@@ -58,6 +58,8 @@ export function DisablePreviewLocalAPI():Promise<void>;
 
 export function EnablePreviewLocalAPI():Promise<main.LocalAPIEnabled>;
 
+export function ExportPreviewProfileCookies(arg1:string):Promise<Array<main.PreviewCookie>>;
+
 export function GetKernelCacheStats():Promise<main.KernelCacheStats>;
 
 export function GetKernelFingerprintCapabilities(arg1:string):Promise<main.FingerprintCapabilitiesView>;
@@ -77,6 +79,8 @@ export function GetPreviewProfileSnapshot():Promise<main.PreviewProfileSnapshot>
 export function GetPreviewSettings():Promise<settings.Preferences>;
 
 export function GetPreviewTemplate(arg1:string):Promise<main.TemplateView>;
+
+export function ImportPreviewProfileCookies(arg1:string,arg2:Array<main.PreviewCookie>):Promise<void>;
 
 export function InspectPreviewMigrationProfile(arg1:string,arg2:string,arg3:string,arg4:string):Promise<main.MigrationProfileInspectResult>;
 
