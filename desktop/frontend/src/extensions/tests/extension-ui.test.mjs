@@ -40,7 +40,7 @@ test('Unavailable native binding is not a fake installed list; partial import se
   assert.match(u.q('.ob-ext-footer').textContent,/Total —/);
   assert.equal(u.q('tbody').children.length,0);
   assert(button(u,'Local Upload').disabled);
-  assert(button(u,'Add Google Extension').disabled);
+  assert(!button(u,'Add Google Extension').disabled);
   u.render({locale:'en',binding:{ListPreviewExtensions:async()=>[makeRecord(1)]}});
   await until(()=>u.q('tbody tr'));
   assert(button(u,'Local Upload').disabled);
@@ -54,8 +54,9 @@ test('Validated inventory preserves original columns/pagination with all unsuppo
   assert.match(u.q('h1').textContent,/Local Extension Inventory/);
   assert.equal(u.q('thead tr').children.length,6);
   assert.match(u.q('.ob-ext-footer').textContent,/Total 12/);
-  assert(button(u,'Add Google Extension').disabled);
-  for(const label of ['Assign to profiles (unavailable)','Pin to toolbar (unavailable)','Check for updates (unavailable)'])assert(button(u,label).disabled,label);
+  assert(!button(u,'Add Google Extension').disabled);
+  assert(!button(u,'Pin to toolbar (unavailable)').disabled);
+  for(const label of ['Assign to profiles (unavailable)','Check for updates (unavailable)'])assert(button(u,label).disabled,label);
   assert(u.q('tbody input[type=checkbox]').disabled);
   assert.doesNotMatch(u.root.innerHTML,/private\/source|pluginIcon/);
   u.click('Next page');await until(()=>u.q('tbody')?.children.length===2);

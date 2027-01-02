@@ -46,6 +46,10 @@ export function CancelPreviewMigrationProfile(arg1) {
   return window['go']['main']['App']['CancelPreviewMigrationProfile'](arg1);
 }
 
+export function CheckClientUpdate() {
+  return window['go']['main']['App']['CheckClientUpdate']();
+}
+
 export function CheckKernelUpdates() {
   return window['go']['main']['App']['CheckKernelUpdates']();
 }
@@ -60,6 +64,10 @@ export function CheckPreviewProxy(arg1, arg2) {
 
 export function ClearPreviewKernelCache() {
   return window['go']['main']['App']['ClearPreviewKernelCache']();
+}
+
+export function ClearPreviewProfileCache(arg1, arg2) {
+  return window['go']['main']['App']['ClearPreviewProfileCache'](arg1, arg2);
 }
 
 export function ClosePreviewProfileTab(arg1, arg2) {
@@ -122,6 +130,14 @@ export function DeleteEmptyPreviewGroup(arg1, arg2) {
   return window['go']['main']['App']['DeleteEmptyPreviewGroup'](arg1, arg2);
 }
 
+export function DeletePreviewAccount(arg1, arg2) {
+  return window['go']['main']['App']['DeletePreviewAccount'](arg1, arg2);
+}
+
+export function DeletePreviewProxy(arg1, arg2) {
+  return window['go']['main']['App']['DeletePreviewProxy'](arg1, arg2);
+}
+
 export function DeletePreviewTemplate(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['DeletePreviewTemplate'](arg1, arg2, arg3, arg4);
 }
@@ -160,6 +176,10 @@ export function ExportPreviewProfileConfig(arg1) {
 
 export function ExportPreviewProfileCookies(arg1) {
   return window['go']['main']['App']['ExportPreviewProfileCookies'](arg1);
+}
+
+export function ExportPreviewTemplateJSON(arg1) {
+  return window['go']['main']['App']['ExportPreviewTemplateJSON'](arg1);
 }
 
 export function ExportProfileTransfer(arg1, arg2, arg3) {
@@ -228,6 +248,10 @@ export function ImportPreviewProfileConfig(arg1, arg2, arg3, arg4) {
 
 export function ImportPreviewProfileCookies(arg1, arg2) {
   return window['go']['main']['App']['ImportPreviewProfileCookies'](arg1, arg2);
+}
+
+export function ImportPreviewTemplateJSON(arg1) {
+  return window['go']['main']['App']['ImportPreviewTemplateJSON'](arg1);
 }
 
 export function ImportTransferPackage(arg1, arg2, arg3, arg4) {
@@ -350,6 +374,10 @@ export function RandomizePreviewProfileFingerprint(arg1, arg2) {
   return window['go']['main']['App']['RandomizePreviewProfileFingerprint'](arg1, arg2);
 }
 
+export function RemovePreviewExtension(arg1) {
+  return window['go']['main']['App']['RemovePreviewExtension'](arg1);
+}
+
 export function RemovePreviewKernel(arg1, arg2) {
   return window['go']['main']['App']['RemovePreviewKernel'](arg1, arg2);
 }
@@ -360,6 +388,10 @@ export function RenamePreviewGroup(arg1, arg2, arg3) {
 
 export function RenamePreviewProfile(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['RenamePreviewProfile'](arg1, arg2, arg3, arg4);
+}
+
+export function ResetPreviewLocalAPIToken() {
+  return window['go']['main']['App']['ResetPreviewLocalAPIToken']();
 }
 
 export function RestoreArchivedPreviewProfile(arg1, arg2) {
@@ -392,6 +424,10 @@ export function SaveAutomationTemplate(arg1) {
 
 export function SaveWindowSyncPrefs(arg1) {
   return window['go']['main']['App']['SaveWindowSyncPrefs'](arg1);
+}
+
+export function SelectLocalKernelExecutable() {
+  return window['go']['main']['App']['SelectLocalKernelExecutable']();
 }
 
 export function SelectPreviewExtension(arg1) {
@@ -486,8 +522,16 @@ export function UploadTransferPackage(arg1, arg2) {
   return window['go']['main']['App']['UploadTransferPackage'](arg1, arg2);
 }
 
+export function VerifyPreviewExtension(arg1) {
+  return window['go']['main']['App']['VerifyPreviewExtension'](arg1);
+}
+
 export function VerifyPreviewProfileBackup(arg1, arg2) {
   return window['go']['main']['App']['VerifyPreviewProfileBackup'](arg1, arg2);
+}
+
+export function WindowSyncApplyLayout(arg1, arg2) {
+  return window['go']['main']['App']['WindowSyncApplyLayout'](arg1, arg2);
 }
 
 export function WindowSyncCloseExtraTabs(arg1) {

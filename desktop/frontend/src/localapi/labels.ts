@@ -17,16 +17,18 @@ const zh={
   sampleTitle:'集成代码示例',sampleNote:'直接使用本机 HTTP 客户端，禁用代理。将示例中的端口和令牌替换为实际值。所有请求都需要 Bearer 鉴权；只有标签页打开与 Cookie 导入接受不超过 1 MiB 的 JSON 请求体。',
   routesTitle:'可用接口',routeStatus:'服务契约版本及只读标记',routeProfiles:'环境 ID、分组、内核系列、版本和修订号',
   routeGroups:'分组 ID 和修订号',routeProcesses:'本次应用进程观察状态（未观察到不代表已停止）',
-  routeActions:'按环境：POST start / stop；GET 或 POST tabs（打开需 url）；POST tabs/close（需 target）；GET 或 PUT cookies（导入需 cookies 数组）。只接受环境 ID、http(s) 地址与 Cookie 字段，不接受可执行路径、内核参数或页面脚本。',
+  routeActions:'按环境：POST start / stop；GET 或 POST tabs（打开需 url）；POST tabs/close（需 target）；POST navigate / reload / eval；GET 或 PUT cookies（导入需 cookies 数组）。',
+  routeAutomation:'枚举并触发本机 SQLite 持久化 RPA 任务执行。',
+  routeMCP:'读取窗口同步状态，并提供内置回环 MCP JSON-RPC 2.0 端点（initialize、tools/list、tools/call）。',
   pagination:'列表支持 offset 和 limit 分页（每页 1–100 条）。不返回路径、凭据、名称、调试端口或原始进程详情。',
-  limitsTitle:'迁移范围',limits:'当前不是旧版 API 的兼容替代：旧接口路由、MCP、RPA 与窗口同步均未接入。可用操作仅限上列项目；关闭 API 不会停止已经运行的浏览器。',
-  mcpTitle:'AI MCP',mcpDesc:'模型上下文协议（MCP）就像一个通用的 AI 插件系统——它让 AI 助手可以轻松连接和使用不同的应用程序、工具和数据。',mcpHint:'当前 Wails 版本显式禁用 MCP 与 AI Agent。',
-  mcpEnvTitle:'环境依赖',mcpEnvDesc:'当前版本未内置或启用 MCP 服务进程。',mcpInstallTitle:'配置状态',mcpInstallDesc:'如需查看本地 HTTP 接口，请展开上方 API 文档与集成代码示例。'
+  limitsTitle:'安全边界',limits:'仅监听 127.0.0.1 回环地址，不开放局域网或公网访问，需 Bearer Token 鉴权；关闭 API 不会停止已经运行的浏览器。',
+  mcpTitle:'AI MCP',mcpDesc:'模型上下文协议（MCP）就像一个通用的 AI 插件系统——让 AI 助手直接调用本地 OpenBrowser 窗口、标签页、导航、读取、同步状态与 RPA 任务工具。',mcpHint:'启用上方本地 API 后，内置回环 MCP 服务将在 http://127.0.0.1:<port>/mcp 同步就绪（复用同一 Bearer 令牌）。',
+  mcpEnvTitle:'环境依赖',mcpEnvDesc:'内置纯 Go HTTP JSON-RPC 2.0 实现，无需 Node.js、Python 或外部 MCP 进程。',mcpInstallTitle:'配置示例',mcpInstallDesc:'请将下方地址与令牌替换为实际启用后的值（勿将令牌提交至仓库）。'
 };
 type Labels=typeof zh;
 const en:Labels={
   title:'Local API',pageTitle:'API & AI MCP',settingsTitle:'API Settings',
-  intro:'Use the local loopback API to inspect preview profiles, groups, and processes, and manage running browser tabs and cookies on this device.',
+  intro:'Use the local loopback API to inspect profiles, groups, and processes, manage tabs/cookies/navigation, trigger RPA tasks, and connect MCP clients.',
   state:'API Status',address:'Port',access:'Access scope',loopback:'127.0.0.1',
   keyLabel:'API Key',resetKey:'Reset API Key',lanLabel:'Allow LAN access',lanDesc:'Loopback only by default. This build is locked to 127.0.0.1.',
   docLabel:'API Documentation',sampleCard:'OpenBrowser Local API',
@@ -36,21 +38,23 @@ const en:Labels={
   loadError:'Could not confirm API status. Read again or explicitly turn off the service; it will not enable automatically.',
   enableError:'Enable result unconfirmed; the service may be running. Read status or explicitly turn off. No automatic retry.',
   disableError:'Shutdown unconfirmed; the service may still be running. Read status or explicitly try turning it off again. No automatic retry.',
-  tokenTitle:'Access token for this activation',tokenNotice:'Keep your API key safe; it is returned only when enabling and cleared when hidden or refreshed.',
+  tokenTitle:'Access token for this activation',tokenNotice:'Keep your API key safe; it is returned only when enabling or resetting and cleared when hidden or refreshed.',
   tokenOffHint:'Enable the API to generate a one-time Bearer token for this session.',
-  hideToken:'Hide token',tokenUnavailable:'The current token cannot be retrieved. To issue a new token, turn off the API and enable it again.',
-  sampleTitle:'Integration Code Example',sampleNote:'Use a direct local HTTP client without a proxy. Replace the example port and token with actual values. Every request needs Bearer authorization; only tab opening and cookie import accept a JSON body of at most 1 MiB.',
+  hideToken:'Hide token',tokenUnavailable:'The current token cannot be retrieved. Click Reset API Key or turn off and enable again.',
+  sampleTitle:'Integration Code Example',sampleNote:'Use a direct local HTTP client without a proxy. Replace the example port and token with actual values. Every request needs Bearer authorization; only action bodies accept up to 1 MiB JSON.',
   routesTitle:'Available routes',routeStatus:'Service contract version and read-only flag',routeProfiles:'Profile ID, group, engine family, version and revision',
   routeGroups:'Group ID and revision',routeProcesses:'Process observations in this app session (no observation does not mean stopped)',
-  routeActions:'Per profile: POST start / stop; GET or POST tabs (opening needs url); POST tabs/close (needs target); GET or PUT cookies (import needs a cookies array). Only profile IDs, http(s) URLs and cookie fields are accepted; never executable paths, kernel flags or page scripts.',
+  routeActions:'Per profile: POST start / stop; GET or POST tabs (opening needs url); POST tabs/close (needs target); POST navigate / reload / eval; GET or PUT cookies (import needs a cookies array).',
+  routeAutomation:'List and trigger local SQLite-persisted RPA tasks.',
+  routeMCP:'Read Window Synchronizer status and serve built-in loopback MCP JSON-RPC 2.0 (initialize, tools/list, tools/call).',
   pagination:'Lists accept offset and limit pagination (1–100 rows per page). No paths, credentials, names, debug ports or raw process details are returned.',
-  limitsTitle:'Migration scope',limits:'Not a compatible replacement for the legacy API: legacy routes, MCP, RPA and window sync are not connected. Only the operations listed above exist; turning off the API does not stop running browsers.',
-  mcpTitle:'AI MCP',mcpDesc:'Model Context Protocol (MCP) connects AI assistants to local tools and data sources.',mcpHint:'MCP and AI Agent are explicitly disabled in this Wails build.',
-  mcpEnvTitle:'Requirements',mcpEnvDesc:'No MCP server process is bundled or enabled in this build.',mcpInstallTitle:'Status',mcpInstallDesc:'Expand API Documentation or the integration example above for local loopback HTTP routes.'
+  limitsTitle:'Security scope',limits:'Bound strictly to 127.0.0.1 loopback with Bearer authorization; LAN exposure is intentionally locked off. Turning off the API does not stop running browsers.',
+  mcpTitle:'AI MCP',mcpDesc:'Model Context Protocol (MCP) connects AI assistants directly to local OpenBrowser profiles, tabs, navigation, eval, sync status, and RPA tasks.',mcpHint:'Enabling the Local API above also activates the built-in loopback MCP endpoint at http://127.0.0.1:<port>/mcp using the same Bearer token.',
+  mcpEnvTitle:'Requirements',mcpEnvDesc:'Pure-Go HTTP JSON-RPC 2.0 built right in; no Node.js, Python, or external MCP process required.',mcpInstallTitle:'Configuration',mcpInstallDesc:'Replace the port and <token> placeholder with values from an active session (never commit tokens).'
 } as Labels;
 const ru:Labels={
   title:'Локальный API',pageTitle:'API и AI MCP',settingsTitle:'Настройки API',
-  intro:'Используйте локальный API на 127.0.0.1 для просмотра профилей, групп и процессов и управления открытыми вкладками и cookie. По умолчанию выключен; доступа из локальной сети и интернета нет.',
+  intro:'Используйте локальный API на 127.0.0.1 для просмотра профилей, групп и процессов, управления вкладками/cookie/навигацией и запуска задач RPA. По умолчанию выключен; доступа из локальной сети и интернета нет.',
   state:'Статус API',address:'Порт',access:'Область доступа',loopback:'127.0.0.1',
   keyLabel:'Ключ API',resetKey:'Сбросить ключ API',lanLabel:'Доступ по LAN',lanDesc:'По умолчанию только локальный цикл. В этой сборке разрешён только 127.0.0.1.',
   docLabel:'Документация API',sampleCard:'OpenBrowser Local API',
@@ -60,16 +64,18 @@ const ru:Labels={
   loadError:'Не удалось подтвердить статус API. Прочитайте снова или явно выключите службу; автоматического включения нет.',
   enableError:'Включение не подтверждено; служба может уже работать. Прочитайте статус или явно выключите службу. Автоповтора нет.',
   disableError:'Выключение не подтверждено; служба может продолжать работу. Прочитайте статус или явно повторите выключение. Автоповтора нет.',
-  tokenTitle:'Токен доступа для текущего включения',tokenNotice:'Храните ключ в безопасности; он выдаётся только при включении и скрывается после обновления.',
+  tokenTitle:'Токен доступа для текущего включения',tokenNotice:'Храните ключ в безопасности; он выдаётся только при включении или сбросе и скрывается после обновления.',
   tokenOffHint:'Включите API, чтобы получить одноразовый Bearer-токен для текущего сеанса.',
-  hideToken:'Скрыть токен',tokenUnavailable:'Текущий токен нельзя получить повторно. Для выдачи нового токена выключите API и включите заново.',
-  sampleTitle:'Пример интеграции',sampleNote:'Используйте локальный HTTP-клиент без прокси. Подставьте действительные порт и токен. Все запросы требуют авторизации Bearer; только открытие вкладки и импорт cookie принимают тело JSON размером до 1 МиБ.',
+  hideToken:'Скрыть токен',tokenUnavailable:'Текущий токен нельзя получить повторно. Нажмите сброс ключа или выключите и включите API заново.',
+  sampleTitle:'Пример интеграции',sampleNote:'Используйте локальный HTTP-клиент без прокси. Подставьте действительные порт и токен. Все запросы требуют авторизации Bearer.',
   routesTitle:'Доступные маршруты',routeStatus:'Версия контракта службы и признак режима чтения',routeProfiles:'ID профиля, группа, семейство ядра, версия и ревизия',
   routeGroups:'ID группы и ревизия',routeProcesses:'Наблюдаемые процессы сеанса приложения (нет наблюдения — не значит остановлен)',
-  routeActions:'Для профиля: POST start / stop; GET или POST tabs (открытие требует url); POST tabs/close (требует target); GET или PUT cookies (импорт требует массив cookies). Принимаются только ID профиля, http(s)-адреса и поля cookie; никогда — пути к исполняемым файлам, флаги ядра или скрипты страниц.',
+  routeActions:'Для профиля: POST start / stop; GET или POST tabs; POST tabs/close; POST navigate / reload / eval; GET или PUT cookies.',
+  routeAutomation:'Список и запуск локальных задач RPA.',
+  routeMCP:'Статус синхронизации окон и встроенный локальный MCP JSON-RPC 2.0.',
   pagination:'Для списков доступны offset и limit (1–100 записей на страницу). Пути, учётные данные, имена, порты отладки и подробности процессов не выдаются.',
-  limitsTitle:'Область миграции',limits:'Не является совместимой заменой прежнего API: старые маршруты, MCP, RPA и синхронизация окон не подключены. Доступны только перечисленные выше операции; выключение API не останавливает уже запущенные браузеры.',
-  mcpTitle:'AI MCP',mcpDesc:'Протокол Model Context Protocol (MCP) подключает ИИ-ассистентов к локальным инструментам.',mcpHint:'MCP и AI Agent явно отключены в этой сборке Wails.',
-  mcpEnvTitle:'Требования',mcpEnvDesc:'Сервер MCP не включён в этой сборке.',mcpInstallTitle:'Статус',mcpInstallDesc:'Раскройте документацию API или пример выше для просмотра маршрутов HTTP.'
+  limitsTitle:'Границы безопасности',limits:'Привязан строго к 127.0.0.1 с авторизацией Bearer; доступ по LAN отключён. Выключение API не останавливает запущенные браузеры.',
+  mcpTitle:'AI MCP',mcpDesc:'Протокол Model Context Protocol (MCP) подключает ИИ-ассистентов к профилям, вкладкам, задачам RPA и статусу синхронизации OpenBrowser.',mcpHint:'При включении локального API встроенный MCP доступен на http://127.0.0.1:<port>/mcp с тем же Bearer-токеном.',
+  mcpEnvTitle:'Требования',mcpEnvDesc:'Встроенная реализация на Go; внешние процессы MCP не требуются.',mcpInstallTitle:'Конфигурация',mcpInstallDesc:'Подставьте реальный порт и токен активного сеанса.'
 };
 export function localAPILabels(locale:ResolvedLocale):Labels{return locale==='en'?en:locale==='ru'?ru:zh;}

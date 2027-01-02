@@ -439,3 +439,40 @@ func (s *Supervisor) evalRaw(ctx context.Context, profileID, targetID, expr stri
 	}
 	return c.evalJSON(ctx, tid, expr)
 }
+
+// ErrWindowBoundsUnsupported marks browser families without a public window-bounds API.
+var ErrWindowBoundsUnsupported = errors.New("window bounds control is only supported on Chromium CDP")
+
+// SetWindowBounds repositions and resizes the browser window owning a profile's primary tab.
+func (s *Supervisor) SetWindowBounds(ctx context.Context, profileID string, x, y, width, height int) error {
+	if width < 200 || height < 150 || width > 7680 || height > 4320 {
+		return ErrInvalidInput
+	}
+	if s.isBiDi(profileID) {
+		return ErrWindowBoundsUnsupported
+	}
+	tid, err := s.resolveTargetID(ctx, profileID, "")
+	if err != nil {
+		return err
+	}
+	c, err := s.devToolsClient(profileID)
+	if err != nil {
+		return err
+	}
+	var win struct {
+		WindowID int `json:"windowId"`
+	}
+	if err := c.callTarget(ctx, tid, "Browser.getWindowForTarget", map[string]any{"targetId": tid}, &win); err != nil {
+		return err
+	}
+	return c.callTarget(ctx, tid, "Browser.setWindowBounds", map[string]any{
+		"windowId": win.WindowID,
+		"bounds": map[string]any{
+			"left":        x,
+			"top":         y,
+			"width":       width,
+			"height":      height,
+			"windowState": "normal",
+		},
+	}, nil)
+}

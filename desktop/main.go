@@ -37,6 +37,9 @@ func main() {
 				}
 				return wailsruntime.OpenFileDialog(ctx, wailsruntime.OpenDialogOptions{Title: "Select a local extension archive", Filters: []wailsruntime.FileFilter{{DisplayName: "ZIP / XPI extensions", Pattern: "*.zip;*.xpi"}}})
 			})
+			app.setLocalKernelPicker(func() (string, error) {
+				return wailsruntime.OpenFileDialog(ctx, wailsruntime.OpenDialogOptions{Title: "Select a local browser kernel executable"})
+			})
 		},
 		OnShutdown: app.shutdown,
 		Bind:       []interface{}{app},

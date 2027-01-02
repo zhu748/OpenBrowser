@@ -96,6 +96,35 @@ func (a *App) UpdatePreviewAccount(id string, revision uint64, label, platform, 
 	}
 	return accountResult(s.Update(id, revision, accounts.AccountDraft{Label: label, Platform: platform, Remark: remark}))
 }
+
+// AccountDeletion reports the outcome of removing a local account metadata row.
+type AccountDeletion struct {
+	ID                  string `json:"id"`
+	Deleted             bool   `json:"deleted"`
+	Conflict            bool   `json:"conflict"`
+	DurabilityUncertain bool   `json:"durabilityUncertain"`
+}
+
+func (a *App) DeletePreviewAccount(id string, revision uint64) (AccountDeletion, error) {
+	s, e := a.accountStore()
+	if e != nil {
+		return AccountDeletion{}, accountBoundaryError(e)
+	}
+	if e = a.ctx.Err(); e != nil {
+		return AccountDeletion{}, accountBoundaryError(e)
+	}
+	e = s.Delete(id, revision)
+	switch {
+	case e == nil:
+		return AccountDeletion{ID: id, Deleted: true}, nil
+	case errors.Is(e, accounts.ErrStale):
+		return AccountDeletion{ID: id, Conflict: true}, nil
+	case errors.Is(e, accounts.ErrDurabilityUncertain):
+		return AccountDeletion{ID: id, Deleted: true, DurabilityUncertain: true}, nil
+	default:
+		return AccountDeletion{}, accountBoundaryError(e)
+	}
+}
 func (a *App) closeAccounts() {
 	state := a.accounts
 	state.mu.Lock()

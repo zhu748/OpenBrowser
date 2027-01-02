@@ -80,6 +80,46 @@ func (a *App) UpdatePreviewProxy(id string, revision uint64, name, protocol, hos
 	}
 	return proxyResult(s.Update(id, revision, proxyDraft(name, protocol, host, port, remark), proxies.RetainAuth()))
 }
+
+// ProxyDeletion reports the outcome of removing a single local proxy record.
+type ProxyDeletion struct {
+	ID                  string `json:"id"`
+	Deleted             bool   `json:"deleted"`
+	Conflict            bool   `json:"conflict"`
+	InUse               bool   `json:"inUse"`
+	DurabilityUncertain bool   `json:"durabilityUncertain"`
+}
+
+// DeletePreviewProxy removes an unreferenced proxy record at the expected revision.
+func (a *App) DeletePreviewProxy(id string, revision uint64) (ProxyDeletion, error) {
+	if err := a.ctx.Err(); err != nil {
+		return ProxyDeletion{}, err
+	}
+	if ps, err := a.profileStore(); err == nil {
+		if rows, err := ps.ListProfiles(); err == nil {
+			for _, r := range rows {
+				if r.ProxyID == id {
+					return ProxyDeletion{ID: id, InUse: true}, errors.New("proxy is assigned to an active profile")
+				}
+			}
+		}
+	}
+	s, err := a.proxyStore()
+	if err != nil {
+		return ProxyDeletion{}, err
+	}
+	err = s.Delete(id, revision)
+	switch {
+	case err == nil:
+		return ProxyDeletion{ID: id, Deleted: true}, nil
+	case errors.Is(err, proxies.ErrStale):
+		return ProxyDeletion{ID: id, Conflict: true}, nil
+	case errors.Is(err, proxies.ErrDurability):
+		return ProxyDeletion{ID: id, Deleted: true, DurabilityUncertain: true}, nil
+	default:
+		return ProxyDeletion{}, err
+	}
+}
 func (a *App) closeProxies() {
 	p := a.proxies
 	p.mu.Lock()

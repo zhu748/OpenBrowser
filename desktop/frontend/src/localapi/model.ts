@@ -3,6 +3,7 @@ export type LocalAPIBinding = {
   GetPreviewLocalAPIStatus: () => Promise<unknown>;
   EnablePreviewLocalAPI: () => Promise<unknown>;
   DisablePreviewLocalAPI: () => Promise<void>;
+  ResetPreviewLocalAPIToken?: () => Promise<unknown>;
 };
 export type LocalAPIStatus = { enabled: false; readOnly: true } | { enabled: true; address: string; readOnly: boolean };
 export function hasLocalAPIBinding(b:LocalAPIBinding|undefined):b is LocalAPIBinding {

@@ -51,7 +51,9 @@ func (f *fakeController) ImportCookies(ctx context.Context, id string, cookies [
 var id = strings.Repeat("a", 32)
 
 func actionHandler(c Controller) http.Handler {
-	return (&apiHandler{source: example(&testing.T{}), controller: c, authority: host, digest: sha256.Sum256([]byte(testToken)), active: make(chan struct{}, 8)}).handler(time.Second)
+	h := &apiHandler{source: example(&testing.T{}), controller: c, authority: host, active: make(chan struct{}, 8)}
+	h.setTokenDigest(sha256.Sum256([]byte(testToken)))
+	return h.handler(time.Second)
 }
 
 // TestActionRoutes covers every operation, the read-only refusal without a

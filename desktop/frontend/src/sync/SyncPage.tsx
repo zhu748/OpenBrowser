@@ -263,10 +263,42 @@ export function SyncPage({ binding, locale, active }: { binding?: SyncBinding; l
                     onChange={e => setPrefs(p => ({ ...p, pollIntervalMs: Number(e.target.value) || 1000 }))}
                   />
                 </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+                  {locale === 'en' ? 'Typing delay (ms)' : '输入延迟 (ms)'}
+                  <input
+                    className="ob-sync-input"
+                    type="number"
+                    min={0}
+                    max={500}
+                    step={20}
+                    style={{ width: 84 }}
+                    value={prefs.typingDelayMs ?? 0}
+                    onChange={e => setPrefs(p => ({ ...p, typingDelayMs: Math.max(0, Math.min(500, Number(e.target.value) || 0)) }))}
+                  />
+                </label>
                 <button type="button" className="ob-sync-btn" disabled={!binding || busy} onClick={() => void handleSavePrefs()}>
                   {t.savePrefs}
                 </button>
               </div>
+              {binding?.WindowSyncApplyLayout && (
+                <div className="ob-sync-row" style={{ marginTop: 8 }}>
+                  <span style={{ fontSize: 12, color: 'var(--sh-muted)' }}>{locale === 'en' ? 'Layout (Chromium):' : '窗口排列（Chromium）：'}</span>
+                  {(['grid', 'tile', 'cascade'] as const).map(mode => (
+                    <button
+                      key={mode}
+                      type="button"
+                      className="ob-sync-btn"
+                      disabled={busy || selectedTargets().length === 0}
+                      onClick={() => void runBatch(() => binding!.WindowSyncApplyLayout!(selectedTargets(), mode))}
+                    >
+                      {mode === 'grid' ? (locale === 'en' ? 'Grid' : '宫格') : mode === 'tile' ? (locale === 'en' ? 'Tile' : '平铺') : (locale === 'en' ? 'Cascade' : '层叠')}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <p className="ob-sync-win-meta" style={{ marginTop: 8 }}>
+                {locale === 'en' ? 'Shortcuts: Ctrl+F search · Ctrl+Shift+R reload synced windows (via toolbar).' : '快捷键提示：Ctrl+F 检索窗口 · 窗口位置排列基于 Chromium CDP（Firefox BiDi 会显式报告不支持）。'}
+              </p>
             </div>
 
             <div className="ob-sync-card">

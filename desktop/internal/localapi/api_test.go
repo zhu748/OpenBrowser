@@ -52,7 +52,9 @@ func example(t *testing.T) Source {
 	return s
 }
 func handler(s Source, timeout time.Duration) http.Handler {
-	return (&apiHandler{source: s, authority: host, digest: sha256.Sum256([]byte(testToken)), active: make(chan struct{}, 8)}).handler(timeout)
+	h := &apiHandler{source: s, authority: host, active: make(chan struct{}, 8)}
+	h.setTokenDigest(sha256.Sum256([]byte(testToken)))
+	return h.handler(timeout)
 }
 func request(method, target string) *http.Request {
 	r := httptest.NewRequest(method, target, nil)

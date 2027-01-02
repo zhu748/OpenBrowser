@@ -6,6 +6,8 @@ import {shellLabels,type ShellLocale} from './labels';
 import {ShellIcon,type IconName} from './icons';
 export type ShellSection='kernels'|'profiles'|'groups'|'appearance'|'localapi'|'proxies'|'extensions'|'migration'|'accounts'|'windowtemplates'|'sync'|'agent'|'templates'|'tasks'|'myTemplates'|'skills';
 export type ShellStats={profileCount?:number;runningCount?:number};
+export type ShellNotification={id:string;level:'info'|'warning'|'error';text:string};
+export type ShellUpdateInfo={current:string;latest?:string;available?:boolean;url?:string;note:string};
 export type WorkbenchShellProps={
   section:ShellSection;
   locale:ShellLocale;
@@ -16,24 +18,39 @@ export type WorkbenchShellProps={
   onCreateProfile?:()=>void;
   onShowRunning?:()=>void;
   onRefresh?:()=>void;
+  onCheckUpdate?:()=>Promise<ShellUpdateInfo>;
+  notifications?:ShellNotification[];
   children:ReactNode;
 };
 type Item={title:string;icon:IconName;route?:ShellSection;agent?:boolean};
 const count=(value:number|undefined)=>typeof value==='number'&&Number.isSafeInteger(value)&&value>=0?value>999?'999+':String(value):'—';
-export function WorkbenchShell({section,locale,theme,onNavigate,navigationDisabled=false,stats,onCreateProfile,onShowRunning,onRefresh,children}:WorkbenchShellProps){
+export function WorkbenchShell({section,locale,theme,onNavigate,navigationDisabled=false,stats,onCreateProfile,onShowRunning,onRefresh,onCheckUpdate,notifications=[],children}:WorkbenchShellProps){
   const t=shellLabels(locale);
   const [collapsed,setCollapsed]=useState(false),[automationExpanded,setAutomationExpanded]=useState(true),[menuOpen,setMenuOpen]=useState(false);
-  const menu=useRef<HTMLDivElement>(null),trigger=useRef<HTMLButtonElement>(null);
+  const [headerPanel,setHeaderPanel]=useState<'none'|'location'|'update'|'messages'>('none');
+  const [updateState,setUpdateState]=useState<{loading:boolean;info?:ShellUpdateInfo}>({loading:false});
+  const menu=useRef<HTMLDivElement>(null),trigger=useRef<HTMLButtonElement>(null),headerTools=useRef<HTMLDivElement>(null);
   useEffect(()=>{
-    if(!menuOpen)return;
-    menu.current?.querySelector<HTMLButtonElement>('.ob-shell-menu-popover button:not(:disabled)')?.focus();
-    const outside=(e:PointerEvent)=>{if(menu.current&&!e.composedPath().includes(menu.current))setMenuOpen(false);};
-    const escape=(e:KeyboardEvent)=>{if(e.key==='Escape'){e.preventDefault();setMenuOpen(false);trigger.current?.focus();}};
+    if(!menuOpen&&headerPanel==='none')return;
+    if(menuOpen)menu.current?.querySelector<HTMLButtonElement>('.ob-shell-menu-popover button:not(:disabled)')?.focus();
+    const outside=(e:PointerEvent)=>{
+      if(menuOpen&&menu.current&&!e.composedPath().includes(menu.current))setMenuOpen(false);
+      if(headerPanel!=='none'&&headerTools.current&&!e.composedPath().includes(headerTools.current))setHeaderPanel('none');
+    };
+    const escape=(e:KeyboardEvent)=>{if(e.key==='Escape'){e.preventDefault();setMenuOpen(false);setHeaderPanel('none');trigger.current?.focus();}};
     document.addEventListener('pointerdown',outside);document.addEventListener('keydown',escape);
     return()=>{document.removeEventListener('pointerdown',outside);document.removeEventListener('keydown',escape);};
-  },[menuOpen]);
-  useEffect(()=>{if(navigationDisabled)setMenuOpen(false);},[navigationDisabled]);
-  const navigate=(next:ShellSection)=>{if(navigationDisabled)return;setMenuOpen(false);onNavigate(next);};
+  },[menuOpen,headerPanel]);
+  useEffect(()=>{if(navigationDisabled){setMenuOpen(false);setHeaderPanel('none');}},[navigationDisabled]);
+  const openUpdatePanel=async()=>{
+    if(headerPanel==='update'){setHeaderPanel('none');return;}
+    setHeaderPanel('update');
+    if(!onCheckUpdate){setUpdateState({loading:false,info:{current:'0.1.0-wails-preview',note:t.notReady}});return;}
+    setUpdateState({loading:true});
+    try{setUpdateState({loading:false,info:await onCheckUpdate()});}
+    catch{setUpdateState({loading:false,info:{current:'0.1.0-wails-preview',note:'Offline or unavailable.'}});}
+  };
+  const navigate=(next:ShellSection)=>{if(navigationDisabled)return;setMenuOpen(false);setHeaderPanel('none');onNavigate(next);};
   const primary:Item[]=[
     {title:t.profiles,icon:'profile',route:'profiles'},{title:t.groups,icon:'groups',route:'groups'},
     {title:t.proxies,icon:'proxy',route:'proxies'},{title:t.accounts,icon:'accounts',route:'accounts'},{title:t.extensions,icon:'extensions',route:'extensions'},{title:t.kernels,icon:'kernel',route:'kernels'}
@@ -70,16 +87,38 @@ export function WorkbenchShell({section,locale,theme,onNavigate,navigationDisabl
       </div>
     </aside>
     <header className="ob-shell-header" aria-label={t.workspace}>
-      <div className="ob-shell-header-items">
-        <div className="ob-shell-location"><button type="button" className="ob-shell-header-btn" title={t.location} aria-label={t.location} disabled><ShellIcon name="location" size={16}/></button><span>{t.location}</span></div>
+      <div className="ob-shell-header-items" ref={headerTools}>
+        <div className="ob-shell-location ob-shell-pop-anchor">
+          <button type="button" className="ob-shell-header-btn" title={t.location} aria-label={t.location} disabled={navigationDisabled} onClick={()=>setHeaderPanel(p=>p==='location'?'none':'location')}><ShellIcon name="location" size={16}/></button>
+          <span>{t.location}</span>
+          {headerPanel==='location'&&<div className="ob-shell-info-popover" role="dialog" aria-label={t.location}>
+            <strong>{t.location}</strong>
+            <p>{locale==='en'?'OpenBrowser does not ping third-party IP services automatically. Check proxy outbound status manually from Proxies.':locale==='ru'?'OpenBrowser не отправляет фоновые запросы определения IP. Проверьте прокси вручную на странице прокси.':'出于隐私保护，不会自动请求第三方 IP 定位接口；如需检测代理连通性，请前往「代理 IP」页面手动检测。'}</p>
+            <button type="button" className="ob-shell-pop-btn" onClick={()=>navigate('proxies')}>{t.proxies}</button>
+          </div>}
+        </div>
         <span className="ob-shell-divider" aria-hidden="true"/>
-        <button className="ob-shell-header-btn" type="button" disabled title={t.update+' · '+t.notReady} aria-label={t.update}><ShellIcon name="update" size={16}/></button>
-        <button className="ob-shell-header-btn" type="button" disabled title={t.messages+' · '+t.notReady} aria-label={t.messages}><ShellIcon name="messages" size={16}/></button>
+        <div className="ob-shell-pop-anchor">
+          <button className="ob-shell-header-btn" type="button" disabled={navigationDisabled} title={t.update} aria-label={t.update} onClick={()=>void openUpdatePanel()}><ShellIcon name="update" size={16}/></button>
+          {headerPanel==='update'&&<div className="ob-shell-info-popover" role="dialog" aria-label={t.update}>
+            <strong>{t.update}</strong>
+            <p>{updateState.loading?'Checking…':`${updateState.info?.current??''}${updateState.info?.latest&&updateState.info.latest!==updateState.info.current?` → ${updateState.info.latest}`:''}`}</p>
+            {updateState.info?.note&&<p>{updateState.info.note}</p>}
+          </div>}
+        </div>
+        <div className="ob-shell-pop-anchor">
+          <button className="ob-shell-header-btn" type="button" disabled={navigationDisabled} title={t.messages} aria-label={t.messages} onClick={()=>setHeaderPanel(p=>p==='messages'?'none':'messages')}><ShellIcon name="messages" size={16}/>{notifications.length>0&&<span className="ob-shell-notif-dot" aria-hidden="true"/>}</button>
+          {headerPanel==='messages'&&<div className="ob-shell-info-popover" role="dialog" aria-label={t.messages}>
+            <strong>{t.messages}</strong>
+            {notifications.length===0?<p>{locale==='en'?'No new notices.':locale==='ru'?'Новых уведомлений нет.':'暂无新通知。'}</p>:
+              <ul className="ob-shell-notif-list">{notifications.map(n=><li key={n.id} className={'is-'+n.level}>{n.text}</li>)}</ul>}
+          </div>}
+        </div>
         <button className="ob-shell-header-btn" type="button" disabled={navigationDisabled||!onRefresh} title={t.refresh} aria-label={t.refresh} onClick={onRefresh}><ShellIcon name="refresh" size={16}/></button>
         <span className="ob-shell-divider" aria-hidden="true"/>
         <div className="ob-shell-workspace-menu" ref={menu}>
           <button ref={trigger} type="button" className="ob-shell-menu-trigger" aria-label={t.menu} aria-current={(section==='appearance'||section==='migration'||section==='windowtemplates')?'page':undefined} aria-expanded={menuOpen} aria-haspopup="menu" disabled={navigationDisabled}
-            onClick={()=>setMenuOpen(x=>!x)}><span className="ob-shell-avatar" aria-hidden="true">OP</span><span className="ob-shell-account-name">OpenBrowser</span><ShellIcon name="down" size={12}/></button>
+            onClick={()=>{setHeaderPanel('none');setMenuOpen(x=>!x);}}><span className="ob-shell-avatar" aria-hidden="true">OP</span><span className="ob-shell-account-name">OpenBrowser</span><ShellIcon name="down" size={12}/></button>
           {menuOpen&&<div className="ob-shell-menu-popover" role="menu" aria-label={t.workspace} onKeyDown={e=>{
             const choices=Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
             const index=choices.indexOf(e.target as HTMLButtonElement);

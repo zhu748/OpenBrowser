@@ -29,8 +29,8 @@ test('Single add is metadata only, invalid URL blocked, canonical address saved 
  const u=setup(t,{locale:'en',binding:b,onMutationBusyChange:value=>busy.push(value)});
  await until(()=>u.q('.ob-proxy-empty-card'));assert.match(u.q('.ob-proxy-illustration').textContent,/Illustration/);assert.doesNotMatch(u.q('.ob-proxy-illustration').textContent,/\b\d+\.\d+\.\d+\.\d+\b/);
  u.button('Add').click();await until(()=>u.q('#ob-proxy-name'));
- for(const field of ['#ob-proxy-user','#ob-proxy-pass','#ob-proxy-url','#ob-proxy-detect','#ob-proxy-recognition'])assert(u.q(field).disabled);
- assert(u.button('Batch Add').disabled);assert(u.button('Test Proxy').disabled);
+ for(const field of ['#ob-proxy-user','#ob-proxy-pass','#ob-proxy-url','#ob-proxy-detect'])assert(u.q(field).disabled);
+ assert(!u.q('#ob-proxy-recognition').disabled);assert(!u.button('Batch Add').disabled);assert(u.button('Test Proxy').disabled);
  setInput(u.q('#ob-proxy-name'),' Local example ');setInput(u.q('#ob-proxy-host'),'http://user:pw@example.invalid');setInput(u.q('#ob-proxy-port'),'443');
  await delay(10);u.button('Save').click();await until(()=>u.q('[role=alert]'));assert.equal(calls.length,0);
  select(u.q('[aria-label="Protocol"]'),'https');setInput(u.q('#ob-proxy-host'),'[2001:0DB8::1]');u.button('Notes').click();

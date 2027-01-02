@@ -6,6 +6,7 @@ export type AccountBinding={
   ListPreviewAccounts():Promise<unknown>;
   CreatePreviewAccount?(label:string,platform:string,remark:string):Promise<unknown>;
   UpdatePreviewAccount?(id:string,revision:number,label:string,platform:string,remark:string):Promise<unknown>;
+  DeletePreviewAccount?(id:string,revision:number):Promise<unknown>;
 };
 export type AccountOutcome='saved'|'conflict'|'durability'|'uncertain';
 export type MutationReceipt={account:AccountRecord;outcome:Exclude<AccountOutcome,'uncertain'>};

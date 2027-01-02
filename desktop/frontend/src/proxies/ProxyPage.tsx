@@ -34,14 +34,20 @@ function EmptyProxy({t,canAdd,onAdd}:{t:Labels;canAdd:boolean;onAdd:()=>void}){
     </div>
   </div></div>;
 }
+type ColKey='notes'|'related'|'purpose'|'channel'|'source';
 export function ProxyPage({binding,locale,onMutationBusyChange}:ProxyPageProps){
+  const isEn=locale==='en';
   const t=proxyLabels(locale),catalog=useProxyCatalog(binding,onMutationBusyChange);
   const [checking,setChecking]=useState<Record<string,boolean>>({}),[testingAll,setTestingAll]=useState(false),[results,setResults]=useState<Record<string,string>>({});
-  const runCheck=async(row:ProxyRecord)=>{
-    if(!binding?.CheckPreviewProxy)return;
+  const [selected,setSelected]=useState<Record<string,boolean>>({}),[confirmDelete,setConfirmDelete]=useState(false),[deleting,setDeleting]=useState(false);
+  const [colOpen,setColOpen]=useState(false),[toolNotice,setToolNotice]=useState('');
+  const [visibleCols,setVisibleCols]=useState<Record<ColKey,boolean>>({notes:true,related:true,purpose:true,channel:true,source:true});
+  const canDelete=typeof binding?.DeletePreviewProxy==='function';
+  const runCheck=async(row:ProxyRecord):Promise<string>=>{
+    if(!binding?.CheckPreviewProxy)return '';
     setChecking(c=>({...c,[row.id]:true}));setResults(r=>({...r,[row.id]:''}));
-    try{const raw=await binding.CheckPreviewProxy(row.id,CHECK_TARGET);const x=raw as {ok?:boolean;statusCode?:number;latencyMs?:number;error?:string};setResults(r=>({...r,[row.id]:x.ok?t.checkOK(x.statusCode??0,x.latencyMs??0):t.checkFail(x.error??'')}));}
-    catch{setResults(r=>({...r,[row.id]:t.checkFail('')}));}
+    try{const raw=await binding.CheckPreviewProxy(row.id,CHECK_TARGET);const x=raw as {ok?:boolean;statusCode?:number;latencyMs?:number;error?:string};const msg=x.ok?t.checkOK(x.statusCode??0,x.latencyMs??0):t.checkFail(x.error??'');setResults(r=>({...r,[row.id]:msg}));return msg;}
+    catch{const msg=t.checkFail('');setResults(r=>({...r,[row.id]:msg}));return msg;}
     finally{setChecking(c=>({...c,[row.id]:false}));}
   };
   const check=async(row:ProxyRecord)=>{
@@ -50,7 +56,7 @@ export function ProxyPage({binding,locale,onMutationBusyChange}:ProxyPageProps){
   };
   const [editor,setEditor]=useState<{prior?:ProxyRecord}|null>(null),[query,setQuery]=useState(''),[filter,setFilter]=useState<Protocol|''>(''),[filterOpen,setFilterOpen]=useState(false),[size,setSize]=useState(10),[pageRequest,setPage]=useState(1),[jump,setJump]=useState('0');
   const searchInput=useRef<HTMLInputElement>(null);
-  const known=catalog.rows,ready=catalog.phase==='ready',busy=catalog.saving,canAdd=ready&&!busy&&canWrite(binding);
+  const known=catalog.rows,ready=catalog.phase==='ready',busy=catalog.saving||deleting,canAdd=ready&&!busy&&canWrite(binding);
   const filtered=useMemo(()=>known?.filter(row=>(!filter||row.protocol===filter)&&(!query.trim()||[row.name,row.host,formatEndpoint(row),row.remark,row.protocol].some(x=>x.toLowerCase().includes(query.trim().toLowerCase()))))??[],[known,filter,query]);
   const checkAll=async()=>{
     if(!binding?.CheckPreviewProxy||testingAll||!filtered.length)return;
@@ -63,29 +69,81 @@ export function ProxyPage({binding,locale,onMutationBusyChange}:ProxyPageProps){
     }finally{setTestingAll(false);}
   };
   const pages=Math.max(1,Math.ceil(filtered.length/size)),page=Math.min(pageRequest,pages),visible=filtered.slice((page-1)*size,page*size);
+  const selectedRows=useMemo(()=>filtered.filter(r=>selected[r.id]),[filtered,selected]);
+  const allPageSelected=visible.length>0&&visible.every(r=>selected[r.id]);
   useEffect(()=>{if(pageRequest!==page)setPage(page);setJump(known?(filtered.length?String(page):'0'):'—')},[pageRequest,page,known,filtered.length]);
   const openAdd=()=>{if(canAdd)setEditor({});};
   const submit=async(draft:ProxyDraft)=>{if(!editor)return;const result=await catalog.save(draft,editor.prior);if(result)setEditor(null);};
-  if(editor)return <ProxyEditor key={editor.prior?.id??'new'} prior={editor.prior} t={t} saving={busy} onSave={draft=>void submit(draft)} onClose={()=>{if(!busy)setEditor(null)}}/>;
+  const submitBatch=async(drafts:ProxyDraft[])=>{
+    if(!binding?.CreatePreviewProxy||drafts.length===0)return;
+    let ok=0,fail=0;
+    for(const d of drafts){
+      try{await binding.CreatePreviewProxy(d.name,d.protocol,d.host,d.port,d.remark);ok++;}
+      catch{fail++;}
+    }
+    setEditor(null);
+    setToolNotice(isEn?`Batch imported ${ok} proxies (${fail} failed).`:`批量导入完成：成功 ${ok}，失败 ${fail}。`);
+    await catalog.refresh();
+  };
+  const deleteSelected=async()=>{
+    if(!binding?.DeletePreviewProxy||selectedRows.length===0)return;
+    setDeleting(true);setConfirmDelete(false);setToolNotice('');
+    let ok=0,inUse=0,fail=0;
+    for(const row of selectedRows){
+      try{
+        const res=await binding.DeletePreviewProxy(row.id,row.revision) as {deleted?:boolean;inUse?:boolean};
+        if(res?.deleted)ok++;else if(res?.inUse)inUse++;else fail++;
+      }catch(e){
+        const msg=e instanceof Error?e.message:String(e);
+        if(msg.includes('assigned'))inUse++;else fail++;
+      }
+    }
+    setSelected({});
+    setDeleting(false);
+    setToolNotice(isEn?`Deleted ${ok} proxies${inUse?`, ${inUse} in use`:''}${fail?`, ${fail} failed`:''}.`:`已删除 ${ok} 个代理${inUse?`，${inUse} 个被窗口引用`:''}${fail?`，${fail} 个失败`:''}。`);
+    await catalog.refresh();
+  };
+  if(editor)return <ProxyEditor key={editor.prior?.id??'new'} prior={editor.prior} t={t} locale={locale} saving={busy} onSave={draft=>void submit(draft)} onBatchSave={!editor.prior&&binding?.CreatePreviewProxy?drafts=>void submitBatch(drafts):undefined} onDetect={editor.prior&&binding?.CheckPreviewProxy?()=>runCheck(editor.prior!):undefined} onClose={()=>{if(!busy)setEditor(null)}}/>;
   return <section className="ob-proxy-page" aria-label={t.title} onKeyDown={e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='f'){e.preventDefault();searchInput.current?.focus();}}}>
     <h1 className="ob-proxy-sr-only">{t.title}</h1>
     <div className="ob-proxy-toolbar">
       <div className="ob-proxy-toolbar-left"><span className="ob-proxy-dot" aria-hidden="true"/><button className="ob-proxy-btn ob-proxy-add" type="button" disabled={!canAdd} onClick={openAdd}><Icon name="add"/>{t.add}</button><span className="ob-proxy-divider"/>
       <button className="ob-proxy-btn ob-proxy-filter-btn" aria-expanded={filterOpen} disabled={!known} onClick={()=>setFilterOpen(x=>!x)}><Icon name="filter"/>{t.filter}</button>
-      {filterOpen&&<select aria-label={t.filter} value={filter} onChange={e=>{setFilter(e.target.value as Protocol|'');setPage(1)}}><option value="">{t.all}</option>{protocols.map(p=><option key={p} value={p}>{p.toUpperCase()}</option>)}</select>}</div>
+      {filterOpen&&<select aria-label={t.filter} value={filter} onChange={e=>{setFilter(e.target.value as Protocol|'');setPage(1)}}><option value="">{t.all}</option>{protocols.map(p=><option key={p} value={p}>{p.toUpperCase()}</option>)}</select>}
+      {canDelete&&selectedRows.length>0&&<button className="ob-proxy-btn" type="button" disabled={busy} onClick={()=>setConfirmDelete(true)}>{isEn?`Delete (${selectedRows.length})`:`删除 (${selectedRows.length})`}</button>}</div>
       <div className="ob-proxy-toolbar-right"><label className="ob-proxy-search"><Icon name="search"/><input ref={searchInput} aria-label={t.search} value={query} placeholder={t.search+' Ctrl + F'} disabled={!known} onChange={e=>{setQuery(e.target.value);setPage(1)}}/></label><span className="ob-proxy-divider"/>
        <button className="ob-proxy-btn" type="button" disabled={typeof binding?.CheckPreviewProxy!=='function'||!ready||busy||testingAll||filtered.length===0} title={typeof binding?.CheckPreviewProxy==='function'?t.checkHelp:t.unavailable} onClick={()=>void checkAll()}><Icon name="test"/>{testingAll?t.checking:t.testAll}</button><span className="ob-proxy-divider"/>
-       <button className="ob-proxy-btn ob-proxy-icon-btn" aria-label={t.columns} title={t.unavailable} disabled><Icon name="columns"/></button><span className="ob-proxy-divider"/>
+       <span style={{position:'relative',display:'inline-flex'}}>
+         <button className="ob-proxy-btn ob-proxy-icon-btn" type="button" aria-label={t.columns} title={t.columns} aria-expanded={colOpen} onClick={()=>setColOpen(v=>!v)}><Icon name="columns"/></button>
+         {colOpen&&<div role="menu" style={{position:'absolute',right:0,top:'calc(100% + 4px)',zIndex:20,minWidth:150,background:'var(--px-card)',color:'var(--px-fg)',border:'1px solid var(--px-border)',borderRadius:8,padding:6,boxShadow:'0 8px 24px rgba(15,23,42,.22)',display:'grid',gap:4}}>
+           {(['notes','related','purpose','channel','source'] as ColKey[]).map(k=><label key={k} style={{display:'flex',alignItems:'center',gap:6,fontSize:12,padding:'2px 4px',cursor:'pointer'}}><input type="checkbox" checked={visibleCols[k]} onChange={()=>setVisibleCols(prev=>({...prev,[k]:!prev[k]}))}/>{t[k]}</label>)}
+         </div>}
+       </span><span className="ob-proxy-divider"/>
        <button className="ob-proxy-btn ob-proxy-icon-btn" aria-label={t.refresh} title={t.refresh} disabled={catalog.phase==='loading'||catalog.phase==='unavailable'||busy} onClick={()=>void catalog.refresh()}><Icon name="refresh"/></button>
       </div>
     </div>
+    {confirmDelete&&<div className="ob-proxy-alert" role="alert" style={{display:'flex',alignItems:'center',gap:10}}><span>{isEn?`Delete ${selectedRows.length} selected proxies?`:`确认删除所选 ${selectedRows.length} 个代理？`}</span><button type="button" className="ob-proxy-btn" disabled={busy} onClick={()=>void deleteSelected()}>{isEn?'Confirm':'确认删除'}</button><button type="button" className="ob-proxy-btn" disabled={busy} onClick={()=>setConfirmDelete(false)}>{isEn?'Cancel':'取消'}</button></div>}
+    {toolNotice&&<p className="ob-proxy-notice" role="status">{toolNotice}</p>}
     {catalog.outcome&&<p className={catalog.outcome==='saved'?'ob-proxy-notice':'ob-proxy-alert'} role={catalog.outcome==='saved'?'status':'alert'}>{t[catalog.outcome]}</p>}
     {catalog.phase==='error'&&<p className="ob-proxy-alert" role="alert">{known?t.readStale:t.readError}</p>}
     <div className="ob-proxy-table-scroll" aria-busy={catalog.phase==='loading'}>
-      <table className="ob-proxy-table" aria-label={t.title}><thead><tr><th scope="col"><input aria-label={t.unavailable} type="checkbox" disabled/></th>{[t.outbound,t.info,t.notes,t.related,t.purpose,t.channel,t.source,t.actions].map((x,i)=><th scope="col" key={x}>{i===0||i===6?<span className="ob-proxy-th-inner">{x}<SortGlyph/></span>:i===2?<span className="ob-proxy-th-inner">{x}<EyeGlyph/></span>:x}</th>)}</tr></thead>
+      <table className="ob-proxy-table" aria-label={t.title}><thead><tr><th scope="col"><input aria-label={isEn?'Select all':'全选'} type="checkbox" disabled={!canDelete||visible.length===0} checked={allPageSelected} onChange={e=>{const checked=e.target.checked;setSelected(prev=>{const next={...prev};for(const r of visible)next[r.id]=checked;return next;});}}/></th>
+        <th scope="col"><span className="ob-proxy-th-inner">{t.outbound}<SortGlyph/></span></th>
+        <th scope="col">{t.info}</th>
+        {visibleCols.notes&&<th scope="col"><span className="ob-proxy-th-inner">{t.notes}<EyeGlyph/></span></th>}
+        {visibleCols.related&&<th scope="col">{t.related}</th>}
+        {visibleCols.purpose&&<th scope="col">{t.purpose}</th>}
+        {visibleCols.channel&&<th scope="col"><span className="ob-proxy-th-inner">{t.channel}<SortGlyph/></span></th>}
+        {visibleCols.source&&<th scope="col">{t.source}</th>}
+        <th scope="col">{t.actions}</th>
+      </tr></thead>
       <tbody>{visible.map(row=><tr key={row.id}>
-        <td><input type="checkbox" aria-label={t.unavailable} disabled/></td><td>{t.notObserved}</td><th scope="row"><span className="ob-proxy-name">{row.name}</span><small className="ob-proxy-address">{row.protocol.toUpperCase()} · {formatEndpoint(row)}</small><small>{row.authenticated?t.authenticated:t.unauthenticated}</small></th>
-        <td className="ob-proxy-remark">{row.remark||t.notObserved}</td><td>{t.notObserved}</td><td>{t.notObserved}</td><td>{t.notObserved}</td><td>{t.local}</td>
+        <td><input type="checkbox" aria-label={row.name} disabled={!canDelete} checked={!!selected[row.id]} onChange={e=>setSelected(prev=>({...prev,[row.id]:e.target.checked}))}/></td><td>{t.notObserved}</td><th scope="row"><span className="ob-proxy-name">{row.name}</span><small className="ob-proxy-address">{row.protocol.toUpperCase()} · {formatEndpoint(row)}</small><small>{row.authenticated?t.authenticated:t.unauthenticated}</small></th>
+        {visibleCols.notes&&<td className="ob-proxy-remark">{row.remark||t.notObserved}</td>}
+        {visibleCols.related&&<td>{t.notObserved}</td>}
+        {visibleCols.purpose&&<td>{t.notObserved}</td>}
+        {visibleCols.channel&&<td>{t.notObserved}</td>}
+        {visibleCols.source&&<td>{t.local}</td>}
         <td>{typeof binding?.CheckPreviewProxy==='function'&&<button className="ob-proxy-btn" disabled={!ready||busy||!!checking[row.id]} title={t.checkHelp} onClick={()=>void check(row)}>{checking[row.id]?t.checking:t.test}</button>}{results[row.id]&&<small className="ob-proxy-address" role="status">{results[row.id]}</small>}
           <button className="ob-proxy-btn" disabled={!ready||busy||!canWrite(binding,row)} onClick={()=>setEditor({prior:row})}>{t.edit}</button></td>
       </tr>)}</tbody></table>

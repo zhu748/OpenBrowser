@@ -19,13 +19,14 @@ import (
 // returned separately so ordinary server diagnostics cannot print it.
 type Server struct {
 	address string
+	api     *apiHandler
 	cancel  context.CancelFunc
 	done    chan struct{}
 }
 
 // Start is the only operation that opens a socket. Its caller must obtain
 // explicit opt-in, deliver the token privately and never log it. Nothing is
-// persisted. To revoke all clients and rotate the token, close and start again.
+// persisted. To revoke all clients and rotate the token, call RotateToken or Close.
 // Start serves the read-only metadata API.
 func Start(parent context.Context, source Source) (*Server, string, error) {
 	return StartWithController(parent, source, nil)
@@ -55,8 +56,9 @@ func StartWithController(parent context.Context, source Source, controller Contr
 		return nil, "", err
 	}
 	ctx, cancel := context.WithCancel(parent)
-	s := &Server{address: listener.Addr().String(), cancel: cancel, done: make(chan struct{})}
-	api := &apiHandler{source: source, controller: controller, authority: s.address, digest: sha256.Sum256([]byte(token)), active: make(chan struct{}, 8)}
+	api := &apiHandler{source: source, controller: controller, authority: listener.Addr().String(), active: make(chan struct{}, 8)}
+	api.setTokenDigest(sha256.Sum256([]byte(token)))
+	s := &Server{address: listener.Addr().String(), api: api, cancel: cancel, done: make(chan struct{})}
 	h := &http.Server{
 		Handler: api.handler(3 * time.Second), BaseContext: func(net.Listener) context.Context { return ctx },
 		ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 4 * time.Second,
@@ -80,6 +82,18 @@ func StartWithController(parent context.Context, source Source, controller Contr
 		close(s.done)
 	}()
 	return s, token, nil
+}
+
+// RotateToken immediately revokes the prior bearer token and returns a new one
+// without restarting the loopback listener.
+func (s *Server) RotateToken() (string, error) {
+	var secret [32]byte
+	if _, err := rand.Read(secret[:]); err != nil {
+		return "", errors.New("local API token unavailable")
+	}
+	token := base64.RawURLEncoding.EncodeToString(secret[:])
+	s.api.setTokenDigest(sha256.Sum256([]byte(token)))
+	return token, nil
 }
 
 // Address returns host:port, without a token or URL.

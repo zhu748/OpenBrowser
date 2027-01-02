@@ -24,10 +24,16 @@ OPTIONAL_PAGES = {
     "windowtemplates": ("/templates", ("窗口模板",), "暂无模板"),
     # Read-only loopback preview intentionally has different semantics than legacy /api-keys.
     "localapi": (None, ("API & AI MCP",), "已关闭"),
+    "sync": (None, ("窗口同步",), "开始同步"),
+    "agent": (None, ("AI Agent",), "AI"),
+    "templates": (None, ("模板商城",), "模板商城"),
+    "tasks": (None, ("任务管理",), "任务管理"),
+    "myTemplates": (None, ("我的模板",), "我的模板"),
+    "skills": (None, ("Skill 管理",), "Skill"),
 }
 
 
-def capture_pages(include_proxies=False, include_extension_migration=False, include_catalogs=False, include_local_api=False):
+def capture_pages(include_proxies=False, include_extension_migration=False, include_catalogs=False, include_local_api=False, include_automation=False):
     pages = dict(PAGES)
     if include_proxies:
         pages["proxies"] = OPTIONAL_PAGES["proxies"]
@@ -37,6 +43,8 @@ def capture_pages(include_proxies=False, include_extension_migration=False, incl
         pages.update((name, OPTIONAL_PAGES[name]) for name in ("accounts", "windowtemplates"))
     if include_local_api:
         pages["localapi"] = OPTIONAL_PAGES["localapi"]
+    if include_automation:
+        pages.update((name, OPTIONAL_PAGES[name]) for name in ("sync", "agent", "templates", "tasks", "myTemplates", "skills"))
     return pages
 
 

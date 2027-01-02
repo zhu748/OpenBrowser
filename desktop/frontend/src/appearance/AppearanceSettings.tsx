@@ -2,8 +2,9 @@ import {useEffect,useState,type FormEvent} from 'react';
 import {isLocale,isTheme,locales,themes,type LocalePreference,type ThemePreference} from './model';
 import {appearanceLabels} from './labels';
 import type {AppearanceController} from './useAppearance';
-export function AppearanceSettings({controller}:{controller:AppearanceController}){
+export function AppearanceSettings({controller,onNavigate}:{controller:AppearanceController;onNavigate?:(section:'kernels'|'localapi'|'migration')=>void}){
   const t=appearanceLabels(controller.locale);
+  const isEn=controller.locale==='en';
   const p=controller.preferences;
   const [theme,setTheme]=useState<ThemePreference|undefined>(p?.theme),[locale,setLocale]=useState<LocalePreference|undefined>(p?.locale);
   useEffect(()=>{setTheme(p?.theme);setLocale(p?.locale);},[p]);
@@ -28,5 +29,14 @@ export function AppearanceSettings({controller}:{controller:AppearanceController
       </select>
       <div className="ob-ap-actions"><button className="ob-ap-btn ob-ap-primary" disabled={!changed} type="submit">{controller.phase==='saving'?t.saving:t.save}</button></div>
     </form>
+    {onNavigate&&<div className="ob-ap-card" style={{marginTop:16}}>
+      <h2 style={{margin:'0 0 8px',fontSize:14}}>{isEn?'System & Data Shortcuts':'系统与数据快捷入口'}</h2>
+      <p className="ob-ap-description" style={{margin:'0 0 10px'}}>{isEn?'Manage verified browser kernels, loopback Local API / MCP access, and legacy SQLite migration from their dedicated pages.':'前往对应页面管理已校验内核、本机回环 API / MCP 以及旧版 SQLite 数据迁移。'}</p>
+      <div style={{display:'flex',gap:8,flexWrap:'wrap'}}>
+        <button type="button" className="ob-ap-btn" onClick={()=>onNavigate('kernels')}>{isEn?'Kernel Management':'内核管理'}</button>
+        <button type="button" className="ob-ap-btn" onClick={()=>onNavigate('localapi')}>{isEn?'Local API & MCP':'API 与 MCP'}</button>
+        <button type="button" className="ob-ap-btn" onClick={()=>onNavigate('migration')}>{isEn?'Data Migration':'数据迁移'}</button>
+      </div>
+    </div>}
   </section>;
 }

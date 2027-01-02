@@ -34,6 +34,8 @@ export function CancelPreviewMigrationGroupStage(arg1:string):Promise<void>;
 
 export function CancelPreviewMigrationProfile(arg1:string):Promise<void>;
 
+export function CheckClientUpdate():Promise<main.ClientUpdateInfo>;
+
 export function CheckKernelUpdates():Promise<Array<main.KernelUpdate>>;
 
 export function CheckPreviewMetadataSQLite():Promise<main.PreviewMetadataSQLiteCheck>;
@@ -41,6 +43,8 @@ export function CheckPreviewMetadataSQLite():Promise<main.PreviewMetadataSQLiteC
 export function CheckPreviewProxy(arg1:string,arg2:string):Promise<main.ProxyCheckResult>;
 
 export function ClearPreviewKernelCache():Promise<main.KernelCacheClearReceipt>;
+
+export function ClearPreviewProfileCache(arg1:string,arg2:number):Promise<main.CacheClearResult>;
 
 export function ClosePreviewProfileTab(arg1:string,arg2:string):Promise<void>;
 
@@ -72,6 +76,10 @@ export function DeleteAutomationTemplate(arg1:string):Promise<void>;
 
 export function DeleteEmptyPreviewGroup(arg1:string,arg2:number):Promise<main.EmptyGroupDeletion>;
 
+export function DeletePreviewAccount(arg1:string,arg2:number):Promise<main.AccountDeletion>;
+
+export function DeletePreviewProxy(arg1:string,arg2:number):Promise<main.ProxyDeletion>;
+
 export function DeletePreviewTemplate(arg1:string,arg2:number,arg3:string,arg4:boolean):Promise<main.TemplateDeletion>;
 
 export function DeleteTransferJob(arg1:string):Promise<void>;
@@ -91,6 +99,8 @@ export function ExportAutomationTemplateJSON(arg1:string):Promise<string>;
 export function ExportPreviewProfileConfig(arg1:string):Promise<string>;
 
 export function ExportPreviewProfileCookies(arg1:string):Promise<Array<main.PreviewCookie>>;
+
+export function ExportPreviewTemplateJSON(arg1:string):Promise<string>;
 
 export function ExportProfileTransfer(arg1:string,arg2:string,arg3:boolean):Promise<transfer.Job>;
 
@@ -125,6 +135,8 @@ export function ImportAutomationTemplateJSON(arg1:string):Promise<automation.Tem
 export function ImportPreviewProfileConfig(arg1:string,arg2:string,arg3:string,arg4:string):Promise<main.ProfileConfigImportResult>;
 
 export function ImportPreviewProfileCookies(arg1:string,arg2:Array<main.PreviewCookie>):Promise<void>;
+
+export function ImportPreviewTemplateJSON(arg1:string):Promise<main.TemplateMutation>;
 
 export function ImportTransferPackage(arg1:string,arg2:string,arg3:string,arg4:string):Promise<main.TransferImportResult>;
 
@@ -186,11 +198,15 @@ export function PurgeArchivedPreviewProfile(arg1:string,arg2:number,arg3:string)
 
 export function RandomizePreviewProfileFingerprint(arg1:string,arg2:number):Promise<main.FingerprintMutation>;
 
+export function RemovePreviewExtension(arg1:string):Promise<void>;
+
 export function RemovePreviewKernel(arg1:string,arg2:string):Promise<main.KernelRemovalReceipt>;
 
 export function RenamePreviewGroup(arg1:string,arg2:number,arg3:string):Promise<main.GroupMutation>;
 
 export function RenamePreviewProfile(arg1:string,arg2:number,arg3:string,arg4:string):Promise<main.ProfileMutation>;
+
+export function ResetPreviewLocalAPIToken():Promise<main.LocalAPIEnabled>;
 
 export function RestoreArchivedPreviewProfile(arg1:string,arg2:number):Promise<main.ProfileMutation>;
 
@@ -207,6 +223,8 @@ export function SaveAutomationTask(arg1:automation.Task):Promise<automation.Task
 export function SaveAutomationTemplate(arg1:automation.Template):Promise<automation.Template>;
 
 export function SaveWindowSyncPrefs(arg1:windowsync.Prefs):Promise<windowsync.Prefs>;
+
+export function SelectLocalKernelExecutable():Promise<main.LocalKernelCheck>;
 
 export function SelectPreviewExtension(arg1:string):Promise<main.ExtensionSelection>;
 
@@ -254,7 +272,11 @@ export function UpdatePreviewTemplate(arg1:string,arg2:number,arg3:string,arg4:s
 
 export function UploadTransferPackage(arg1:string,arg2:string):Promise<string>;
 
+export function VerifyPreviewExtension(arg1:string):Promise<main.ExtensionView>;
+
 export function VerifyPreviewProfileBackup(arg1:string,arg2:string):Promise<main.PreviewBackup>;
+
+export function WindowSyncApplyLayout(arg1:Array<string>,arg2:string):Promise<windowsync.ActionReport>;
 
 export function WindowSyncCloseExtraTabs(arg1:Array<string>):Promise<windowsync.ActionReport>;
 

@@ -185,6 +185,49 @@ func (a *App) CancelPreviewExtensionImport(token string) error {
 	defer a.endExtensionOperation()
 	return extensionBoundaryError(s.CancelImport(c))
 }
+
+// VerifyPreviewExtension re-checks a committed extension's record and manifest.
+func (a *App) VerifyPreviewExtension(id string) (ExtensionView, error) {
+	s, err := a.extensionStore()
+	if err != nil {
+		return ExtensionView{}, extensionBoundaryError(err)
+	}
+	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Second)
+	defer cancel()
+	r, err := s.Verify(ctx, id)
+	if err != nil {
+		return ExtensionView{}, extensionBoundaryError(err)
+	}
+	return extensionView(r), nil
+}
+
+// RemovePreviewExtension deletes an unassigned extension package from the local store.
+func (a *App) RemovePreviewExtension(id string) error {
+	if err := a.ctx.Err(); err != nil {
+		return extensionBoundaryError(err)
+	}
+	if ps, err := a.profileStore(); err == nil {
+		if rows, err := ps.ListProfiles(); err == nil {
+			for _, p := range rows {
+				if p.ExtensionIDs == nil {
+					continue
+				}
+				for _, eid := range p.ExtensionIDs.IDs {
+					if eid == id {
+						return errors.New("extension is assigned to an active profile")
+					}
+				}
+			}
+		}
+	}
+	s, err := a.extensionStore()
+	if err != nil {
+		return extensionBoundaryError(err)
+	}
+	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Second)
+	defer cancel()
+	return extensionBoundaryError(s.Remove(ctx, id))
+}
 func (a *App) closeExtensions() {
 	s := a.extensions
 	s.mu.Lock()

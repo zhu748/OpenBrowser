@@ -5,8 +5,10 @@ import (
 	"errors"
 	"sync"
 
+	"github.com/zhu748/OpenBrowser/desktop/internal/automation"
 	"github.com/zhu748/OpenBrowser/desktop/internal/localapi"
 	"github.com/zhu748/OpenBrowser/desktop/internal/processes"
+	"github.com/zhu748/OpenBrowser/desktop/internal/windowsync"
 )
 
 type localAPIState struct {
@@ -67,6 +69,29 @@ func (a *App) EnablePreviewLocalAPI() (LocalAPIEnabled, error) {
 	state.server = server
 	return LocalAPIEnabled{LocalAPIStatus{true, server.Address(), false}, token}, nil
 }
+
+// ResetPreviewLocalAPIToken rotates the active listener's bearer token
+// atomically, revoking prior tokens immediately.
+func (a *App) ResetPreviewLocalAPIToken() (LocalAPIEnabled, error) {
+	state := a.localAPI
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if state.server == nil {
+		return LocalAPIEnabled{}, errors.New("local API is not enabled")
+	}
+	select {
+	case <-state.server.Done():
+		state.server = nil
+		return LocalAPIEnabled{}, errors.New("local API is not enabled")
+	default:
+	}
+	token, err := state.server.RotateToken()
+	if err != nil {
+		return LocalAPIEnabled{}, err
+	}
+	return LocalAPIEnabled{LocalAPIStatus{true, state.server.Address(), false}, token}, nil
+}
+
 func (a *App) GetPreviewLocalAPIStatus() LocalAPIStatus {
 	state := a.localAPI
 	state.mu.Lock()
@@ -161,4 +186,40 @@ func (c *localAPIController) ImportCookies(ctx context.Context, id string, cooki
 		return err
 	}
 	return s.ImportCookies(ctx, id, cookies)
+}
+
+func (c *localAPIController) NavigateTab(ctx context.Context, id, target, url string) (processes.Tab, error) {
+	drv, err := c.a.automationBrowserDriver()
+	if err != nil {
+		return processes.Tab{}, err
+	}
+	return drv.NavigateTab(ctx, id, target, url)
+}
+
+func (c *localAPIController) ReloadTab(ctx context.Context, id, target string) error {
+	drv, err := c.a.automationBrowserDriver()
+	if err != nil {
+		return err
+	}
+	return drv.ReloadTab(ctx, id, target)
+}
+
+func (c *localAPIController) EvalRead(ctx context.Context, id, target, expression string) (string, error) {
+	drv, err := c.a.automationBrowserDriver()
+	if err != nil {
+		return "", err
+	}
+	return drv.EvalRead(ctx, id, target, expression)
+}
+
+func (c *localAPIController) ListAutomationTasks(_ context.Context) ([]automation.Task, error) {
+	return c.a.ListAutomationTasks()
+}
+
+func (c *localAPIController) RunAutomationTask(_ context.Context, taskID string) ([]automation.Run, error) {
+	return c.a.RunAutomationTask(taskID)
+}
+
+func (c *localAPIController) WindowSyncStatus(_ context.Context) (windowsync.Status, error) {
+	return c.a.GetWindowSyncStatus()
 }

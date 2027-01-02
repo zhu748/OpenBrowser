@@ -16,8 +16,13 @@ export function LocalAPISettings({controller,locale}:{controller:LocalAPIControl
   const routes:[string,string][]=[
     ['GET /preview/v1/status',t.routeStatus],['GET /preview/v1/profiles',t.routeProfiles],
     ['GET /preview/v1/groups',t.routeGroups],['GET /preview/v1/processes',t.routeProcesses],
-    ['POST/GET/PUT /preview/v1/profiles/{id}/…',t.routeActions]
+    ['POST/GET/PUT /preview/v1/profiles/{id}/…',t.routeActions],
+    ['GET /preview/v1/automation/tasks · POST …/run',t.routeAutomation],
+    ['GET /preview/v1/sync/status · POST /mcp',t.routeMCP]
   ];
+  const mcpSnippet=enabled&&status?.address
+    ? `{\n  "mcpServers": {\n    "openbrowser": {\n      "enabled": true,\n      "url": "http://${status.address}/mcp",\n      "headers": {\n        "Authorization": "Bearer <token>"\n      }\n    }\n  }\n}`
+    : `{\n  "mcpServers": {\n    "openbrowser": {\n      "enabled": false,\n      "url": "http://127.0.0.1:<port>/mcp"\n    }\n  }\n}`;
   return <section className="ob-localapi" aria-labelledby="ob-localapi-title">
     <header className="ob-la-header"><h1 id="ob-localapi-title">{t.pageTitle}</h1>
       <button type="button" className="ob-la-btn" disabled={!canRefresh} onClick={()=>void controller.refresh()}>{t.refresh}</button>
@@ -43,7 +48,7 @@ export function LocalAPISettings({controller,locale}:{controller:LocalAPIControl
           <div className="ob-la-row">
             <div className="ob-la-row-top">
               <span className="ob-la-row-label">{t.keyLabel}</span>
-              <button type="button" className="ob-la-btn" disabled title={t.limits}><ResetIcon/>{t.resetKey}</button>
+              <button type="button" className="ob-la-btn" disabled={!controller.canReset} title={controller.canReset?t.resetKey:t.limits} onClick={()=>void controller.resetToken()}><ResetIcon/>{t.resetKey}</button>
             </div>
             <div className="ob-la-keybox">
               {enabled&&controller.token?<>
@@ -103,7 +108,7 @@ export function LocalAPISettings({controller,locale}:{controller:LocalAPIControl
         <div className="ob-la-mcp-block">
           <div><h3>{t.mcpEnvTitle}</h3><p className="ob-la-description">{t.mcpEnvDesc}</p></div>
           <div><h3>{t.mcpInstallTitle}</h3><p className="ob-la-description">{t.mcpInstallDesc}</p></div>
-          <pre className="ob-la-mcp-json"><code>{`{\n  "mcpServers": {\n    "openbrowser": {\n      "enabled": false\n    }\n  }\n}`}</code></pre>
+          <pre className="ob-la-mcp-json"><code>{mcpSnippet}</code></pre>
         </div>
       </div>
     </div>

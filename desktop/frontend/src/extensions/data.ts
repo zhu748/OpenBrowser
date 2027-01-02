@@ -19,8 +19,10 @@ export type ExtensionBinding={
   SelectPreviewExtension?:(kind:SelectionKind)=>Promise<unknown>;
   CommitPreviewExtensionImport?:(token:string)=>Promise<unknown>;
   CancelPreviewExtensionImport?:(token:string)=>Promise<void>;
+  VerifyPreviewExtension?:(id:string)=>Promise<unknown>;
+  RemovePreviewExtension?:(id:string)=>Promise<void>;
 };
-export type ImportBinding=Required<ExtensionBinding>;
+export type ImportBinding=Required<Pick<ExtensionBinding,'ListPreviewExtensions'|'SelectPreviewExtension'|'CommitPreviewExtensionImport'|'CancelPreviewExtensionImport'>>;
 export function supportsImport(binding?:ExtensionBinding):binding is ImportBinding{
   return typeof binding?.ListPreviewExtensions==='function'&&typeof binding.SelectPreviewExtension==='function'&&
     typeof binding.CommitPreviewExtensionImport==='function'&&typeof binding.CancelPreviewExtensionImport==='function';

@@ -101,3 +101,12 @@
 @media(max-width:840px){.ob-shell-header-items{gap:8px}.ob-shell-location span{max-width:115px}.ob-shell-content{margin-right:10px;margin-bottom:10px}}
 @media(max-width:620px){.ob-shell{grid-template-columns:170px minmax(0,1fr)}.ob-shell-collapsed{grid-template-columns:60px minmax(0,1fr)}.ob-shell-sidebar{padding-inline:10px}.ob-shell-location span,.ob-shell-account-name{display:none}.ob-shell-header{padding-right:8px}.ob-shell-preview-badge{display:none}}
 @media(prefers-reduced-motion:reduce){.ob-shell-collapse{transition:none}}
+.ob-shell-pop-anchor{position:relative;display:inline-flex;align-items:center}
+.ob-shell-info-popover{position:absolute;top:calc(100% + 6px);right:0;width:280px;max-width:80vw;background:var(--sh-page);border:1px solid var(--sh-line);box-shadow:0 8px 22px #0002;border-radius:8px;padding:12px 14px;z-index:20;display:grid;gap:8px;font-size:12.5px;color:var(--sh-fg)}
+.ob-shell-info-popover p{margin:0;color:var(--sh-muted);line-height:1.5}
+.ob-shell-pop-btn{justify-self:start;padding:4px 10px;border:1px solid var(--sh-border);border-radius:6px;background:var(--sh-card);color:var(--sh-fg);font:inherit;font-size:12px;cursor:pointer}
+.ob-shell-pop-btn:hover{background:var(--sh-hover)}
+.ob-shell-notif-dot{position:absolute;top:4px;right:4px;width:7px;height:7px;border-radius:50%;background:#e5484d}
+.ob-shell-notif-list{margin:0;padding-left:16px;display:grid;gap:4px;font-size:12px;max-height:180px;overflow:auto}
+.ob-shell-notif-list li.is-error{color:#d9383f}
+.ob-shell-notif-list li.is-warning{color:#c97a00}

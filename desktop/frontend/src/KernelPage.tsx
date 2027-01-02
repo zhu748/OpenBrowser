@@ -25,6 +25,16 @@ export function KernelPage({binding,t,pageVisible=true}:{binding?:KernelBinding;
   const busy = m.state==='loading';
   const noHost = typeof binding?.ListKernelVersions !== 'function';
   const [maintenance,setMaintenance]=useState<{removing?:string;updating?:boolean;note?:string}>({});
+  const [localCheck,setLocalCheck]=useState<{fileName?:string;family?:string;format?:string;sizeBytes?:number;sha256?:string;note?:string;error?:string;checking?:boolean}|null>(null);
+  const chooseLocalKernel=async()=>{
+    if(!binding?.SelectLocalKernelExecutable||localCheck?.checking)return;
+    setLocalCheck({checking:true});
+    try{
+      const r=await binding.SelectLocalKernelExecutable() as {cancelled?:boolean;fileName?:string;family?:string;format?:string;sizeBytes?:number;sha256?:string;note?:string};
+      if(r?.cancelled){setLocalCheck(null);return;}
+      setLocalCheck(r);
+    }catch(e){setLocalCheck({error:e instanceof Error?e.message:String(e)});}
+  };
   const checkUpdates=async()=>{
     if(!binding?.CheckKernelUpdates||maintenance.updating)return;
     setMaintenance({updating:true});
@@ -110,7 +120,7 @@ export function KernelPage({binding,t,pageVisible=true}:{binding?:KernelBinding;
       {inventory.failed&&<p className="km-inline-alert" role="alert">{all?k.inventoryStale:k.inventoryError}</p>}
       {emptyInventory&&<div className="km-empty-state km-inventory-empty">
         <InventoryIcon/><p className="km-empty-title">{k.inventoryEmptyPrompt}</p>
-        <div className="km-empty-actions"><button className="km-btn km-btn-primary km-btn-sm" onClick={focusDownload}>{t.downloadNow}</button><button className="km-btn km-btn-secondary km-btn-sm" {...disabled}>{k.chooseLocal}</button></div>
+        <div className="km-empty-actions"><button className="km-btn km-btn-primary km-btn-sm" onClick={focusDownload}>{t.downloadNow}</button><button className="km-btn km-btn-secondary km-btn-sm" disabled={typeof binding?.SelectLocalKernelExecutable!=='function'||!!localCheck?.checking} title={typeof binding?.SelectLocalKernelExecutable==='function'?k.chooseLocal:k.unavailableActions} onClick={()=>void chooseLocalKernel()}>{k.chooseLocal}</button></div>
       </div>}
       {!emptyInventory&&visible?.length===0&&!!freshInventory&&<p className="km-empty-state km-empty-compact">{k.inventoryEmpty}</p>}
       {!!visible?.length&&<ul className="km-list">{visible.map(row=><li className="km-row" key={rowKey(row)}><div className="km-row-main"><div className="km-row-info"><div className="km-row-headline"><strong className="km-row-name">{row.kernel?label(row.kernel):k.unknown} {row.tag||'—'}</strong><span className={'km-tag '+(row.state==='verified'?'km-tag-success':'km-tag-neutral')}>{k[row.state]}</span>{row.state==='verified'&&row.kernel&&row.sha256&&typeof binding?.RemovePreviewKernel==='function'&&<button type="button" className="km-btn km-btn-secondary km-btn-sm" disabled={occupied||maintenance.removing===rowKey(row)} title={k.removeTitle} onClick={()=>void removeKernel(row)}>{maintenance.removing===rowKey(row)?k.removeBusy:k.remove}</button>}</div>{row.payloadBytes!==undefined&&<div className="km-row-path">{updateText.size}: {(row.payloadBytes/1048576).toFixed(1)} MiB</div>}{row.sha256&&<div className="km-row-path">SHA-256: {row.sha256.slice(0,12)}…</div>}</div></div></li>)}</ul>}
@@ -135,7 +145,7 @@ export function KernelPage({binding,t,pageVisible=true}:{binding?:KernelBinding;
         </div>}
         {noHost&&<p className="km-inline-alert" role="status">{t.host}</p>}{m.state==='error'&&<p className="km-inline-alert" role="alert">{t.failed}: {m.error}</p>}
       </div></section>
-      <section className="km-card" aria-labelledby="local-title"><div className="km-card-header km-card-header-stack"><h2 id="local-title">{t.local}</h2><p className="km-card-desc">{t.localDesc}</p></div><div className="km-form-body"><div className="km-field"><label className="km-field-label" htmlFor="km-custom-path">{t.path}</label><input id="km-custom-path" className="km-input" placeholder={t.placeholder} {...disabled}/></div><div className="km-local-actions"><button className="km-btn km-btn-secondary" {...disabled}>{t.choose}</button><button className="km-btn km-btn-primary" {...disabled}>{t.use}</button></div></div></section>
+      <section className="km-card" aria-labelledby="local-title"><div className="km-card-header km-card-header-stack"><h2 id="local-title">{t.local}</h2><p className="km-card-desc">{t.localDesc}</p></div><div className="km-form-body"><div className="km-field"><label className="km-field-label" htmlFor="km-custom-path">{t.path}</label><input id="km-custom-path" className="km-input" placeholder={t.placeholder} value={localCheck?.fileName??''} readOnly {...(typeof binding?.SelectLocalKernelExecutable!=='function'?disabled:{})}/></div><div className="km-local-actions"><button className="km-btn km-btn-secondary" disabled={typeof binding?.SelectLocalKernelExecutable!=='function'||!!localCheck?.checking} title={typeof binding?.SelectLocalKernelExecutable==='function'?t.choose:k.unavailableActions} onClick={()=>void chooseLocalKernel()}>{t.choose}</button><button className="km-btn km-btn-primary" {...disabled}>{t.use}</button></div>{localCheck?.error&&<p className="km-inline-alert" role="alert">{localCheck.error}</p>}{localCheck?.fileName&&<p className="km-meta-hint" role="status">{localCheck.fileName} · {localCheck.format} · {localCheck.family} · SHA-256 {(localCheck.sha256??'').slice(0,12)}… — {localCheck.note}</p>}</div></section>
     </div>
     {(typeof binding?.CheckKernelUpdates==='function'||typeof binding?.ClearPreviewKernelCache==='function'||emptyInventory&&!!all)&&<section className="km-utility-bar" aria-label={k.checkUpdates}>
       <div className="km-utility-actions">

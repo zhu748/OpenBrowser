@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -24,8 +25,13 @@ type apiHandler struct {
 	source     Source
 	controller Controller
 	authority  string
-	digest     [sha256.Size]byte
+	digest     atomic.Pointer[[sha256.Size]byte]
 	active     chan struct{}
+}
+
+func (a *apiHandler) setTokenDigest(d [sha256.Size]byte) {
+	copyD := d
+	a.digest.Store(&copyD)
 }
 
 func (a *apiHandler) handler(timeout time.Duration) http.Handler {
@@ -55,6 +61,13 @@ func (a *apiHandler) handler(timeout time.Duration) http.Handler {
 		}
 		if r.URL.RawPath != "" {
 			reject(w, http.StatusNotFound, "route_not_found")
+			return
+		}
+		if r.URL.Path == "/mcp" {
+			a.serveMCP(w, r)
+			return
+		}
+		if a.serveExtended(w, r) {
 			return
 		}
 		// Per-profile operations accept a bounded JSON body; the metadata
@@ -96,8 +109,12 @@ func (a *apiHandler) authorized(value string) bool {
 	if len(value) != len(scheme)+43 || !strings.EqualFold(value[:len(scheme)], scheme) {
 		return false
 	}
+	cur := a.digest.Load()
+	if cur == nil {
+		return false
+	}
 	got := sha256.Sum256([]byte(value[len(scheme):]))
-	return subtle.ConstantTimeCompare(got[:], a.digest[:]) == 1
+	return subtle.ConstantTimeCompare(got[:], cur[:]) == 1
 }
 
 func (a *apiHandler) serveData(w http.ResponseWriter, r *http.Request) {

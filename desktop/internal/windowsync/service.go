@@ -43,6 +43,7 @@ type Prefs struct {
 	SyncTabs       bool `json:"syncTabs"`
 	SyncScroll     bool `json:"syncScroll"`
 	PollIntervalMs int  `json:"pollIntervalMs"`
+	TypingDelayMs  int  `json:"typingDelayMs"`
 }
 
 func DefaultPrefs() Prefs {
@@ -52,6 +53,7 @@ func DefaultPrefs() Prefs {
 		SyncTabs:       true,
 		SyncScroll:     false,
 		PollIntervalMs: 1000,
+		TypingDelayMs:  0,
 	}
 }
 
@@ -64,6 +66,12 @@ func normalizePrefs(p Prefs) Prefs {
 	}
 	if p.PollIntervalMs > 5000 {
 		p.PollIntervalMs = 5000
+	}
+	if p.TypingDelayMs < 0 {
+		p.TypingDelayMs = 0
+	}
+	if p.TypingDelayMs > 500 {
+		p.TypingDelayMs = 500
 	}
 	return p
 }
@@ -616,5 +624,80 @@ func (s *Service) CloseExtraTabs(ctx context.Context, targetIDs []string) (Actio
 		}
 	}
 	s.recordInfo("close_extra_tabs", fmt.Sprintf("windows=%d", len(targets)))
+	return report, nil
+}
+
+// WindowBoundsDriver is optionally implemented by BrowserDriver (Chromium CDP).
+type WindowBoundsDriver interface {
+	SetWindowBounds(ctx context.Context, profileID string, x, y, width, height int) error
+}
+
+// ApplyLayout arranges running browser windows into grid, tile, or cascade
+// presets. Firefox BiDi windows return an explicit unsupported error item.
+func (s *Service) ApplyLayout(ctx context.Context, targetIDs []string, mode string) (ActionReport, error) {
+	if mode != "grid" && mode != "tile" && mode != "cascade" {
+		return ActionReport{}, fmt.Errorf("%w: unsupported layout mode %q", ErrInvalid, mode)
+	}
+	targets, err := s.targetList(targetIDs)
+	if err != nil {
+		return ActionReport{}, err
+	}
+	drv, err := s.provider()
+	if err != nil {
+		return ActionReport{}, err
+	}
+	bd, ok := drv.(WindowBoundsDriver)
+	if !ok {
+		return ActionReport{}, errors.New("window bounds layout driver unavailable")
+	}
+	const screenW, screenH = 1440, 900
+	n := len(targets)
+	cols := 2
+	if mode == "tile" {
+		cols = n
+		if cols < 1 {
+			cols = 1
+		}
+	} else if n > 4 {
+		cols = 3
+	} else if n <= 1 {
+		cols = 1
+	}
+	rows := (n + cols - 1) / cols
+	if rows < 1 {
+		rows = 1
+	}
+	cellW := screenW / cols
+	if cellW < 320 {
+		cellW = 320
+	}
+	cellH := screenH / rows
+	if cellH < 240 {
+		cellH = 240
+	}
+	report := ActionReport{Action: "apply_layout_" + mode, Results: make([]ProfileResult, 0, n)}
+	for i, pid := range targets {
+		x, y, w, h := 0, 0, cellW, cellH
+		if mode == "cascade" {
+			x = 40 + (i%8)*36
+			y = 40 + (i%8)*36
+			w = 960
+			h = 680
+		} else {
+			col := i % cols
+			row := i / cols
+			x = col * cellW
+			y = row * cellH
+		}
+		opCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		err := bd.SetWindowBounds(opCtx, pid, x, y, w, h)
+		cancel()
+		if err != nil {
+			report.Results = append(report.Results, ProfileResult{ProfileID: pid, OK: false, Detail: err.Error()})
+		} else {
+			report.Results = append(report.Results, ProfileResult{ProfileID: pid, OK: true, Detail: fmt.Sprintf("%dx%d@%d,%d", w, h, x, y)})
+		}
+	}
+	s.recordInfo("layout_"+mode, fmt.Sprintf("windows=%d", n))
 	return report, nil
 }

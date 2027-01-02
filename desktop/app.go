@@ -31,11 +31,12 @@ type App struct {
 	windowSync       *windowSyncState
 	agent            *agentState
 	transfer         *transferState
+	localKernel      *localKernelState
 }
 
 func NewApp(catalog CatalogService) *App {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &App{ctx: ctx, cancel: cancel, catalog: catalog, tasks: newKernelTasks(), profiles: &profileState{}, processes: &processState{}, settings: &settingsState{}, localAPI: &localAPIState{}, proxies: &proxyState{}, templates: &templateState{}, accounts: &accountState{}, extensions: &extensionState{}, migration: &migrationState{}, workspaceCatalog: &workspaceCatalogState{}, automation: &automationState{}, windowSync: &windowSyncState{}, agent: &agentState{}, transfer: &transferState{}}
+	return &App{ctx: ctx, cancel: cancel, catalog: catalog, tasks: newKernelTasks(), profiles: &profileState{}, processes: &processState{}, settings: &settingsState{}, localAPI: &localAPIState{}, proxies: &proxyState{}, templates: &templateState{}, accounts: &accountState{}, extensions: &extensionState{}, migration: &migrationState{}, workspaceCatalog: &workspaceCatalogState{}, automation: &automationState{}, windowSync: &windowSyncState{}, agent: &agentState{}, transfer: &transferState{}, localKernel: &localKernelState{}}
 }
 
 func (a *App) shutdown(_ context.Context) {

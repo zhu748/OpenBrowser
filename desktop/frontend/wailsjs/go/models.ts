@@ -1101,6 +1101,24 @@ export namespace legacymigration {
 
 export namespace main {
 	
+	export class AccountDeletion {
+	    id: string;
+	    deleted: boolean;
+	    conflict: boolean;
+	    durabilityUncertain: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new AccountDeletion(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.deleted = source["deleted"];
+	        this.conflict = source["conflict"];
+	        this.durabilityUncertain = source["durabilityUncertain"];
+	    }
+	}
 	export class AccountMutation {
 	    account: accounts.Account;
 	    conflict: boolean;
@@ -1254,6 +1272,42 @@ export namespace main {
 		    }
 		    return a;
 		}
+	}
+	export class CacheClearResult {
+	    profileId: string;
+	    removedBytes: number;
+	    removedDirs: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new CacheClearResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.profileId = source["profileId"];
+	        this.removedBytes = source["removedBytes"];
+	        this.removedDirs = source["removedDirs"];
+	    }
+	}
+	export class ClientUpdateInfo {
+	    current: string;
+	    latest: string;
+	    available: boolean;
+	    url?: string;
+	    note: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ClientUpdateInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.current = source["current"];
+	        this.latest = source["latest"];
+	        this.available = source["available"];
+	        this.url = source["url"];
+	        this.note = source["note"];
+	    }
 	}
 	export class EmptyGroupDeletion {
 	    id: string;
@@ -1747,6 +1801,30 @@ export namespace main {
 		}
 	}
 	
+	export class LocalKernelCheck {
+	    cancelled: boolean;
+	    fileName?: string;
+	    family?: string;
+	    format?: string;
+	    sizeBytes?: number;
+	    sha256?: string;
+	    note?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new LocalKernelCheck(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.cancelled = source["cancelled"];
+	        this.fileName = source["fileName"];
+	        this.family = source["family"];
+	        this.format = source["format"];
+	        this.sizeBytes = source["sizeBytes"];
+	        this.sha256 = source["sha256"];
+	        this.note = source["note"];
+	    }
+	}
 	export class MigrationGroupStageApplyResult {
 	    sourceSHA256: string;
 	    planSHA256: string;
@@ -2648,6 +2726,26 @@ export namespace main {
 	        this.error = source["error"];
 	    }
 	}
+	export class ProxyDeletion {
+	    id: string;
+	    deleted: boolean;
+	    conflict: boolean;
+	    inUse: boolean;
+	    durabilityUncertain: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new ProxyDeletion(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.deleted = source["deleted"];
+	        this.conflict = source["conflict"];
+	        this.inUse = source["inUse"];
+	        this.durabilityUncertain = source["durabilityUncertain"];
+	    }
+	}
 	export class ProxyMutation {
 	    proxy: proxies.View;
 	    conflict: boolean;
@@ -3148,6 +3246,7 @@ export namespace windowsync {
 	    syncTabs: boolean;
 	    syncScroll: boolean;
 	    pollIntervalMs: number;
+	    typingDelayMs: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new Prefs(source);
@@ -3160,6 +3259,7 @@ export namespace windowsync {
 	        this.syncTabs = source["syncTabs"];
 	        this.syncScroll = source["syncScroll"];
 	        this.pollIntervalMs = source["pollIntervalMs"];
+	        this.typingDelayMs = source["typingDelayMs"];
 	    }
 	}
 	

@@ -15,6 +15,8 @@ export type TemplateBinding={
   CreatePreviewTemplate?:(name:string,remark:string,family:string,version:string,digest:string)=>Promise<unknown>;
   UpdatePreviewTemplate?:(id:string,revision:number,name:string,remark:string,family:string,version:string,digest:string)=>Promise<unknown>;
   DeletePreviewTemplate?:(id:string,revision:number,name:string,confirmed:boolean)=>Promise<unknown>;
+  ExportPreviewTemplateJSON?:(id:string)=>Promise<string>;
+  ImportPreviewTemplateJSON?:(raw:string)=>Promise<unknown>;
 };
 export const canCreate=(b?:TemplateBinding)=>typeof b?.CreatePreviewTemplate==='function'&&typeof b.ListInstalledKernels==='function';
 export const canDelete=(b?:TemplateBinding)=>typeof b?.ListPreviewTemplates==='function'&&typeof b.GetPreviewTemplate==='function'&&typeof b.DeletePreviewTemplate==='function';

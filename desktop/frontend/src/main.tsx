@@ -3,7 +3,7 @@ import { StrictMode, useEffect, useRef, useState } from 'react';
 import css from '../../../Browserapp/frontend/src/kernels/kernels.css?inline';
 import kernelPreviewCss from './kernel-preview.css?inline';
 import type { CatalogBinding } from './catalog';
-import { ListKernelVersions, ListInstalledKernels, GetKernelCacheStats, GetPreviewKernelCapabilities, GetPreviewKernelReferences, CheckKernelUpdates, ClearPreviewKernelCache, RemovePreviewKernel, BeginKernelInstall, GetKernelInstallStatus, CancelKernelInstall, ListProfiles, ListGroups, GetPreviewProfileSnapshot, ListArchivedPreviewProfiles, ArchivePreviewProfile, RestoreArchivedPreviewProfile, PurgeArchivedPreviewProfile, CreatePreviewGroup, RenamePreviewGroup, DeleteEmptyPreviewGroup, CreatePreviewProfile, CreatePreviewProfilesBatch, DuplicatePreviewProfile, ExportPreviewProfileConfig, ImportPreviewProfileConfig, RenamePreviewProfile, SetPreviewProfileFavorite, SetPreviewProfileTags, SetPreviewProfileRemark, SetPreviewProfileOpenBlankPage, GetKernelFingerprintCapabilities, RandomizePreviewProfileFingerprint, SetPreviewProfileFingerprint, SetPreviewProfileProxy, SetPreviewProfileExtensions, ExportPreviewProfileCookies, ImportPreviewProfileCookies, ListPreviewProfileTabs, OpenPreviewProfileTab, ClosePreviewProfileTab, StartPreviewProfile, StopPreviewProfile, ListPreviewProcesses, ListPreviewRecoveries, GetPreviewSettings, UpdatePreviewSettings, ListPreviewBackups, CreatePreviewProfileBackup, VerifyPreviewProfileBackup, UpdatePreviewProfileKernel, StagePreviewProfileRollback, ApplyPreviewProfileRollback, EnablePreviewLocalAPI, GetPreviewLocalAPIStatus, DisablePreviewLocalAPI, ListPreviewProxies, CreatePreviewProxy, UpdatePreviewProxy, CheckPreviewProxy, ListPreviewExtensions, SelectPreviewExtension, CommitPreviewExtensionImport, CancelPreviewExtensionImport, CheckPreviewMetadataSQLite, SelectPreviewMigrationPlan, SelectPreviewMigrationGroupStage, ApplyPreviewMigrationGroupStage, CancelPreviewMigrationGroupStage, InspectPreviewMigrationProfile, ReviewPreviewMigrationProfile, ApplyPreviewMigrationProfile, CancelPreviewMigrationProfile, ListPreviewAccounts, CreatePreviewAccount, UpdatePreviewAccount, ListPreviewTemplates, GetPreviewTemplate, CreatePreviewTemplate, UpdatePreviewTemplate, DeletePreviewTemplate } from '../wailsjs/go/main/App';
+import { ListKernelVersions, ListInstalledKernels, GetKernelCacheStats, GetPreviewKernelCapabilities, GetPreviewKernelReferences, CheckKernelUpdates, ClearPreviewKernelCache, RemovePreviewKernel, SelectLocalKernelExecutable, CheckClientUpdate, ClearPreviewProfileCache, ListProfiles, ListGroups, GetPreviewProfileSnapshot, ListArchivedPreviewProfiles, ArchivePreviewProfile, RestoreArchivedPreviewProfile, PurgeArchivedPreviewProfile, CreatePreviewGroup, RenamePreviewGroup, DeleteEmptyPreviewGroup, CreatePreviewProfile, CreatePreviewProfilesBatch, DuplicatePreviewProfile, ExportPreviewProfileConfig, ImportPreviewProfileConfig, RenamePreviewProfile, SetPreviewProfileFavorite, SetPreviewProfileTags, SetPreviewProfileRemark, SetPreviewProfileOpenBlankPage, GetKernelFingerprintCapabilities, RandomizePreviewProfileFingerprint, SetPreviewProfileFingerprint, SetPreviewProfileProxy, SetPreviewProfileExtensions, ExportPreviewProfileCookies, ImportPreviewProfileCookies, ListPreviewProfileTabs, OpenPreviewProfileTab, ClosePreviewProfileTab, StartPreviewProfile, StopPreviewProfile, ListPreviewProcesses, ListPreviewRecoveries, GetPreviewSettings, UpdatePreviewSettings, ListPreviewBackups, CreatePreviewProfileBackup, VerifyPreviewProfileBackup, UpdatePreviewProfileKernel, StagePreviewProfileRollback, ApplyPreviewProfileRollback, EnablePreviewLocalAPI, GetPreviewLocalAPIStatus, DisablePreviewLocalAPI, ResetPreviewLocalAPIToken, ListPreviewProxies, CreatePreviewProxy, UpdatePreviewProxy, DeletePreviewProxy, CheckPreviewProxy, ListPreviewExtensions, SelectPreviewExtension, CommitPreviewExtensionImport, CancelPreviewExtensionImport, VerifyPreviewExtension, RemovePreviewExtension, CheckPreviewMetadataSQLite, SelectPreviewMigrationPlan, SelectPreviewMigrationGroupStage, ApplyPreviewMigrationGroupStage, CancelPreviewMigrationGroupStage, InspectPreviewMigrationProfile, ReviewPreviewMigrationProfile, ApplyPreviewMigrationProfile, CancelPreviewMigrationProfile, ListPreviewAccounts, CreatePreviewAccount, UpdatePreviewAccount, DeletePreviewAccount, ListPreviewTemplates, GetPreviewTemplate, CreatePreviewTemplate, UpdatePreviewTemplate, DeletePreviewTemplate, ExportPreviewTemplateJSON, ImportPreviewTemplateJSON } from '../wailsjs/go/main/App';
 import { strings } from './strings';
 import { KernelPage } from './KernelPage';
 import { ProfileGroupPage } from './profiles/ProfileGroupPage';
@@ -13,14 +13,14 @@ import appearanceCss from './appearance/appearance.css?inline';
 import { useAppearance, type AppearanceBinding } from './appearance/useAppearance';
 import { AppearanceSettings } from './appearance/AppearanceSettings';
 import shellCss from './shell/shell.css?inline';
-import { WorkbenchShell, type ShellSection, type ShellStats } from './shell/WorkbenchShell';
+import { WorkbenchShell, type ShellNotification, type ShellSection, type ShellStats } from './shell/WorkbenchShell';
 import localAPICss from './localapi/localapi.css?inline';
 import { useLocalAPI, type LocalAPIBinding } from './localapi/useLocalAPI';
 import { LocalAPISettings } from './localapi/LocalAPISettings';
 import { ProxyPage } from './proxies/ProxyPage';
 import type { ProxyBinding } from './proxies/data';
 import proxyCss from './proxies/proxies.css?inline';
-import { ExtensionPage } from './extensions/ExtensionPage';
+import { ExtensionPage, type ExtensionProfileAssignBinding } from './extensions/ExtensionPage';
 import type { ExtensionBinding } from './extensions/data';
 import extensionCss from './extensions/extensions.css?inline';
 import { MigrationPage } from './migration/MigrationPage';
@@ -41,7 +41,8 @@ import type { AutomationBinding, AutomationSubRoute } from './automation/data';
 import automationCss from './automation/automation.css?inline';
 import type { TransferBinding } from './profiles/TransferPanel';
 
-declare global { interface Window { go?:{main?:{App?:Partial<CatalogBinding & ProfileBinding & AppearanceBinding & LocalAPIBinding & ProxyBinding & ExtensionBinding & MigrationBinding & AccountBinding & TemplateBinding & SyncBinding & AutomationBinding & TransferBinding & { ListInstalledKernels:typeof ListInstalledKernels; GetPreviewKernelCapabilities:typeof GetPreviewKernelCapabilities; GetKernelCacheStats:typeof GetKernelCacheStats; GetPreviewKernelReferences:typeof GetPreviewKernelReferences; CheckKernelUpdates:typeof CheckKernelUpdates; ClearPreviewKernelCache:typeof ClearPreviewKernelCache; RemovePreviewKernel:typeof RemovePreviewKernel; BeginKernelInstall:typeof BeginKernelInstall; GetKernelInstallStatus:typeof GetKernelInstallStatus; CancelKernelInstall:typeof CancelKernelInstall; }>}} } }
+declare global { interface Window { go?:{main?:{App?:Partial<CatalogBinding & ProfileBinding & AppearanceBinding & LocalAPIBinding & ProxyBinding & ExtensionBinding & MigrationBinding & AccountBinding & TemplateBinding & SyncBinding & AutomationBinding & TransferBinding & { CheckClientUpdate:typeof CheckClientUpdate; ListInstalledKernels:typeof ListInstalledKernels; GetPreviewKernelCapabilities:typeof GetPreviewKernelCapabilities; GetKernelCacheStats:typeof GetKernelCacheStats; GetPreviewKernelReferences:typeof GetPreviewKernelReferences; CheckKernelUpdates:typeof CheckKernelUpdates; ClearPreviewKernelCache:typeof ClearPreviewKernelCache; RemovePreviewKernel:typeof RemovePreviewKernel; SelectLocalKernelExecutable:typeof SelectLocalKernelExecutable; BeginKernelInstall:typeof BeginKernelInstall; GetKernelInstallStatus:typeof GetKernelInstallStatus; CancelKernelInstall:typeof CancelKernelInstall; }>}} } }
+import { BeginKernelInstall, GetKernelInstallStatus, CancelKernelInstall } from '../wailsjs/go/main/App';
 const host = document.getElementById('app')!;
 const shadow = host.shadowRoot ?? host.attachShadow({mode:'open'});
 const style = document.createElement('style');
@@ -68,6 +69,7 @@ const binding = typeof native?.ListKernelVersions === 'function' ? {
   ...(typeof native.CheckKernelUpdates==='function'?{CheckKernelUpdates}:{}),
   ...(typeof native.ClearPreviewKernelCache==='function'?{ClearPreviewKernelCache}:{}),
   ...(typeof native.RemovePreviewKernel==='function'?{RemovePreviewKernel}:{}),
+  ...(typeof native.SelectLocalKernelExecutable==='function'?{SelectLocalKernelExecutable}:{}),
   ...(typeof native.ListInstalledKernels==='function'?{ListInstalledKernels}:{}),
   ...(typeof native.ListInstalledKernels==='function'&&typeof native.BeginKernelInstall==='function'&&typeof native.GetKernelInstallStatus==='function'&&typeof native.CancelKernelInstall==='function' ? {BeginKernelInstall,GetKernelInstallStatus,CancelKernelInstall}:{}),
 } : undefined;
@@ -93,6 +95,8 @@ const profileBinding:ProfileBinding|undefined=typeof native?.GetPreviewProfileSn
   ...(typeof native.SetPreviewProfileFingerprint==='function'?{SetPreviewProfileFingerprint}:{}),
   ...(typeof native.SetPreviewProfileProxy==='function'?{SetPreviewProfileProxy}:{}),
   ...(typeof native.SetPreviewProfileExtensions==='function'?{SetPreviewProfileExtensions}:{}),
+  ...(typeof native.CheckPreviewProxy==='function'?{CheckPreviewProxy}:{}),
+  ...(typeof native.ClearPreviewProfileCache==='function'?{ClearPreviewProfileCache}:{}),
   ...(typeof native.ExportPreviewProfileCookies==='function'?{ExportPreviewProfileCookies}:{}),
   ...(typeof native.ImportPreviewProfileCookies==='function'?{ImportPreviewProfileCookies}:{}),
   ...(typeof native.ListPreviewProfileTabs==='function'?{ListPreviewProfileTabs}:{}),
@@ -117,9 +121,26 @@ const profileBinding:ProfileBinding|undefined=typeof native?.GetPreviewProfileSn
   ...(typeof native.ApplyPreviewProfileRollback==='function'?{ApplyPreviewProfileRollback}:{}),
 }:undefined;
 const appearanceBinding:AppearanceBinding|undefined=typeof native?.GetPreviewSettings==='function'&&typeof native?.UpdatePreviewSettings==='function'?{GetPreviewSettings,UpdatePreviewSettings}:undefined;
-const localAPIBinding:LocalAPIBinding|undefined=typeof native?.EnablePreviewLocalAPI==='function'&&typeof native?.GetPreviewLocalAPIStatus==='function'&&typeof native?.DisablePreviewLocalAPI==='function'?{EnablePreviewLocalAPI,GetPreviewLocalAPIStatus,DisablePreviewLocalAPI}:undefined;
-const proxyBinding:ProxyBinding|undefined=typeof native?.ListPreviewProxies==='function'?{ListPreviewProxies,...(typeof native.CreatePreviewProxy==='function'?{CreatePreviewProxy}:{}),...(typeof native.UpdatePreviewProxy==='function'?{UpdatePreviewProxy}:{}),...(typeof native.CheckPreviewProxy==='function'?{CheckPreviewProxy}:{})}:undefined;
-const extensionBinding:ExtensionBinding|undefined=typeof native?.ListPreviewExtensions==='function'?{ListPreviewExtensions,...(typeof native.SelectPreviewExtension==='function'&&typeof native.CommitPreviewExtensionImport==='function'&&typeof native.CancelPreviewExtensionImport==='function'?{SelectPreviewExtension,CommitPreviewExtensionImport,CancelPreviewExtensionImport}:{})}:undefined;
+const localAPIBinding:LocalAPIBinding|undefined=typeof native?.EnablePreviewLocalAPI==='function'&&typeof native?.GetPreviewLocalAPIStatus==='function'&&typeof native?.DisablePreviewLocalAPI==='function'?{
+  EnablePreviewLocalAPI,
+  GetPreviewLocalAPIStatus,
+  DisablePreviewLocalAPI,
+  ...(typeof native.ResetPreviewLocalAPIToken==='function'?{ResetPreviewLocalAPIToken}:{}),
+}:undefined;
+const proxyBinding:ProxyBinding|undefined=typeof native?.ListPreviewProxies==='function'?{
+  ListPreviewProxies,
+  ...(typeof native.CreatePreviewProxy==='function'?{CreatePreviewProxy}:{}),
+  ...(typeof native.UpdatePreviewProxy==='function'?{UpdatePreviewProxy}:{}),
+  ...(typeof native.DeletePreviewProxy==='function'?{DeletePreviewProxy}:{}),
+  ...(typeof native.CheckPreviewProxy==='function'?{CheckPreviewProxy}:{}),
+}:undefined;
+const extensionBinding:ExtensionBinding|undefined=typeof native?.ListPreviewExtensions==='function'?{
+  ListPreviewExtensions,
+  ...(typeof native.SelectPreviewExtension==='function'&&typeof native.CommitPreviewExtensionImport==='function'&&typeof native.CancelPreviewExtensionImport==='function'?{SelectPreviewExtension,CommitPreviewExtensionImport,CancelPreviewExtensionImport}:{}),
+  ...(typeof native.VerifyPreviewExtension==='function'?{VerifyPreviewExtension}:{}),
+  ...(typeof native.RemovePreviewExtension==='function'?{RemovePreviewExtension}:{}),
+}:undefined;
+const extProfileAssignBinding:ExtensionProfileAssignBinding|undefined=typeof native?.ListProfiles==='function'&&typeof native?.SetPreviewProfileExtensions==='function'?{ListProfiles,SetPreviewProfileExtensions}:undefined;
 const migrationBinding:MigrationBinding|undefined=typeof native?.SelectPreviewMigrationPlan==='function'?{
   SelectPreviewMigrationPlan,
   ...(typeof native.CheckPreviewMetadataSQLite==='function'?{CheckPreviewMetadataSQLite}:{}),
@@ -128,8 +149,22 @@ const migrationBinding:MigrationBinding|undefined=typeof native?.SelectPreviewMi
   ...(typeof native.InspectPreviewMigrationProfile==='function'&&typeof native.ReviewPreviewMigrationProfile==='function'&&typeof native.ApplyPreviewMigrationProfile==='function'&&typeof native.CancelPreviewMigrationProfile==='function'&&typeof native.ListProfiles==='function'&&typeof native.ListArchivedPreviewProfiles==='function'&&typeof native.ListGroups==='function'&&typeof native.ListInstalledKernels==='function'
     ?{InspectPreviewMigrationProfile,ReviewPreviewMigrationProfile,ApplyPreviewMigrationProfile,CancelPreviewMigrationProfile,ListProfiles,ListArchivedPreviewProfiles,ListGroups,ListInstalledKernels}:{}),
 }:undefined;
-const accountBinding:AccountBinding|undefined=typeof native?.ListPreviewAccounts==='function'?{ListPreviewAccounts,...(typeof native.CreatePreviewAccount==='function'?{CreatePreviewAccount}:{}),...(typeof native.UpdatePreviewAccount==='function'?{UpdatePreviewAccount}:{})}:undefined;
-const templateBinding:TemplateBinding|undefined=typeof native?.ListPreviewTemplates==='function'?{ListPreviewTemplates,...(typeof native.GetPreviewTemplate==='function'?{GetPreviewTemplate}:{}),...(typeof native.ListInstalledKernels==='function'?{ListInstalledKernels}:{}),...(typeof native.CreatePreviewTemplate==='function'?{CreatePreviewTemplate}:{}),...(typeof native.UpdatePreviewTemplate==='function'?{UpdatePreviewTemplate}:{}),...(typeof native.DeletePreviewTemplate==='function'&&typeof native.GetPreviewTemplate==='function'?{DeletePreviewTemplate}:{} )}:undefined;
+const accountBinding:AccountBinding|undefined=typeof native?.ListPreviewAccounts==='function'?{
+  ListPreviewAccounts,
+  ...(typeof native.CreatePreviewAccount==='function'?{CreatePreviewAccount}:{}),
+  ...(typeof native.UpdatePreviewAccount==='function'?{UpdatePreviewAccount}:{}),
+  ...(typeof native.DeletePreviewAccount==='function'?{DeletePreviewAccount}:{}),
+}:undefined;
+const templateBinding:TemplateBinding|undefined=typeof native?.ListPreviewTemplates==='function'?{
+  ListPreviewTemplates,
+  ...(typeof native.GetPreviewTemplate==='function'?{GetPreviewTemplate}:{}),
+  ...(typeof native.ListInstalledKernels==='function'?{ListInstalledKernels}:{}),
+  ...(typeof native.CreatePreviewTemplate==='function'?{CreatePreviewTemplate}:{}),
+  ...(typeof native.UpdatePreviewTemplate==='function'?{UpdatePreviewTemplate}:{}),
+  ...(typeof native.DeletePreviewTemplate==='function'&&typeof native.GetPreviewTemplate==='function'?{DeletePreviewTemplate}:{}),
+  ...(typeof native.ExportPreviewTemplateJSON==='function'?{ExportPreviewTemplateJSON}:{}),
+  ...(typeof native.ImportPreviewTemplateJSON==='function'?{ImportPreviewTemplateJSON}:{}),
+}:undefined;
 const syncBinding:SyncBinding|undefined=typeof native?.GetWindowSyncStatus==='function'&&typeof native?.StartWindowSync==='function'&&typeof native?.StopWindowSync==='function'?{
   GetWindowSyncStatus:(...args)=>native.GetWindowSyncStatus!(...args),
   SaveWindowSyncPrefs:(...args)=>native.SaveWindowSyncPrefs!(...args),
@@ -139,6 +174,7 @@ const syncBinding:SyncBinding|undefined=typeof native?.GetWindowSyncStatus==='fu
   WindowSyncSendText:(...args)=>native.WindowSyncSendText!(...args),
   WindowSyncReloadAll:(...args)=>native.WindowSyncReloadAll!(...args),
   WindowSyncCloseExtraTabs:(...args)=>native.WindowSyncCloseExtraTabs!(...args),
+  ...(typeof native.WindowSyncApplyLayout==='function'?{WindowSyncApplyLayout:(...args)=>native.WindowSyncApplyLayout!(...args)}:{}),
   ...(typeof native.ListProfiles==='function'?{ListProfiles}:{}),
   ...(typeof native.ListPreviewProcesses==='function'?{ListPreviewProcesses}:{}),
 }:undefined;
@@ -183,6 +219,7 @@ const transferBinding:TransferBinding|undefined=typeof native?.ListTransferJobs=
   DownloadTransferPackage:(file)=>native.DownloadTransferPackage!(file),
   DeleteTransferJob:(id)=>native.DeleteTransferJob!(id),
 }:undefined;
+const checkClientUpdate=typeof native?.CheckClientUpdate==='function'?()=>CheckClientUpdate():undefined;
 const automationSubRoutes=new Set<string>(['agent','templates','tasks','myTemplates','skills']);
 type Section=ShellSection;
 function Preview(){
@@ -190,6 +227,8 @@ function Preview(){
   const [lang,t]=strings(appearance.locale);
   useEffect(()=>{host.dataset.theme=appearance.theme;document.documentElement.dataset.theme=appearance.theme;document.documentElement.classList.toggle('app-dark',appearance.theme==='dark');document.documentElement.lang=lang;},[appearance.theme,lang]);
   const [section,setSection]=useState<Section>('kernels');
+  const [refreshTick,setRefreshTick]=useState(0);
+  const [notifications,setNotifications]=useState<ShellNotification[]>([]);
   const api=useLocalAPI(localAPIBinding,section==='localapi');
   const [mutationBusy,setMutationBusy]=useState(false);
   const [proxyBusy,setProxyBusy]=useState(false),[extensionBusy,setExtensionBusy]=useState(false),[migrationBusy,setMigrationBusy]=useState(false),[accountBusy,setAccountBusy]=useState(false),[templateBusy,setTemplateBusy]=useState(false);
@@ -198,22 +237,51 @@ function Preview(){
   const [createProfileRequest,setCreateProfileRequest]=useState(0),[showOpenedRequest,setShowOpenedRequest]=useState(0);
   const [templateWindowRequest,setTemplateWindowRequest]=useState<TemplateWindowRequest>(),templateWindowSequence=useRef(0);
   const [stats,setStats]=useState<ShellStats>({});
+  useEffect(()=>{
+    let cancelled=false;
+    const loadAlerts=async()=>{
+      const items:ShellNotification[]=[];
+      try{
+        if(typeof native?.ListPreviewRecoveries==='function'){
+          const recs=await ListPreviewRecoveries();
+          if(Array.isArray(recs)&&recs.length>0)items.push({id:'rec',level:'warning',text:lang==='en'?`${recs.length} profile recovery marker(s) detected.`:`检测到 ${recs.length} 条窗口异常恢复标记。`});
+        }
+      }catch{}
+      try{
+        if(typeof native?.GetWindowSyncStatus==='function'){
+          const st=await native.GetWindowSyncStatus();
+          if(st?.lastError)items.push({id:'sync-err',level:'error',text:`Sync: ${st.lastError}`});
+        }
+      }catch{}
+      try{
+        if(typeof native?.ListAutomationRuns==='function'){
+          const runs=await native.ListAutomationRuns(10);
+          const failed=Array.isArray(runs)?runs.filter(r=>r.status==='failed').length:0;
+          if(failed>0)items.push({id:'rpa-fail',level:'warning',text:lang==='en'?`${failed} recent automation run(s) failed.`:`最近有 ${failed} 次自动化任务失败。`});
+        }
+      }catch{}
+      if(!cancelled)setNotifications(items);
+    };
+    void loadAlerts();
+    const timer=window.setInterval(()=>void loadAlerts(),15000);
+    return()=>{cancelled=true;window.clearInterval(timer);};
+  },[refreshTick,lang]);
   const recordsActive=section==='profiles'||section==='groups';
   const automationActive=automationSubRoutes.has(section);
   const navigate=(next:Section)=>{if(next!=='profiles')setTemplateWindowRequest(undefined);if(next==='profiles'||next==='groups')setLastRecordsSection(next);if(next==='appearance')setVisitedAppearance(true);setSection(next)};
   const createProfile=profileBinding?.CreatePreviewProfile&&profileBinding.ListInstalledKernels?()=>{navigate('profiles');setCreateProfileRequest(n=>n+1)}:undefined;
   const openTemplateDraft=profileBinding?.CreatePreviewProfile&&profileBinding.ListInstalledKernels&&templateBinding?.GetPreviewTemplate&&templateBinding.ListInstalledKernels?(seed:TemplateWindowDraft)=>{navigate('profiles');setTemplateWindowRequest({sequence:++templateWindowSequence.current,seed});}:undefined;
   const showRunning=profileBinding?.ListPreviewProcesses&&profileBinding.StartPreviewProfile&&profileBinding.StopPreviewProfile?()=>{navigate('profiles');setShowOpenedRequest(n=>n+1)}:undefined;
-  return <WorkbenchShell section={section} locale={appearance.locale} theme={appearance.theme} onNavigate={navigate} navigationDisabled={mutationBusy||proxyBusy||extensionBusy||migrationBusy||accountBusy||templateBusy||appearance.phase==='saving'||api.busy} stats={stats} onCreateProfile={createProfile} onShowRunning={showRunning}>
-    <div className="source-page-root preview-panel" hidden={section!=='kernels'}><KernelPage binding={binding} t={t} pageVisible={section==='kernels'}/></div>
+  return <WorkbenchShell section={section} locale={appearance.locale} theme={appearance.theme} onNavigate={navigate} navigationDisabled={mutationBusy||proxyBusy||extensionBusy||migrationBusy||accountBusy||templateBusy||appearance.phase==='saving'||api.busy} stats={stats} onCreateProfile={createProfile} onShowRunning={showRunning} onRefresh={()=>setRefreshTick(n=>n+1)} onCheckUpdate={checkClientUpdate} notifications={notifications}>
+    <div className="source-page-root preview-panel" hidden={section!=='kernels'}><KernelPage key={`k-${refreshTick}`} binding={binding} t={t} pageVisible={section==='kernels'}/></div>
     <div className="preview-panel" hidden={!recordsActive}><ProfileGroupPage active={recordsActive} section={lastRecordsSection} binding={profileBinding} transferBinding={transferBinding} onOpenAutomation={()=>navigate('agent')} locale={lang} onMutationBusyChange={setMutationBusy} createProfileRequest={createProfileRequest} templateWindowRequest={templateWindowRequest} templateBinding={templateBinding} showOpenedRequest={showOpenedRequest} onStats={setStats}/></div>
-    {visitedAppearance&&<div className="preview-panel" hidden={section!=='appearance'}><AppearanceSettings controller={appearance}/></div>}
+    {visitedAppearance&&<div className="preview-panel" hidden={section!=='appearance'}><AppearanceSettings controller={appearance} onNavigate={navigate}/></div>}
     {section==='localapi'&&<div className="preview-panel"><LocalAPISettings controller={api} locale={appearance.locale}/></div>}
-    {section==='proxies'&&<div className="preview-panel"><ProxyPage binding={proxyBinding} locale={lang} onMutationBusyChange={setProxyBusy}/></div>}
-    {section==='extensions'&&<div className="preview-panel"><ExtensionPage binding={extensionBinding} locale={lang} onMutationBusyChange={setExtensionBusy}/></div>}
+    {section==='proxies'&&<div className="preview-panel"><ProxyPage key={`p-${refreshTick}`} binding={proxyBinding} locale={lang} onMutationBusyChange={setProxyBusy}/></div>}
+    {section==='extensions'&&<div className="preview-panel"><ExtensionPage key={`e-${refreshTick}`} binding={extensionBinding} profileAssignBinding={extProfileAssignBinding} locale={lang} onMutationBusyChange={setExtensionBusy}/></div>}
     {section==='migration'&&<div className="preview-panel"><MigrationPage binding={migrationBinding} locale={lang} onBusyChange={setMigrationBusy}/></div>}
-    {section==='accounts'&&<div className="preview-panel"><AccountPage binding={accountBinding} locale={lang} onMutationBusyChange={setAccountBusy}/></div>}
-    {section==='windowtemplates'&&<div className="preview-panel"><TemplatePage binding={templateBinding} locale={lang} onMutationBusyChange={setTemplateBusy} onOpenWindowDraft={openTemplateDraft}/></div>}
+    {section==='accounts'&&<div className="preview-panel"><AccountPage key={`a-${refreshTick}`} binding={accountBinding} locale={lang} onMutationBusyChange={setAccountBusy}/></div>}
+    {section==='windowtemplates'&&<div className="preview-panel"><TemplatePage key={`t-${refreshTick}`} binding={templateBinding} locale={lang} onMutationBusyChange={setTemplateBusy} onOpenWindowDraft={openTemplateDraft}/></div>}
     {section==='sync'&&<div className="preview-panel"><SyncPage binding={syncBinding} locale={appearance.locale} active={section==='sync'}/></div>}
     {automationActive&&<div className="preview-panel"><AgentConsole binding={automationBinding} locale={appearance.locale} subRoute={section as AutomationSubRoute} active={automationActive} onNavigateSub={sub=>navigate(sub)} onBackToProfiles={()=>navigate('profiles')}/></div>}
   </WorkbenchShell>;

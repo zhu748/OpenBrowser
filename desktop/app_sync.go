@@ -129,3 +129,13 @@ func (a *App) WindowSyncCloseExtraTabs(targetIDs []string) (windowsync.ActionRep
 	defer cancel()
 	return svc.CloseExtraTabs(ctx, targetIDs)
 }
+
+func (a *App) WindowSyncApplyLayout(targetIDs []string, mode string) (windowsync.ActionReport, error) {
+	svc, err := a.windowSyncService()
+	if err != nil {
+		return windowsync.ActionReport{}, err
+	}
+	ctx, cancel := context.WithTimeout(a.ctx, 30*time.Second)
+	defer cancel()
+	return svc.ApplyLayout(ctx, targetIDs, mode)
+}

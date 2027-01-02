@@ -267,6 +267,51 @@ func (a *App) DeletePreviewTemplate(id string, revision uint64, name string, con
 	return r, nil
 }
 
+type templateExportDoc struct {
+	Schema       int    `json:"schema"`
+	Name         string `json:"name"`
+	Remark       string `json:"remark"`
+	Family       string `json:"family"`
+	Version      string `json:"version"`
+	KernelDigest string `json:"kernelDigest"`
+}
+
+// ExportPreviewTemplateJSON exports one local template reference as canonical JSON.
+func (a *App) ExportPreviewTemplateJSON(id string) (string, error) {
+	v, err := a.GetPreviewTemplate(id)
+	if err != nil {
+		return "", err
+	}
+	b, err := json.MarshalIndent(templateExportDoc{
+		Schema:       1,
+		Name:         v.Name,
+		Remark:       v.Remark,
+		Family:       v.Family,
+		Version:      v.Version,
+		KernelDigest: v.KernelDigest,
+	}, "", "  ")
+	if err != nil {
+		return "", templateBoundaryError(err)
+	}
+	return string(b), nil
+}
+
+// ImportPreviewTemplateJSON validates and imports one exported JSON template
+// whose kernel generation matches a locally verified installation.
+func (a *App) ImportPreviewTemplateJSON(raw string) (TemplateMutation, error) {
+	if len(raw) == 0 || len(raw) > 16384 || !utf8.ValidString(raw) {
+		return TemplateMutation{}, templates.ErrInvalid
+	}
+	var doc templateExportDoc
+	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+		return TemplateMutation{}, templates.ErrInvalid
+	}
+	if doc.Schema != 0 && doc.Schema != 1 {
+		return TemplateMutation{}, templates.ErrInvalid
+	}
+	return a.CreatePreviewTemplate(doc.Name, doc.Remark, doc.Family, doc.Version, doc.KernelDigest)
+}
+
 func (a *App) closeTemplates() {
 	state := a.templates
 	state.mu.Lock()

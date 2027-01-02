@@ -434,6 +434,32 @@ func (s *Store) Update(id string, expected uint64, d Draft, a AuthChange) (View,
 	}
 }
 
+// Delete removes a proxy record after verifying its expected revision.
+func (s *Store) Delete(id string, expected uint64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !idRE.MatchString(id) || expected < 1 || expected > maxRevision {
+		return ErrInvalid
+	}
+	p, proof, e := s.read()
+	if e != nil {
+		return e
+	}
+	i, found := p.find(id)
+	if !found {
+		return ErrNotFound
+	}
+	if p.Records[i].Revision != expected {
+		return ErrStale
+	}
+	p.Records = append(p.Records[:i], p.Records[i+1:]...)
+	if published, e := s.write(p, &proof); !published {
+		return e
+	} else {
+		return e
+	}
+}
+
 // LaunchEndpoint is everything the trusted launch path needs to route a
 // browser through a stored proxy. It is only ever handed to the in-process
 // proxy bridge; it is never serialized to the renderer.

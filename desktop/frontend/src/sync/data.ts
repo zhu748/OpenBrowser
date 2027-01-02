@@ -4,6 +4,7 @@ export type SyncPrefs = {
   syncTabs: boolean;
   syncScroll: boolean;
   pollIntervalMs: number;
+  typingDelayMs?: number;
 };
 
 export type SyncLogEntry = {
@@ -54,6 +55,7 @@ export type SyncBinding = {
   WindowSyncSendText: (targetIds: string[], mode: string, selector: string, lines: string[]) => Promise<SyncActionReport>;
   WindowSyncReloadAll: (targetIds: string[]) => Promise<SyncActionReport>;
   WindowSyncCloseExtraTabs: (targetIds: string[]) => Promise<SyncActionReport>;
+  WindowSyncApplyLayout?: (targetIds: string[], mode: string) => Promise<SyncActionReport>;
   ListProfiles?: () => Promise<Array<{ id: string; name: string; family: string; version: string }>>;
   ListPreviewProcesses?: () => Promise<Array<{ profileId: string; state: string }>>;
 };

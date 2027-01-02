@@ -622,6 +622,45 @@ func (s *Store) ContentDir(id string) (string, error) {
 	return filepath.Join(s.path, "packages", id, "content"), nil
 }
 
+// Verify re-reads a committed package record and checks its manifest tree.
+func (s *Store) Verify(ctx context.Context, id string) (Record, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return Record{}, ErrClosed
+	}
+	if err := ctx.Err(); err != nil {
+		return Record{}, err
+	}
+	r, err := s.readCommitted(id)
+	if err != nil {
+		return Record{}, err
+	}
+	return cloneRecord(r), nil
+}
+
+// Remove deletes a committed extension package directory under the store mutation lock.
+func (s *Store) Remove(ctx context.Context, id string) error {
+	if !validDigest(id) {
+		return ErrInvalidCandidate
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return ErrClosed
+	}
+	lock, err := s.acquireMutation(ctx)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if _, err := s.readCommitted(id); err != nil {
+		return err
+	}
+	pkgPath := filepath.Join(s.path, "packages", id)
+	return os.RemoveAll(pkgPath)
+}
+
 // List observes only committed local metadata and manifest declarations. No
 // code executes or is installed; the payload is fully rehashed on dedupe,
 // not scanned or assumed trustworthy merely from an inventory row.

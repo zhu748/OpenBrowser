@@ -480,3 +480,29 @@ func (s *Store) Update(id string, expected uint64, d AccountDraft) (Account, err
 		return a, e
 	}
 }
+
+// Delete removes a local account metadata record after verifying its revision.
+func (s *Store) Delete(id string, expected uint64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !idPattern.MatchString(id) || expected < 1 || expected > maxRevision {
+		return ErrInvalid
+	}
+	p, proof, e := s.read()
+	if e != nil {
+		return e
+	}
+	i, ok := p.find(id)
+	if !ok {
+		return ErrNotFound
+	}
+	if p.Records[i].Revision != expected {
+		return ErrStale
+	}
+	p.Records = append(p.Records[:i], p.Records[i+1:]...)
+	if published, e := s.write(p, &proof); !published {
+		return e
+	} else {
+		return e
+	}
+}
