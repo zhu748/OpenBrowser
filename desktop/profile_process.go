@@ -143,6 +143,11 @@ func (a *App) StartPreviewProfile(id string, revision uint64) (ProfileProcessVie
 	if err != nil {
 		return ProfileProcessView{}, publicPreviewProcessError(err, errPreviewLaunchUnavailable)
 	}
+	for _, st := range manager.List() {
+		if st.ProfileID == id && (st.State == processes.Running || st.State == processes.Stopping) {
+			return ProfileProcessView{}, publicPreviewProcessError(processes.ErrBusy, errPreviewLaunchUnavailable)
+		}
+	}
 	// The runtime plan is derived from the stored identity on every launch.
 	// Launch never writes the identity back; an invalid stored identity is a
 	// launch refusal, not a silent fallback.

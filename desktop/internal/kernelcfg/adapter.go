@@ -2,6 +2,7 @@ package kernelcfg
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -170,7 +171,8 @@ func planChromium(cfg Config, proxy *Proxy) (LaunchPlan, error) {
 
 // URL renders the proxy in Chromium's --proxy-server syntax.
 func (p Proxy) URL() string {
-	return p.Scheme + "://" + p.Host + ":" + strconv.Itoa(p.Port)
+	host := strings.TrimPrefix(strings.TrimSuffix(p.Host, "]"), "[")
+	return p.Scheme + "://" + net.JoinHostPort(host, strconv.Itoa(p.Port))
 }
 
 // camouChunkSize mirrors the launcher: Windows reads the environment through
@@ -313,7 +315,8 @@ func FirefoxIdentity(cfg Config, version string) map[string]string {
 		m["timezone"] = quote(cfg.Timezone)
 	}
 	if region != "" {
-		m["locale:language"] = quote(strings.ToLower(cfg.Language[:2]))
+		primary, _, _ := strings.Cut(cfg.Language, "-")
+		m["locale:language"] = quote(strings.ToLower(primary))
 		m["locale:region"] = quote(region)
 	}
 	return m

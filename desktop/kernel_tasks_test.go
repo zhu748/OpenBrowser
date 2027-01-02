@@ -185,3 +185,51 @@ func TestInFlightInventoryVerificationIsCoalesced(t *testing.T) {
 		t.Fatalf("duplicate inventory reads: %d", n)
 	}
 }
+
+type cacheClearFixture struct {
+	installFixture
+	started chan struct{}
+	release chan struct{}
+}
+
+func (s *cacheClearFixture) Clear(ctx context.Context) (int, []string, error) {
+	close(s.started)
+	select {
+	case <-ctx.Done():
+		return 0, nil, ctx.Err()
+	case <-s.release:
+		return 1, nil, nil
+	}
+}
+
+func TestCacheClearBlocksConcurrentInstall(t *testing.T) {
+	v := testRelease("v1", false)
+	a := NewApp(catalogFixture{[]kernels.Version{v}})
+	defer a.shutdown(context.Background())
+	f := &cacheClearFixture{
+		installFixture: installFixture{started: make(chan string, 1), finish: make(chan struct{})},
+		started:        make(chan struct{}),
+		release:        make(chan struct{}),
+	}
+	a.tasks.store = f
+	done := make(chan KernelCacheClearReceipt, 1)
+	go func() {
+		r, _ := a.ClearPreviewKernelCache()
+		done <- r
+	}()
+	<-f.started
+	if _, err := a.BeginKernelInstall(string(v.Kernel), v.Tag, v.Asset.SHA256, false); !errors.Is(err, errKernelBusy) {
+		close(f.release)
+		t.Fatalf("expected errKernelBusy during cache clear, got %v", err)
+	}
+	close(f.release)
+	if r := <-done; r.Status != "cleared" || r.Removed != 1 {
+		t.Fatalf("unexpected clear receipt: %+v", r)
+	}
+	j, err := a.BeginKernelInstall(string(v.Kernel), v.Tag, v.Asset.SHA256, false)
+	if err != nil {
+		t.Fatalf("install should succeed after clear completes: %v", err)
+	}
+	_, _ = a.CancelKernelInstall(j.ID)
+	waitStatus(t, a, j.ID, "cancelled")
+}

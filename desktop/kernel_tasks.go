@@ -63,6 +63,7 @@ type kernelTasks struct {
 	inventory       *inventoryRun
 	generation      uint64
 	cacheGeneration uint64 // all started installs, including failure and cancellation
+	clearing        bool   // active cache clear; blocks new installs and removals
 	cacheRoot       string // fixed by normal app initialization; never renderer supplied
 }
 
@@ -205,6 +206,9 @@ func (a *App) BeginKernelInstall(kernel, tag, sha string, acceptPrerelease bool)
 	defer t.mu.Unlock()
 	if err = a.ctx.Err(); err != nil {
 		return KernelInstallStatus{}, err
+	}
+	if t.clearing {
+		return KernelInstallStatus{}, errKernelBusy
 	}
 	ref := kernels.InstallRef{Kernel: v.Kernel, SHA256: v.Asset.SHA256}
 	if _, unresolved := t.blocked[ref]; unresolved || len(t.blocked) >= 64 {

@@ -151,6 +151,11 @@ func (a *App) closeBridgeOnExit(m processService, profileID string, closer func(
 	done := a.ctx.Done()
 	if src, ok := m.(eventSource); ok {
 		events, cancel := src.Subscribe(64)
+		if !running(m, profileID) {
+			cancel()
+			a.releaseBridge(profileID, closer)
+			return
+		}
 		go func() {
 			defer cancel()
 			for {
@@ -252,11 +257,7 @@ func (a *App) CheckPreviewProxy(id, target string) (ProxyCheckResult, error) {
 	}
 	defer conn.Close()
 	if u.Scheme == "https" {
-		host, _, _ := net.SplitHostPort(u.Host)
-		if host == "" {
-			host = u.Host
-		}
-		tc := tls.Client(conn, &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12})
+		tc := tls.Client(conn, &tls.Config{ServerName: u.Hostname(), MinVersion: tls.VersionTLS12})
 		if err := tc.HandshakeContext(ctx); err != nil {
 			return ProxyCheckResult{Error: "tls handshake failed"}, nil
 		}

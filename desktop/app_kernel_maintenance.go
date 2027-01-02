@@ -62,7 +62,7 @@ func (a *App) RemovePreviewKernel(kernel, digest string) (KernelRemovalReceipt, 
 	}
 	t := a.tasks
 	t.mu.Lock()
-	if a.ctx.Err() != nil || cacheInstallationActive(t) || t.store == nil {
+	if a.ctx.Err() != nil || cacheInstallationActive(t) || t.clearing || t.store == nil {
 		t.mu.Unlock()
 		return KernelRemovalReceipt{}, errKernelBusy
 	}
@@ -106,12 +106,18 @@ func (a *App) ClearPreviewKernelCache() (KernelCacheClearReceipt, error) {
 		t.mu.Unlock()
 		return KernelCacheClearReceipt{Status: "unavailable"}, nil
 	}
-	if cacheInstallationActive(t) || t.store == nil {
+	if cacheInstallationActive(t) || t.clearing || t.store == nil {
 		t.mu.Unlock()
 		return KernelCacheClearReceipt{Status: "busy"}, nil
 	}
-	store, generation := t.store, t.generation
+	store, cacheGeneration := t.store, t.cacheGeneration
+	t.clearing = true
 	t.mu.Unlock()
+	defer func() {
+		t.mu.Lock()
+		t.clearing = false
+		t.mu.Unlock()
+	}()
 	c, ok := store.(cacheCleaner)
 	if !ok {
 		return KernelCacheClearReceipt{Status: "unavailable"}, nil
@@ -120,7 +126,7 @@ func (a *App) ClearPreviewKernelCache() (KernelCacheClearReceipt, error) {
 	defer cancel()
 	removed, failures, err := c.Clear(ctx)
 	t.mu.Lock()
-	busy := cacheInstallationActive(t) || t.generation != generation
+	busy := cacheInstallationActive(t) || t.cacheGeneration != cacheGeneration
 	t.mu.Unlock()
 	if busy || errors.Is(err, context.Canceled) {
 		return KernelCacheClearReceipt{Removed: removed, Failures: failures, Status: "busy"}, nil

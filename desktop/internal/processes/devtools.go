@@ -213,6 +213,9 @@ func (s *Supervisor) OpenTab(ctx context.Context, profileID, rawURL string) (Tab
 		TargetID string `json:"targetId"`
 	}
 	if err := c.call(ctx, "Target.createTarget", map[string]any{"url": u.String()}, &created); err != nil {
+		if ctx.Err() != nil {
+			return Tab{}, ctx.Err()
+		}
 		// Fall back to /json/new only if the endpoint returned a non-WS reply.
 		body, perr := c.put(ctx, "/json/new?"+u.String(), 1<<20)
 		if perr != nil {

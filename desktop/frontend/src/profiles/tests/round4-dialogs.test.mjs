@@ -148,6 +148,16 @@ test('FingerprintEditor duplicate submits name and keepFingerprint flag',async t
   button('Create copy').click();
   await until(()=>dupCall!==null);
   assert.equal(JSON.stringify(dupCall),JSON.stringify({id:'p1',rev:1,name:'Profile 1 Copy',keep:false}));
+
+  w.unmountRound4();
+  let dupUncertainCalled=false;
+  const bindingUncertain={...binding,DuplicatePreviewProfile:async()=>{dupUncertainCalled=true;return {profile:{...baseRow,id:'p3',name:'Uncertain',revision:1},durabilityUncertain:true};}};
+  w.renderFingerprint(bindingUncertain,baseRow,'en');
+  await until(()=>button('Duplicate'));
+  button('Duplicate').click();
+  await until(()=>button('Create copy'));
+  button('Create copy').click();
+  await until(()=>dupUncertainCalled&&doc.querySelector('[role=alert]')?.textContent?.includes('unconfirmed'));
 });
 
 test('ProfileConfigImportDialog filters matching kernel family and reports unsupported fields and warnings',async t=>{

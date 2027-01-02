@@ -77,8 +77,11 @@ func (s *Store) SetProfileProxy(id string, expected Revision, proxyID string) (P
 	if p.Revision != expected {
 		return Profile{}, ErrStale
 	}
+	if p.Archived {
+		return Profile{}, ErrProfileArchived
+	}
 	if p.ProxyID == proxyID {
-		return p, nil
+		return p.clone(), nil
 	}
 	if e := checkRevision(p.Revision, expected); e != nil {
 		return Profile{}, e
@@ -87,10 +90,11 @@ func (s *Store) SetProfileProxy(id string, expected Revision, proxyID string) (P
 	p.Revision++
 	next := s.state.copy()
 	next.Profiles[id] = p
-	if e := s.commit(next, nil); e != nil && !errors.Is(e, ErrDurabilityUncertain) {
+	e := s.commit(next, nil)
+	if e != nil && !errors.Is(e, ErrDurabilityUncertain) {
 		return Profile{}, e
 	}
-	return p, nil
+	return p.clone(), e
 }
 
 // SetProfileExtensions replaces the extension assignment of a Chromium

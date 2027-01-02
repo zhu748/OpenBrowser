@@ -261,3 +261,23 @@ func TestReconcileKeepsSeedAndAlignsDependents(t *testing.T) {
 		t.Fatal("custom timezone lost")
 	}
 }
+
+func TestProxyURLIPv6AndThreeLetterLanguage(t *testing.T) {
+	for _, host := range []string{"::1", "[::1]", "2001:db8::1"} {
+		got := (Proxy{Scheme: "socks5", Host: host, Port: 1080}).URL()
+		trimmed := strings.TrimPrefix(strings.TrimSuffix(host, "]"), "[")
+		want := "socks5://[" + trimmed + "]:1080"
+		if got != want {
+			t.Fatalf("Proxy.URL(%q) = %q, want %q", host, got, want)
+		}
+	}
+	cfg := Config{Schema: Schema, Family: Firefox, Seed: 7, Platform: "linux", HardwareConcurrency: 8, Language: "fil-PH", Timezone: "Asia/Manila",
+		Screen: &Screen{Width: 1920, Height: 1080, AvailWidth: 1920, AvailHeight: 1050, DevicePixelRatio: 1}}
+	if err := Validate(cfg); err != nil {
+		t.Fatal(err)
+	}
+	ident := FirefoxIdentity(cfg, "159.0")
+	if ident["locale:language"] != `"fil"` || ident["locale:region"] != `"PH"` {
+		t.Fatalf("unexpected locale pair: lang=%s region=%s", ident["locale:language"], ident["locale:region"])
+	}
+}

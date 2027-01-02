@@ -390,6 +390,10 @@ func (a *App) ImportPreviewProfileConfig(rawJSON, nameOverride, groupID, kernelD
 			unsupported = append(unsupported, "webrtc")
 			submitted.WebRTC = ""
 		}
+		if !caps.ArbitraryUserAgent && submitted.UserAgent != "" {
+			unsupported = append(unsupported, "userAgent")
+			submitted.UserAgent = ""
+		}
 		if len(caps.DisableSpoofing) == 0 && len(submitted.DisableSpoofing) != 0 {
 			unsupported = append(unsupported, "disableSpoofing")
 			submitted.DisableSpoofing = nil

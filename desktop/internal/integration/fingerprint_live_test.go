@@ -88,7 +88,11 @@ func newIdentityServer(t *testing.T) (*httptest.Server, <-chan loopbackObservati
 // The same supervisor as the desktop owns the browser and confirms cleanup.
 func runKernelWithPlan(t *testing.T, family kernelcfg.Family, binary string, plan kernelcfg.LaunchPlan, dataDir, pageURL string, observed <-chan loopbackObservation) (loopbackObservation, bool) {
 	t.Helper()
-	supervisor, err := processes.New(filepath.Dir(binary), filepath.Dir(dataDir))
+	profileDir := filepath.Join(dataDir, "profile")
+	if err := os.Mkdir(profileDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	supervisor, err := processes.New(filepath.Dir(binary), dataDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +112,7 @@ func runKernelWithPlan(t *testing.T, family kernelcfg.Family, binary string, pla
 	defer cancel()
 	id := strings.Repeat("a", 32)
 	if _, err := supervisor.Start(ctx, processes.LaunchSpec{
-		ProfileID: id, Family: processes.Family(family), Executable: binary, DataDir: dataDir,
+		ProfileID: id, Family: processes.Family(family), Executable: binary, DataDir: profileDir,
 		KernelArgs: args, KernelEnv: plan.Env, KernelPrefs: plan.Prefs,
 	}); err != nil {
 		t.Fatal(err)

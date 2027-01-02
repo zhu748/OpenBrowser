@@ -166,64 +166,66 @@ func TestRealKernelConcurrentProfiles(t *testing.T) {
 				levels = append(levels, 20)
 			}
 			for _, n := range levels {
-				r := newStressRun(t, k)
-				ids := make([]string, 0, n)
-				refused := 0
-				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-				defer cancel()
-				for i := 0; i < n; i++ {
-					id := fmt.Sprintf("%032x", i+1)
-					// Hosts with a small thread table refuse the excess up
-					// front instead of letting the kernel crash later.
-					if _, err := r.start(t, ctx, id); err != nil {
-						if errors.Is(err, processes.ErrHostResources) {
-							refused++
-							continue
+				func() {
+					r := newStressRun(t, k)
+					ids := make([]string, 0, n)
+					refused := 0
+					ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+					defer cancel()
+					for i := 0; i < n; i++ {
+						id := fmt.Sprintf("%032x", i+1)
+						// Hosts with a small thread table refuse the excess up
+						// front instead of letting the kernel crash later.
+						if _, err := r.start(t, ctx, id); err != nil {
+							if errors.Is(err, processes.ErrHostResources) {
+								refused++
+								continue
+							}
+							t.Fatalf("n=%d start %d: %v", n, i+1, err)
 						}
-						t.Fatalf("n=%d start %d: %v", n, i+1, err)
+						ids = append(ids, id)
 					}
-					ids = append(ids, id)
-				}
-				if refused > 0 {
-					t.Logf("%s n=%d: %d launches refused for host resources", k.family, n, refused)
-				}
-				if len(ids) < 2 {
-					t.Fatalf("n=%d: host admitted fewer than two profiles", n)
-				}
-				alive := 0
-				for _, id := range ids {
-					waitState(t, r.sup, id, processes.Running, 60*time.Second)
-					alive++
-				}
-				t.Logf("%s n=%d: %d profiles running concurrently (%d requested)", k.family, n, alive, n)
-				// Hold: every profile must still be running after a few seconds.
-				time.Sleep(3 * time.Second)
-				for _, id := range ids {
-					if st, ok := r.sup.Status(id); !ok || st.State != processes.Running {
-						t.Fatalf("n=%d: profile did not stay running: %+v", n, st)
+					if refused > 0 {
+						t.Logf("%s n=%d: %d launches refused for host resources", k.family, n, refused)
 					}
-				}
-				t.Logf("%s n=%d: all profiles still running after 3s hold", k.family, n)
-				// Stop the first; the others must remain running.
-				sctx, scancel := context.WithTimeout(context.Background(), 30*time.Second)
-				if err := r.sup.Stop(sctx, ids[0]); err != nil {
-					t.Fatal(err)
-				}
-				scancel()
-				waitState(t, r.sup, ids[0], processes.Exited, 30*time.Second)
-				for _, id := range ids[1:] {
-					if st, ok := r.sup.Status(id); !ok || st.State != processes.Running {
-						t.Fatalf("n=%d: profile stopped unexpectedly after stopping another: %+v", n, st)
+					if len(ids) < 2 {
+						t.Fatalf("n=%d: host admitted fewer than two profiles", n)
 					}
-				}
-				for _, id := range ids[1:] {
+					alive := 0
+					for _, id := range ids {
+						waitState(t, r.sup, id, processes.Running, 60*time.Second)
+						alive++
+					}
+					t.Logf("%s n=%d: %d profiles running concurrently (%d requested)", k.family, n, alive, n)
+					// Hold: every profile must still be running after a few seconds.
+					time.Sleep(3 * time.Second)
+					for _, id := range ids {
+						if st, ok := r.sup.Status(id); !ok || st.State != processes.Running {
+							t.Fatalf("n=%d: profile did not stay running: %+v", n, st)
+						}
+					}
+					t.Logf("%s n=%d: all profiles still running after 3s hold", k.family, n)
+					// Stop the first; the others must remain running.
 					sctx, scancel := context.WithTimeout(context.Background(), 30*time.Second)
-					if err := r.sup.Stop(sctx, id); err != nil {
-						t.Errorf("n=%d stop: %v", n, err)
+					if err := r.sup.Stop(sctx, ids[0]); err != nil {
+						t.Fatal(err)
 					}
 					scancel()
-					waitState(t, r.sup, id, processes.Exited, 30*time.Second)
-				}
+					waitState(t, r.sup, ids[0], processes.Exited, 30*time.Second)
+					for _, id := range ids[1:] {
+						if st, ok := r.sup.Status(id); !ok || st.State != processes.Running {
+							t.Fatalf("n=%d: profile stopped unexpectedly after stopping another: %+v", n, st)
+						}
+					}
+					for _, id := range ids[1:] {
+						sctx, scancel := context.WithTimeout(context.Background(), 30*time.Second)
+						if err := r.sup.Stop(sctx, id); err != nil {
+							t.Errorf("n=%d stop: %v", n, err)
+						}
+						scancel()
+						waitState(t, r.sup, id, processes.Exited, 30*time.Second)
+					}
+				}()
 			}
 		})
 	}

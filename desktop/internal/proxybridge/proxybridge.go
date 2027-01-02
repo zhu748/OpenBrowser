@@ -81,6 +81,8 @@ type Bridge struct {
 	listener net.Listener
 	upstream Upstream
 	logf     func(string, ...any)
+	ctx      context.Context
+	cancel   context.CancelFunc
 
 	mu     sync.Mutex
 	closed bool
@@ -99,7 +101,8 @@ func Start(up Upstream) (*Bridge, error) {
 	if err != nil {
 		return nil, err
 	}
-	b := &Bridge{listener: l, upstream: up, conns: map[net.Conn]struct{}{}, logf: func(string, ...any) {}}
+	ctx, cancel := context.WithCancel(context.Background())
+	b := &Bridge{listener: l, upstream: up, ctx: ctx, cancel: cancel, conns: map[net.Conn]struct{}{}, logf: func(string, ...any) {}}
 	b.wg.Add(1)
 	go b.serve()
 	return b, nil
@@ -124,6 +127,9 @@ func (b *Bridge) Close() error {
 	}
 	b.closed = true
 	b.mu.Unlock()
+	if b.cancel != nil {
+		b.cancel()
+	}
 	err := b.listener.Close()
 	b.mu.Lock()
 	for c := range b.conns {
@@ -183,7 +189,7 @@ func (b *Bridge) handle(c net.Conn) {
 
 // relay tunnels a CONNECT request through the upstream.
 func (b *Bridge) relay(c net.Conn, req *http.Request) {
-	up, err := b.dial(req.Context())
+	up, err := b.dial(b.ctx)
 	if err != nil {
 		b.fail(c, http.StatusBadGateway)
 		return
@@ -207,7 +213,7 @@ func (b *Bridge) plain(c net.Conn, req *http.Request) {
 		b.fail(c, http.StatusBadRequest)
 		return
 	}
-	up, err := b.dial(req.Context())
+	up, err := b.dial(b.ctx)
 	if err != nil {
 		b.fail(c, http.StatusBadGateway)
 		return
@@ -219,7 +225,7 @@ func (b *Bridge) plain(c net.Conn, req *http.Request) {
 		return
 	}
 	// Strip hop-by-hop and client proxy headers; the bridge authenticates.
-	out := req.Clone(req.Context())
+	out := req.Clone(b.ctx)
 	out.RequestURI = ""
 	for _, h := range []string{"Proxy-Authorization", "Proxy-Connection", "Connection", "Keep-Alive"} {
 		out.Header.Del(h)

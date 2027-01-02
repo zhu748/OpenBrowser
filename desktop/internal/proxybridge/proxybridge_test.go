@@ -274,3 +274,19 @@ func fmtSscan(s string, p *int) (int, error) { n, err := fmt.Sscan(s, p); return
 func fmtSprint(v int) string                 { return fmt.Sprint(v) }
 func parseURL(s string) *url.URL             { u, _ := url.Parse(s); return u }
 func insecure() *tls.Config                  { return &tls.Config{InsecureSkipVerify: true} } // test target uses a self-signed certificate
+
+func TestBridgeCloseCancelsContext(t *testing.T) {
+	b, err := Start(Upstream{Scheme: "http", Host: "127.0.0.1", Port: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.ctx.Err() != nil {
+		t.Fatal("bridge context canceled before Close")
+	}
+	if err := b.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if b.ctx.Err() == nil {
+		t.Fatal("bridge context not canceled after Close")
+	}
+}

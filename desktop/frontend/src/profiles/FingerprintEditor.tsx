@@ -86,8 +86,13 @@ export function FingerprintEditor({binding,row,t,safe,busy,onClose,onReconcile,o
     if(!editable||!binding.DuplicatePreviewProfile||!dupName.trim())return;
     setSending(true);setFailure(null);setExtraError(null);
     try{
-      await binding.DuplicatePreviewProfile(row.id,revision,dupName.trim(),keepIdentity);
-      await onReconcile();onClose();return;
+      const res=await binding.DuplicatePreviewProfile(row.id,revision,dupName.trim(),keepIdentity) as {durabilityUncertain?:boolean}|undefined;
+      await onReconcile();
+      if(res?.durabilityUncertain){
+        setFailure('uncertain');
+        return;
+      }
+      onClose();return;
     }catch{setExtraError(t.duplicateFailed);}
     finally{setSending(false);}
   };

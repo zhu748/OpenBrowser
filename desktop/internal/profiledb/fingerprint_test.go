@@ -154,6 +154,12 @@ func TestProfileProxyBinding(t *testing.T) {
 	if err != nil || cleared.ProxyID != "" {
 		t.Fatal("unbind failed", err)
 	}
+	if _, err := s.SetProfileArchived(context.Background(), p.ID, cleared.Revision, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetProfileProxy(p.ID, cleared.Revision+1, id); !errors.Is(err, ErrProfileArchived) {
+		t.Fatalf("archived profile accepted proxy change: %v", err)
+	}
 }
 
 func TestPurgeArchivedProfileRemovesRecordAndDirectory(t *testing.T) {

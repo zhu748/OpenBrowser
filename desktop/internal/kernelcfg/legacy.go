@@ -2,7 +2,6 @@ package kernelcfg
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"hash/fnv"
 	"strings"
@@ -104,8 +103,6 @@ func FromLegacyExport(raw json.RawMessage, family Family) (Config, MigrationNote
 	}
 	return cfg, notes, nil
 }
-
-var errNoLegacy = errors.New("no legacy row")
 
 func legacyPlatform(os string) string {
 	switch strings.ToLower(strings.TrimSpace(os)) {
