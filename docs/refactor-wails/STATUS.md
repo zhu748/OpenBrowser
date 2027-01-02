@@ -1,6 +1,8 @@
 # OpenBrowser Wails/React/Go migration status
 
-**Latest (2027-01-02, second round):** the kernel configuration layer (`desktop/internal/kernelcfg`),
+**Latest (2027-01-02, fourth round):** Camoucat tabs and cookies through WebDriver BiDi, extension assignment for Chromium profiles loaded by the kernel, per-profile operations on the opt-in local API, batch profile creation, and the Windows preview build repair are pushed (through 25df47bd); CI for the BiDi commit is green on Windows, macOS and Linux. See [the current handoff](RESUME-2027-01-02.zh-CN.md).
+
+**Earlier (2027-01-02, second round):** the kernel configuration layer (`desktop/internal/kernelcfg`),
 persisted per-profile identities, explicit randomize/edit bindings and the React identity editor
 are implemented and verified against both real official kernels on a loopback page. See
 [the current handoff](RESUME-2027-01-02.zh-CN.md).
