@@ -78,6 +78,10 @@ export function CreatePreviewProfileBackup(arg1, arg2) {
   return window['go']['main']['App']['CreatePreviewProfileBackup'](arg1, arg2);
 }
 
+export function CreatePreviewProfilesBatch(arg1) {
+  return window['go']['main']['App']['CreatePreviewProfilesBatch'](arg1);
+}
+
 export function CreatePreviewProxy(arg1, arg2, arg3, arg4, arg5) {
   return window['go']['main']['App']['CreatePreviewProxy'](arg1, arg2, arg3, arg4, arg5);
 }

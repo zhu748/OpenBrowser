@@ -735,6 +735,126 @@ export namespace main {
 		    return a;
 		}
 	}
+	export class BatchCreateRequest {
+	    prefix: string;
+	    count: number;
+	    groupId: string;
+	    family: string;
+	    version: string;
+	    digest: string;
+	    proxyId?: string;
+	    extensionIds?: string[];
+	    openBlankPage?: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new BatchCreateRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.prefix = source["prefix"];
+	        this.count = source["count"];
+	        this.groupId = source["groupId"];
+	        this.family = source["family"];
+	        this.version = source["version"];
+	        this.digest = source["digest"];
+	        this.proxyId = source["proxyId"];
+	        this.extensionIds = source["extensionIds"];
+	        this.openBlankPage = source["openBlankPage"];
+	    }
+	}
+	export class ProfileView {
+	    id: string;
+	    name: string;
+	    groupId: string;
+	    family: string;
+	    version: string;
+	    kernelDigest: string;
+	    revision: number;
+	    previewNumber?: number;
+	    favorite: boolean;
+	    remark: string;
+	    archived: boolean;
+	    openBlankPage: boolean;
+	    fingerprint?: kernelcfg.Config;
+	    proxyId?: string;
+	    extensionIds?: profiledb.ExtensionSet;
+	
+	    static createFrom(source: any = {}) {
+	        return new ProfileView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.groupId = source["groupId"];
+	        this.family = source["family"];
+	        this.version = source["version"];
+	        this.kernelDigest = source["kernelDigest"];
+	        this.revision = source["revision"];
+	        this.previewNumber = source["previewNumber"];
+	        this.favorite = source["favorite"];
+	        this.remark = source["remark"];
+	        this.archived = source["archived"];
+	        this.openBlankPage = source["openBlankPage"];
+	        this.fingerprint = this.convertValues(source["fingerprint"], kernelcfg.Config);
+	        this.proxyId = source["proxyId"];
+	        this.extensionIds = this.convertValues(source["extensionIds"], profiledb.ExtensionSet);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class BatchCreateResult {
+	    created: ProfileView[];
+	    notCreated: number;
+	    durabilityUncertain: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new BatchCreateResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.created = this.convertValues(source["created"], ProfileView);
+	        this.notCreated = source["notCreated"];
+	        this.durabilityUncertain = source["durabilityUncertain"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class EmptyGroupDeletion {
 	    id: string;
 	    deleted: boolean;
@@ -878,64 +998,6 @@ export namespace main {
 	        this.capabilities = this.convertValues(source["capabilities"], kernelcfg.Capabilities);
 	        this.options = this.convertValues(source["options"], kernelcfg.Options);
 	        this.hostPlatform = source["hostPlatform"];
-	    }
-	
-		convertValues(a: any, classs: any, asMap: boolean = false): any {
-		    if (!a) {
-		        return a;
-		    }
-		    if (a.slice && a.map) {
-		        return (a as any[]).map(elem => this.convertValues(elem, classs));
-		    } else if ("object" === typeof a) {
-		        if (asMap) {
-		            for (const key of Object.keys(a)) {
-		                a[key] = new classs(a[key]);
-		            }
-		            return a;
-		        }
-		        return new classs(a);
-		    }
-		    return a;
-		}
-	}
-	export class ProfileView {
-	    id: string;
-	    name: string;
-	    groupId: string;
-	    family: string;
-	    version: string;
-	    kernelDigest: string;
-	    revision: number;
-	    previewNumber?: number;
-	    favorite: boolean;
-	    remark: string;
-	    archived: boolean;
-	    openBlankPage: boolean;
-	    fingerprint?: kernelcfg.Config;
-	    proxyId?: string;
-	    extensionIds?: profiledb.ExtensionSet;
-	
-	    static createFrom(source: any = {}) {
-	        return new ProfileView(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.id = source["id"];
-	        this.name = source["name"];
-	        this.groupId = source["groupId"];
-	        this.family = source["family"];
-	        this.version = source["version"];
-	        this.kernelDigest = source["kernelDigest"];
-	        this.revision = source["revision"];
-	        this.previewNumber = source["previewNumber"];
-	        this.favorite = source["favorite"];
-	        this.remark = source["remark"];
-	        this.archived = source["archived"];
-	        this.openBlankPage = source["openBlankPage"];
-	        this.fingerprint = this.convertValues(source["fingerprint"], kernelcfg.Config);
-	        this.proxyId = source["proxyId"];
-	        this.extensionIds = this.convertValues(source["extensionIds"], profiledb.ExtensionSet);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

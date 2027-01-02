@@ -46,6 +46,8 @@ export function CreatePreviewProfile(arg1:string,arg2:string,arg3:string,arg4:st
 
 export function CreatePreviewProfileBackup(arg1:string,arg2:number):Promise<main.PreviewBackupReceipt>;
 
+export function CreatePreviewProfilesBatch(arg1:main.BatchCreateRequest):Promise<main.BatchCreateResult>;
+
 export function CreatePreviewProxy(arg1:string,arg2:string,arg3:string,arg4:number,arg5:string):Promise<main.ProxyMutation>;
 
 export function CreatePreviewTemplate(arg1:string,arg2:string,arg3:string,arg4:string,arg5:string):Promise<main.TemplateMutation>;

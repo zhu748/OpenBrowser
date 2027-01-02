@@ -36,6 +36,8 @@ import {FingerprintEditor,supportsFingerprintEditor} from './FingerprintEditor';
 import {TabsDialog,tabsCapable,type TabsBinding} from './TabsDialog';
 import {ExtensionsDialog} from './ExtensionsDialog';
 import {extensionAssignLabels,extensionsCapable,type ExtensionAssignBinding} from './extensionAssign';
+import {batchCreateLabels,canBatchCreate,type BatchCreateBinding} from './batchCreate';
+import {BatchCreateDialog} from './BatchCreateDialog';
 import {tabsLabels} from './tabsLabels';
 import {fingerprintLabels} from './fingerprintLabels';
 import {useRemarkMutation} from './useRemarkMutation';
@@ -90,7 +92,7 @@ export function ProfileGroupPage(props:ProfileGroupPageProps) {
   return active||visited?<RecordSection key={props.section} {...props} metadata={view} processes={processes} openedObservation={opened} handledCreateRequest={handledCreateRequest} handledOpenedRequest={handledOpenedRequest} handledTemplateRequest={handledTemplateRequest}/>:null;
 }
 function RecordSection({binding,section,locale,onMutationBusyChange,processes,createProfileRequest,templateWindowRequest,templateBinding,showOpenedRequest,active,metadata,openedObservation,handledCreateRequest,handledOpenedRequest,handledTemplateRequest}:ProfileGroupPageProps&{processes:ProcessController;metadata:SnapshotController;openedObservation?:ReadonlySet<string>;handledCreateRequest:RefObject<number>;handledOpenedRequest:RefObject<number>;handledTemplateRequest:RefObject<number>}){
-  const t=labels(locale),m=mutationLabels(locale),pt=processLabels(locale),vt=versionLabels(locale),bt=backupLabels(locale),at=archiveLabels(locale),gt=groupRemovalLabels(locale),ft=favoriteLabels(locale),rt=remarkLabels(locale),fpText=fingerprintLabels(locale),tbText=tabsLabels(locale),exText=extensionAssignLabels(locale),blankText=blankPageLabels(locale),batchText=batchMoveLabels(locale);
+  const t=labels(locale),m=mutationLabels(locale),pt=processLabels(locale),vt=versionLabels(locale),bt=backupLabels(locale),at=archiveLabels(locale),gt=groupRemovalLabels(locale),ft=favoriteLabels(locale),rt=remarkLabels(locale),fpText=fingerprintLabels(locale),tbText=tabsLabels(locale),exText=extensionAssignLabels(locale),bcText=batchCreateLabels(locale),blankText=blankPageLabels(locale),batchText=batchMoveLabels(locale);
   const {snapshot,phase,refresh}=metadata;
   const archive=useArchiveCatalog(binding),[archiveOpen,setArchiveOpen]=useState(false),[archiveChecking,setArchiveChecking]=useState(false),archiveTicket=useRef(0);
   const [archiveDraft,setArchiveDraft]=useState<{binding?:ProfileBinding;row:Profile;target:boolean}|null>(null);
@@ -138,6 +140,7 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
   const [fingerprintEditor,setFingerprintEditor]=useState<{binding?:ProfileBinding;row:Profile}|null>(null);
   const [tabsRow,setTabsRow]=useState<Profile|null>(null);
   const [extensionsRow,setExtensionsRow]=useState<Profile|null>(null);
+  const [batchOpen,setBatchOpen]=useState(false);
   const shownFingerprintEditor=fingerprintEditor?.binding===binding?fingerprintEditor:null;
   useEffect(()=>{setRemarkEditor(null);setFingerprintEditor(null);setTabsRow(null);setExtensionsRow(null)},[binding]);
   const [detail,setDetail]=useState<Group|null>(null);
@@ -201,7 +204,7 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
   const emptyState=phase==='ready'&&listKnown&&total===0;
   const createKind:DraftKind=showProfiles?{kind:'profile',initialGroup:currentGroup??''}:{kind:'group'};
   const actionBusy=mutationBusy||!!tagAction.pending||!!processes.pending||!!favoriteAction.pending||!!remarkAction.pending||!!blankAction.pending||!!batchAction.pending||!!archiveAction.pending||!!groupRemoval.pending;
-  const viewLocked=actionBusy||!!shownTag||!!shownRemarkEditor||!!shownFingerprintEditor||!!tabsRow||!!extensionsRow||!!shownArchiveDraft||!!shownGroupRemovalReview||!!shownBatchReview;
+  const viewLocked=actionBusy||!!shownTag||!!shownRemarkEditor||!!shownFingerprintEditor||!!tabsRow||!!extensionsRow||!!batchOpen||!!shownArchiveDraft||!!shownGroupRemovalReview||!!shownBatchReview;
   const editable=!!snapshot&&phase==='ready'&&!viewLocked&&!versionEditor;
   const profileEditable=(row:Profile)=>editable&&!archiveConflicts.has(row.id);
   const canCreate=editable&&!missingGroup&&supportsMutation(binding,createKind);
@@ -355,7 +358,7 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
     {archiveAction.outcome&&<p className={archiveAction.outcome==='archived'||archiveAction.outcome==='restored'?'ob-rec-notice':'ob-rec-error'} role={archiveAction.outcome==='archived'||archiveAction.outcome==='restored'?'status':'alert'}>{at[archiveAction.outcome]}</p>}
     {showProfiles&&archiveOpen?<ArchivedProfiles binding={binding} catalog={archive} t={t} at={at} pt={pt} groups={snapshot?.groups??[]} fixedGroup={detail?.id} coherent={archiveCoherent} checking={archiveChecking} locked={viewLocked||!!editor||!!versionEditor} showRemarks={showRemarks} safe={archiveRowSafe} onRestore={row=>openArchiveDraft(row,false)} onPurge={()=>{void refresh();void reconcileArchive();}} onHistory={row=>{if(archiveRowSafe(row)&&!viewLocked&&!editor&&!versionEditor)setVersionEditor(row)}} onRefresh={()=>void reconcileArchive()} onProcessRefresh={()=>void reconcileArchive()}/>:<>
     {showProfiles&&<form className="ob-rec-toolbar" onSubmit={search}>
-      <button className="ob-rec-btn ob-rec-quick" type="button" disabled={!canCreate||favoritesOnly||openedOnly} title={canCreate&&!favoritesOnly&&!openedOnly?m.newProfile:t.unavailable} onClick={()=>openEditor(createKind)}>{t.quick}</button>
+      <button className="ob-rec-btn ob-rec-quick" type="button" disabled={!canCreate||favoritesOnly||openedOnly} title={canCreate&&!favoritesOnly&&!openedOnly?m.newProfile:t.unavailable} onClick={()=>openEditor(createKind)}>{t.quick}</button>{canBatchCreate(binding)&&<button className="ob-rec-btn ob-rec-quick" type="button" disabled={!canCreate||favoritesOnly||openedOnly||!!batchOpen} title={bcText.title} onClick={()=>setBatchOpen(true)}>{bcText.title}</button>}
       {searchField}
       {!detail&&<label className="ob-rec-filter">{t.filter}<select aria-label={t.filterByGroup} disabled={unavailable||!snapshot||viewLocked} value={currentGroup??'*'} onChange={e=>selectGroup(e.target.value==='*'?null:e.target.value)}>
         <option value="*">{t.allGroups}</option><option value="">{t.unassigned}</option>
@@ -427,6 +430,7 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
     {shownBatchReview&&<BatchMoveDialog rows={shownBatchReview.rows} groups={shownBatchReview.groups} observedGroups={snapshot?.groups??[]} safe={batchSafe} busy={!!batchAction.pending} t={batchText} onClose={()=>{if(!batchAction.pending)setBatchReview(null)}} onConfirm={destination=>void submitBatchMove(destination)}/>}
     {shownTag&&<TagEditor key={shownTag.row.id+':'+shownTag.entry.tagRevision} entry={shownTag.entry} name={shownTag.row.name} t={tagText} safe={tagSafe} saving={!!tagAction.pending} onSave={submitTags} onClose={()=>{if(!tagAction.pending)setTagDraft(null)}}/>}
     {shownRemarkEditor&&<RemarkEditor key={shownRemarkEditor.row.id+':'+shownRemarkEditor.row.revision} row={shownRemarkEditor.row} t={rt} editable={shownRemarkEditor.editable} safe={remarkSafe&&(!shownRemarkEditor.editable||remarksKnown&&canSetRemark(binding,shownRemarkEditor.row))} saving={!!remarkAction.pending} onSave={submitRemark} onClose={()=>{if(!remarkAction.pending)setRemarkEditor(null)}}/>}
+    {batchOpen&&binding&&<BatchCreateDialog binding={binding as ProfileBinding&BatchCreateBinding} groupId={''} groups={snapshot?.groups??[]} t={bcText} safe={phase==='ready'} busy={actionBusy} onClose={()=>setBatchOpen(false)} onDone={async()=>{await refresh();}}/>}
     {extensionsRow&&binding&&<ExtensionsDialog key={extensionsRow.id+':'+extensionsRow.revision} binding={binding as ProfileBinding&ExtensionAssignBinding} row={extensionsRow} t={exText} safe={phase==='ready'} busy={actionBusy} onClose={()=>setExtensionsRow(null)} onSaved={async()=>{await refresh();}}/>}
     {tabsRow&&binding&&<TabsDialog key={tabsRow.id} binding={binding as ProfileBinding&TabsBinding} row={tabsRow} t={tbText} safe={phase==='ready'} busy={actionBusy} onClose={()=>setTabsRow(null)}/>}
     {shownFingerprintEditor&&binding&&<FingerprintEditor key={shownFingerprintEditor.row.id+':'+shownFingerprintEditor.row.revision} binding={binding} row={shownFingerprintEditor.row} t={fpText} safe={phase==='ready'&&!!snapshot?.profiles.some(p=>sameObservedProfile(p,shownFingerprintEditor.row))} busy={actionBusy} onClose={()=>setFingerprintEditor(null)} onReconcile={async()=>{await refresh();}}/>}
