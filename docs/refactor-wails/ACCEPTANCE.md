@@ -2,7 +2,9 @@
 
 Scope: isolated `refactor/wails-go-react` branch only. Existing production branch and data remain untouched. A slice passing its unit tests does not certify the entire product. Test on synthetic or explicitly exported data; never migrate a real profile by default. The new preview is not feature-complete.
 
-[Current architecture and Wails v2/v3 decision](ARCHITECTURE.zh-CN.md). [Current Chinese crosswalk to the original 30 acceptance gates](GATES.zh-CN.md).
+[Current architecture and Wails v2/v3 decision](ARCHITECTURE.zh-CN.md). [Current Chinese crosswalk to the original 30 acceptance gates](GATES.zh-CN.md). [Final round-6 delivery report (`be0a8366`)](FINAL-REPORT.zh-CN.md).
+
+**Round-6 update (2027-01-02):** All non-soak Linux x86_64 dual-kernel tests (SIGKILL crash recovery, multi-tab + SHA-256 download + proxy disconnect/reconnect, real `localapi` HTTP + full app restart persistence, real dual-version backup→upgrade→rollback for both `150 ↔ 158` and `beta.48 ↔ beta.54`), 20/20 native Linux captures, and a 3-pair same-machine Electron vs Wails idle benchmark are complete; see [FINAL-REPORT.zh-CN.md](FINAL-REPORT.zh-CN.md). 8h/24h soak tests remain intentionally unrun per user instruction.
 
 **Resumed checkpoint from `17114c3b`:** [current additions and separate evidence categories](RESUME-2027-01-01.zh-CN.md). Numbers and links in the historical baseline matrix below refer to their recorded commits, not to the new executable.
 
