@@ -6,6 +6,7 @@ on:
     branches: ['refactor/wails-go-react']
     paths:
       - 'desktop/**'
+      - '.gitattributes'
       - '.github/workflows/wails-migration.yml'
   workflow_dispatch:
 

@@ -11,6 +11,9 @@
 # source bytes on Windows too; the installer gate still hashes each file.
 /desktop/frontend/wailsjs/go/** text eol=lf
 
+# The Jammy capability regression hashes the original artifact member bytes.
+/docs/refactor-wails/evidence/chromium-jammy-runtime-fa460d3f.json -text
+
 # Keep generated resources and vendor inputs out of hand-written code reviews.
 /Browserapp/roxy-ui/** linguist-generated=true
 /Browserapp/automation/vendor/** linguist-vendored=true

@@ -3,9 +3,11 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"path/filepath"
 	"testing"
 
 	"github.com/zhu748/OpenBrowser/desktop/internal/profiledb"
+	"github.com/zhu748/OpenBrowser/desktop/internal/templates"
 )
 
 func TestPreviewNumberAppProjectionAndReviewedMappingAgree(t *testing.T) {
@@ -20,6 +22,10 @@ func TestPreviewNumberAppProjectionAndReviewedMappingAgree(t *testing.T) {
 	}
 	// The supported template opens an ordinary window draft seeded with
 	// its verified reference. Exact same ordinary native create method.
+	a.templates.store, e = templates.Open(filepath.Join(t.TempDir(), "templates"))
+	if e != nil {
+		t.Fatal(e)
+	}
 	tpl, e := a.CreatePreviewTemplate("Static reference", "", "chromium", target.Tag, target.SHA256)
 	if e != nil {
 		t.Fatal(e)

@@ -82,6 +82,56 @@ func TestCacheIgnoresRangeViaRestart(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+type cacheReadFunc func([]byte) (int, error)
+
+func (f cacheReadFunc) Read(p []byte) (int, error) { return f(p) }
+
+func TestCacheRetriesIdleHeadersAndResumesIdleBody(t *testing.T) {
+	body := []byte("partial bytes must survive a stalled response")
+	v := downloadVersion(body)
+	const cut = 8
+	attempts := 0
+	c := newTestCache(t, func(r *http.Request) (*http.Response, error) {
+		attempts++
+		switch attempts {
+		case 1:
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		case 2:
+			if r.Header.Get("Range") != "" {
+				t.Fatal("a request without headers cannot have produced bytes")
+			}
+			rs := resp(200, body)
+			blocked := cacheReadFunc(func([]byte) (int, error) {
+				<-r.Context().Done()
+				return 0, r.Context().Err()
+			})
+			rs.Body = io.NopCloser(io.MultiReader(bytes.NewReader(body[:cut]), blocked))
+			return rs, nil
+		case 3:
+			if r.Header.Get("Range") != fmt.Sprintf("bytes=%d-", cut) {
+				t.Fatal("idle-body retry did not resume the received offset")
+			}
+			rs := resp(206, body[cut:])
+			rs.Header.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", cut, len(body)-1, len(body)))
+			return rs, nil
+		default:
+			t.Fatal("too many retry attempts")
+			return nil, nil
+		}
+	})
+	c.downloadIdle = 150 * time.Millisecond
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	path, e := c.Fetch(ctx, v, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if b, e := os.ReadFile(path); e != nil || !bytes.Equal(b, body) || attempts != 3 {
+		t.Fatalf("archive was not verified after resuming: attempts=%d err=%v", attempts, e)
+	}
+}
 func TestCacheRejectsIntegrityAndMutation(t *testing.T) {
 	body := []byte("good")
 	v := downloadVersion(body)

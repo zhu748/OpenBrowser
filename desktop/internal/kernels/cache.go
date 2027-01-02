@@ -18,15 +18,20 @@ import (
 	"time"
 )
 
-const maxAssetBytes int64 = 4 << 30
+const (
+	maxAssetBytes       int64 = 4 << 30
+	defaultDownloadIdle       = 45 * time.Second
+)
 
 var ErrIntegrity = errors.New("kernel archive integrity check failed")
+var errDownloadIdle = errors.New("kernel archive download stalled")
 
 type Cache struct {
-	dir         string
-	rootInfo    os.FileInfo // identity established at normal cache initialization
-	client      *http.Client
-	syncArchive func(*os.File) error // pre-publication file flush; injectable for fault tests
+	dir          string
+	rootInfo     os.FileInfo // identity established at normal cache initialization
+	client       *http.Client
+	downloadIdle time.Duration
+	syncArchive  func(*os.File) error // pre-publication file flush; injectable for fault tests
 }
 type Progress func(downloaded, total int64)
 
@@ -56,7 +61,7 @@ func NewCache(dir string) (*Cache, error) {
 	if err := exactStoreRoot(dir, opened, rootInfo); err != nil {
 		return nil, err
 	}
-	return &Cache{dir: dir, rootInfo: rootInfo, syncArchive: (*os.File).Sync, client: &http.Client{Timeout: 2 * time.Hour, CheckRedirect: downloadRedirect}}, nil
+	return &Cache{dir: dir, rootInfo: rootInfo, syncArchive: (*os.File).Sync, downloadIdle: defaultDownloadIdle, client: &http.Client{Timeout: 2 * time.Hour, CheckRedirect: downloadRedirect}}, nil
 }
 func downloadRedirect(r *http.Request, via []*http.Request) error {
 	if len(via) > 5 || r.URL.Scheme != "https" || r.URL.User != nil || (r.URL.Host != "release-assets.githubusercontent.com" && r.URL.Host != "objects.githubusercontent.com") {
@@ -309,7 +314,9 @@ func (c *Cache) transfer(ctx context.Context, root *os.Root, part string, a Asse
 	if offset == a.Size {
 		return false, nil
 	}
-	req, e := http.NewRequestWithContext(ctx, "GET", a.URL, nil)
+	requestCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	req, e := http.NewRequestWithContext(requestCtx, "GET", a.URL, nil)
 	if e != nil {
 		return false, e
 	}
@@ -318,7 +325,20 @@ func (c *Cache) transfer(ctx context.Context, root *os.Root, part string, a Asse
 	if offset > 0 {
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", offset))
 	}
+	// Bound waiting for headers and each body read independently. A large
+	// download may take much longer in total if bytes keep arriving.
+	idle := time.AfterFunc(c.downloadIdle, cancel)
+	defer idle.Stop()
 	res, e := c.client.Do(req)
+	if !idle.Stop() {
+		if res != nil {
+			_ = res.Body.Close()
+		}
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		return true, errDownloadIdle
+	}
 	if e != nil {
 		return true, e
 	}
@@ -358,7 +378,9 @@ func (c *Cache) transfer(ctx context.Context, root *os.Root, part string, a Asse
 		if e := ctx.Err(); e != nil {
 			return false, e
 		}
+		idle.Reset(c.downloadIdle)
 		read, re := res.Body.Read(buf)
+		stalled := !idle.Stop()
 		if read > 0 {
 			if int64(read) > a.Size-n {
 				return false, errors.New("release asset exceeds declared size")
@@ -375,6 +397,14 @@ func (c *Cache) transfer(ctx context.Context, root *os.Root, part string, a Asse
 				notify(n, a.Size)
 				last = time.Now()
 			}
+		}
+		// Preserve bytes received just before a stalled or cancelled read so
+		// the next attempt can resume. Never reset a timer whose callback ran.
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		if stalled {
+			return true, errDownloadIdle
 		}
 		if re == io.EOF {
 			break

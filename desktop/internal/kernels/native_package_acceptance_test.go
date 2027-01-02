@@ -495,6 +495,7 @@ func nativePackageFailureCode(e error) string {
 		{ErrDurabilityUncertain, "durability_uncertain"},
 		{ErrReleaseIdentityConflict, "release_identity_conflict"},
 		{ErrIntegrity, "integrity_failure"},
+		{errDownloadIdle, "download_idle_timeout"},
 		{context.Canceled, "cancelled"},
 		{context.DeadlineExceeded, "deadline_exceeded"},
 		{os.ErrPermission, "permission_denied"},
