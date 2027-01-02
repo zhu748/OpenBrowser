@@ -11,7 +11,7 @@ SIZE = (1448, 960)
 THEMES = ("light", "dark")
 # Appearance is new in the preview; there is NO corresponding legacy full-page capture.
 PAGES = {
-    "kernels": ("/kernels", ("内核管理",), "尚无已安装内核。"),
+    "kernels": ("/kernels", ("内核管理",), "尚无可用内核。请下载内核，或选择本地可执行文件。"),
     "profiles": ("/browser/list", ("窗口管理", "环境管理"), "暂无窗口"),
     "groups": ("/projects/list", ("项目管理", "分组管理"), "暂无项目"),
     "appearance": (None, ("外观设置",), "重新读取"),

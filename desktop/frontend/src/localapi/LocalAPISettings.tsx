@@ -5,6 +5,7 @@ import {localAPILabels} from './labels';
 export const redactedRequest='GET /preview/v1/status HTTP/1.1\nHost: 127.0.0.1:<port>\nAuthorization: Bearer <token>';
 function DocIcon(){return <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M9 13h6M9 17h4"/></svg>}
 function ResetIcon(){return <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 3v6h-6"/></svg>}
+function ChevronDownIcon(){return <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>}
 export function LocalAPISettings({controller,locale}:{controller:LocalAPIController;locale:ResolvedLocale}){
   const t=localAPILabels(locale),phase=controller.phase,status=controller.status;
   const isReady=phase==='ready',enabled=isReady&&status?.enabled===true,off=isReady&&status?.enabled===false;
@@ -83,7 +84,7 @@ export function LocalAPISettings({controller,locale}:{controller:LocalAPIControl
           <div className="ob-la-row">
             <span className="ob-la-row-label">{t.sampleTitle}</span>
             <details className="ob-la-disclosure">
-              <summary><span>{t.sampleCard}</span><span aria-hidden="true">⌄</span></summary>
+              <summary><span>{t.sampleCard}</span><ChevronDownIcon/></summary>
               <div className="ob-la-disclosure-body">
                 <p className="ob-la-description">{t.sampleNote}</p>
                 <pre data-localapi-example><code>{redactedRequest}</code></pre>
