@@ -138,7 +138,7 @@ test('Malformed list/get, unsupported prefs, URL labels and mismatched result re
 });
 test('zh/en/ru and dark/light preserve local metadata-only scope',async t=>{
   const b=binding([template()]);
-  const u=setup(t,{locale:'zh-CN',binding:b});await until(()=>u.q('li'));assert.match(u.q('h1').textContent,/窗口配置参考/);assert.match(u.q('li').textContent,/内核状态未检查/);
+  const u=setup(t,{locale:'zh-CN',binding:b});await until(()=>u.q('li'));assert.match(u.q('h1').textContent,/窗口模板/);assert.match(u.q('li').textContent,/内核状态未检查/);
   u.w.setTemplateFixtureTheme('dark');assert.equal(u.w.document.getElementById('app').dataset.theme,'dark');
   u.render({locale:'ru-RU',binding:b});await until(()=>u.q('h1').textContent.includes('Справочные конфигурации'));
   assert.match(u.q('li').textContent,/ядро не проверено/);

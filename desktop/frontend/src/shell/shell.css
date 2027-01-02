@@ -17,6 +17,7 @@
 :is(.ob-shell-sidebar,.ob-shell-header) button{font:inherit;color:inherit}
 :is(.ob-shell-sidebar,.ob-shell-header) button:not(:disabled){cursor:pointer}
 :is(.ob-shell-sidebar,.ob-shell-header) button:focus-visible{outline:2px solid var(--sh-brand);outline-offset:2px}
+.ob-shell-navitem.is-current:focus-visible{outline:none;box-shadow:inset 0 0 0 1px rgba(17,163,253,.35)}
 :is(.ob-shell-sidebar,.ob-shell-header) button:disabled{cursor:not-allowed}
 .ob-shell-icon{flex-shrink:0;display:block}
 .ob-shell-sidebar{

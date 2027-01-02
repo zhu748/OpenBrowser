@@ -89,7 +89,7 @@ export function ExtensionPage({binding,locale,onMutationBusyChange}:ExtensionPag
   const flow=inventory.flow;
   const notice=inventory.notice,noticesSuccess=notice==='imported'||notice==='duplicate'||notice==='canceled';
   return <section className="ob-ext" aria-label={t.title}>
-    <header className="ob-ext-tabs"><h1>{t.title}</h1><span className="ob-ext-scope">{t.scope}</span></header>
+    <header className="ob-ext-tabs"><h1 title={t.scope}>{t.title}</h1></header>
     <div className="ob-ext-toolbar">
       <button type="button" className="ob-ext-btn ob-ext-store" disabled title={t.unavailable}><Icon name="store"/>{t.google}</button>
       <button type="button" className="ob-ext-btn" disabled={!inventory.canImport} title={!supportsImport(binding)?t.reviewUnavailable:inventory.blocked?t.newImportBlocked:t.upload} onClick={inventory.openChooser}><Icon name="upload"/>{t.upload}</button>
@@ -116,7 +116,7 @@ export function ExtensionPage({binding,locale,onMutationBusyChange}:ExtensionPag
       {loading&&!known&&<p className="ob-ext-empty" role="status">{t.loading}</p>}
       {inventory.phase==='ready'&&known&&total===0&&<p className="ob-ext-empty">{t.empty}</p>}
     </div>
-    <footer className="ob-ext-footer"><span aria-live="polite">{t.total} {known?total:t.unknown}</span>
+    <footer className="ob-ext-footer"><span aria-live="polite">{t.total} {known?total:t.unknown}{t.totalUnit?' '+t.totalUnit:''}</span>
       <label><select aria-label={t.perPage.trim()} disabled={!known||busy} value={size} onChange={e=>{setSize(Number(e.target.value));setPage(1);}}>{[10,20,50,100].map(n=><option key={n} value={n}>{n}{t.perPage}</option>)}</select></label>
       <form className="ob-ext-pagination" onSubmit={jumpPage}><label>{t.jump}<input aria-label={t.jump} inputMode="numeric" disabled={!known||busy} value={jump} onChange={e=>setJump(e.target.value)} onBlur={()=>setJump(String(page))}/></label>
         <button className="ob-ext-page-arrow" type="button" aria-label={t.previous} title={t.previous} disabled={!known||page<=1||busy} onClick={()=>go(page-1)}>‹</button>

@@ -46,7 +46,7 @@ async function open(t,binding,configure=()=>{},expectedRows=2){
   const edit=name=>button(tcopy.edit+' · '+name);
   const text=(el,value)=>{assert(el);const prototype=el.tagName==='TEXTAREA'?w.HTMLTextAreaElement.prototype:w.HTMLInputElement.prototype;Object.getOwnPropertyDescriptor(prototype,'value').set.call(el,value);el.dispatchEvent(new w.Event('input',{bubbles:true}))};
   const setTags=value=>text(q('#ob-tag-text'),value),search=value=>text(q('.ob-rec-search input'),value);
-  const chooseProject=value=>{const select=q('[aria-label="Filter by project"]');select.value=value;select.dispatchEvent(new w.Event('change',{bubbles:true}))};
+  const chooseProject=async value=>{let select=q('[aria-label="Filter by project"]');if(!select){q('.ob-rec-filter-toggle')?.click();await until(()=>q('[aria-label="Filter by project"]'));select=q('[aria-label="Filter by project"]');}select.value=value;select.dispatchEvent(new w.Event('change',{bubbles:true}))};
   const lock=async()=>{
     await until(()=>q('.ob-shell-menu-trigger').disabled&&q('[data-shell-route=kernels]').disabled);
     assert(q('[data-shell-route=groups]').disabled);assert(q('[data-stat=profiles]').disabled);
@@ -73,7 +73,7 @@ test('Built active profile layout preserves eight columns, explicit tag search, 
   assert.equal(u.row('Alpha').querySelector('time').getAttribute('datetime'),oldTime);
   assert.equal(u.row('Alpha').querySelector('time').getAttribute('title'),tcopy.history);
   u.search('work');await until(()=>u.names().length===0);u.search('tag:: WORK');await until(()=>u.names().length===1);assert.deepEqual(u.names(),['Alpha']);
-  u.chooseProject('');await until(()=>u.names().length===0);u.chooseProject('*');u.search('');await until(()=>u.names().length===2);
+  await u.chooseProject('');await until(()=>u.names().length===0);await u.chooseProject('*');u.search('');await until(()=>u.names().length===2);
   u.edit('Beta').click();await until(()=>u.q('#ob-tag-text'));assert.equal(u.q('#ob-tag-text').value,'');assert(u.button(tcopy.save).disabled);
   u.button(tcopy.save).click();assert.equal(f.only('SetPreviewProfileTags').length,0);
   for(const bad of ['dup\ndup',' leading','x\n\nother','中'.repeat(33),'a\u202Eb','\u200Da','a\u200C','😀'.repeat(25)]){

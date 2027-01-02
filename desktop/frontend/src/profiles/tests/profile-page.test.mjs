@@ -40,7 +40,8 @@ test('Profile list search, pagination, group filter, privacy projection and unav
   assert.doesNotMatch(u.root.innerHTML,/SECRET_PATH|private\/user\/data/);
   assert(u.buttons().find(b=>b.textContent==='Open Profile').disabled);
   assert(u.buttons().find(b=>b.textContent==='Quick Create').disabled);
-  u.buttons().find(b=>b.textContent==='Next').click();await until(()=>u.query('tbody').children.length===2);
+  u.buttons().find(b=>b.getAttribute('aria-label')==='Next').click();await until(()=>u.query('tbody').children.length===2);
+  u.query('.ob-rec-filter-toggle')?.click();await until(()=>u.query('[aria-label="Filter by project"]'));
   const filter=u.query('[aria-label="Filter by project"]');filter.value='';filter.dispatchEvent(new filter.ownerDocument.defaultView.Event('change',{bubbles:true}));
   await until(()=>u.query('.ob-rec-empty')?.textContent==='No matching results');
   filter.value='*';filter.dispatchEvent(new filter.ownerDocument.defaultView.Event('change',{bubbles:true}));
@@ -469,6 +470,7 @@ test('Favorites intersects group selection and local search; group detail uses i
   const rows=[favoriteProfile(1,{favorite:true}),favoriteProfile(2),favoriteProfile(3,{favorite:true,groupId:other.id}),favoriteProfile(4,{favorite:true,groupId:''})];
   const b={ListProfiles:async()=>rows,ListGroups:async()=>[group,other],SetPreviewProfileFavorite(){writes++;throw Error('unexpected')}};
   const u=setup(t,{section:'profiles',locale:'en',binding:b});await until(()=>favTab(u)&&!favTab(u).disabled);favTab(u).click();await until(()=>u.query('tbody').children.length===3);assert.equal(favTab(u).getAttribute('aria-pressed'),'true');assert(u.buttons().find(b=>b.textContent==='Quick Create').disabled);
+  u.query('.ob-rec-filter-toggle')?.click();await until(()=>u.query('[aria-label="Filter by project"]'));
   selectOption(u.query('[aria-label="Filter by project"]'),group.id);await until(()=>u.query('tbody').children.length===1);assert.match(u.query('tbody').textContent,/window 1/);
   setInput(u.query('.ob-rec-toolbar input'),'window 2');await until(()=>u.query('.ob-rec-empty')?.textContent==='No matching favorite profiles');allTab(u).click();await until(()=>u.query('tbody').children.length===1);assert.match(u.query('tbody').textContent,/window 2/);assert.equal(u.query('[aria-label="Filter by project"]').value,group.id);
   u.open({section:'groups',locale:'en',binding:b});await until(()=>u.query('.ob-rec-group-header')&&u.query('tbody').children.length===2);u.buttons().find(b=>b.textContent==='View details').click();await until(()=>u.query('.ob-rec-tabs')&&u.query('tbody').children.length===2);favTab(u).click();await until(()=>u.query('tbody').children.length===1);assert.match(u.query('tbody').textContent,/window 1/);assert.equal(writes,0);
@@ -677,7 +679,7 @@ test('Local backup history remains available while independent version inventory
 
 const archiveProfile=(extra={})=>vProfile({name:'Archive example',favorite:true,remark:'Local note',archived:false,...extra});
 const archiveButton=u=>u.buttons().find(b=>b.textContent==='Archive');
-const archiveTab=u=>u.buttons().find(b=>b.textContent==='Recycle Bin (Archive)');
+const archiveTab=u=>u.buttons().find(b=>b.textContent==='Recycle Bin');
 const restoreButton=u=>u.buttons().find(b=>b.textContent==='Restore to List');
 const confirmArchive=u=>u.buttons().find(b=>b.textContent==='Confirm Archive');
 const confirmRestore=u=>u.buttons().find(b=>b.textContent==='Confirm Restore');

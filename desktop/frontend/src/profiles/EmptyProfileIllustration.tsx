@@ -1,8 +1,15 @@
-/** Decorative, original geometric artwork: no live browser rows, accounts,
- * identity details or third-party logos. The only action opens a local draft. */
+/** OpenBrowser-owned high-fidelity empty-state table preview matching the
+ * legacy workbench proportions in both light and dark themes (no vendor copy). */
 export function EmptyProfileIllustration({title,description,createLabel,canCreate,onCreate}:{
   title:string;description:string;createLabel:string;canCreate:boolean;onCreate:()=>void;
 }){
+  const rows=[
+    {id:'UID-16',os:'win',b1:'#ef4444',b2:'#3b82f6',action:'View',open:false},
+    {id:'UID-15',os:'win',b1:'#22c55e',b2:'#3b82f6',action:'Open',open:true},
+    {id:'UID-14',os:'win',b1:'#ef4444',b2:'#22c55e',action:'Open',open:true},
+    {id:'UID-13',os:'mac',b1:'#f59e0b',b2:'#6366f1',action:'View',open:false},
+    {id:'UID-12',os:'apple',b1:'#94a3b8',b2:'',action:'Open',open:true},
+  ];
   return <div className="ob-rec-profile-empty">
     <div className="ob-rec-empty-card">
       <div className="ob-rec-empty-copy">
@@ -13,24 +20,29 @@ export function EmptyProfileIllustration({title,description,createLabel,canCreat
         </button>
       </div>
       <div className="ob-rec-empty-diagram" aria-hidden="true">
-        <svg width="354" height="318" viewBox="0 0 354 318" fill="none" xmlns="http://www.w3.org/2000/svg">
-          <rect x="1" y="1" width="352" height="316" rx="9" className="ob-rec-art-bg" stroke="currentColor" strokeOpacity=".2"/>
-          <path d="M1 39H353M1 75H353" stroke="currentColor" strokeOpacity=".15"/>
-          <rect x="21" y="16" width="60" height="8" rx="3" fill="currentColor" opacity=".36"/>
-          {[103,173,241].map(x=><rect key={x} x={x} y="17" width="44" height="6" rx="3" fill="currentColor" opacity=".19"/>)}
-          <rect x="21" y="48" width="125" height="17" rx="5" fill="currentColor" opacity=".12"/>
-          <path d="M21 74h60" stroke="#11a3fd" strokeWidth="2"/>
-          {Array.from({length:6},(_,index)=>{
-            const y=85+index*39;return <g key={index} opacity={index===5?.66:1}>
-              <rect x="13" y={y} width="328" height="36" rx="4" fill="currentColor" opacity=".045"/>
-              <rect x="22" y={y+11} width="12" height="12" rx="2" stroke="currentColor" opacity=".28"/>
-              <circle cx="55" cy={y+17} r="7" fill="#11a3fd" opacity={index%2===0?.48:.25}/>
-              <rect x="75" y={y+12} width={index%2===0?84:64} height="7" rx="3" fill="currentColor" opacity=".33"/>
-              <rect x="179" y={y+12} width="56" height="7" rx="3" fill="currentColor" opacity=".17"/>
-              <rect x="279" y={y+8} width="45" height="20" rx="4" stroke="currentColor" opacity=".2"/>
-            </g>;
-          })}
-        </svg>
+        <div className="ob-art-frame">
+          <div className="ob-art-tabs">
+            <span className="is-active">All Profiles</span><span>Faved</span><span>Opened</span><span>Transferring</span><span>Trash</span>
+          </div>
+          <div className="ob-art-toolbar">
+            <span className="ob-art-search">Search ...</span>
+            <span className="ob-art-filter">≡ Add filter</span>
+          </div>
+          <div className="ob-art-head">
+            <i/><span>ID ↕</span><span className="ob-art-col-name">Profile Name ↕</span><span>Open/View</span>
+          </div>
+          {rows.map(r=><div className="ob-art-row" key={r.id}>
+            <i/>
+            <span className="ob-art-uid">{r.id}</span>
+            <span className="ob-art-badges">
+              <b className={'ob-art-os is-'+r.os}>{r.os==='mac'?'mac':r.os==='apple'?'':'⊞'}</b>
+              <u style={{background:r.b1}}/>
+              {r.b2?<u style={{background:r.b2}}/>:<span className="ob-art-plus">+</span>}
+            </span>
+            <span className="ob-art-name">Untitled Profile</span>
+            <span className={'ob-art-btn'+(r.open?' is-open':'')}>{r.action}</span>
+          </div>)}
+        </div>
       </div>
     </div>
   </div>;

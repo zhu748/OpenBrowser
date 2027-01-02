@@ -36,6 +36,10 @@
 }
 .kernel-page .km-acquire-grid > .km-card { min-block-size: 246px; }
 .kernel-page .km-segment-btn:disabled { opacity: .6; cursor: default; }
+.kernel-page .km-utility-bar { margin-top: 14px; border-top: 1px dashed var(--km-border-soft); padding: 10px 0 0; display: grid; gap: 8px; }
+.kernel-page .km-utility-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.kernel-page .km-utility-bar .km-cache-usage { padding: 0; }
+.kernel-page .km-utility-bar .km-capability-panel { margin: 0; }
 @media (max-width: 760px) {
   .kernel-page .km-header-download { min-inline-size: 0; }
   .kernel-page .km-installed-section-empty,

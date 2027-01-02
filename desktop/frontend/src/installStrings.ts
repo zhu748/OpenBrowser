@@ -1,6 +1,6 @@
 import type {Strings} from './strings';
 const zh={
-  inventoryUnavailable:'已安装版本服务尚不可用。',inventoryEmpty:'尚无已安装内核。',inventoryLoading:'正在读取已安装版本…',
+  inventoryUnavailable:'已安装版本服务尚不可用。',inventoryEmpty:'尚未安装内核',inventoryEmptyPrompt:'尚无可用内核。请下载内核，或选择本地可执行文件。',chooseLocal:'选择本地可执行文件',inventoryLoading:'正在读取已安装版本…',
   inventoryError:'无法读取已安装版本。',inventoryStale:'刷新失败，仍显示上次读取的版本。',verified:'校验通过',corrupt:'完整性异常',unverified:'未校验',unknown:'状态不可用',
   installedMatch:'已安装',preConfirm:'预发布版本可能不稳定，确认仍要安装？',confirm:'确认安装预发布版',cancelConfirmation:'返回',
   beginning:'正在提交所选版本的安装任务…',downloading:'正在下载',installing:'正在校验并安装',cancelling:'正在取消',
@@ -15,7 +15,7 @@ const zh={
 type InstallStrings=typeof zh;
 const en:InstallStrings={
   remove:'Remove',removeTitle:'Delete this installed version; unavailable while profiles reference it. The download cache is kept.',removeInUse:'Profiles (including archived ones) still use this version.',removeFailed:'Could not remove: the version is in use or an operation is running.',removeBusy:'Working…',clearCache:'Clear download cache',clearCacheTitle:'Delete downloaded archives and partial downloads; installed versions are kept.',clearDone:(n:number)=>`Removed ${n} files`,clearBusy:'An installation is running; the cache cannot be cleared now.',clearFailed:'Some files could not be removed.',checkUpdates:'Check for updates',updateAvailable:(k:string,v:string)=>`${k} has a newer version ${v}`,updateNone:'All kernels are up to date.',updateUnavailable:'The official version list is unavailable right now.',updateWorking:'Checking…',
-  inventoryUnavailable:'Installed-version service is unavailable.',inventoryEmpty:'No installed kernels.',inventoryLoading:'Reading installed versions…',
+  inventoryUnavailable:'Installed-version service is unavailable.',inventoryEmpty:'No kernels installed',inventoryEmptyPrompt:'No kernel is available yet. Download a kernel or choose a local executable.',chooseLocal:'Choose local executable',inventoryLoading:'Reading installed versions…',
   inventoryError:'Could not read installed versions.',inventoryStale:'Refresh failed. Showing the last loaded versions.',verified:'Verified',corrupt:'Integrity error',unverified:'Unverified',unknown:'Status unavailable',
   installedMatch:'Installed',preConfirm:'Prereleases can be unstable. Install this prerelease?',confirm:'Confirm prerelease installation',cancelConfirmation:'Back',
   beginning:'Submitting installation task…',downloading:'Downloading',installing:'Verifying and installing',cancelling:'Cancelling',
@@ -28,7 +28,7 @@ const en:InstallStrings={
 };
 const ru:InstallStrings={
   remove:'Удалить',removeTitle:'Удалить эту установленную версию; недоступно, пока на неё ссылаются окна. Кэш загрузок сохраняется.',removeInUse:'Окна (включая архивные) всё ещё используют эту версию.',removeFailed:'Не удалось удалить: версия используется или выполняется операция.',removeBusy:'Обработка…',clearCache:'Очистить кэш загрузок',clearCacheTitle:'Удалить скачанные архивы и незавершённые загрузки; установленные версии сохраняются.',clearDone:(n:number)=>`Удалено файлов: ${n}`,clearBusy:'Идёт установка; кэш нельзя очистить.',clearFailed:'Некоторые файлы не удалось удалить.',checkUpdates:'Проверить обновления',updateAvailable:(k:string,v:string)=>`${k}: доступна новая версия ${v}`,updateNone:'Все ядра актуальны.',updateUnavailable:'Список официальных версий сейчас недоступен.',updateWorking:'Проверка…',
-  inventoryUnavailable:'Служба установленных версий недоступна.',inventoryEmpty:'Нет установленных ядер.',inventoryLoading:'Чтение установленных версий…',
+  inventoryUnavailable:'Служба установленных версий недоступна.',inventoryEmpty:'Ядра не установлены',inventoryEmptyPrompt:'Нет доступного ядра. Скачайте ядро или выберите локальный файл.',chooseLocal:'Выбрать локальный файл',inventoryLoading:'Чтение установленных версий…',
   inventoryError:'Не удалось прочитать установленные версии.',inventoryStale:'Обновление не удалось. Показан последний список.',verified:'Проверено',corrupt:'Ошибка целостности',unverified:'Не проверено',unknown:'Статус недоступен',
   installedMatch:'Установлено',preConfirm:'Предварительные версии могут быть нестабильными. Установить?',confirm:'Подтвердить установку предварительной версии',cancelConfirmation:'Назад',
   beginning:'Отправка задания установки…',downloading:'Загрузка',installing:'Проверка и установка',cancelling:'Отмена',

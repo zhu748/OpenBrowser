@@ -196,7 +196,7 @@ test('Route destruction cancels a staged candidate once and never imports',async
 test('zh/en/ru localized list and dark theme retain local scope',async t=>{
   const b=bindingFor([makeRecord(2)]);
   const u=setup(t,{locale:'zh-CN',binding:b});await until(()=>u.q('tbody tr'));
-  assert.match(u.q('h1').textContent,/本地扩展库存/);assert.match(u.q('tbody').textContent,/尚未安装/);
+  assert.match(u.q('h1').textContent,/已安装扩展/);assert.match(u.q('tbody').textContent,/尚未安装/);
   u.w.setExtensionFixtureTheme('dark');assert.equal(u.w.document.getElementById('app').dataset.theme,'dark');
   u.render({locale:'ru-RU',binding:b});await until(()=>u.q('h1').textContent.includes('Локальный каталог'));
   assert.match(u.q('tbody').textContent,/Не установлено/);

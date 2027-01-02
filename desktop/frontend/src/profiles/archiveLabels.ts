@@ -1,5 +1,5 @@
 const zh={
-  tab:'回收站（归档预览）',title:'已归档窗口',archive:'归档',restore:'恢复到窗口列表',confirmArchive:'确认归档',confirmRestore:'确认恢复',cancel:'取消',purge:'彻底删除',purgeTitle:'永久删除此已归档窗口及其浏览器数据目录，不可恢复。',purgePrompt:'请输入窗口名称以确认：',purgeConfirm:'确认永久删除',purgeMismatch:'名称不匹配。',purgeBusy:'正在删除…',purgeFailed:'未能删除：窗口可能正在运行或记录已更改。',
+  tab:'回收站',title:'已归档窗口',archive:'归档',restore:'恢复到窗口列表',confirmArchive:'确认归档',confirmRestore:'确认恢复',cancel:'取消',purge:'彻底删除',purgeTitle:'永久删除此已归档窗口及其浏览器数据目录，不可恢复。',purgePrompt:'请输入窗口名称以确认：',purgeConfirm:'确认永久删除',purgeMismatch:'名称不匹配。',purgeBusy:'正在删除…',purgeFailed:'未能删除：窗口可能正在运行或记录已更改。',
   scope:'归档只从活动窗口列表移出环境，并保留原配置、内核和数据。可以恢复到列表，但不会启动浏览器。没有永久删除、清空或自动过期功能。',
   archiveScope:'确认将此已停止的环境移到归档列表。原配置、内核、数据和备份保留；不会自动停止、启动或删除浏览器数据。',
   restoreScope:'确认将此归档环境恢复到活动窗口列表。保留原配置、内核和数据，不从备份还原、不切换版本，也不会启动浏览器。',
@@ -13,7 +13,7 @@ const zh={
 };
 type Labels=typeof zh;
 const en:Labels={
-  tab:'Recycle Bin (Archive)',title:'Archived Profiles',archive:'Archive',restore:'Restore to List',confirmArchive:'Confirm Archive',confirmRestore:'Confirm Restore',cancel:'Cancel',purge:'Delete permanently',purgeTitle:'Permanently remove this archived profile and its browser data directory. This cannot be undone.',purgePrompt:'Type the profile name to confirm:',purgeConfirm:'Delete permanently',purgeMismatch:'The name does not match.',purgeBusy:'Deleting…',purgeFailed:'Could not delete: the profile may be running or the record changed.',
+  tab:'Recycle Bin',title:'Archived Profiles',archive:'Archive',restore:'Restore to List',confirmArchive:'Confirm Archive',confirmRestore:'Confirm Restore',cancel:'Cancel',purge:'Delete permanently',purgeTitle:'Permanently remove this archived profile and its browser data directory. This cannot be undone.',purgePrompt:'Type the profile name to confirm:',purgeConfirm:'Delete permanently',purgeMismatch:'The name does not match.',purgeBusy:'Deleting…',purgeFailed:'Could not delete: the profile may be running or the record changed.',
   scope:'Archive only removes a profile from the active list and retains its configuration, kernel and data. It can return to the list without launching a browser. No permanent deletion, purge or automatic expiry is provided.',
   archiveScope:'Confirm moving this stopped profile to the archive. Its configuration, kernel, data and backups are retained; no browser is stopped or launched automatically and no browser data is deleted.',
   restoreScope:'Confirm returning this archived profile to the active list. Existing configuration, kernel and data are retained; this does not restore a backup, change versions or launch a browser.',
@@ -26,7 +26,7 @@ const en:Labels={
   noLaunch:'Archived record only; no browser launch',unknown:'Stopped/recovery state unconfirmed',favorite:'Favorite (retained)',status:'Archive Status',archivedStatus:'Archived',unavailable:'Archive is unavailable on this host',history:'Backup History',
 };
 const ru:Labels={
-  tab:'Корзина (архив)',title:'Архивные профили',archive:'В архив',restore:'Вернуть в список',confirmArchive:'Подтвердить архивирование',confirmRestore:'Подтвердить возврат',cancel:'Отмена',purge:'Удалить навсегда',purgeTitle:'Навсегда удалить этот архивный профиль и его каталог данных браузера. Отменить нельзя.',purgePrompt:'Введите имя окна для подтверждения:',purgeConfirm:'Удалить навсегда',purgeMismatch:'Имя не совпадает.',purgeBusy:'Удаление…',purgeFailed:'Не удалось удалить: окно может быть запущено или запись изменена.',
+  tab:'Корзина',title:'Архивные профили',archive:'В архив',restore:'Вернуть в список',confirmArchive:'Подтвердить архивирование',confirmRestore:'Подтвердить возврат',cancel:'Отмена',purge:'Удалить навсегда',purgeTitle:'Навсегда удалить этот архивный профиль и его каталог данных браузера. Отменить нельзя.',purgePrompt:'Введите имя окна для подтверждения:',purgeConfirm:'Удалить навсегда',purgeMismatch:'Имя не совпадает.',purgeBusy:'Удаление…',purgeFailed:'Не удалось удалить: окно может быть запущено или запись изменена.',
   scope:'Архив только скрывает профиль из активного списка, сохраняя настройки, ядро и данные. Профиль можно вернуть без запуска браузера. Окончательного удаления, очистки или автоматического срока хранения нет.',
   archiveScope:'Подтвердите перенос остановленного профиля в архив. Настройки, ядро, данные и копии сохранятся; браузер не будет автоматически остановлен или запущен, данные не удаляются.',
   restoreScope:'Подтвердите возврат архивного профиля в активный список. Настройки, ядро и данные сохранятся; копия не восстанавливается, версия не меняется, браузер не запускается.',

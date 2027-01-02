@@ -20,7 +20,7 @@ const en={
 };
 export type Labels=typeof en;
 const zh:Labels={
-  title:'窗口配置参考模板',subtitle:'将精确的浏览器配置引用保存在本地目录中。仅记录元数据，不会应用或启动。',
+  title:'窗口模板',subtitle:'在创建窗口时保存配置，之后可从模板重新使用。',
   import:'导入窗口文件',create:'创建模板',saved:'已保存的模板',refresh:'刷新列表',empty:'暂无模板',
   unavailable:'本地模板服务不可用。',loading:'正在读取模板…',readError:'无法读取本地模板目录。',readStale:'刷新失败，当前显示上次读取的模板。',unsupported:'预览版暂不支持',
   edit:'编辑参考',use:'应用模板',openDraft:'新建窗口草稿',draftNotice:'校验精确的已安装内核，仅打开新建窗口草稿，不会创建或启动环境。',draftUnavailable:'模板已变更、不受支持或其精确已安装内核不可用。未创建草稿或环境。',remove:'删除',details:'参考详情',stored:'保存的引用 · 内核状态未检查',onlyLocal:'仅供配置参考，不是浏览器环境或执行计划。',

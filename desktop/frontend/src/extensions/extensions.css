@@ -56,7 +56,7 @@
 .ob-ext-icon-btn{height:24px;width:22px;display:inline-grid;place-items:center;border:0;border-radius:4px;background:transparent;color:var(--ex-muted)!important;padding:0;vertical-align:middle}
 .ob-ext-empty{flex:auto;display:grid;place-items:center;min-height:160px;margin:0;padding:20px;text-align:center;color:var(--ex-muted)}
 .ob-ext-footer{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:none;min-height:42px;padding:8px 16px;color:var(--ex-muted);font-size:12px}
-.ob-ext-footer select,.ob-ext-pagination input{min-height:26px;padding:2px 6px;border:1px solid var(--ex-border);border-radius:4px;background:var(--ex-bg);color:var(--ex-fg)}
+.ob-ext-footer select,.ob-ext-pagination input{height:26px;line-height:24px;min-height:26px;padding:0 6px;border:1px solid var(--ex-border);border-radius:4px;background:var(--ex-bg);color:var(--ex-fg)}
 .ob-ext-pagination{display:flex;align-items:center;gap:8px;margin-inline-start:auto;flex-wrap:wrap}
 .ob-ext-pagination label{display:inline-flex;align-items:center;gap:5px}
 .ob-ext-pagination input{width:43px;min-width:0}

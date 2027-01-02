@@ -157,7 +157,7 @@ test('Built Wails archive and restore bridge is explicit, startup lazy, locks bo
  await until(()=>finishArchive&&q('[data-shell-route=kernels]').disabled);assert.deepEqual(calls,[['archive',id,8]]);finishArchive();
  await until(()=>finishActive&&finishArchived);assert(q('[data-shell-route=kernels]').disabled);assert(q('.ob-shell-menu-trigger').disabled);assert(button('Cancel').disabled);finishActive();await delay(25);assert(q('[data-shell-route=kernels]').disabled);hold=false;finishArchived();
  await until(()=>root.textContent.includes('Archived and confirmed by refreshed lists')&&!q('[role=dialog]')&&!q('[data-shell-route=kernels]').disabled);assert.equal(q('tbody').children.length,0);assert.equal(calls.length,1);
- button('Recycle Bin (Archive)').click();await until(()=>button('Restore to List')&&!button('Restore to List').disabled);assert(!button('Open Profile'));assert(!button('Quick Create'));assert(!q('.ob-rec-bookmark'));assert.doesNotMatch(root.innerHTML,/private\/identity/);
+ button('Recycle Bin').click();await until(()=>button('Restore to List')&&!button('Restore to List').disabled);assert(!button('Open Profile'));assert(!button('Quick Create'));assert(!q('.ob-rec-bookmark'));assert.doesNotMatch(root.innerHTML,/private\/identity/);
  button('Restore to List').click();await until(()=>button('Confirm Restore')&&!button('Confirm Restore').disabled);assert.equal(calls.length,1);button('Confirm Restore').click();
  await until(()=>root.textContent.includes('Restored to the active list and confirmed')&&!q('[data-shell-route=kernels]').disabled);assert.deepEqual(calls,[['archive',id,8],['restore',id,9]]);
  assert.equal(archived.length,0);assert.equal(active[0].revision,10);assert.equal(active[0].kernelDigest,original.kernelDigest);assert.equal(active[0].favorite,original.favorite);assert.equal(active[0].remark,original.remark);
@@ -240,10 +240,11 @@ test('Built entry restores the Opened tab and running metric using verified curr
   assert.deepEqual(names(),['Open Alpha','Open Beta']);assert(!q('[data-shell-route=profiles]').disabled);
   assert.equal(body().querySelector('time').getAttribute('datetime'),'2026-12-01T12:00:00Z');
   assert(button('Quick Create').disabled);assert.deepEqual(calls,[]);
+  q('.ob-rec-filter-toggle')?.click();await until(()=>q('[aria-label="Filter by project"]'));
   const filter=q('[aria-label="Filter by project"]');
   filter.value=group.id;filter.dispatchEvent(new w.Event('change',{bubbles:true}));await until(()=>body().children.length===1);
   assert.deepEqual(names(),['Open Alpha']);
-  const search=q('input[placeholder="Search by name"]');
+  const search=q('input[aria-label="Search by name"]');
   const input=value=>{Object.getOwnPropertyDescriptor(w.HTMLInputElement.prototype,'value').set.call(search,value);search.dispatchEvent(new w.Event('input',{bubbles:true}));};
   input('Closed Gamma');await until(()=>q('.ob-rec-empty')?.textContent==='No opened profiles match the current filter');
   button('All Profiles').click();await until(()=>names().includes('Closed Gamma'));assert.equal(opened().getAttribute('aria-pressed'),'false');
@@ -292,6 +293,7 @@ test('Built entry restores explicit page selection and moves only reviewed proje
   await until(()=>q('[data-shell-route=profiles]'));q('[data-shell-route=profiles]').click();await until(()=>checkbox('First window')&&!checkbox('First window').disabled);
   checkbox('First window').click();await until(()=>button('Move to project (1)'));
   // A filtered-out selection must not silently return on another filter.
+  q('.ob-rec-filter-toggle')?.click();await until(()=>q('[aria-label="Filter by project"]'));
   setSelect(q('[aria-label="Filter by project"]'),destination.id);await until(()=>!checkbox('First window'));assert(!button('Move to project (1)'));
   setSelect(q('[aria-label="Filter by project"]'),'*');await until(()=>checkbox('First window'));assert(!checkbox('First window').checked);
   checkbox('First window').click();await until(()=>button('Move to project (1)'));checkbox('Second window').click();await until(()=>button('Move to project (2)'));

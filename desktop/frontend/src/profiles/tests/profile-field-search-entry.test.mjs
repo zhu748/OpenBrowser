@@ -44,8 +44,8 @@ async function open(t,bindings,expected){
     await until(()=>names().join('|')===want.join('|')&&q('.ob-rec-footer').textContent.includes(total),query);
     assert.equal(q('.ob-rec-search input').value,query);
   };
-  const groupFilter=value=>{
-    const e=q('select[aria-label="Filter by project"]');e.value=value;e.dispatchEvent(new w.Event('change',{bubbles:true}));
+  const groupFilter=async value=>{
+    let e=q('select[aria-label="Filter by project"]');if(!e){q('.ob-rec-filter-toggle')?.click();await until(()=>q('select[aria-label="Filter by project"]'));e=q('select[aria-label="Filter by project"]');}e.value=value;e.dispatchEvent(new w.Event('change',{bubbles:true}));
   };
   return {root,q,calls,initialCalls,names,check,groupFilter};
 }
@@ -65,7 +65,7 @@ test('One explicit field matches only confirmed local metadata, with full spaced
     ['tag:: TAG 中文 ',[a.name]],['tag:: ',[a.name]],['Tag 中文',[]],
     ['alpha 中文',[a.name,b.name]],['Local 备注 Work',[a.name]],[' ',all]
   ]) await u.check(query,want);
-  u.groupFilter(group.id);await until(()=>u.names().join()===a.name);
+  await u.groupFilter(group.id);await until(()=>u.names().join()===a.name);
   await u.check('project::Other Team',[]);
   await u.check('name::Alpha',[a.name]);
   await delay(100);

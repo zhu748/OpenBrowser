@@ -3,7 +3,7 @@ const en={
   info:'Extension Info',source:'Source',installedProjects:'Installed Projects',updateInfo:'Update Info',actions:'Actions',
   notInstalled:'Not installed',local:'Local upload',directory:'Unpacked directory',zip:'ZIP package',xpi:'XPI package',
   unavailable:'Unavailable in the preview',hostUnavailable:'Native extension inventory is unavailable.',loading:'Loading local inventory…',readFailed:'Could not read the local inventory.',readStale:'Could not refresh the inventory. Previously observed rows are shown.',
-  empty:'No local extensions imported.',unknown:'—',total:'Total',perPage:' / page',jump:'Jump to page',previous:'Previous page',next:'Next page',page:'Page',
+  empty:'No local extensions imported.',unknown:'—',total:'Total',totalUnit:'',perPage:' / page',jump:'Jump to page',previous:'Previous page',next:'Next page',page:'Page',
   selectTitle:'Local extension upload',selectDesc:'Choose an unpacked extension folder or a local ZIP/XPI package using the native file picker. CRX and online store downloads are not supported.',
   chooseFile:'Choose ZIP / XPI file',chooseFolder:'Choose extension folder',cancel:'Cancel',close:'Close',
   selecting:'Selecting and staging…',reviewTitle:'Review local extension',reviewNotice:'Import adds an inert copy to the local inventory only. The extension will not be installed, executed, enabled, or assigned to browser profiles. Declared permissions are not granted. Signatures and browser compatibility are not verified.',
@@ -24,11 +24,11 @@ const en={
 };
 export type Labels=typeof en;
 const zh:Labels={
-  title:'本地扩展库存',scope:'仅库存 · 未安装到浏览器',google:'添加 Google 扩展',upload:'本地上传',refresh:'刷新',
+  title:'已安装扩展',scope:'仅库存 · 未安装到浏览器',google:'添加 Google 扩展',upload:'本地上传',refresh:'刷新',
   info:'扩展信息',source:'来源',installedProjects:'已安装项目',updateInfo:'更新信息',actions:'操作',
   notInstalled:'尚未安装',local:'本地上传',directory:'解压目录',zip:'ZIP 文件',xpi:'XPI 文件',
   unavailable:'预览版暂不支持',hostUnavailable:'本地扩展库存服务不可用。',loading:'正在读取本地库存…',readFailed:'无法读取本地扩展库存。',readStale:'库存刷新失败，当前显示上次已读取的记录。',
-  empty:'尚未导入本地扩展。',unknown:'—',total:'总计',perPage:' 条/页',jump:'跳转页数至',previous:'上一页',next:'下一页',page:'第',
+  empty:'尚未导入本地扩展。',unknown:'—',total:'总计',totalUnit:'个',perPage:' 条/页',jump:'跳转页数至',previous:'上一页',next:'下一页',page:'第',
   selectTitle:'本地扩展上传',selectDesc:'通过系统文件选择器选择解压后的扩展目录或本地 ZIP/XPI 文件。不支持 CRX 及在线商店下载。',
   chooseFile:'选择 ZIP / XPI 文件',chooseFolder:'选择扩展目录',cancel:'取消',close:'关闭',
   selecting:'正在选择并暂存…',reviewTitle:'检查本地扩展',reviewNotice:'导入仅将副本保存到本地库存，不会安装、执行、启用扩展或分配到浏览器环境。所声明的权限不会被授予，签名和浏览器兼容性未验证。',
@@ -52,7 +52,7 @@ const ru:Labels={
   info:'Информация о расширении',source:'Источник',installedProjects:'Установлено в проектах',updateInfo:'Обновления',actions:'Действия',
   notInstalled:'Не установлено',local:'Локальная загрузка',directory:'Распакованная папка',zip:'ZIP-пакет',xpi:'XPI-пакет',
   unavailable:'Недоступно в предварительной версии',hostUnavailable:'Локальный каталог расширений недоступен.',loading:'Загрузка локального каталога…',readFailed:'Не удалось прочитать локальный каталог.',readStale:'Не удалось обновить каталог. Показаны ранее полученные записи.',
-  empty:'Локальные расширения ещё не импортированы.',unknown:'—',total:'Всего',perPage:' / стр.',jump:'Перейти к странице',previous:'Предыдущая страница',next:'Следующая страница',page:'Страница',
+  empty:'Локальные расширения ещё не импортированы.',unknown:'—',total:'Всего',totalUnit:'',perPage:' / стр.',jump:'Перейти к странице',previous:'Предыдущая страница',next:'Следующая страница',page:'Страница',
   selectTitle:'Локальная загрузка расширения',selectDesc:'Выберите распакованную папку расширения или локальный ZIP/XPI через системный диалог. CRX и загрузка из онлайн-магазина не поддерживаются.',
   chooseFile:'Выбрать ZIP / XPI',chooseFolder:'Выбрать папку расширения',cancel:'Отмена',close:'Закрыть',
   selecting:'Выбор и подготовка…',reviewTitle:'Проверить локальное расширение',reviewNotice:'Импорт сохраняет только неактивную копию в локальном каталоге. Расширение не будет установлено, запущено, включено или назначено профилям браузера. Заявленные разрешения не предоставляются. Подписи и совместимость с браузером не проверены.',

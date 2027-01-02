@@ -24,7 +24,11 @@
 .ob-proxy-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;clip:rect(0,0,0,0);overflow:hidden}
 .ob-proxy-toolbar{min-height:50px;padding:10px 24px;border-bottom:1px solid var(--px-line);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .ob-proxy-toolbar-left,.ob-proxy-toolbar-right{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.ob-proxy-toolbar select,.ob-proxy-footer select{border:1px solid var(--px-border);border-radius:4px;padding:3px 6px;background:var(--px-card);min-height:25px}
+.ob-proxy-toolbar select,.ob-proxy-footer select{border:1px solid var(--px-border);border-radius:4px;height:26px;line-height:24px;padding:0 6px;background:var(--px-card);min-height:26px}
+.ob-proxy-dot{width:6px;height:6px;border-radius:50%;background:#ef4444;display:inline-block;flex:none}
+.ob-proxy-filter-btn{border-color:transparent;background:transparent;box-shadow:none;padding:0 6px}
+.ob-proxy-th-inner{display:inline-flex;align-items:center;gap:4px}
+.ob-proxy-th-inner svg{opacity:.5;color:var(--px-muted)}
 .ob-proxy-search{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--px-border);border-radius:4px;padding:3px 6px;color:var(--px-muted);height:26px}
 .ob-proxy-search input{border:0;background:transparent;min-width:0;width:121px;padding:0}
 .ob-proxy-notice,.ob-proxy-alert{margin:0;padding:8px 24px;border-bottom:1px solid var(--px-line);overflow-wrap:anywhere}
@@ -46,20 +50,29 @@
 .ob-proxy-address{font-family:ui-monospace,"Segoe UI",monospace}
 .ob-proxy-remark{max-width:230px;overflow-wrap:anywhere}
 .ob-proxy-center,.ob-proxy-empty-wrap{display:grid;place-items:center;flex:1;min-height:220px;padding:20px;color:var(--px-muted)}
-.ob-proxy-empty-card{width:min(768px,100%);min-height:382px;display:grid;grid-template-columns:53% 47%;align-items:end;border:1px solid var(--px-line);border-radius:12px;overflow:hidden;box-shadow:0 1px 3px #0001;background:linear-gradient(125deg,var(--px-bg) 48%,var(--px-illustration));color:var(--px-fg)}
+.ob-proxy-empty-card{width:min(768px,100%);min-height:382px;display:grid;grid-template-columns:52% 48%;align-items:end;border:1px solid var(--px-line);border-radius:12px;overflow:hidden;box-shadow:0 1px 3px #0001;background:linear-gradient(125deg,var(--px-bg) 48%,var(--px-illustration));color:var(--px-fg)}
 .ob-proxy-empty-copy{align-self:center;padding:32px}
 .ob-proxy-empty-copy h2{font-size:16px;margin:16px 0}
 .ob-proxy-empty-copy p{color:var(--px-muted);margin:0 0 16px;line-height:1.6}
-.ob-proxy-illustration{border:1px solid var(--px-line);border-radius:10px 0 0 0;background:var(--px-bg);box-shadow:0 1px 4px #0001;min-height:324px;color:var(--px-muted)}
-.ob-proxy-illustration-bar{padding:12px 16px;min-height:44px}
-.ob-proxy-illustration-bar span{background:var(--px-header);padding:3px 12px;border-radius:4px;font-size:11px}
-.ob-proxy-illustration-head{height:26px;background:var(--px-header);border-bottom:1px solid var(--px-line)}
-.ob-proxy-illustration-row{min-height:44px;border-bottom:1px solid var(--px-line);display:flex;align-items:center;gap:12px;padding:8px 16px}
-.ob-proxy-illustration-row i{width:12px;height:12px;border:1px solid var(--px-border);border-radius:3px;flex:none}
-.ob-proxy-illustration-row b,.ob-proxy-illustration-row em{display:block;width:33%;height:7px;border-radius:4px;background:var(--px-header)}
-.ob-proxy-illustration-row em{width:40%}
-.ob-proxy-footer{min-height:42px;border-top:1px solid var(--px-line);padding:8px 16px;display:flex;align-items:center;gap:8px;color:var(--px-muted)}
-.ob-proxy-page-num{margin-inline-start:auto}
+.ob-proxy-illustration{border:1px solid var(--px-line);border-radius:10px 0 0 0;background:var(--px-bg);box-shadow:0 1px 4px #0001;min-height:324px;color:var(--px-muted);overflow:hidden;font-size:9.5px}
+.ob-proxy-illustration-bar{display:flex;align-items:center;gap:6px;padding:12px 14px;min-height:44px}
+.ob-proxy-art-pill{border:1px solid var(--px-line);padding:3px 9px;border-radius:4px;font-size:9.5px;white-space:nowrap}
+.ob-proxy-art-pill.is-blue{background:#11a3fd;border-color:#11a3fd;color:#fff}
+.ob-proxy-art-pill.is-outline{border-color:#9adbfe;color:#0282d4}
+.ob-proxy-illustration-head{display:grid;grid-template-columns:14px 1fr 1fr;gap:8px;align-items:center;height:26px;padding:0 14px;background:var(--px-header);border-bottom:1px solid var(--px-line);font-weight:600;color:var(--px-fg)}
+.ob-proxy-illustration-head i,.ob-proxy-illustration-row i{width:11px;height:11px;border:1px solid var(--px-border);border-radius:2px;display:block;flex:none}
+.ob-proxy-illustration-row{min-height:50px;border-bottom:1px solid var(--px-line);display:grid;grid-template-columns:14px 18px 1fr 1fr;gap:8px;align-items:center;padding:6px 14px}
+.ob-proxy-art-flag{width:16px;height:16px;border-radius:50%;display:block}
+.ob-proxy-art-col{display:flex;flex-direction:column;gap:2px;min-width:0}
+.ob-proxy-art-col strong{font-weight:600;color:var(--px-fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:9.5px}
+.ob-proxy-art-col small{font-size:8.5px;color:var(--px-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ob-proxy-footer{min-height:42px;border-top:1px solid var(--px-line);padding:8px 16px;display:flex;align-items:center;gap:8px;color:var(--px-muted);font-size:12px}
+.ob-proxy-footer-right{margin-inline-start:auto;display:inline-flex;align-items:center;gap:6px}
+.ob-proxy-jump{display:inline-flex;align-items:center;gap:6px;margin:0}
+.ob-proxy-jump input{width:40px;height:26px;text-align:center;border:1px solid var(--px-line);border-radius:4px;background:var(--px-header);color:var(--px-fg);padding:0 4px}
+.ob-proxy-page-arrow{width:24px;height:26px;padding:0;border:0;border-radius:4px;background:transparent;color:var(--px-muted)!important;font-size:18px!important;line-height:1;display:inline-grid;place-items:center}
+.ob-proxy-page-arrow:not(:disabled){cursor:pointer}
+.ob-proxy-page-arrow:disabled{opacity:.45}
 .ob-proxy-editor-header{height:44px;padding:8px 24px;display:flex;align-items:center;gap:10px}
 .ob-proxy-editor-header h1{font-size:14px;margin:0}
 .ob-proxy-back{font-size:26px!important;line-height:1;border:0;background:transparent;cursor:pointer}

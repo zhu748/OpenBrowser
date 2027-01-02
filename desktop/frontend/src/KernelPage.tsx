@@ -85,8 +85,8 @@ export function KernelPage({binding,t,pageVisible=true}:{binding?:KernelBinding;
     <header className="km-header"><div className="km-header-main">
       <div className="km-header-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 15h3M1 9h3M1 15h3"/></svg></div>
       <div className="km-header-copy"><h1 id="kernel-title">{t.title}</h1><p className="km-subtitle">{t.subtitle}</p></div></div>
-      <div className="km-header-actions">{typeof binding?.CheckKernelUpdates==='function'&&<button className="km-btn km-btn-secondary" disabled={occupied} title={k.checkUpdates} onClick={()=>void checkUpdates()}>{maintenance.updating?k.updateWorking:k.checkUpdates}</button>}{typeof binding?.ClearPreviewKernelCache==='function'&&<button className="km-btn km-btn-secondary" disabled={occupied} title={k.clearCacheTitle} onClick={()=>void clearCache()}>{k.clearCache}</button>}<button className="km-btn km-btn-secondary" disabled={!inventoryAvailable||inventory.pending} onClick={()=>void inst.refreshInventory()}><svg className="km-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"/></svg>{t.refresh}</button>
-        <button className="km-btn km-btn-primary km-header-download" onClick={focusDownload}><DownloadIcon/>{t.download}</button>
+      <div className="km-header-actions"><button className="km-btn km-btn-secondary" disabled={!inventoryAvailable||inventory.pending} onClick={()=>void inst.refreshInventory()}><svg className="km-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6"/></svg>{t.refresh}</button>
+        <button className="km-btn km-btn-primary km-header-download" onClick={focusDownload}><DownloadIcon/>{t.downloadStable}</button>
       </div>
     </header>
     <section className="km-summary-grid" aria-label={t.overview}>
@@ -104,25 +104,24 @@ export function KernelPage({binding,t,pageVisible=true}:{binding?:KernelBinding;
     {job.warning&&<p className="km-inline-alert" role="alert">{job.warning==='begin'?k.beginError:job.warning==='cancel'?k.cancelError:k.monitorError}</p>}
     <section className={'km-card km-installed-section'+(emptyInventory?' km-installed-section-empty':'')} aria-labelledby="installed-title" aria-busy={inventory.pending}>
       <div className="km-card-header"><div className="km-card-title-group"><h2 id="installed-title">{t.installed}</h2>{freshInventory&&<span className="km-count-badge">{freshInventory.length}</span>}</div>
-        <div className="km-segmented" role="tablist" aria-label={t.installed}>{(['all',...kernelIDs] as const).map((id,i)=><button key={id} className={'km-segment-btn'+(filter===id?' is-active':'')} role="tab" aria-selected={filter===id} disabled={!all} onClick={()=>setFilter(id)}>{i===0?t.all:label(id as Kernel)} <span>{i===0?freshInventory?.length??'—':counts[i-1]??'—'}</span></button>)}</div></div>
+        <div className="km-segmented" role="tablist" aria-label={t.installed}>{(['all',...kernelIDs] as const).map((id,i)=><button key={id} className={'km-segment-btn'+(filter===id?' is-active':'')} role="tab" aria-selected={filter===id} title={i===0?undefined:label(id as Kernel)} disabled={!all} onClick={()=>setFilter(id)}>{i===0?t.all:id==='fingerprint-chromium'?t.chromeShort:t.firefoxShort} <span>{i===0?freshInventory?.length??'—':counts[i-1]??'—'}</span></button>)}</div></div>
       {!inventoryAvailable&&<div className="km-empty-state km-empty-compact"><p>{k.inventoryUnavailable}</p></div>}
       {inventory.pending&&!all&&<p className="km-empty-state km-empty-compact">{k.inventoryLoading}</p>}
       {inventory.failed&&<p className="km-inline-alert" role="alert">{all?k.inventoryStale:k.inventoryError}</p>}
       {emptyInventory&&<div className="km-empty-state km-inventory-empty">
-        <InventoryIcon/><p className="km-empty-title">{k.inventoryEmpty}</p>
-        <div className="km-empty-actions"><button className="km-btn km-btn-primary km-btn-sm" onClick={focusDownload}>{t.download}</button><button className="km-btn km-btn-secondary km-btn-sm" {...disabled}>{t.choose}</button></div>
+        <InventoryIcon/><p className="km-empty-title">{k.inventoryEmptyPrompt}</p>
+        <div className="km-empty-actions"><button className="km-btn km-btn-primary km-btn-sm" onClick={focusDownload}>{t.downloadNow}</button><button className="km-btn km-btn-secondary km-btn-sm" {...disabled}>{k.chooseLocal}</button></div>
       </div>}
       {!emptyInventory&&visible?.length===0&&!!freshInventory&&<p className="km-empty-state km-empty-compact">{k.inventoryEmpty}</p>}
       {!!visible?.length&&<ul className="km-list">{visible.map(row=><li className="km-row" key={rowKey(row)}><div className="km-row-main"><div className="km-row-info"><div className="km-row-headline"><strong className="km-row-name">{row.kernel?label(row.kernel):k.unknown} {row.tag||'—'}</strong><span className={'km-tag '+(row.state==='verified'?'km-tag-success':'km-tag-neutral')}>{k[row.state]}</span>{row.state==='verified'&&row.kernel&&row.sha256&&typeof binding?.RemovePreviewKernel==='function'&&<button type="button" className="km-btn km-btn-secondary km-btn-sm" disabled={occupied||maintenance.removing===rowKey(row)} title={k.removeTitle} onClick={()=>void removeKernel(row)}>{maintenance.removing===rowKey(row)?k.removeBusy:k.remove}</button>}</div>{row.payloadBytes!==undefined&&<div className="km-row-path">{updateText.size}: {(row.payloadBytes/1048576).toFixed(1)} MiB</div>}{row.sha256&&<div className="km-row-path">SHA-256: {row.sha256.slice(0,12)}…</div>}</div></div></li>)}</ul>}
       {footprint&&(footprint.measured>0||footprint.unknown>0)&&<p className="km-card-desc km-footprint" title={updateText.scope}>{updateText.footprint}: <strong>{footprint.measured?formatMiB(footprint.bytes):updateText.unavailable}</strong> · {footprint.measured} {updateText.measured}{footprint.unknown>0?' · '+footprint.unknown+' '+updateText.unmeasured:''}</p>}
-      {maintenance.note&&<p className="km-card-desc" role="status">{maintenance.note}</p>}
-      {all&&<KernelCachePanel binding={binding} rows={all} available={!inventory.pending&&!inventory.failed&&!occupied} t={t}/>}
-      {all&&<KernelCapabilitiesPanel binding={binding} rows={all} available={pageVisible&&!inventory.pending&&!inventory.failed&&!occupied} t={t}/>}
-      <p className="km-card-desc km-availability-note">{k.unavailableActions}</p>
+      {maintenance.note&&!emptyInventory&&<p className="km-card-desc" role="status">{maintenance.note}</p>}
+      {!emptyInventory&&all&&<KernelCachePanel binding={binding} rows={all} available={!inventory.pending&&!inventory.failed&&!occupied} t={t}/>}
+      {!emptyInventory&&all&&<KernelCapabilitiesPanel binding={binding} rows={all} available={pageVisible&&!inventory.pending&&!inventory.failed&&!occupied} t={t}/>}
     </section>
     <div className="km-acquire-grid"><section className="km-card" aria-labelledby="download-title"><div className="km-card-header km-card-header-stack"><h2 id="download-title">{t.download}</h2><p className="km-card-desc">{t.description}</p></div>
       <div className="km-form-body"><div className="km-field-row">
-        <div className="km-field km-field-engine"><label className="km-field-label" htmlFor="km-family-select">{t.family}</label><div className="km-select-wrap"><select ref={familyInput} className="km-select" id="km-family-select" value={m.family} onChange={e=>familyChange(e.target.value as Kernel)}>{kernelIDs.map(id=><option key={id} value={id}>{label(id)}</option>)}</select></div></div>
+        <div className="km-field km-field-engine"><label className="km-field-label" htmlFor="km-family-select">{t.family}</label><div className="km-select-wrap"><select ref={familyInput} className="km-select" id="km-family-select" value={m.family} onChange={e=>familyChange(e.target.value as Kernel)}>{kernelIDs.map(id=><option key={id} value={id}>{id==='fingerprint-chromium'?t.chromeShort:t.firefoxShort}</option>)}</select></div></div>
         <div className="km-field-action-align"><button className="km-btn km-btn-secondary" disabled={busy||noHost} aria-busy={busy} onClick={refresh}>{busy && <span className="km-btn-spinner" aria-hidden="true"/>}{t.query}</button></div>
       </div><div className="km-field-row"><div className="km-field km-field-version"><label className="km-field-label" htmlFor="km-version-select">{t.target}</label><div className={'km-select-wrap'+(!m.rows.length?' is-empty':'')}>
         <select id="km-version-select" className="km-select" value={m.selected} disabled={!m.rows.length||busy} onChange={e=>{setConfirmation(null);dispatch({type:'select',tag:e.target.value});}}><option value="" disabled>{m.rows.length?t.select:''}</option>{m.rows.map(v=><option value={v.tag} key={v.tag}>{v.tag} · {v.prerelease?t.pre:t.stable}{isVerified(freshInventory,v)?' · '+k.installedMatch:''}</option>)}</select>
@@ -138,5 +137,14 @@ export function KernelPage({binding,t,pageVisible=true}:{binding?:KernelBinding;
       </div></section>
       <section className="km-card" aria-labelledby="local-title"><div className="km-card-header km-card-header-stack"><h2 id="local-title">{t.local}</h2><p className="km-card-desc">{t.localDesc}</p></div><div className="km-form-body"><div className="km-field"><label className="km-field-label" htmlFor="km-custom-path">{t.path}</label><input id="km-custom-path" className="km-input" placeholder={t.placeholder} {...disabled}/></div><div className="km-local-actions"><button className="km-btn km-btn-secondary" {...disabled}>{t.choose}</button><button className="km-btn km-btn-primary" {...disabled}>{t.use}</button></div></div></section>
     </div>
+    {(typeof binding?.CheckKernelUpdates==='function'||typeof binding?.ClearPreviewKernelCache==='function'||emptyInventory&&!!all)&&<section className="km-utility-bar" aria-label={k.checkUpdates}>
+      <div className="km-utility-actions">
+        {typeof binding?.CheckKernelUpdates==='function'&&<button className="km-btn km-btn-secondary km-btn-sm" disabled={occupied} title={k.checkUpdates} onClick={()=>void checkUpdates()}>{maintenance.updating?k.updateWorking:k.checkUpdates}</button>}
+        {typeof binding?.ClearPreviewKernelCache==='function'&&<button className="km-btn km-btn-secondary km-btn-sm" disabled={occupied} title={k.clearCacheTitle} onClick={()=>void clearCache()}>{k.clearCache}</button>}
+        {emptyInventory&&maintenance.note&&<span className="km-card-desc" role="status">{maintenance.note}</span>}
+      </div>
+      {emptyInventory&&all&&<KernelCachePanel binding={binding} rows={all} available={!inventory.pending&&!inventory.failed&&!occupied} t={t}/>}
+      {emptyInventory&&all&&<KernelCapabilitiesPanel binding={binding} rows={all} available={pageVisible&&!inventory.pending&&!inventory.failed&&!occupied} t={t}/>}
+    </section>}
   </section>;
 }
