@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 )
@@ -79,8 +80,33 @@ func detectDataFamily(root *os.Root) string {
 	}
 }
 
+// canonicalForOverlap resolves the deepest existing ancestor of p through
+// EvalSymlinks (expanding Windows 8.3 short names and symlinks) and reattaches
+// the not-yet-created suffix so overlap checks compare canonical paths.
+func canonicalForOverlap(p string) string {
+	cur := filepath.Clean(p)
+	var tail []string
+	for {
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, tail[i])
+			}
+			return filepath.Clean(resolved)
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return filepath.Clean(p)
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+	}
+}
+
 func pathsOverlap(a, b string) bool {
-	ca, cb := filepath.Clean(a), filepath.Clean(b)
+	ca, cb := canonicalForOverlap(a), canonicalForOverlap(b)
+	if runtime.GOOS == "windows" {
+		ca, cb = strings.ToLower(ca), strings.ToLower(cb)
+	}
 	relAB, errAB := filepath.Rel(ca, cb)
 	relBA, errBA := filepath.Rel(cb, ca)
 	return (errAB == nil && relAB != ".." && !strings.HasPrefix(relAB, ".."+string(filepath.Separator))) ||
@@ -130,6 +156,10 @@ func StageBrowserDataDir(ctx context.Context, sourceDir, destDir, family string,
 	stageDir, err := os.MkdirTemp(parent, ".ob-data-stage-*")
 	if err != nil {
 		return DataCopyManifest{}, err
+	}
+	if pathsOverlap(srcCanon, stageDir) {
+		_ = os.RemoveAll(stageDir)
+		return DataCopyManifest{}, ErrDestination
 	}
 	if err := os.Chmod(stageDir, 0o700); err != nil {
 		_ = os.RemoveAll(stageDir)

@@ -125,27 +125,50 @@ jobs:
 
           # Run under a genuine Limited (non-elevated) scheduled-task token.
           $action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument '/c C:\obstd\run.cmd' -WorkingDirectory $root
+          $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 45)
           Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
-          Register-ScheduledTask -TaskName $taskName -Action $action -User $userName -Password $pwdPlain -RunLevel Limited -Force | Out-Null
+          Register-ScheduledTask -TaskName $taskName -Action $action -Settings $settings -User $userName -Password $pwdPlain -RunLevel Limited -Force | Out-Null
           Start-ScheduledTask -TaskName $taskName
 
-          $deadline = (Get-Date).AddMinutes(40)
-          while ((Get-Date) -lt $deadline) {
-            Start-Sleep -Seconds 5
-            $task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
-            if (-not $task -or $task.State -ne 'Running') { break }
-          }
-          $info = Get-ScheduledTaskInfo -TaskName $taskName -ErrorAction SilentlyContinue
-          Write-Host "Task LastTaskResult=$($info.LastTaskResult) LastRunTime=$($info.LastRunTime)"
-
           $logPath = Join-Path $root 'test.log'
+          $exitPath = Join-Path $root 'exit.code'
+          $startDeadline = (Get-Date).AddSeconds(45)
+          $started = $false
+          while ((Get-Date) -lt $startDeadline) {
+            if ((Test-Path -LiteralPath $logPath) -or (Test-Path -LiteralPath $exitPath)) { $started = $true; break }
+            $info = Get-ScheduledTaskInfo -TaskName $taskName -ErrorAction SilentlyContinue
+            if ($info -and $info.LastTaskResult -ne 267011) { $started = $true; break }
+            Start-Sleep -Seconds 2
+          }
+
+          if (-not $started) {
+            $info = Get-ScheduledTaskInfo -TaskName $taskName -ErrorAction SilentlyContinue
+            Write-Host "Task did not start within 45s (LastTaskResult=$($info.LastTaskResult)); dumping diagnostics and trying Start-Process -Credential"
+            schtasks /query /tn $taskName /v /fo list
+            Get-WinEvent -LogName 'Microsoft-Windows-TaskScheduler/Operational' -MaxEvents 15 -ErrorAction SilentlyContinue | Format-List TimeCreated,Id,Message
+            $cred = [PSCredential]::new("$env:COMPUTERNAME\$userName", $secPwd)
+            $proc = Start-Process -FilePath 'cmd.exe' -ArgumentList '/c C:\obstd\run.cmd' -Credential $cred -WorkingDirectory $root -Wait -PassThru -LoadUserProfile
+            Write-Host "Start-Process -Credential exited with code $($proc.ExitCode)"
+          } else {
+            $deadline = (Get-Date).AddMinutes(40)
+            while ((Get-Date) -lt $deadline) {
+              if (Test-Path -LiteralPath $exitPath -PathType Leaf) { break }
+              $task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+              $info = Get-ScheduledTaskInfo -TaskName $taskName -ErrorAction SilentlyContinue
+              if (-not $task -or ($task.State -eq 'Ready' -and $info -and $info.LastTaskResult -ne 267011)) { break }
+              Start-Sleep -Seconds 5
+            }
+            $info = Get-ScheduledTaskInfo -TaskName $taskName -ErrorAction SilentlyContinue
+            $task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+            Write-Host "Task State=$($task.State) LastTaskResult=$($info.LastTaskResult) LastRunTime=$($info.LastRunTime)"
+          }
+
           if (-not (Test-Path -LiteralPath $logPath -PathType Leaf)) {
             throw 'Non-elevated test produced no log file'
           }
           $logText = Get-Content -LiteralPath $logPath -Raw
           Write-Host $logText
 
-          $exitPath = Join-Path $root 'exit.code'
           if (-not (Test-Path -LiteralPath $exitPath -PathType Leaf)) {
             throw 'Non-elevated test did not write exit.code (timed out or crashed)'
           }
