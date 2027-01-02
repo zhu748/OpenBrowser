@@ -9,7 +9,7 @@ const zh = {
   hostOnly:'当前标准版本只完整支持宿主系统。',hostTag:'本机',unchanged:'没有更改',stale:'记录已被更改，请关闭后重试。',
   invalid:'有配置项无效：',unsupported:'所选内核不支持：',unavailable:'无法连接本地服务。',uncertain:'结果未确认，请刷新后核对。',
   field:{schema:'配置版本',family:'内核',seed:'种子',platform:'系统平台',platformVersion:'系统版本',brand:'浏览器品牌',brandVersion:'品牌版本',hardwareConcurrency:'CPU 核心数',language:'语言',timezone:'时区',webrtc:'WebRTC',disableSpoofing:'不伪装的项目',screen:'屏幕',unknown:'未知字段'},
-  edit:'编辑指纹',applied:'身份通过内核公开的配置接口生效；实际运行值以浏览器内页面读取为准。'
+  edit:'编辑指纹',proxy:'代理',proxyDirect:'直连（不使用代理）',proxyMissing:'代理记录已不存在',applied:'身份通过内核公开的配置接口生效；实际运行值以浏览器内页面读取为准。'
 };
 export type FingerprintLabels=typeof zh;
 const en:FingerprintLabels={
@@ -23,7 +23,7 @@ const en:FingerprintLabels={
   hostOnly:'The standard build fully supports the host platform only.',hostTag:'host',unchanged:'No changes',stale:'The record changed. Close and try again.',
   invalid:'Invalid value: ',unsupported:'Not supported by this kernel: ',unavailable:'The local service is unavailable.',uncertain:'The result is unconfirmed. Refresh and verify.',
   field:{schema:'Schema',family:'Kernel',seed:'Seed',platform:'Platform',platformVersion:'Platform version',brand:'Browser brand',brandVersion:'Brand version',hardwareConcurrency:'CPU cores',language:'Language',timezone:'Time zone',webrtc:'WebRTC',disableSpoofing:'Disabled spoofing',screen:'Screen',unknown:'Unknown field'},
-  edit:'Edit fingerprint',applied:'The identity is applied through the kernel\'s public configuration interface; actual runtime values are what pages read inside the browser.'
+  edit:'Edit fingerprint',proxy:'Proxy',proxyDirect:'Direct (no proxy)',proxyMissing:'Proxy record no longer exists',applied:'The identity is applied through the kernel\'s public configuration interface; actual runtime values are what pages read inside the browser.'
 };
 const ru:FingerprintLabels={
   title:'Отпечаток',scope:'Идентичность создаётся один раз при создании и сохраняется. Закрытие, перезапуск или обновление ядра не создаёт её заново. Изменить её может только «Случайно» или явное изменение с сохранением.',
@@ -36,7 +36,7 @@ const ru:FingerprintLabels={
   hostOnly:'Стандартная сборка полностью поддерживает только платформу хоста.',hostTag:'хост',unchanged:'Изменений нет',stale:'Запись изменена. Закройте и повторите.',
   invalid:'Недопустимое значение: ',unsupported:'Не поддерживается ядром: ',unavailable:'Локальная служба недоступна.',uncertain:'Результат не подтверждён. Обновите и проверьте.',
   field:{schema:'Схема',family:'Ядро',seed:'Seed',platform:'Платформа',platformVersion:'Версия платформы',brand:'Браузер',brandVersion:'Версия бренда',hardwareConcurrency:'Ядра ЦП',language:'Язык',timezone:'Часовой пояс',webrtc:'WebRTC',disableSpoofing:'Отключённая подмена',screen:'Экран',unknown:'Неизвестное поле'},
-  edit:'Изменить отпечаток',applied:'Идентичность применяется через публичный интерфейс конфигурации ядра; фактические значения — это то, что страницы читают в браузере.'
+  edit:'Изменить отпечаток',proxy:'Прокси',proxyDirect:'Напрямую (без прокси)',proxyMissing:'Запись прокси больше не существует',applied:'Идентичность применяется через публичный интерфейс конфигурации ядра; фактические значения — это то, что страницы читают в браузере.'
 };
 export function fingerprintLabels(locale:string):FingerprintLabels {
   const lang=locale.toLowerCase().split('-')[0];

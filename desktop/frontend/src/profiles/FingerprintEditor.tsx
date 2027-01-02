@@ -7,7 +7,7 @@ import type {FingerprintLabels} from './fingerprintLabels';
 // record; "Random" and "Save" are the only actions that change it. Fields the
 // kernel does not support natively are not rendered at all.
 export function FingerprintEditor({binding,row,t,safe,busy,onClose,onReconcile}:{binding:ProfileBinding;row:Profile;t:FingerprintLabels;safe:boolean;busy:boolean;onClose:()=>void;onReconcile:()=>Promise<void>}){
-  const [view,setView]=useState<CapabilitiesView|null>(null),[loadFailed,setLoadFailed]=useState(false);
+  const [view,setView]=useState<CapabilitiesView|null>(null),[loadFailed,setLoadFailed]=useState(false),[proxies,setProxies]=useState<{id:string;name:string}[]>([]),[proxyId,setProxyId]=useState(row.proxyId??'');
   const initial=row.fingerprint;
   const [form,setForm]=useState<FingerprintForm|null>(null),[sending,setSending]=useState(false),[failure,setFailure]=useState<ReturnType<typeof classifyFingerprintError>|null>(null);
   const dialog=useRef<HTMLDivElement>(null),firstField=useRef<HTMLSelectElement>(null);
@@ -15,7 +15,8 @@ export function FingerprintEditor({binding,row,t,safe,busy,onClose,onReconcile}:
   useEffect(()=>{
     let active=true;
     (async()=>{
-      try{const v=parseCapabilitiesView(await binding.GetKernelFingerprintCapabilities!(row.family));if(active){setView(v);setForm(formFromConfig(initial,v));}}
+      try{const [v,list]=await Promise.all([binding.GetKernelFingerprintCapabilities!(row.family),binding.ListPreviewProxies?binding.ListPreviewProxies():Promise.resolve([])]);
+      if(active){const parsed=parseCapabilitiesView(v);setView(parsed);setForm(formFromConfig(initial,parsed));setProxies(Array.isArray(list)?list.flatMap(p=>p&&typeof p==='object'&&typeof (p as {id?:unknown}).id==='string'&&typeof (p as {name?:unknown}).name==='string'?[{id:(p as {id:string}).id,name:(p as {name:string}).name}]:[]):[]);}}
       catch{if(active)setLoadFailed(true);}
     })();
     const root=firstField.current?.getRootNode(),previous=root instanceof ShadowRoot?root.activeElement:document.activeElement;
@@ -56,6 +57,7 @@ export function FingerprintEditor({binding,row,t,safe,busy,onClose,onReconcile}:
     catch(err){setFailure(classifyFingerprintError(err));}
     finally{setSending(false);}
   };
+  const changeProxy=async(next:string)=>{if(!editable)return;setSending(true);setFailure(null);try{await binding.SetPreviewProfileProxy!(row.id,row.revision,next);setProxyId(next);await onReconcile();}catch(err){setFailure(classifyFingerprintError(err));}finally{setSending(false);}};
   const failureText=failure==='stale'?t.stale:failure==='unavailable'?t.unavailable:failure==='uncertain'?t.uncertain:failure?failure.outcome==='unsupported'?t.unsupported+t.field[failure.reason]:t.invalid+t.field[failure.reason]:null;
   return <div className="ob-rec-modal-backdrop"><div className="ob-rec-draft ob-rec-fingerprint-dialog" ref={dialog} role="dialog" aria-modal="true" aria-labelledby="ob-rec-fp-title" onKeyDown={e=>{
     if(e.key==='Escape'&&!sending){e.preventDefault();onClose();return;}
@@ -98,6 +100,9 @@ export function FingerprintEditor({binding,row,t,safe,busy,onClose,onReconcile}:
       {(caps.disableSpoofing??[]).length>0&&<fieldset className="ob-rec-fp-spoof" disabled={!editable}><legend>{t.disableSpoofing}</legend>
         {(caps.disableSpoofing??[]).map(d=><label key={d}><input type="checkbox" checked={form!.disableSpoofing.includes(d)} onChange={e=>patch({disableSpoofing:e.target.checked?[...form!.disableSpoofing,d]:form!.disableSpoofing.filter(v=>v!==d)})}/>{t.spoof[d as keyof typeof t.spoof]??d}</label>)}
       </fieldset>}
+      {binding.SetPreviewProfileProxy&&<><label htmlFor="ob-rec-fp-proxy">{t.proxy}</label><select id="ob-rec-fp-proxy" value={proxyId} disabled={!editable||sending} onChange={e=>{void changeProxy(e.target.value);}}>
+        <option value="">{t.proxyDirect}</option>{proxyId&&!proxies.some(p=>p.id===proxyId)&&<option value={proxyId} disabled>{t.proxyMissing}</option>}{proxies.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
+      </select></>}
       <p className="ob-rec-draft-notice">{t.applied}</p>
       {failureText&&<p role="alert">{failureText}</p>}
       {!safe&&!sending&&<p role="alert">{t.stale}</p>}

@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -82,7 +83,7 @@ func newIdentityServer(t *testing.T) (*httptest.Server, <-chan loopbackObservati
 // compose it (supervisor-owned args first, then the plan) plus the headless
 // switch and the loopback URL, writes the managed prefs for Firefox and
 // returns the first page observation. The process group is always cleaned up.
-func runKernelWithPlan(t *testing.T, family kernelcfg.Family, binary string, plan kernelcfg.LaunchPlan, dataDir, url string, observed <-chan loopbackObservation) loopbackObservation {
+func runKernelWithPlan(t *testing.T, family kernelcfg.Family, binary string, plan kernelcfg.LaunchPlan, dataDir, url string, observed <-chan loopbackObservation) (loopbackObservation, bool, context.CancelFunc) {
 	t.Helper()
 	base := []string{"--user-data-dir=" + dataDir}
 	if family == kernelcfg.Firefox {
@@ -112,18 +113,18 @@ func runKernelWithPlan(t *testing.T, family kernelcfg.Family, binary string, pla
 	cmd.Env = append(os.Environ(), plan.Env...)
 	cmd.Dir = filepath.Dir(binary)
 	if err := cmd.Start(); err != nil {
+		cancel()
 		t.Fatalf("start %s: %v", binary, err)
 	}
-	t.Cleanup(func() {
-		_ = cmd.Process.Kill()
-		_, _ = cmd.Process.Wait()
-	})
+	var once sync.Once
+	stop := func() { once.Do(func() { cancel(); _ = cmd.Process.Kill(); _, _ = cmd.Process.Wait() }) }
+	t.Cleanup(stop)
 	select {
 	case o := <-observed:
-		return o
+		return o, true, stop
 	case <-ctx.Done():
-		t.Fatalf("%s produced no loopback receipt within the deadline", family)
-		return loopbackObservation{}
+		stop()
+		return loopbackObservation{}, false, stop
 	}
 }
 
@@ -134,7 +135,7 @@ func writePrefsFile(dir string, prefs []kernelcfg.Pref) error {
 	var b strings.Builder
 	b.WriteString("// managed\n")
 	for _, p := range prefs {
-		fmt.Fprintf(&b, "user_pref(%q, %q);\n", p.Name, p.Value)
+		fmt.Fprintf(&b, "user_pref(%q, %s);\n", p.Name, p.Value)
 	}
 	return os.WriteFile(filepath.Join(dir, "user.js"), []byte(b.String()), 0o600)
 }
@@ -154,8 +155,11 @@ func num(v any) string {
 	return fmt.Sprintf("%v", v)
 }
 
-func assertIdentity(t *testing.T, family kernelcfg.Family, cfg kernelcfg.Config, o loopbackObservation) {
+func assertIdentity(t *testing.T, family kernelcfg.Family, cfg kernelcfg.Config, o loopbackObservation, ok bool) {
 	t.Helper()
+	if !ok {
+		t.Fatalf("%s produced no loopback receipt", family)
+	}
 	v := o.Values
 	if family == kernelcfg.Chromium {
 		want := map[string]string{"windows": "Win32", "macos": "MacIntel", "linux": "Linux x86_64"}[cfg.Platform]
@@ -242,26 +246,27 @@ func TestRealKernelIdentityIsAppliedAndStable(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			first := runKernelWithPlan(t, kernelcfg.Chromium, chromium, plan, t.TempDir(), srv.URL+"/", observed)
-			assertIdentity(t, kernelcfg.Chromium, cfg, first)
+			first, okA, _ := runKernelWithPlan(t, kernelcfg.Chromium, chromium, plan, t.TempDir(), srv.URL+"/", observed)
+			assertIdentity(t, kernelcfg.Chromium, cfg, first, okA)
 			// Same configuration, fresh data directory: the identity must not depend on profile state.
-			second := runKernelWithPlan(t, kernelcfg.Chromium, chromium, plan, t.TempDir(), srv.URL+"/", observed)
-			assertIdentity(t, kernelcfg.Chromium, cfg, second)
+			second, okB, _ := runKernelWithPlan(t, kernelcfg.Chromium, chromium, plan, t.TempDir(), srv.URL+"/", observed)
+			assertIdentity(t, kernelcfg.Chromium, cfg, second, okB)
 			if num(first.Values["canvas"]) != num(second.Values["canvas"]) {
 				t.Errorf("same seed produced different canvas marks: %s vs %s", num(first.Values["canvas"]), num(second.Values["canvas"]))
 			}
 			// A different seed keeps the explicit identity but changes the noise domain.
 			other := chromiumIdentity(999, "windows", "de-DE", "Europe/Berlin")
 			otherPlan, _ := kernelcfg.Plan(&other, "158.0.8127.107", filepath.Dir(chromium), nil)
-			third := runKernelWithPlan(t, kernelcfg.Chromium, chromium, otherPlan, t.TempDir(), srv.URL+"/", observed)
-			assertIdentity(t, kernelcfg.Chromium, other, third)
+			third, okC, _ := runKernelWithPlan(t, kernelcfg.Chromium, chromium, otherPlan, t.TempDir(), srv.URL+"/", observed)
+			assertIdentity(t, kernelcfg.Chromium, other, third, okC)
 			if num(first.Values["canvas"]) == num(third.Values["canvas"]) {
 				t.Errorf("different seeds produced the same canvas mark %s", num(first.Values["canvas"]))
 			}
 			// A different platform/language/timezone must be observable.
 			mac := chromiumIdentity(7, "macos", "ja-JP", "Asia/Tokyo")
 			macPlan, _ := kernelcfg.Plan(&mac, "158.0.8127.107", filepath.Dir(chromium), nil)
-			assertIdentity(t, kernelcfg.Chromium, mac, runKernelWithPlan(t, kernelcfg.Chromium, chromium, macPlan, t.TempDir(), srv.URL+"/", observed))
+			macObs, okM, _ := runKernelWithPlan(t, kernelcfg.Chromium, chromium, macPlan, t.TempDir(), srv.URL+"/", observed)
+			assertIdentity(t, kernelcfg.Chromium, mac, macObs, okM)
 		})
 	}
 	if camoucat != "" {
@@ -271,13 +276,73 @@ func TestRealKernelIdentityIsAppliedAndStable(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			first := runKernelWithPlan(t, kernelcfg.Firefox, camoucat, plan, t.TempDir(), srv.URL+"/", observed)
-			assertIdentity(t, kernelcfg.Firefox, cfg, first)
-			second := runKernelWithPlan(t, kernelcfg.Firefox, camoucat, plan, t.TempDir(), srv.URL+"/", observed)
-			assertIdentity(t, kernelcfg.Firefox, cfg, second)
+			first, okA, _ := runKernelWithPlan(t, kernelcfg.Firefox, camoucat, plan, t.TempDir(), srv.URL+"/", observed)
+			assertIdentity(t, kernelcfg.Firefox, cfg, first, okA)
+			second, okB, _ := runKernelWithPlan(t, kernelcfg.Firefox, camoucat, plan, t.TempDir(), srv.URL+"/", observed)
+			assertIdentity(t, kernelcfg.Firefox, cfg, second, okB)
 			other := firefoxIdentity(2, "ja-JP", "Asia/Tokyo")
 			otherPlan, _ := kernelcfg.Plan(&other, "v159.0-beta.54", filepath.Dir(camoucat), nil)
-			assertIdentity(t, kernelcfg.Firefox, other, runKernelWithPlan(t, kernelcfg.Firefox, camoucat, otherPlan, t.TempDir(), srv.URL+"/", observed))
+			otherObs, okO, _ := runKernelWithPlan(t, kernelcfg.Firefox, camoucat, otherPlan, t.TempDir(), srv.URL+"/", observed)
+			assertIdentity(t, kernelcfg.Firefox, other, otherObs, okO)
+		})
+	}
+}
+
+// TestRealKernelProxyIsApplied proves the launch plan's proxy reaches the
+// kernel: with a proxy pointing at a closed loopback port and loopback not
+// bypassed, the loopback page must never load; the identical configuration
+// without a proxy must load. No external host is contacted.
+func TestRealKernelProxyIsApplied(t *testing.T) {
+	chromium, camoucat := os.Getenv("OPENBROWSER_TEST_FP_CHROMIUM"), os.Getenv("OPENBROWSER_TEST_FP_CAMOUCAT")
+	if chromium == "" && camoucat == "" {
+		t.Skip("set OPENBROWSER_TEST_FP_CHROMIUM and/or OPENBROWSER_TEST_FP_CAMOUCAT to run")
+	}
+	dead := &kernelcfg.Proxy{Scheme: "http", Host: "127.0.0.1", Port: 1}
+	// Each launch gets its own loopback server so a blocked earlier launch can
+	// never consume a later receipt. The kernel is stopped on timeout.
+	reach := func(t *testing.T, family kernelcfg.Family, binary, version string, cfg kernelcfg.Config, proxy *kernelcfg.Proxy) bool {
+		plan, err := kernelcfg.Plan(&cfg, version, filepath.Dir(binary), proxy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv, observed := newIdentityServer(t)
+		type result struct {
+			o  loopbackObservation
+			ok bool
+		}
+		out := make(chan result, 1)
+		go func() {
+			o, ok, stop := runKernelWithPlan(t, family, binary, plan, t.TempDir(), srv.URL+"/", observed)
+			stop()
+			out <- result{o, ok}
+		}()
+		select {
+		case r := <-out:
+			return r.ok
+		case <-time.After(15 * time.Second):
+			return false
+		}
+	}
+	if chromium != "" {
+		t.Run("chromium", func(t *testing.T) {
+			cfg := chromiumIdentity(3, "linux", "en-US", "UTC")
+			if reach(t, kernelcfg.Chromium, chromium, "158.0.8127.107", cfg, dead) {
+				t.Fatal("page loaded through a dead proxy; --proxy-server was not applied")
+			}
+			if !reach(t, kernelcfg.Chromium, chromium, "158.0.8127.107", cfg, nil) {
+				t.Fatal("page did not load without a proxy")
+			}
+		})
+	}
+	if camoucat != "" {
+		t.Run("camoucat", func(t *testing.T) {
+			cfg := firefoxIdentity(3, "en-US", "UTC")
+			if reach(t, kernelcfg.Firefox, camoucat, "v159.0-beta.54", cfg, dead) {
+				t.Fatal("page loaded through a dead proxy; network.proxy prefs were not applied")
+			}
+			if !reach(t, kernelcfg.Firefox, camoucat, "v159.0-beta.54", cfg, nil) {
+				t.Fatal("page did not load without a proxy")
+			}
 		})
 	}
 }

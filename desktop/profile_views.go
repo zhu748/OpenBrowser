@@ -30,6 +30,7 @@ type ProfileView struct {
 	OpenBlankPage bool   `json:"openBlankPage"`
 	// Fingerprint is the stored identity; nil means kernel-native defaults.
 	Fingerprint *kernelcfg.Config `json:"fingerprint,omitempty"`
+	ProxyID     string            `json:"proxyId,omitempty"`
 }
 
 func (a *App) profileStore() (*profiledb.Store, error) {
@@ -53,7 +54,7 @@ func (a *App) profileStore() (*profiledb.Store, error) {
 	return p.store, err
 }
 func profileView(v profiledb.Profile) ProfileView {
-	return ProfileView{ID: v.ID, Name: v.Name, GroupID: v.GroupID, Family: string(v.Family), Version: v.Version, KernelDigest: v.KernelDigest, Revision: v.Revision, PreviewNumber: v.PreviewNumber, Favorite: v.Favorite, Remark: v.Remark, Archived: v.Archived, OpenBlankPage: bool(v.OpenBlankPage), Fingerprint: kernelcfg.CloneConfig(v.Fingerprint)}
+	return ProfileView{ID: v.ID, Name: v.Name, GroupID: v.GroupID, Family: string(v.Family), Version: v.Version, KernelDigest: v.KernelDigest, Revision: v.Revision, PreviewNumber: v.PreviewNumber, Favorite: v.Favorite, Remark: v.Remark, Archived: v.Archived, OpenBlankPage: bool(v.OpenBlankPage), Fingerprint: kernelcfg.CloneConfig(v.Fingerprint), ProxyID: v.ProxyID}
 }
 func (a *App) ListProfiles() ([]ProfileView, error) {
 	return a.listProfilesByArchive(false)

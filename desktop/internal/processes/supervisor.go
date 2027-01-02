@@ -227,7 +227,7 @@ func (s *Supervisor) resolve(spec LaunchSpec) (string, string, []string, error) 
 		return "", "", nil, e
 	}
 	for _, p := range spec.KernelPrefs {
-		if p.Name == "" || strings.ContainsAny(p.Name, "\r\n") || strings.ContainsAny(p.Value, "\r\n") {
+		if p.Name == "" || strings.ContainsAny(p.Name, "\r\n") || !validPrefLiteral(p.Value) {
 			return "", "", nil, fmt.Errorf("%w: invalid managed preference", ErrInvalidLaunch)
 		}
 	}

@@ -133,7 +133,11 @@ func (a *App) StartPreviewProfile(id string, revision uint64) (ProfileProcessVie
 	// The runtime plan is derived from the stored identity on every launch.
 	// Launch never writes the identity back; an invalid stored identity is a
 	// launch refusal, not a silent fallback.
-	plan, err := kernelcfg.Plan(p.Fingerprint, p.Version, filepath.Dir(exe), nil)
+	proxy, err := a.profileLaunchProxy(p.ProxyID)
+	if err != nil {
+		return ProfileProcessView{}, publicPreviewProcessError(err, errPreviewLaunchUnavailable)
+	}
+	plan, err := kernelcfg.Plan(p.Fingerprint, p.Version, filepath.Dir(exe), proxy)
 	if err != nil {
 		return ProfileProcessView{}, publicPreviewProcessError(fingerprintBoundaryError(err), errPreviewLaunchUnavailable)
 	}

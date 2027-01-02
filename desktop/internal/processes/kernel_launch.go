@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/zhu748/OpenBrowser/desktop/internal/kernelcfg"
@@ -29,15 +30,32 @@ func validateKernelEnv(env []string) error {
 // ErrInvalidLaunch marks a launch specification the supervisor refuses.
 var ErrInvalidLaunch = errors.New("invalid launch specification")
 
-// renderKernelPrefs produces the user.js body. Keys are sorted and escaped so
-// the same preferences always produce the same bytes.
+// validPrefLiteral admits only a quoted string, an integer or a boolean so a
+// preference value can never terminate the user_pref call early.
+func validPrefLiteral(v string) bool {
+	if v == "true" || v == "false" {
+		return true
+	}
+	if n, err := strconv.Atoi(v); err == nil && strconv.Itoa(n) == v {
+		return true
+	}
+	if len(v) >= 2 && v[0] == '"' && v[len(v)-1] == '"' {
+		un, err := strconv.Unquote(v)
+		return err == nil && !strings.ContainsAny(un, "\r\n") && strconv.Quote(un) == v
+	}
+	return false
+}
+
+// renderKernelPrefs produces the user.js body. Keys are sorted and values are
+// already typed literals, so the same preferences always produce the same
+// bytes.
 func renderKernelPrefs(prefs []kernelcfg.Pref) string {
 	sorted := append([]kernelcfg.Pref(nil), prefs...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Name < sorted[j].Name })
 	var b strings.Builder
 	b.WriteString("// Written by OpenBrowser before launch. Managed preferences; do not edit.\n")
 	for _, p := range sorted {
-		fmt.Fprintf(&b, "user_pref(%q, %q);\n", p.Name, p.Value)
+		fmt.Fprintf(&b, "user_pref(%q, %s);\n", p.Name, p.Value)
 	}
 	return b.String()
 }

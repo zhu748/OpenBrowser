@@ -120,6 +120,8 @@ export function SetPreviewProfileFingerprint(arg1:string,arg2:number,arg3:kernel
 
 export function SetPreviewProfileOpenBlankPage(arg1:string,arg2:number,arg3:boolean):Promise<main.ProfileMutation>;
 
+export function SetPreviewProfileProxy(arg1:string,arg2:number,arg3:string):Promise<main.ProxyBindingMutation>;
+
 export function SetPreviewProfileRemark(arg1:string,arg2:number,arg3:string):Promise<main.ProfileMutation>;
 
 export function SetPreviewProfileTags(arg1:string,arg2:number,arg3:Array<string>):Promise<main.ProfileCatalogMutation>;

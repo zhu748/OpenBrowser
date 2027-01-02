@@ -93,6 +93,10 @@ type Profile struct {
 	// randomize action or an explicit edit; launch never changes it. Absence
 	// (older records or cleared) means the kernel's own default behaviour.
 	Fingerprint *kernelcfg.Config `json:"fingerprint,omitempty"`
+	// ProxyID binds the profile to a proxy record in the proxy store. Empty
+	// means a direct connection. The profile store only validates the shape;
+	// the trusted backend verifies the referenced record exists.
+	ProxyID string `json:"proxyId,omitempty"`
 }
 
 // validFingerprint guards the persisted form: a stored configuration must
@@ -199,7 +203,7 @@ func (s snapshot) validate() bool {
 	}
 	for id, p := range s.Profiles {
 		if id != p.ID || !idPattern.MatchString(id) || !validDraft(p.ProfileDraft) || !validRevision(p.Revision) || !validRemark(p.Remark) ||
-			!idPattern.MatchString(p.DataDirID) || dirs[p.DataDirID] || !validFingerprint(p.Fingerprint, p.Family) {
+			!idPattern.MatchString(p.DataDirID) || dirs[p.DataDirID] || !validFingerprint(p.Fingerprint, p.Family) || (p.ProxyID != "" && !idPattern.MatchString(p.ProxyID)) {
 			return false
 		}
 		if p.GroupID != "" {

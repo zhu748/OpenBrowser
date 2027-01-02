@@ -173,7 +173,7 @@ func TestFirefoxPlanChunksConfigAndSetsPrefs(t *testing.T) {
 	if strings.Index(body, `"navigator.`) < strings.Index(body, `"headers.`) {
 		t.Fatal("keys must be sorted deterministically")
 	}
-	if plan.Prefs[0] != (Pref{"intl.accept_languages", "fr-FR,fr"}) {
+	if plan.Prefs[0] != StrPref("intl.accept_languages", "fr-FR,fr") {
 		t.Fatal(plan.Prefs)
 	}
 	// Long identities are split into numbered chunks that concatenate exactly.

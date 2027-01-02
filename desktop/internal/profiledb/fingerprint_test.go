@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/zhu748/OpenBrowser/desktop/internal/kernelcfg"
@@ -128,5 +129,28 @@ func TestProfileFingerprintMutationsAreExplicitAndValidated(t *testing.T) {
 	native, err := s.CreateProfile(simple())
 	if err != nil || native.Fingerprint != nil {
 		t.Fatal("plain create must not invent an identity", err)
+	}
+}
+
+func TestProfileProxyBinding(t *testing.T) {
+	s := openFingerprintStore(t)
+	p, err := s.CreateProfile(simple())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetProfileProxy(p.ID, p.Revision, "not-an-id"); !errors.Is(err, ErrInvalid) {
+		t.Fatal("bad identifier accepted", err)
+	}
+	id := strings.Repeat("b", 32)
+	bound, err := s.SetProfileProxy(p.ID, p.Revision, id)
+	if err != nil || bound.ProxyID != id || bound.Revision != p.Revision+1 {
+		t.Fatal("bind failed", err)
+	}
+	if same, err := s.SetProfileProxy(p.ID, bound.Revision, id); err != nil || same.Revision != bound.Revision {
+		t.Fatal("identical bind must be a no-op", err)
+	}
+	cleared, err := s.SetProfileProxy(p.ID, bound.Revision, "")
+	if err != nil || cleared.ProxyID != "" {
+		t.Fatal("unbind failed", err)
 	}
 }

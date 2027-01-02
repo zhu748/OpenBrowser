@@ -34,10 +34,24 @@ type LaunchPlan struct {
 	Prefs []Pref
 }
 
-// Pref is one Firefox preference.
+// Pref is one Firefox preference. Value is the literal written to user.js:
+// a quoted string, an integer, or true/false. Firefox silently ignores a
+// preference whose value has the wrong type, so callers must use StrPref,
+// IntPref or BoolPref instead of formatting values by hand.
 type Pref struct {
 	Name  string
 	Value string
+}
+
+func StrPref(name, value string) Pref { return Pref{Name: name, Value: strconv.Quote(value)} }
+func IntPref(name string, value int) Pref {
+	return Pref{Name: name, Value: strconv.Itoa(value)}
+}
+func BoolPref(name string, value bool) Pref {
+	if value {
+		return Pref{Name: name, Value: "true"}
+	}
+	return Pref{Name: name, Value: "false"}
 }
 
 // Plan derives the runtime plan for a validated configuration. kernelVersion is
@@ -156,7 +170,7 @@ func planFirefox(cfg Config, kernelVersion, kernelDir string, proxy *Proxy) (Lau
 		env = append(env, "FONTCONFIG_PATH="+filepath.Join(kernelDir, "fontconfig", cfg.Platform))
 	}
 	prefs := []Pref{
-		{"intl.accept_languages", AcceptLanguages(cfg.Language)},
+		StrPref("intl.accept_languages", AcceptLanguages(cfg.Language)),
 	}
 	if proxy != nil {
 		if proxy.Scheme != "http" && proxy.Scheme != "https" && proxy.Scheme != "socks5" {
@@ -165,13 +179,16 @@ func planFirefox(cfg Config, kernelVersion, kernelDir string, proxy *Proxy) (Lau
 		if proxy.Username != "" || proxy.Password != "" {
 			return LaunchPlan{}, fmt.Errorf("%w: Camoucat proxy authentication is not wired through prefs", ErrUnsupported)
 		}
-		prefs = append(prefs, Pref{"network.proxy.type", "1"}, Pref{"network.proxy.no_proxies_on", "localhost, 127.0.0.1"})
+		// Loopback is proxied too, matching Fingerprint Chromium's
+		// <-loopback> bypass list and the legacy application. Firefox refuses
+		// to route localhost through a proxy unless this is set explicitly.
+		prefs = append(prefs, IntPref("network.proxy.type", 1), BoolPref("network.proxy.allow_hijacking_localhost", true))
 		if proxy.Scheme == "socks5" {
-			prefs = append(prefs, Pref{"network.proxy.socks", proxy.Host}, Pref{"network.proxy.socks_port", strconv.Itoa(proxy.Port)},
-				Pref{"network.proxy.socks_version", "5"}, Pref{"network.proxy.socks_remote_dns", "true"})
+			prefs = append(prefs, StrPref("network.proxy.socks", proxy.Host), IntPref("network.proxy.socks_port", proxy.Port),
+				IntPref("network.proxy.socks_version", 5), BoolPref("network.proxy.socks_remote_dns", true))
 		} else {
-			prefs = append(prefs, Pref{"network.proxy.http", proxy.Host}, Pref{"network.proxy.http_port", strconv.Itoa(proxy.Port)},
-				Pref{"network.proxy.ssl", proxy.Host}, Pref{"network.proxy.ssl_port", strconv.Itoa(proxy.Port)})
+			prefs = append(prefs, StrPref("network.proxy.http", proxy.Host), IntPref("network.proxy.http_port", proxy.Port),
+				StrPref("network.proxy.ssl", proxy.Host), IntPref("network.proxy.ssl_port", proxy.Port))
 		}
 	}
 	return LaunchPlan{Env: env, Prefs: prefs}, nil
