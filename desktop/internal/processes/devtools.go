@@ -95,6 +95,15 @@ func (s *Supervisor) devToolsClient(profileID string) (DevToolsClient, error) {
 	return DevToolsClient{port: r.status.DebugPort}, nil
 }
 
+// isBiDi reports whether the running profile is a Firefox-family kernel,
+// whose automation endpoint is WebDriver BiDi rather than DevTools.
+func (s *Supervisor) isBiDi(profileID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.active[profileID]
+	return ok && r.status.Family == Firefox
+}
+
 // Isolate the tiny file read for tests.
 var readFileWithin = func(path string) ([]byte, error) { return osReadFile(path) }
 
@@ -122,8 +131,18 @@ func (c DevToolsClient) get(ctx context.Context, path string) ([]byte, error) {
 // devToolsHTTP never uses a proxy and only ever talks to 127.0.0.1.
 var devToolsHTTP = &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{Proxy: nil}}
 
-// ListTabs returns the page targets of a running Chromium profile.
+// ListTabs returns the page targets of a running profile through its kernel's
+// local automation endpoint (Chromium DevTools or Firefox-family BiDi).
 func (s *Supervisor) ListTabs(ctx context.Context, profileID string) ([]Tab, error) {
+	if s.isBiDi(profileID) {
+		var tabs []Tab
+		err := s.withBiDi(ctx, profileID, func(ctx context.Context, c *biDiHandle) error {
+			var e error
+			tabs, e = biDiTabs(ctx, c)
+			return e
+		})
+		return tabs, err
+	}
 	c, err := s.devToolsClient(profileID)
 	if err != nil {
 		return nil, err
@@ -152,6 +171,15 @@ func (s *Supervisor) ListTabs(ctx context.Context, profileID string) ([]Tab, err
 
 // OpenTab asks the kernel to open a URL in a new tab of a running profile.
 func (s *Supervisor) OpenTab(ctx context.Context, profileID, rawURL string) (Tab, error) {
+	if s.isBiDi(profileID) {
+		var tab Tab
+		err := s.withBiDi(ctx, profileID, func(ctx context.Context, c *biDiHandle) error {
+			var e error
+			tab, e = biDiOpen(ctx, c, rawURL)
+			return e
+		})
+		return tab, err
+	}
 	u, err := url.Parse(rawURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return Tab{}, ErrDevToolsTarget
@@ -175,6 +203,14 @@ func (s *Supervisor) OpenTab(ctx context.Context, profileID, rawURL string) (Tab
 func (s *Supervisor) CloseTab(ctx context.Context, profileID, target string) error {
 	if target == "" || len(target) > 128 || strings.ContainsAny(target, "/?#\r\n ") {
 		return ErrDevToolsTarget
+	}
+	if s.isBiDi(profileID) {
+		if !validBiDiContext(target) {
+			return ErrDevToolsTarget
+		}
+		return s.withBiDi(ctx, profileID, func(ctx context.Context, c *biDiHandle) error {
+			return c.call(ctx, "browsingContext.close", map[string]any{"context": target}, nil)
+		})
 	}
 	c, err := s.devToolsClient(profileID)
 	if err != nil {

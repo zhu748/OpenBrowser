@@ -11,7 +11,8 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-// Cookie is one browser cookie in the DevTools representation. The value is
+// Cookie is one browser cookie in the kernel-neutral representation shared
+// by the DevTools and WebDriver BiDi import/export paths. The value is
 // included because the user asked for an export; it is never logged.
 type Cookie struct {
 	Name     string  `json:"name"`
@@ -83,8 +84,17 @@ func (c DevToolsClient) call(ctx context.Context, method string, params any, out
 }
 
 // ExportCookies returns every cookie of the running profile's default
-// browser context.
+// browser context through the kernel's local automation endpoint.
 func (s *Supervisor) ExportCookies(ctx context.Context, profileID string) ([]Cookie, error) {
+	if s.isBiDi(profileID) {
+		var out []Cookie
+		err := s.withBiDi(ctx, profileID, func(ctx context.Context, c *biDiHandle) error {
+			var e error
+			out, e = biDiExportCookies(ctx, c)
+			return e
+		})
+		return out, err
+	}
 	c, err := s.devToolsClient(profileID)
 	if err != nil {
 		return nil, err
@@ -110,6 +120,11 @@ func (s *Supervisor) ImportCookies(ctx context.Context, profileID string, cookie
 		if k.Name == "" || k.Domain == "" || strings.ContainsAny(k.Name+k.Domain+k.Path, "\r\n") || len(k.Value) > 1<<20 {
 			return ErrDevToolsTarget
 		}
+	}
+	if s.isBiDi(profileID) {
+		return s.withBiDi(ctx, profileID, func(ctx context.Context, c *biDiHandle) error {
+			return biDiImportCookies(ctx, c, cookies)
+		})
 	}
 	c, err := s.devToolsClient(profileID)
 	if err != nil {

@@ -221,6 +221,11 @@ func assertIdentity(t *testing.T, family kernelcfg.Family, cfg kernelcfg.Config,
 	if got := str(v["languages"]); got != cfg.Language {
 		t.Errorf("languages: got %q want %q", got, cfg.Language)
 	}
+	// Observed on Camoucat 159 with and without an open WebDriver BiDi
+	// session: the kernel keeps navigator.webdriver false.
+	if v["webdriver"] != false {
+		t.Errorf("webdriver must be false: %v", v["webdriver"])
+	}
 }
 
 func trimFloat(f float64) string {

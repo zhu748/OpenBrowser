@@ -7,14 +7,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/zhu748/OpenBrowser/desktop/internal/kernelcfg"
 	"os"
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/zhu748/OpenBrowser/desktop/internal/kernelcfg"
 )
 
 type Family string
@@ -57,8 +59,13 @@ type LaunchSpec struct {
 	// identity so earlier preferences cannot outlive a cleared configuration.
 	KernelPrefsReset bool `json:"kernelPrefsReset,omitempty"`
 	// Automation enables the kernel's local automation endpoint (Chromium
-	// DevTools). It is set by the trusted backend for tab management.
+	// DevTools, Firefox-family WebDriver BiDi). It is set by the trusted
+	// backend for tab and cookie management.
 	Automation bool `json:"automation,omitempty"`
+	// DebugPort is the loopback port the supervisor reserved for a
+	// Firefox-family automation endpoint before resolving the launch. The
+	// watchdog resolves the same spec, so the kernel receives one port.
+	DebugPort int `json:"debugPort,omitempty"`
 }
 
 type launchRequest struct {
@@ -90,8 +97,10 @@ type Status struct {
 	// CleanupUnconfirmed means ownership could not be safely resolved; a failed
 	// exit code alone does not set this flag. Do not present it as stopped.
 	CleanupUnconfirmed bool `json:"cleanupUnconfirmed,omitempty"`
-	// DebugPort is the loopback DevTools port Chromium publishes in its
-	// profile directory; zero until observed or when automation is off.
+	// DebugPort is the loopback automation port: Chromium publishes it in its
+	// profile directory, a Firefox-family kernel answers on the port the
+	// supervisor reserved. Zero until the endpoint was observed or when
+	// automation is off.
 	DebugPort int `json:"debugPort,omitempty"`
 	// StartupDiagnostics is opt-in backend/test evidence only; it is never
 	// serialized in renderer status or exposed as arbitrary browser output.
@@ -113,6 +122,9 @@ type run struct {
 	stopTimer *time.Timer
 	stopErr   error
 	dir       string
+	// bidi is the WebDriver session handle of a Firefox-family run with
+	// automation; created lazily and closed when the run ends.
+	bidi *biDiHandle
 }
 
 type unresolvedRun struct {
@@ -233,10 +245,20 @@ func (s *Supervisor) resolve(spec LaunchSpec) (string, string, []string, error) 
 	default:
 		return "", "", nil, errors.New("unsupported browser family")
 	}
-	if spec.Automation && spec.Family == Chromium {
-		// Port 0 lets the kernel pick a free loopback port; it writes the
-		// chosen port to DevToolsActivePort, which the supervisor reads.
-		args = append(args, "--remote-debugging-port=0")
+	if spec.Automation {
+		switch spec.Family {
+		case Chromium:
+			// Port 0 lets the kernel pick a free loopback port; it writes the
+			// chosen port to DevToolsActivePort, which the supervisor reads.
+			args = append(args, "--remote-debugging-port=0")
+		case Firefox:
+			// Firefox publishes no port file: the supervisor reserves a
+			// loopback port and the kernel binds it with WebDriver BiDi.
+			if spec.DebugPort < 1 || spec.DebugPort > 65535 {
+				return "", "", nil, fmt.Errorf("%w: missing automation port", ErrInvalidLaunch)
+			}
+			args = append(args, "--remote-debugging-port="+strconv.Itoa(spec.DebugPort))
+		}
 	}
 	if spec.OpenBlankPage {
 		args = append(args, "about:blank")
@@ -264,6 +286,13 @@ func (s *Supervisor) Start(ctx context.Context, spec LaunchSpec) (Status, error)
 	}
 	if err := ctx.Err(); err != nil {
 		return Status{}, err
+	}
+	if spec.Automation && spec.Family == Firefox && spec.DebugPort == 0 {
+		port, err := reserveLoopbackPort()
+		if err != nil {
+			return Status{}, err
+		}
+		spec.DebugPort = port
 	}
 	exe, dir, args, err := s.resolve(spec)
 	if err != nil {
@@ -323,7 +352,7 @@ func (s *Supervisor) Start(ctx context.Context, spec LaunchSpec) (Status, error)
 	defer func() { stopCancel(); cancelSpawn() }()
 	proc, err := spawn(spawnCtx, launchRequest{KernelRoot: s.kernelRoot, DataRoot: s.dataRoot, CaptureStartupDiagnostics: s.captureStartupDiagnostics, Spec: LaunchSpec{ProfileID: spec.ProfileID, Family: spec.Family, Executable: exe, DataDir: dir, OpenBlankPage: spec.OpenBlankPage,
 		KernelArgs: spec.KernelArgs, KernelEnv: spec.KernelEnv, KernelPrefs: spec.KernelPrefs, KernelPrefsReset: spec.KernelPrefsReset,
-		Automation: spec.Automation}}, args, lock)
+		Automation: spec.Automation, DebugPort: spec.DebugPort}}, args, lock)
 	if err != nil {
 		return Status{}, errors.Join(fmt.Errorf("launch browser: %w", err), lock.Close())
 	}
@@ -336,8 +365,13 @@ func (s *Supervisor) Start(ctx context.Context, spec LaunchSpec) (Status, error)
 	}
 	s.active[spec.ProfileID] = r
 	s.emit(r.status)
-	if spec.Automation && spec.Family == Chromium {
-		go s.watchDebugPort(r)
+	if spec.Automation {
+		switch spec.Family {
+		case Chromium:
+			go s.watchDebugPort(r)
+		case Firefox:
+			go s.watchBiDiPort(r, spec.DebugPort)
+		}
 	}
 	go s.reap(r)
 	return r.status, nil
@@ -355,6 +389,9 @@ func (s *Supervisor) reap(r *run) {
 	r.stopErr = errors.Join(r.stopErr, waitErr, leaseErr)
 	if r.status.CleanupUnconfirmed {
 		r.stopErr = errors.Join(ErrRecoveryRequired, r.stopErr)
+	}
+	if r.bidi != nil {
+		r.bidi.close()
 	}
 	r.status.ExitCode = code
 	if r.status.StartupDiagnostics.Enabled {

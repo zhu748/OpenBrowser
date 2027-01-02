@@ -22,7 +22,7 @@ type PreviewCookie struct {
 	SameSite string  `json:"sameSite,omitempty"`
 }
 
-var errCookiesUnavailable = errors.New("cookies are available for a running Chromium profile")
+var errCookiesUnavailable = errors.New("cookies are available for a running profile")
 
 type cookieService interface {
 	ExportCookies(context.Context, string) ([]processes.Cookie, error)
@@ -40,7 +40,7 @@ func (a *App) cookieService() (cookieService, error) {
 	return c, nil
 }
 
-// ExportPreviewProfileCookies returns the cookies of a running Chromium
+// ExportPreviewProfileCookies returns the cookies of a running
 // profile's default context.
 func (a *App) ExportPreviewProfileCookies(id string) ([]PreviewCookie, error) {
 	c, err := a.cookieService()
@@ -60,7 +60,7 @@ func (a *App) ExportPreviewProfileCookies(id string) ([]PreviewCookie, error) {
 	return out, nil
 }
 
-// ImportPreviewProfileCookies writes cookies into a running Chromium profile.
+// ImportPreviewProfileCookies writes cookies into a running profile.
 // The whole set is validated before anything is applied.
 func (a *App) ImportPreviewProfileCookies(id string, cookies []PreviewCookie) error {
 	c, err := a.cookieService()

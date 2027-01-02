@@ -15,7 +15,7 @@ type PreviewTab struct {
 	Title string `json:"title"`
 }
 
-var errTabsUnavailable = errors.New("tabs are available for a running Chromium profile")
+var errTabsUnavailable = errors.New("tabs are available for a running profile")
 
 // tabsCapable is implemented by the real supervisor.
 type tabsCapable interface {

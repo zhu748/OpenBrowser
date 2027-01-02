@@ -15,14 +15,16 @@ const parseTabs=(raw:unknown):PreviewTab[]=>{
   return out;
 };
 
-// Tab manager for one running Chromium profile. Every row is a page target
+// Tab manager for one running profile (Chromium DevTools or Camoucat BiDi). Every row is a page target
 // reported by the kernel; opening and closing go through the backend.
 export function TabsDialog({binding,row,t,safe,busy,onClose}:{binding:ProfileBinding&TabsBinding;row:Profile;t:TabsLabels;safe:boolean;busy:boolean;onClose:()=>void}){
-  const [tabs,setTabs]=useState<PreviewTab[]|null>(null),[failed,setFailed]=useState(false),[url,setUrl]=useState(''),[pending,setPending]=useState(false),[error,setError]=useState(false);
+  const [tabs,setTabs]=useState<PreviewTab[]|null>(null),[failed,setFailed]=useState(false),[url,setUrl]=useState(''),[pending,setPending]=useState(false),[error,setError]=useState(false),[lost,setLost]=useState(false);
+  // Camoucat keeps one automation session per run; a lost one needs a profile restart.
+  const sessionLost=(e:unknown)=>typeof e==='object'&&e!==null&&String((e as {message?:unknown}).message).includes('automation session lost');
   const dialog=useRef<HTMLDivElement>(null),input=useRef<HTMLInputElement>(null),alive=useRef(true);
   const refresh=async()=>{
     try{setTabs(parseTabs(await binding.ListPreviewProfileTabs(row.id)));setFailed(false);}
-    catch{if(alive.current){setFailed(true);}}
+    catch(e){if(alive.current){if(sessionLost(e)){setLost(true);setFailed(false);}else setFailed(true);}}
   };
   useEffect(()=>{
     alive.current=true;void refresh();
@@ -36,14 +38,14 @@ export function TabsDialog({binding,row,t,safe,busy,onClose}:{binding:ProfileBin
     if(pending||!safe||!url.trim())return;
     setPending(true);setError(false);
     try{await binding.OpenPreviewProfileTab(row.id,url.trim());setUrl('');await refresh();}
-    catch{setError(true);}
+    catch(e){if(sessionLost(e))setLost(true);else setError(true);}
     finally{setPending(false);}
   };
   const close=async(id:string)=>{
     if(pending||!safe)return;
     setPending(true);
     try{await binding.ClosePreviewProfileTab(row.id,id);await refresh();}
-    catch{setError(true);}
+    catch(e){if(sessionLost(e))setLost(true);else setError(true);}
     finally{setPending(false);}
   };
   const file=useRef<HTMLInputElement>(null);
@@ -73,7 +75,8 @@ export function TabsDialog({binding,row,t,safe,busy,onClose}:{binding:ProfileBin
   }}>
     <h2 id="ob-rec-tabs-title">{t.title} · {row.name}</h2>
     <p className="ob-rec-draft-notice">{t.scope}</p>
-    {failed&&<p role="alert">{t.unavailable}</p>}
+    {lost&&<p role="alert">{t.sessionLost}</p>}
+  {failed&&<p role="alert">{t.unavailable}</p>}
     {tabs&&tabs.length===0&&<p role="status">{t.empty}</p>}
     {tabs&&tabs.length>0&&<ul className="ob-rec-tabs-list">{tabs.map(tab=><li key={tab.id}><span className="ob-rec-tab-title">{tab.title||t.untitled}</span><span className="ob-rec-tab-url">{tab.url}</span><button type="button" className="ob-rec-btn" disabled={pending||!safe} aria-label={t.close+' · '+(tab.title||tab.url)} onClick={()=>void close(tab.id)}>{t.close}</button></li>)}</ul>}
     {(binding.ExportPreviewProfileCookies||binding.ImportPreviewProfileCookies)&&<div className="ob-rec-tabs-open"><label>{t.cookies}</label>

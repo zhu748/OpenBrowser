@@ -22,6 +22,7 @@ var (
 func publicPreviewProcessError(err, fallback error) error {
 	return previewBoundaryError(err, fallback,
 		processes.ErrRecoveryRequired, processes.ErrLeaseChanged, processes.ErrBusy, processes.ErrClosed, processes.ErrUnknown, processes.ErrElevatedBrowserHost, processes.ErrHostResources,
+		processes.ErrNoDevTools, processes.ErrDevToolsTarget, processes.ErrBiDiSessionLost,
 		profiledb.ErrProfileArchived, profiledb.ErrArchiveTransition, profiledb.ErrStale, profiledb.ErrNotFound, profiledb.ErrInvalid, profiledb.ErrClosed, profiledb.ErrBusy,
 		profiledb.ErrCorrupt, profiledb.ErrPublicationUnconfirmed, profiledb.ErrDurabilityUncertain, profiledb.ErrCapacity,
 		kernels.ErrIntegrity, kernels.ErrReleaseIdentityConflict, kernels.ErrInstallPublicationUnconfirmed, kernels.ErrDurabilityUncertain,
