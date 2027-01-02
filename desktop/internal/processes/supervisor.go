@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/zhu748/OpenBrowser/desktop/internal/kernelcfg"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -39,6 +40,16 @@ type LaunchSpec struct {
 	// OpenBlankPage allows only the fixed local about:blank launch request.
 	// The default leaves browser-native startup settings untouched.
 	OpenBlankPage bool
+	// KernelArgs, KernelEnv and KernelPrefs carry the kernel-public launch
+	// plan produced by the kernelcfg layer from the profile's stored identity.
+	// They are composed by the trusted backend only; the renderer never
+	// supplies them, and resolve refuses supervisor-owned switches.
+	KernelArgs  []string         `json:"kernelArgs,omitempty"`
+	KernelEnv   []string         `json:"kernelEnv,omitempty"`
+	KernelPrefs []kernelcfg.Pref `json:"kernelPrefs,omitempty"`
+	// KernelPrefsReset removes a stale managed user.js when a profile has no
+	// identity so earlier preferences cannot outlive a cleared configuration.
+	KernelPrefsReset bool `json:"kernelPrefsReset,omitempty"`
 }
 
 type launchRequest struct {
@@ -208,6 +219,18 @@ func (s *Supervisor) resolve(spec LaunchSpec) (string, string, []string, error) 
 	if spec.OpenBlankPage {
 		args = append(args, "about:blank")
 	}
+	args, e = kernelcfg.MergeArgs(args, spec.KernelArgs)
+	if e != nil {
+		return "", "", nil, e
+	}
+	if e = validateKernelEnv(spec.KernelEnv); e != nil {
+		return "", "", nil, e
+	}
+	for _, p := range spec.KernelPrefs {
+		if p.Name == "" || strings.ContainsAny(p.Name, "\r\n") || strings.ContainsAny(p.Value, "\r\n") {
+			return "", "", nil, fmt.Errorf("%w: invalid managed preference", ErrInvalidLaunch)
+		}
+	}
 	return exe, dir, args, nil
 }
 
@@ -264,7 +287,8 @@ func (s *Supervisor) Start(ctx context.Context, spec LaunchSpec) (Status, error)
 	spawnCtx, cancelSpawn := context.WithCancel(ctx)
 	stopCancel := context.AfterFunc(s.admission, cancelSpawn)
 	defer func() { stopCancel(); cancelSpawn() }()
-	proc, err := spawn(spawnCtx, launchRequest{KernelRoot: s.kernelRoot, DataRoot: s.dataRoot, CaptureStartupDiagnostics: s.captureStartupDiagnostics, Spec: LaunchSpec{ProfileID: spec.ProfileID, Family: spec.Family, Executable: exe, DataDir: dir, OpenBlankPage: spec.OpenBlankPage}}, args, lock)
+	proc, err := spawn(spawnCtx, launchRequest{KernelRoot: s.kernelRoot, DataRoot: s.dataRoot, CaptureStartupDiagnostics: s.captureStartupDiagnostics, Spec: LaunchSpec{ProfileID: spec.ProfileID, Family: spec.Family, Executable: exe, DataDir: dir, OpenBlankPage: spec.OpenBlankPage,
+		KernelArgs: spec.KernelArgs, KernelEnv: spec.KernelEnv, KernelPrefs: spec.KernelPrefs, KernelPrefsReset: spec.KernelPrefsReset}}, args, lock)
 	if err != nil {
 		return Status{}, errors.Join(fmt.Errorf("launch browser: %w", err), lock.Close())
 	}

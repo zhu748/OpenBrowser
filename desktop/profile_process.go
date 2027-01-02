@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/zhu748/OpenBrowser/desktop/internal/kernelcfg"
 	"os"
 	"path/filepath"
 	"sync"
@@ -129,7 +130,17 @@ func (a *App) StartPreviewProfile(id string, revision uint64) (ProfileProcessVie
 	if err != nil {
 		return ProfileProcessView{}, publicPreviewProcessError(err, errPreviewLaunchUnavailable)
 	}
-	state, err := manager.Start(ctx, processes.LaunchSpec{ProfileID: id, Family: processes.Family(p.Family), Executable: exe, DataDir: dir, OpenBlankPage: bool(p.OpenBlankPage)})
+	// The runtime plan is derived from the stored identity on every launch.
+	// Launch never writes the identity back; an invalid stored identity is a
+	// launch refusal, not a silent fallback.
+	plan, err := kernelcfg.Plan(p.Fingerprint, p.Version, filepath.Dir(exe), nil)
+	if err != nil {
+		return ProfileProcessView{}, publicPreviewProcessError(fingerprintBoundaryError(err), errPreviewLaunchUnavailable)
+	}
+	spec := processes.LaunchSpec{ProfileID: id, Family: processes.Family(p.Family), Executable: exe, DataDir: dir, OpenBlankPage: bool(p.OpenBlankPage),
+		KernelArgs: plan.Args, KernelEnv: plan.Env, KernelPrefs: plan.Prefs,
+		KernelPrefsReset: p.Family == profiledb.Firefox && p.Fingerprint == nil}
+	state, err := manager.Start(ctx, spec)
 	if err != nil {
 		return ProfileProcessView{}, publicPreviewProcessError(err, errPreviewLaunchUnavailable)
 	}

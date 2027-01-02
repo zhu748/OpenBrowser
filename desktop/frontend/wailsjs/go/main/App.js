@@ -90,6 +90,10 @@ export function GetKernelCacheStats() {
   return window['go']['main']['App']['GetKernelCacheStats']();
 }
 
+export function GetKernelFingerprintCapabilities(arg1) {
+  return window['go']['main']['App']['GetKernelFingerprintCapabilities'](arg1);
+}
+
 export function GetKernelInstallStatus(arg1) {
   return window['go']['main']['App']['GetKernelInstallStatus'](arg1);
 }
@@ -178,6 +182,10 @@ export function ListProfiles() {
   return window['go']['main']['App']['ListProfiles']();
 }
 
+export function RandomizePreviewProfileFingerprint(arg1, arg2) {
+  return window['go']['main']['App']['RandomizePreviewProfileFingerprint'](arg1, arg2);
+}
+
 export function RenamePreviewGroup(arg1, arg2, arg3) {
   return window['go']['main']['App']['RenamePreviewGroup'](arg1, arg2, arg3);
 }
@@ -208,6 +216,10 @@ export function SelectPreviewMigrationPlan(arg1) {
 
 export function SetPreviewProfileFavorite(arg1, arg2, arg3) {
   return window['go']['main']['App']['SetPreviewProfileFavorite'](arg1, arg2, arg3);
+}
+
+export function SetPreviewProfileFingerprint(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SetPreviewProfileFingerprint'](arg1, arg2, arg3);
 }
 
 export function SetPreviewProfileOpenBlankPage(arg1, arg2, arg3) {

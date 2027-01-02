@@ -6,6 +6,7 @@ import {browserconfig} from '../models';
 import {settings} from '../models';
 import {profiledb} from '../models';
 import {proxies} from '../models';
+import {kernelcfg} from '../models';
 
 export function ApplyPreviewMigrationGroupStage(arg1:string,arg2:string,arg3:boolean):Promise<main.MigrationGroupStageApplyResult>;
 
@@ -51,6 +52,8 @@ export function EnablePreviewLocalAPI():Promise<main.LocalAPIEnabled>;
 
 export function GetKernelCacheStats():Promise<main.KernelCacheStats>;
 
+export function GetKernelFingerprintCapabilities(arg1:string):Promise<main.FingerprintCapabilitiesView>;
+
 export function GetKernelInstallStatus(arg1:string):Promise<main.KernelInstallStatus>;
 
 export function GetPreviewAccount(arg1:string):Promise<accounts.Account>;
@@ -95,6 +98,8 @@ export function ListPreviewTemplates():Promise<Array<main.TemplateView>>;
 
 export function ListProfiles():Promise<Array<main.ProfileView>>;
 
+export function RandomizePreviewProfileFingerprint(arg1:string,arg2:number):Promise<main.FingerprintMutation>;
+
 export function RenamePreviewGroup(arg1:string,arg2:number,arg3:string):Promise<main.GroupMutation>;
 
 export function RenamePreviewProfile(arg1:string,arg2:number,arg3:string,arg4:string):Promise<main.ProfileMutation>;
@@ -110,6 +115,8 @@ export function SelectPreviewMigrationGroupStage(arg1:string,arg2:string):Promis
 export function SelectPreviewMigrationPlan(arg1:boolean):Promise<main.MigrationSelection>;
 
 export function SetPreviewProfileFavorite(arg1:string,arg2:number,arg3:boolean):Promise<main.ProfileMutation>;
+
+export function SetPreviewProfileFingerprint(arg1:string,arg2:number,arg3:kernelcfg.Config):Promise<main.FingerprintMutation>;
 
 export function SetPreviewProfileOpenBlankPage(arg1:string,arg2:number,arg3:boolean):Promise<main.ProfileMutation>;
 

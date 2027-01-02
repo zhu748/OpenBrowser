@@ -5,6 +5,7 @@ package profiledb
 
 import (
 	"errors"
+	"github.com/zhu748/OpenBrowser/desktop/internal/kernelcfg"
 	"regexp"
 	"strings"
 	"unicode"
@@ -30,6 +31,7 @@ var (
 	ErrGroupInUse             = errors.New("group still has profiles")
 	ErrFamilyChange           = errors.New("create a new profile for a different browser family")
 	ErrProfileArchived        = errors.New("preview profile is archived")
+	ErrInvalidFingerprint     = errors.New("fingerprint configuration is invalid for this kernel family")
 	ErrArchiveTransition      = errors.New("preview profile already has the requested archive state")
 	ErrGenerationRequired     = errors.New("kernel pin changes require a verified copy-on-write data generation")
 	ErrGenerationUnchanged    = errors.New("selected kernel generation is already pinned")
@@ -86,6 +88,24 @@ type Profile struct {
 	// startup behavior for existing profiles. It is not an engine preference,
 	// URL input, identity override, or a request to change browser profile files.
 	OpenBlankPage BlankPagePreference `json:"openBlankPage,omitempty"`
+	// Fingerprint is the normalized identity configuration produced by the
+	// kernelcfg layer. It is written only on profile creation, an explicit
+	// randomize action or an explicit edit; launch never changes it. Absence
+	// (older records or cleared) means the kernel's own default behaviour.
+	Fingerprint *kernelcfg.Config `json:"fingerprint,omitempty"`
+}
+
+// validFingerprint guards the persisted form: a stored configuration must
+// validate against its kernel family and match the profile's family, so a
+// corrupt or foreign record is refused at load instead of being launched.
+func validFingerprint(f *kernelcfg.Config, family Family) bool {
+	if f == nil {
+		return true
+	}
+	if f.Family != kernelcfg.Family(family) {
+		return false
+	}
+	return kernelcfg.Validate(*f) == nil
 }
 
 type snapshot struct {
@@ -114,6 +134,7 @@ func (s snapshot) copy() snapshot {
 		n.Groups[id] = g
 	}
 	for id, p := range s.Profiles {
+		p.Fingerprint = kernelcfg.CloneConfig(p.Fingerprint)
 		n.Profiles[id] = p
 	}
 	for id, v := range s.RetiredDataDirs {
@@ -178,7 +199,7 @@ func (s snapshot) validate() bool {
 	}
 	for id, p := range s.Profiles {
 		if id != p.ID || !idPattern.MatchString(id) || !validDraft(p.ProfileDraft) || !validRevision(p.Revision) || !validRemark(p.Remark) ||
-			!idPattern.MatchString(p.DataDirID) || dirs[p.DataDirID] {
+			!idPattern.MatchString(p.DataDirID) || dirs[p.DataDirID] || !validFingerprint(p.Fingerprint, p.Family) {
 			return false
 		}
 		if p.GroupID != "" {

@@ -165,3 +165,15 @@ th[aria-sort=ascending] .ob-rec-sort .down,th[aria-sort=descending] .ob-rec-sort
 .ob-rec-group-jump input{width:56px;min-width:0;height:26px;box-sizing:border-box;text-align:center;padding:3px 5px;border:1px solid var(--ob-border);border-radius:4px;background:var(--ob-panel);color:var(--ob-fg)}
 .ob-rec-group-jump input[aria-invalid=true]{border-color:var(--ob-error)}
 .ob-rec-group-jump-error{font-size:12px;color:var(--ob-error)}
+
+/* Fingerprint identity dialog: reuses the draft dialog surfaces. */
+.ob-rec-fingerprint-dialog{width:min(560px,100%);max-height:calc(100vh - 48px);overflow:auto}
+.ob-rec-fingerprint-dialog form>label{margin-top:10px}
+.ob-rec-fp-summary{display:grid;gap:4px;margin:8px 0 12px;padding:8px 10px;border:1px solid var(--ob-border,#d9dee3);border-radius:8px;background:var(--ob-surface-2,#f6f8fa)}
+.ob-rec-fp-summary [role=row]{display:grid;grid-template-columns:110px 1fr;gap:8px;font-size:12.5px}
+.ob-rec-fp-summary [role=rowheader]{color:var(--ob-text-muted,#6b7280)}
+.ob-rec-fp-spoof{display:flex;flex-wrap:wrap;gap:10px 14px;margin-top:8px;padding:8px 10px;border:1px solid var(--ob-border,#d9dee3);border-radius:8px}
+.ob-rec-fp-spoof legend{padding:0 4px;font-size:12px;color:var(--ob-text-muted,#6b7280)}
+.ob-rec-fp-spoof label{display:inline-flex;align-items:center;gap:6px;margin:0}
+.ob-rec-fp-actions{margin-top:14px}
+:host([data-theme="dark"]) .ob-rec-fp-summary,:host([data-theme="dark"]) .ob-rec-fp-spoof{background:var(--ob-surface-2,#1f2730);border-color:var(--ob-border,#3a4450)}

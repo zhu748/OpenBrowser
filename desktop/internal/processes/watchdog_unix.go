@@ -279,6 +279,9 @@ func runWatchdog(control, output, lease *os.File) error {
 	if err := prepareRecovery(root); err != nil {
 		return err
 	}
+	if err := writeKernelPrefs(root, req.Spec.KernelPrefs, req.Spec.KernelPrefsReset); err != nil {
+		return err
+	}
 	workdir, err := prepareBrowserWorkingDirectory(root, dir, lease, req.Spec.Family)
 	if err != nil {
 		// Ownership or successful creation may be uncertain; preserve
@@ -291,7 +294,7 @@ func runWatchdog(control, output, lease *os.File) error {
 			return err
 		}
 	}
-	browser, err := spawnDirect(exe, args, req.CaptureStartupDiagnostics, workdir != nil)
+	browser, err := spawnDirect(exe, args, req.CaptureStartupDiagnostics, workdir != nil, req.Spec.KernelEnv)
 	if err != nil {
 		if workdir != nil {
 			// Go has waited for a failed exec; require the independent

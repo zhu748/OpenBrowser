@@ -105,6 +105,9 @@ func spawn(ctx context.Context, req launchRequest, args []string, _ *os.File) (*
 	if err := prepareRecovery(root); err != nil {
 		return nil, errors.Join(err, root.Close(), syscall.CloseHandle(job))
 	}
+	if err := writeKernelPrefs(root, req.Spec.KernelPrefs, req.Spec.KernelPrefsReset); err != nil {
+		return nil, errors.Join(err, root.Close(), syscall.CloseHandle(job))
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, errors.Join(err, confirmRecovery(root), root.Close(), syscall.CloseHandle(job))
 	}
@@ -113,7 +116,11 @@ func spawn(ctx context.Context, req launchRequest, args []string, _ *os.File) (*
 	var pi syscall.ProcessInformation
 	// Suspended launch is essential: starting normally and attaching a job
 	// afterwards lets the browser create untracked children in that window.
-	if err := syscall.CreateProcess(app, cmd, nil, nil, false, 0x4, nil, cwd, &si, &pi); err != nil {
+	envBlock, err := windowsEnvBlock(req.Spec.KernelEnv)
+	if err != nil {
+		return nil, errors.Join(err, root.Close(), syscall.CloseHandle(job))
+	}
+	if err := syscall.CreateProcess(app, cmd, nil, nil, false, 0x4, envBlock, cwd, &si, &pi); err != nil {
 		return nil, errors.Join(err, confirmRecovery(root), root.Close(), syscall.CloseHandle(job))
 	}
 	abort := func(cause error) (*child, error) {
@@ -320,4 +327,14 @@ func (p *child) wait() (int, DiagnosticReport, error) {
 	}
 	err = errors.Join(err, p.recoveryRoot.Close())
 	return code, DiagnosticReport{Enabled: p.diagnosticsEnabled, Supported: false}, err
+}
+
+// windowsEnvBlock builds the double-NUL terminated Unicode environment block
+// CreateProcess expects, or returns nil to inherit the parent environment.
+func windowsEnvBlock(extra []string) (*uint16, error) {
+	merged := kernelEnv(extra)
+	if merged == nil {
+		return nil, nil
+	}
+	return syscall.UTF16PtrFromString(strings.Join(merged, "\x00") + "\x00")
 }

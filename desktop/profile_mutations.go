@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"github.com/zhu748/OpenBrowser/desktop/internal/kernelcfg"
 	"time"
 
 	"github.com/zhu748/OpenBrowser/desktop/internal/kernels"
@@ -103,7 +104,13 @@ func (a *App) CreatePreviewProfile(name, groupID, family, version, digest string
 	if err = ctx.Err(); err != nil {
 		return ProfileMutation{}, err
 	}
-	return profileResult(s.CreateProfile(profiledb.ProfileDraft{Name: name, GroupID: groupID, Family: profiledb.Family(family), Version: version, KernelDigest: digest}))
+	// A new environment always receives a freshly generated, persisted
+	// identity; it is never derived again at launch.
+	identity, err := newIdentity(kernelcfg.Family(family))
+	if err != nil {
+		return ProfileMutation{}, err
+	}
+	return profileResult(s.CreateProfileWithFingerprint(profiledb.ProfileDraft{Name: name, GroupID: groupID, Family: profiledb.Family(family), Version: version, KernelDigest: digest}, identity))
 }
 
 var errPreviewProfileMetadataUnavailable = errors.New("preview profile metadata unavailable; reconcile before retrying")

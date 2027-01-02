@@ -23,8 +23,9 @@ type directChild struct {
 
 func startupDiagnosticsSupported() bool { return true }
 
-func spawnDirect(exe string, args []string, captureDiagnostics bool, privateCwd bool) (*directChild, error) {
+func spawnDirect(exe string, args []string, captureDiagnostics bool, privateCwd bool, env []string) (*directChild, error) {
 	cmd := exec.Command(exe, args...)
+	cmd.Env = kernelEnv(env)
 	cmd.Dir = filepath.Dir(exe)
 	if privateCwd {
 		// Only the dedicated Linux Chromium watchdog can opt into this

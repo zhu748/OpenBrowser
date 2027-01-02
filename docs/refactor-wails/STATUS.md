@@ -1,5 +1,10 @@
 # OpenBrowser Wails/React/Go migration status
 
+**Latest (2027-01-02, second round):** the kernel configuration layer (`desktop/internal/kernelcfg`),
+persisted per-profile identities, explicit randomize/edit bindings and the React identity editor
+are implemented and verified against both real official kernels on a loopback page. See
+[the current handoff](RESUME-2027-01-02.zh-CN.md).
+
 **Current verified preview checkpoint (not a production replacement).**
 At [17384c9e](https://github.com/zhu748/OpenBrowser/commit/17384c9eeea7c8b6ef01caeef1a6d757fefed018),
 the [native Windows and Ubuntu regular checks](https://github.com/zhu748/OpenBrowser/actions/runs/53197276141)

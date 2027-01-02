@@ -210,6 +210,183 @@ export namespace extensions {
 
 }
 
+export namespace kernelcfg {
+	
+	export class Capabilities {
+	    Family: string;
+	    Platforms: string[];
+	    CrossOSRendering: boolean;
+	    PlatformVersion: boolean;
+	    Brand: boolean;
+	    Brands: string[];
+	    BrandVersion: boolean;
+	    SeedDriven: boolean;
+	    HardwareConcurrency: boolean;
+	    Language: boolean;
+	    AcceptLanguage: boolean;
+	    Timezone: boolean;
+	    WebRTCPolicy: boolean;
+	    DisableSpoofing: string[];
+	    Screen: boolean;
+	    Proxy: boolean;
+	    ProxyAuth: boolean;
+	    ArbitraryUserAgent: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new Capabilities(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.Family = source["Family"];
+	        this.Platforms = source["Platforms"];
+	        this.CrossOSRendering = source["CrossOSRendering"];
+	        this.PlatformVersion = source["PlatformVersion"];
+	        this.Brand = source["Brand"];
+	        this.Brands = source["Brands"];
+	        this.BrandVersion = source["BrandVersion"];
+	        this.SeedDriven = source["SeedDriven"];
+	        this.HardwareConcurrency = source["HardwareConcurrency"];
+	        this.Language = source["Language"];
+	        this.AcceptLanguage = source["AcceptLanguage"];
+	        this.Timezone = source["Timezone"];
+	        this.WebRTCPolicy = source["WebRTCPolicy"];
+	        this.DisableSpoofing = source["DisableSpoofing"];
+	        this.Screen = source["Screen"];
+	        this.Proxy = source["Proxy"];
+	        this.ProxyAuth = source["ProxyAuth"];
+	        this.ArbitraryUserAgent = source["ArbitraryUserAgent"];
+	    }
+	}
+	export class Screen {
+	    width: number;
+	    height: number;
+	    availWidth: number;
+	    availHeight: number;
+	    devicePixelRatio: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new Screen(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.width = source["width"];
+	        this.height = source["height"];
+	        this.availWidth = source["availWidth"];
+	        this.availHeight = source["availHeight"];
+	        this.devicePixelRatio = source["devicePixelRatio"];
+	    }
+	}
+	export class Config {
+	    schema: number;
+	    family: string;
+	    seed: number;
+	    platform: string;
+	    platformVersion?: string;
+	    brand?: string;
+	    brandVersion?: string;
+	    hardwareConcurrency?: number;
+	    language: string;
+	    timezone?: string;
+	    webrtc?: string;
+	    disableSpoofing?: string[];
+	    screen?: Screen;
+	
+	    static createFrom(source: any = {}) {
+	        return new Config(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.schema = source["schema"];
+	        this.family = source["family"];
+	        this.seed = source["seed"];
+	        this.platform = source["platform"];
+	        this.platformVersion = source["platformVersion"];
+	        this.brand = source["brand"];
+	        this.brandVersion = source["brandVersion"];
+	        this.hardwareConcurrency = source["hardwareConcurrency"];
+	        this.language = source["language"];
+	        this.timezone = source["timezone"];
+	        this.webrtc = source["webrtc"];
+	        this.disableSpoofing = source["disableSpoofing"];
+	        this.screen = this.convertValues(source["screen"], Screen);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class Locale {
+	    language: string;
+	    timezone: string;
+	    region: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Locale(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.language = source["language"];
+	        this.timezone = source["timezone"];
+	        this.region = source["region"];
+	    }
+	}
+	export class Options {
+	    locales: Locale[];
+	    brands: string[];
+	    cores: number[];
+	    platforms: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new Options(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.locales = this.convertValues(source["locales"], Locale);
+	        this.brands = source["brands"];
+	        this.cores = source["cores"];
+	        this.platforms = source["platforms"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+
+}
+
 export namespace kernels {
 	
 	export class Asset {
@@ -685,6 +862,130 @@ export namespace main {
 		}
 	}
 	
+	export class FingerprintCapabilitiesView {
+	    family: string;
+	    capabilities: kernelcfg.Capabilities;
+	    options: kernelcfg.Options;
+	    hostPlatform: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new FingerprintCapabilitiesView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.family = source["family"];
+	        this.capabilities = this.convertValues(source["capabilities"], kernelcfg.Capabilities);
+	        this.options = this.convertValues(source["options"], kernelcfg.Options);
+	        this.hostPlatform = source["hostPlatform"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class ProfileView {
+	    id: string;
+	    name: string;
+	    groupId: string;
+	    family: string;
+	    version: string;
+	    kernelDigest: string;
+	    revision: number;
+	    previewNumber?: number;
+	    favorite: boolean;
+	    remark: string;
+	    archived: boolean;
+	    openBlankPage: boolean;
+	    fingerprint?: kernelcfg.Config;
+	
+	    static createFrom(source: any = {}) {
+	        return new ProfileView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.groupId = source["groupId"];
+	        this.family = source["family"];
+	        this.version = source["version"];
+	        this.kernelDigest = source["kernelDigest"];
+	        this.revision = source["revision"];
+	        this.previewNumber = source["previewNumber"];
+	        this.favorite = source["favorite"];
+	        this.remark = source["remark"];
+	        this.archived = source["archived"];
+	        this.openBlankPage = source["openBlankPage"];
+	        this.fingerprint = this.convertValues(source["fingerprint"], kernelcfg.Config);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class FingerprintMutation {
+	    profile: ProfileView;
+	    fingerprint?: kernelcfg.Config;
+	    durabilityUncertain: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new FingerprintMutation(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.profile = this.convertValues(source["profile"], ProfileView);
+	        this.fingerprint = this.convertValues(source["fingerprint"], kernelcfg.Config);
+	        this.durabilityUncertain = source["durabilityUncertain"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class GroupMutation {
 	    group: profiledb.Group;
 	    durabilityUncertain: boolean;
@@ -1471,40 +1772,6 @@ export namespace main {
 		    }
 		    return a;
 		}
-	}
-	export class ProfileView {
-	    id: string;
-	    name: string;
-	    groupId: string;
-	    family: string;
-	    version: string;
-	    kernelDigest: string;
-	    revision: number;
-	    previewNumber?: number;
-	    favorite: boolean;
-	    remark: string;
-	    archived: boolean;
-	    openBlankPage: boolean;
-	
-	    static createFrom(source: any = {}) {
-	        return new ProfileView(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.id = source["id"];
-	        this.name = source["name"];
-	        this.groupId = source["groupId"];
-	        this.family = source["family"];
-	        this.version = source["version"];
-	        this.kernelDigest = source["kernelDigest"];
-	        this.revision = source["revision"];
-	        this.previewNumber = source["previewNumber"];
-	        this.favorite = source["favorite"];
-	        this.remark = source["remark"];
-	        this.archived = source["archived"];
-	        this.openBlankPage = source["openBlankPage"];
-	    }
 	}
 	export class PreviewProfileSnapshot {
 	    profiles: ProfileView[];

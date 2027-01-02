@@ -1,0 +1,283 @@
+//go:build linux && amd64
+
+package integration
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zhu748/OpenBrowser/desktop/internal/kernelcfg"
+)
+
+// Real-kernel identity verification. Both kernels are launched through the
+// exact launch plan kernelcfg derives from a stored configuration, against a
+// loopback-only page that reports what the page actually observes. The test
+// is opt-in: it requires the official binaries on this host.
+//
+//	OPENBROWSER_TEST_FP_CHROMIUM=/path/to/chrome
+//	OPENBROWSER_TEST_FP_CAMOUCAT=/path/to/camoucat
+//
+// No third-party site is contacted and no sandbox or TLS protection is
+// disabled; the kernels run headless with their normal sandbox.
+
+const loopbackPage = `<!doctype html><meta charset=utf-8><title>loopback</title><pre id=out></pre><script>
+const v={userAgent:navigator.userAgent,platform:navigator.platform,language:navigator.language,languages:(navigator.languages||[]).join(','),
+hardwareConcurrency:navigator.hardwareConcurrency,screen:screen.width+'x'+screen.height+'@'+devicePixelRatio,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone,
+uaData:navigator.userAgentData?JSON.stringify(navigator.userAgentData.brands):null,webdriver:navigator.webdriver,
+canvas:(()=>{try{const h=s=>{let x=0;for(const ch of s)x=(x*31+ch.charCodeAt(0))>>>0;return x};const c=document.createElement('canvas');c.width=200;c.height=50;const g=c.getContext('2d');
+g.fillStyle='#f60';g.fillRect(10,10,100,30);g.fillStyle='#06f';g.font='16px Arial';g.fillText('OpenBrowser \u2713 \u03c0',15,45);
+return h(c.toDataURL())+':'+h(Array.from(g.getImageData(0,0,200,50).data).join(','))}catch(e){return 'err'}})()};
+fetch('/receipt',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(v)});
+</script>`
+
+type loopbackObservation struct {
+	HTTPUserAgent  string
+	AcceptLanguage string
+	Values         map[string]any
+}
+
+func newIdentityServer(t *testing.T) (*httptest.Server, <-chan loopbackObservation) {
+	t.Helper()
+	observed := make(chan loopbackObservation, 16)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			body := loopbackPage
+			if r.URL.Path != "/" {
+				body = ""
+			}
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-store")
+			_, _ = io.WriteString(w, body)
+		case http.MethodPost:
+			var v map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&v); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			select {
+			case observed <- loopbackObservation{HTTPUserAgent: r.Header.Get("User-Agent"), AcceptLanguage: r.Header.Get("Accept-Language"), Values: v}:
+			default:
+			}
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.WriteHeader(http.StatusMethodNotAllowed)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv, observed
+}
+
+// runKernelWithPlan launches the real binary exactly as the supervisor would
+// compose it (supervisor-owned args first, then the plan) plus the headless
+// switch and the loopback URL, writes the managed prefs for Firefox and
+// returns the first page observation. The process group is always cleaned up.
+func runKernelWithPlan(t *testing.T, family kernelcfg.Family, binary string, plan kernelcfg.LaunchPlan, dataDir, url string, observed <-chan loopbackObservation) loopbackObservation {
+	t.Helper()
+	base := []string{"--user-data-dir=" + dataDir}
+	if family == kernelcfg.Firefox {
+		base = []string{"--no-remote", "--profile", dataDir}
+		if err := os.MkdirAll(dataDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := writePrefsFile(dataDir, plan.Prefs); err != nil {
+			t.Fatal(err)
+		}
+	} else if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	args, err := kernelcfg.MergeArgs(base, plan.Args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if family == kernelcfg.Chromium {
+		args = append(args, "--headless=new")
+	} else {
+		args = append([]string{"-headless"}, args...)
+	}
+	args = append(args, url)
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, binary, args...)
+	cmd.Env = append(os.Environ(), plan.Env...)
+	cmd.Dir = filepath.Dir(binary)
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start %s: %v", binary, err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_, _ = cmd.Process.Wait()
+	})
+	select {
+	case o := <-observed:
+		return o
+	case <-ctx.Done():
+		t.Fatalf("%s produced no loopback receipt within the deadline", family)
+		return loopbackObservation{}
+	}
+}
+
+func writePrefsFile(dir string, prefs []kernelcfg.Pref) error {
+	if len(prefs) == 0 {
+		return nil
+	}
+	var b strings.Builder
+	b.WriteString("// managed\n")
+	for _, p := range prefs {
+		fmt.Fprintf(&b, "user_pref(%q, %q);\n", p.Name, p.Value)
+	}
+	return os.WriteFile(filepath.Join(dir, "user.js"), []byte(b.String()), 0o600)
+}
+
+func str(v any) string {
+	s, _ := v.(string)
+	return s
+}
+
+func num(v any) string {
+	switch n := v.(type) {
+	case float64:
+		return strings.TrimSuffix(fmt.Sprintf("%v", n), ".0")
+	case string:
+		return n
+	}
+	return fmt.Sprintf("%v", v)
+}
+
+func assertIdentity(t *testing.T, family kernelcfg.Family, cfg kernelcfg.Config, o loopbackObservation) {
+	t.Helper()
+	v := o.Values
+	if family == kernelcfg.Chromium {
+		want := map[string]string{"windows": "Win32", "macos": "MacIntel", "linux": "Linux x86_64"}[cfg.Platform]
+		if got := str(v["platform"]); got != want {
+			t.Errorf("platform: got %q want %q", got, want)
+		}
+		if !strings.Contains(str(v["userAgent"]), map[string]string{"windows": "Windows NT 10.0", "macos": "Macintosh", "linux": "X11; Linux x86_64"}[cfg.Platform]) {
+			t.Errorf("userAgent does not claim %s: %q", cfg.Platform, v["userAgent"])
+		}
+		if cfg.Brand == "Chrome" && !strings.Contains(str(v["uaData"]), "Google Chrome") {
+			t.Errorf("brand not applied: %v", v["uaData"])
+		}
+		if str(o.HTTPUserAgent) != str(v["userAgent"]) {
+			t.Errorf("HTTP UA %q differs from navigator UA %q", o.HTTPUserAgent, v["userAgent"])
+		}
+		if got := str(v["timezone"]); got != cfg.Timezone {
+			t.Errorf("timezone: got %q want %q", got, cfg.Timezone)
+		}
+		if got := num(v["hardwareConcurrency"]); got != fmt.Sprint(cfg.HardwareConcurrency) {
+			t.Errorf("hardwareConcurrency: got %s want %d", got, cfg.HardwareConcurrency)
+		}
+		if got := str(v["languages"]); !strings.HasPrefix(got, cfg.Language) {
+			t.Errorf("languages: got %q want prefix %q", got, cfg.Language)
+		}
+		if !strings.HasPrefix(o.AcceptLanguage, cfg.Language) {
+			t.Errorf("Accept-Language header: %q", o.AcceptLanguage)
+		}
+		if v["webdriver"] != false {
+			t.Errorf("webdriver must be false: %v", v["webdriver"])
+		}
+		return
+	}
+	ident := kernelcfg.FirefoxIdentity(cfg, "159.0")
+	if str(v["userAgent"]) != strings.Trim(ident["navigator.userAgent"], `"`) || o.HTTPUserAgent != strings.Trim(ident["headers.User-Agent"], `"`) {
+		t.Errorf("firefox UA: nav=%q http=%q want %s", v["userAgent"], o.HTTPUserAgent, ident["navigator.userAgent"])
+	}
+	if str(v["platform"]) != strings.Trim(ident["navigator.platform"], `"`) {
+		t.Errorf("firefox platform: %q", v["platform"])
+	}
+	if got := str(v["timezone"]); got != cfg.Timezone {
+		t.Errorf("timezone: got %q want %q", got, cfg.Timezone)
+	}
+	if got := num(v["hardwareConcurrency"]); got != fmt.Sprint(cfg.HardwareConcurrency) {
+		t.Errorf("hardwareConcurrency: got %s want %d", got, cfg.HardwareConcurrency)
+	}
+	if got := str(v["screen"]); got != fmt.Sprintf("%dx%d@%s", cfg.Screen.Width, cfg.Screen.Height, trimFloat(cfg.Screen.DevicePixelRatio)) {
+		t.Errorf("screen: got %q", got)
+	}
+	// Camoucat pins navigator.languages to the single primary language
+	// (its languages array was removed in 156.0-beta.32); the HTTP header
+	// still carries the full list. This is kernel behaviour, not patched.
+	if got := str(v["languages"]); got != cfg.Language {
+		t.Errorf("languages: got %q want %q", got, cfg.Language)
+	}
+}
+
+func trimFloat(f float64) string {
+	s := fmt.Sprintf("%v", f)
+	return strings.TrimSuffix(s, ".0")
+}
+
+func chromiumIdentity(seed int32, platform, language, timezone string) kernelcfg.Config {
+	return kernelcfg.Config{Schema: kernelcfg.Schema, Family: kernelcfg.Chromium, Seed: seed, Platform: platform, Brand: "Chrome", HardwareConcurrency: 8, Language: language, Timezone: timezone, WebRTC: kernelcfg.WebRTCProxyOnly}
+}
+
+func firefoxIdentity(seed int32, language, timezone string) kernelcfg.Config {
+	s := kernelcfg.Screen{Width: 1920, Height: 1080, AvailWidth: 1920, AvailHeight: 1050, DevicePixelRatio: 1}
+	return kernelcfg.Config{Schema: kernelcfg.Schema, Family: kernelcfg.Firefox, Seed: seed, Platform: kernelcfg.HostPlatform(), HardwareConcurrency: 12, Language: language, Timezone: timezone, Screen: &s}
+}
+
+// TestRealKernelIdentityIsAppliedAndStable is the acceptance test for the
+// identity pipeline: a stored configuration must be observable from a page,
+// identical after a restart, and different when the configuration differs.
+func TestRealKernelIdentityIsAppliedAndStable(t *testing.T) {
+	chromium, camoucat := os.Getenv("OPENBROWSER_TEST_FP_CHROMIUM"), os.Getenv("OPENBROWSER_TEST_FP_CAMOUCAT")
+	if chromium == "" && camoucat == "" {
+		t.Skip("set OPENBROWSER_TEST_FP_CHROMIUM and/or OPENBROWSER_TEST_FP_CAMOUCAT to run")
+	}
+	srv, observed := newIdentityServer(t)
+	if chromium != "" {
+		t.Run("chromium", func(t *testing.T) {
+			cfg := chromiumIdentity(12345, "windows", "de-DE", "Europe/Berlin")
+			plan, err := kernelcfg.Plan(&cfg, "158.0.8127.107", filepath.Dir(chromium), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			first := runKernelWithPlan(t, kernelcfg.Chromium, chromium, plan, t.TempDir(), srv.URL+"/", observed)
+			assertIdentity(t, kernelcfg.Chromium, cfg, first)
+			// Same configuration, fresh data directory: the identity must not depend on profile state.
+			second := runKernelWithPlan(t, kernelcfg.Chromium, chromium, plan, t.TempDir(), srv.URL+"/", observed)
+			assertIdentity(t, kernelcfg.Chromium, cfg, second)
+			if num(first.Values["canvas"]) != num(second.Values["canvas"]) {
+				t.Errorf("same seed produced different canvas marks: %s vs %s", num(first.Values["canvas"]), num(second.Values["canvas"]))
+			}
+			// A different seed keeps the explicit identity but changes the noise domain.
+			other := chromiumIdentity(999, "windows", "de-DE", "Europe/Berlin")
+			otherPlan, _ := kernelcfg.Plan(&other, "158.0.8127.107", filepath.Dir(chromium), nil)
+			third := runKernelWithPlan(t, kernelcfg.Chromium, chromium, otherPlan, t.TempDir(), srv.URL+"/", observed)
+			assertIdentity(t, kernelcfg.Chromium, other, third)
+			if num(first.Values["canvas"]) == num(third.Values["canvas"]) {
+				t.Errorf("different seeds produced the same canvas mark %s", num(first.Values["canvas"]))
+			}
+			// A different platform/language/timezone must be observable.
+			mac := chromiumIdentity(7, "macos", "ja-JP", "Asia/Tokyo")
+			macPlan, _ := kernelcfg.Plan(&mac, "158.0.8127.107", filepath.Dir(chromium), nil)
+			assertIdentity(t, kernelcfg.Chromium, mac, runKernelWithPlan(t, kernelcfg.Chromium, chromium, macPlan, t.TempDir(), srv.URL+"/", observed))
+		})
+	}
+	if camoucat != "" {
+		t.Run("camoucat", func(t *testing.T) {
+			cfg := firefoxIdentity(1, "fr-FR", "Europe/Paris")
+			plan, err := kernelcfg.Plan(&cfg, "v159.0-beta.54", filepath.Dir(camoucat), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			first := runKernelWithPlan(t, kernelcfg.Firefox, camoucat, plan, t.TempDir(), srv.URL+"/", observed)
+			assertIdentity(t, kernelcfg.Firefox, cfg, first)
+			second := runKernelWithPlan(t, kernelcfg.Firefox, camoucat, plan, t.TempDir(), srv.URL+"/", observed)
+			assertIdentity(t, kernelcfg.Firefox, cfg, second)
+			other := firefoxIdentity(2, "ja-JP", "Asia/Tokyo")
+			otherPlan, _ := kernelcfg.Plan(&other, "v159.0-beta.54", filepath.Dir(camoucat), nil)
+			assertIdentity(t, kernelcfg.Firefox, other, runKernelWithPlan(t, kernelcfg.Firefox, camoucat, otherPlan, t.TempDir(), srv.URL+"/", observed))
+		})
+	}
+}

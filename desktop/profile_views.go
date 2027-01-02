@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/zhu748/OpenBrowser/desktop/internal/kernelcfg"
 	"path/filepath"
 	"sync"
 
@@ -27,6 +28,8 @@ type ProfileView struct {
 	Remark        string `json:"remark"`
 	Archived      bool   `json:"archived"`
 	OpenBlankPage bool   `json:"openBlankPage"`
+	// Fingerprint is the stored identity; nil means kernel-native defaults.
+	Fingerprint *kernelcfg.Config `json:"fingerprint,omitempty"`
 }
 
 func (a *App) profileStore() (*profiledb.Store, error) {
@@ -50,7 +53,7 @@ func (a *App) profileStore() (*profiledb.Store, error) {
 	return p.store, err
 }
 func profileView(v profiledb.Profile) ProfileView {
-	return ProfileView{ID: v.ID, Name: v.Name, GroupID: v.GroupID, Family: string(v.Family), Version: v.Version, KernelDigest: v.KernelDigest, Revision: v.Revision, PreviewNumber: v.PreviewNumber, Favorite: v.Favorite, Remark: v.Remark, Archived: v.Archived, OpenBlankPage: bool(v.OpenBlankPage)}
+	return ProfileView{ID: v.ID, Name: v.Name, GroupID: v.GroupID, Family: string(v.Family), Version: v.Version, KernelDigest: v.KernelDigest, Revision: v.Revision, PreviewNumber: v.PreviewNumber, Favorite: v.Favorite, Remark: v.Remark, Archived: v.Archived, OpenBlankPage: bool(v.OpenBlankPage), Fingerprint: kernelcfg.CloneConfig(v.Fingerprint)}
 }
 func (a *App) ListProfiles() ([]ProfileView, error) {
 	return a.listProfilesByArchive(false)
