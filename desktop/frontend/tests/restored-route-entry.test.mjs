@@ -96,15 +96,11 @@ async function open(t,binding,{locale='en-US',dark=false}={}){
 function automationDisabled(u){
   const items=[...u.root.querySelectorAll('.ob-shell-automation .ob-shell-navitem')];
   assert.equal(items.length,7);
-  for(const name of ['Synchronizer','AI Agent','Template Hub','Task Management','My Templates','Skills']){
-    const b=items.find(x=>x.getAttribute('aria-label')?.startsWith(name+' ·'));
-    assert(b,name+' is not in the legacy automation navigation');
-    assert(b.disabled,name+' must remain unavailable');
-    assert.equal(b.getAttribute('data-shell-route'),null,name+' must not alias a restored metadata route');
-    b.click();
+  const routes=new Set(items.map(b=>b.getAttribute('data-shell-route')));
+  for(const expected of ['sync','agent','templates','tasks','myTemplates','localapi','skills']){
+    assert(routes.has(expected),expected+' is missing from automation navigation');
+    assert.notEqual(expected,'windowtemplates');
   }
-  // The safe loopback API status page is an independent already-restored route,
-  // not a substitute automation engine.
   assert(items.find(b=>b.getAttribute('data-shell-route')==='localapi'));
 }
 // Page selectors resolve the actual mounted workspace panels.

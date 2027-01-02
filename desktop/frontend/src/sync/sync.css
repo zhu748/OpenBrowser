@@ -1,0 +1,75 @@
+.ob-sync-page{
+  display:flex;flex-direction:column;height:100%;min-height:0;box-sizing:border-box;
+  background:var(--sh-bg);color:var(--sh-fg);padding:0;overflow:hidden;
+}
+.ob-sync-header{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:14px 20px;background:var(--sh-page);border-bottom:1px solid var(--sh-line);flex:none;
+}
+.ob-sync-title{margin:0;font-size:16px;font-weight:700;display:flex;align-items:center;gap:8px}
+.ob-sync-badge{
+  display:inline-flex;align-items:center;gap:5px;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600;
+  background:var(--sh-hover);color:var(--sh-muted);
+}
+.ob-sync-badge.is-running{background:rgba(17,163,253,.14);color:var(--sh-active-text)}
+.ob-sync-dot{width:7px;height:7px;border-radius:50%;background:currentColor}
+.ob-sync-body{
+  flex:1;min-height:0;overflow:auto;padding:16px 20px;
+}
+.ob-sync-empty-card{
+  background:var(--sh-page);border:1px solid var(--sh-line);border-radius:10px;
+  min-height:460px;height:100%;display:flex;align-items:center;justify-content:center;padding:32px;
+}
+.ob-sync-empty-inner{max-width:440px;display:flex;flex-direction:column;align-items:flex-start;gap:10px}
+.ob-sync-empty-ring{width:68px;height:68px;margin-bottom:8px;display:block}
+.ob-sync-empty-inner h2{margin:0;font-size:20px;font-weight:700;color:var(--sh-fg)}
+.ob-sync-empty-inner p,.ob-sync-empty-inner li{margin:0;font-size:13px;line-height:1.65;color:var(--sh-muted)}
+.ob-sync-empty-inner ol{margin:4px 0 0;padding-left:18px;display:grid;gap:4px}
+.ob-sync-grid{display:grid;grid-template-columns:minmax(280px,1fr) minmax(300px,1.15fr);gap:14px}
+@media(max-width:980px){.ob-sync-grid{grid-template-columns:1fr}}
+.ob-sync-card{
+  background:var(--sh-page);border:1px solid var(--sh-line);border-radius:10px;padding:14px 16px;
+  display:flex;flex-direction:column;gap:10px;min-width:0;
+}
+.ob-sync-card h2{margin:0;font-size:14px;font-weight:700;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.ob-sync-win-list{display:grid;gap:6px;max-height:240px;overflow:auto}
+.ob-sync-win-row{
+  display:flex;align-items:center;gap:8px;padding:7px 10px;border:1px solid var(--sh-line);border-radius:6px;
+  background:var(--sh-card);font-size:13px;
+}
+.ob-sync-win-row.is-master{border-color:var(--sh-brand);background:var(--sh-pill)}
+.ob-sync-win-meta{color:var(--sh-muted);font-size:12px;margin-left:auto;white-space:nowrap}
+.ob-sync-check{display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer}
+.ob-sync-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ob-sync-input,.ob-sync-textarea,.ob-sync-select{
+  box-sizing:border-box;width:100%;border:1px solid var(--sh-border);border-radius:6px;
+  background:var(--sh-page);color:var(--sh-fg);font:inherit;padding:7px 10px;
+}
+.ob-sync-textarea{min-height:70px;resize:vertical}
+.ob-sync-btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 12px;
+  border:1px solid var(--sh-border);border-radius:6px;background:var(--sh-page);color:var(--sh-fg);font:inherit;font-size:13px;cursor:pointer;
+}
+.ob-sync-btn:hover:not(:disabled){background:var(--sh-hover)}
+.ob-sync-btn:disabled{opacity:.55;cursor:not-allowed}
+.ob-sync-btn-primary{background:var(--sh-brand);border-color:#0282d4;color:#fff}
+.ob-sync-btn-primary:hover:not(:disabled){background:#0c95e8}
+.ob-sync-footer{
+  flex:none;padding:10px 20px 14px;background:var(--sh-bg);border-top:1px solid var(--sh-line);
+}
+.ob-sync-cta{
+  width:100%;height:38px;border:1px solid #0282d4;border-radius:6px;
+  background:#55c2ff;color:#fff;font:inherit;font-size:14px;font-weight:600;cursor:pointer;
+  transition:background .12s;
+}
+.ob-sync-cta.is-ready{background:var(--sh-brand)}
+.ob-sync-cta.is-running{background:#e5484d;border-color:#c6363b}
+.ob-sync-cta:disabled{opacity:.65;cursor:not-allowed}
+.ob-sync-log{
+  max-height:170px;overflow:auto;border:1px solid var(--sh-line);border-radius:6px;padding:8px 10px;
+  background:var(--sh-card);font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px;display:grid;gap:4px;
+}
+.ob-sync-log-row.is-error{color:#d9383f}
+.ob-sync-notice{margin:0;font-size:12px;color:var(--sh-active-text)}
+.ob-sync-error{margin:0;font-size:12px;color:#d9383f}
+.ob-sync-report{font-size:12px;color:var(--sh-muted);display:grid;gap:3px}

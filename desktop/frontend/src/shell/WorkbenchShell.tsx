@@ -4,7 +4,7 @@ import wordmarkLight from '../../../../Browserapp/frontend/workbench/images/open
 import wordmarkDark from '../../../../Browserapp/frontend/workbench/images/openbrowser-wordmark-dark.svg';
 import {shellLabels,type ShellLocale} from './labels';
 import {ShellIcon,type IconName} from './icons';
-export type ShellSection='kernels'|'profiles'|'groups'|'appearance'|'localapi'|'proxies'|'extensions'|'migration'|'accounts'|'windowtemplates';
+export type ShellSection='kernels'|'profiles'|'groups'|'appearance'|'localapi'|'proxies'|'extensions'|'migration'|'accounts'|'windowtemplates'|'sync'|'agent'|'templates'|'tasks'|'myTemplates'|'skills';
 export type ShellStats={profileCount?:number;runningCount?:number};
 export type WorkbenchShellProps={
   section:ShellSection;
@@ -39,8 +39,8 @@ export function WorkbenchShell({section,locale,theme,onNavigate,navigationDisabl
     {title:t.proxies,icon:'proxy',route:'proxies'},{title:t.accounts,icon:'accounts',route:'accounts'},{title:t.extensions,icon:'extensions',route:'extensions'},{title:t.kernels,icon:'kernel',route:'kernels'}
   ];
   const automation:Item[]=[
-    {title:t.sync,icon:'sync'},{title:'AI Agent',icon:'profile',agent:true},{title:t.templates,icon:'templates'},
-    {title:t.tasks,icon:'tasks'},{title:t.myTemplates,icon:'myTemplates'},{title:'API & AI MCP',icon:'api',route:'localapi'},{title:t.skills,icon:'skills'}
+    {title:t.sync,icon:'sync',route:'sync'},{title:'AI Agent',icon:'profile',route:'agent',agent:true},{title:t.templates,icon:'templates',route:'templates'},
+    {title:t.tasks,icon:'tasks',route:'tasks'},{title:t.myTemplates,icon:'myTemplates',route:'myTemplates'},{title:'API & AI MCP',icon:'api',route:'localapi'},{title:t.skills,icon:'skills',route:'skills'}
   ];
   const row=(item:Item)=><button key={item.title} className={'ob-shell-navitem'+(item.route===section?' is-current':'')+(item.agent?' ob-shell-agent':'')} type="button"
       data-shell-route={item.route} aria-current={item.route===section?'page':undefined} aria-label={item.route?item.title:item.title+' · '+t.notReady}

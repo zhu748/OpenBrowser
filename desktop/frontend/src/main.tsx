@@ -33,13 +33,20 @@ import { TemplatePage } from './templates/TemplatePage';
 import type { TemplateBinding } from './templates/data';
 import type {TemplateWindowDraft,TemplateWindowRequest} from './templates/handoff';
 import templateCss from './templates/templates.css?inline';
+import { SyncPage } from './sync/SyncPage';
+import type { SyncBinding } from './sync/data';
+import syncCss from './sync/sync.css?inline';
+import { AgentConsole } from './automation/AgentConsole';
+import type { AutomationBinding, AutomationSubRoute } from './automation/data';
+import automationCss from './automation/automation.css?inline';
+import type { TransferBinding } from './profiles/TransferPanel';
 
-declare global { interface Window { go?:{main?:{App?:Partial<CatalogBinding & ProfileBinding & AppearanceBinding & LocalAPIBinding & ProxyBinding & ExtensionBinding & MigrationBinding & AccountBinding & TemplateBinding & { ListInstalledKernels:typeof ListInstalledKernels; GetPreviewKernelCapabilities:typeof GetPreviewKernelCapabilities; GetKernelCacheStats:typeof GetKernelCacheStats; GetPreviewKernelReferences:typeof GetPreviewKernelReferences; CheckKernelUpdates:typeof CheckKernelUpdates; ClearPreviewKernelCache:typeof ClearPreviewKernelCache; RemovePreviewKernel:typeof RemovePreviewKernel; BeginKernelInstall:typeof BeginKernelInstall; GetKernelInstallStatus:typeof GetKernelInstallStatus; CancelKernelInstall:typeof CancelKernelInstall; }>}} } }
+declare global { interface Window { go?:{main?:{App?:Partial<CatalogBinding & ProfileBinding & AppearanceBinding & LocalAPIBinding & ProxyBinding & ExtensionBinding & MigrationBinding & AccountBinding & TemplateBinding & SyncBinding & AutomationBinding & TransferBinding & { ListInstalledKernels:typeof ListInstalledKernels; GetPreviewKernelCapabilities:typeof GetPreviewKernelCapabilities; GetKernelCacheStats:typeof GetKernelCacheStats; GetPreviewKernelReferences:typeof GetPreviewKernelReferences; CheckKernelUpdates:typeof CheckKernelUpdates; ClearPreviewKernelCache:typeof ClearPreviewKernelCache; RemovePreviewKernel:typeof RemovePreviewKernel; BeginKernelInstall:typeof BeginKernelInstall; GetKernelInstallStatus:typeof GetKernelInstallStatus; CancelKernelInstall:typeof CancelKernelInstall; }>}} } }
 const host = document.getElementById('app')!;
 const shadow = host.shadowRoot ?? host.attachShadow({mode:'open'});
 const style = document.createElement('style');
 // WebKitGTK does not implement :host-context consistently; the desktop host itself carries data-theme.
-style.textContent = css.replaceAll(':host-context([data-theme="dark"])',':host([data-theme="dark"])') + kernelPreviewCss + profileCss + appearanceCss + shellCss + localAPICss + proxyCss + extensionCss + migrationCss + accountCss + templateCss + `
+style.textContent = css.replaceAll(':host-context([data-theme="dark"])',':host([data-theme="dark"])') + kernelPreviewCss + profileCss + appearanceCss + shellCss + localAPICss + proxyCss + extensionCss + migrationCss + accountCss + templateCss + syncCss + automationCss + `
 .preview-root{width:100%;height:100%;min-width:0;min-height:0;overflow:hidden}.preview-panel{min-height:0;flex:1;overflow:auto}.preview-panel[hidden]{display:none!important}
 `;
 
@@ -123,6 +130,60 @@ const migrationBinding:MigrationBinding|undefined=typeof native?.SelectPreviewMi
 }:undefined;
 const accountBinding:AccountBinding|undefined=typeof native?.ListPreviewAccounts==='function'?{ListPreviewAccounts,...(typeof native.CreatePreviewAccount==='function'?{CreatePreviewAccount}:{}),...(typeof native.UpdatePreviewAccount==='function'?{UpdatePreviewAccount}:{})}:undefined;
 const templateBinding:TemplateBinding|undefined=typeof native?.ListPreviewTemplates==='function'?{ListPreviewTemplates,...(typeof native.GetPreviewTemplate==='function'?{GetPreviewTemplate}:{}),...(typeof native.ListInstalledKernels==='function'?{ListInstalledKernels}:{}),...(typeof native.CreatePreviewTemplate==='function'?{CreatePreviewTemplate}:{}),...(typeof native.UpdatePreviewTemplate==='function'?{UpdatePreviewTemplate}:{}),...(typeof native.DeletePreviewTemplate==='function'&&typeof native.GetPreviewTemplate==='function'?{DeletePreviewTemplate}:{} )}:undefined;
+const syncBinding:SyncBinding|undefined=typeof native?.GetWindowSyncStatus==='function'&&typeof native?.StartWindowSync==='function'&&typeof native?.StopWindowSync==='function'?{
+  GetWindowSyncStatus:(...args)=>native.GetWindowSyncStatus!(...args),
+  SaveWindowSyncPrefs:(...args)=>native.SaveWindowSyncPrefs!(...args),
+  StartWindowSync:(...args)=>native.StartWindowSync!(...args),
+  StopWindowSync:(...args)=>native.StopWindowSync!(...args),
+  WindowSyncOpenSites:(...args)=>native.WindowSyncOpenSites!(...args),
+  WindowSyncSendText:(...args)=>native.WindowSyncSendText!(...args),
+  WindowSyncReloadAll:(...args)=>native.WindowSyncReloadAll!(...args),
+  WindowSyncCloseExtraTabs:(...args)=>native.WindowSyncCloseExtraTabs!(...args),
+  ...(typeof native.ListProfiles==='function'?{ListProfiles}:{}),
+  ...(typeof native.ListPreviewProcesses==='function'?{ListPreviewProcesses}:{}),
+}:undefined;
+const automationBinding:AutomationBinding|undefined=typeof native?.ListHubTemplates==='function'&&typeof native?.ListAutomationTasks==='function'&&typeof native?.SendAgentMessage==='function'?{
+  ListHubTemplates:()=>native.ListHubTemplates!(),
+  InstallHubTemplate:(id)=>native.InstallHubTemplate!(id),
+  ListAutomationTemplates:()=>native.ListAutomationTemplates!(),
+  SaveAutomationTemplate:(tpl)=>native.SaveAutomationTemplate!(tpl),
+  DuplicateAutomationTemplate:(id)=>native.DuplicateAutomationTemplate!(id),
+  DeleteAutomationTemplate:(id)=>native.DeleteAutomationTemplate!(id),
+  ExportAutomationTemplateJSON:(id)=>native.ExportAutomationTemplateJSON!(id),
+  ImportAutomationTemplateJSON:(raw)=>native.ImportAutomationTemplateJSON!(raw),
+  ListAutomationTasks:()=>native.ListAutomationTasks!(),
+  SaveAutomationTask:(task)=>native.SaveAutomationTask!(task),
+  DeleteAutomationTask:(id)=>native.DeleteAutomationTask!(id),
+  RunAutomationTask:(id)=>native.RunAutomationTask!(id),
+  CancelAutomationTask:(id)=>native.CancelAutomationTask!(id),
+  ListAutomationRuns:(limit)=>native.ListAutomationRuns!(limit),
+  ListAutomationSkills:()=>native.ListAutomationSkills!(),
+  SaveAutomationSkill:(name,content)=>native.SaveAutomationSkill!(name,content),
+  SetAutomationSkillEnabled:(id,enabled)=>native.SetAutomationSkillEnabled!(id,enabled),
+  DeleteAutomationSkill:(id)=>native.DeleteAutomationSkill!(id),
+  ImportAutomationSkillZip:(name,base64Zip)=>native.ImportAutomationSkillZip!(name,base64Zip),
+  GetAgentConfig:()=>native.GetAgentConfig!(),
+  SaveAgentConfig:(mode,baseUrl,model,apiKey,clearKey,autoApprove)=>native.SaveAgentConfig!(mode,baseUrl,model,apiKey,clearKey,autoApprove),
+  ListAgentConversations:()=>native.ListAgentConversations!(),
+  CreateAgentConversation:(title)=>native.CreateAgentConversation!(title),
+  DeleteAgentConversation:(id)=>native.DeleteAgentConversation!(id),
+  ListAgentMessages:(cid)=>native.ListAgentMessages!(cid),
+  SendAgentMessage:(cid,prompt,pids,skills,note)=>native.SendAgentMessage!(cid,prompt,pids,skills,note),
+  ApproveAndRunAgentPlan:(cid,mid,pids)=>native.ApproveAndRunAgentPlan!(cid,mid,pids),
+  ...(typeof native.ListProfiles==='function'?{ListProfiles}:{}),
+  ...(typeof native.ListPreviewProcesses==='function'?{ListPreviewProcesses}:{}),
+}:undefined;
+const transferBinding:TransferBinding|undefined=typeof native?.ListTransferJobs==='function'&&typeof native?.ExportProfileTransfer==='function'?{
+  ListTransferJobs:()=>native.ListTransferJobs!(),
+  ListTransferPackages:()=>native.ListTransferPackages!(),
+  ExportProfileTransfer:(pid,pass,inc)=>native.ExportProfileTransfer!(pid,pass,inc),
+  InspectTransferPackage:(file,pass)=>native.InspectTransferPackage!(file,pass),
+  ImportTransferPackage:(file,pass,name,gid)=>native.ImportTransferPackage!(file,pass,name,gid),
+  UploadTransferPackage:(file,b64)=>native.UploadTransferPackage!(file,b64),
+  DownloadTransferPackage:(file)=>native.DownloadTransferPackage!(file),
+  DeleteTransferJob:(id)=>native.DeleteTransferJob!(id),
+}:undefined;
+const automationSubRoutes=new Set<string>(['agent','templates','tasks','myTemplates','skills']);
 type Section=ShellSection;
 function Preview(){
   const appearance=useAppearance(appearanceBinding);
@@ -138,13 +199,14 @@ function Preview(){
   const [templateWindowRequest,setTemplateWindowRequest]=useState<TemplateWindowRequest>(),templateWindowSequence=useRef(0);
   const [stats,setStats]=useState<ShellStats>({});
   const recordsActive=section==='profiles'||section==='groups';
+  const automationActive=automationSubRoutes.has(section);
   const navigate=(next:Section)=>{if(next!=='profiles')setTemplateWindowRequest(undefined);if(next==='profiles'||next==='groups')setLastRecordsSection(next);if(next==='appearance')setVisitedAppearance(true);setSection(next)};
   const createProfile=profileBinding?.CreatePreviewProfile&&profileBinding.ListInstalledKernels?()=>{navigate('profiles');setCreateProfileRequest(n=>n+1)}:undefined;
   const openTemplateDraft=profileBinding?.CreatePreviewProfile&&profileBinding.ListInstalledKernels&&templateBinding?.GetPreviewTemplate&&templateBinding.ListInstalledKernels?(seed:TemplateWindowDraft)=>{navigate('profiles');setTemplateWindowRequest({sequence:++templateWindowSequence.current,seed});}:undefined;
   const showRunning=profileBinding?.ListPreviewProcesses&&profileBinding.StartPreviewProfile&&profileBinding.StopPreviewProfile?()=>{navigate('profiles');setShowOpenedRequest(n=>n+1)}:undefined;
   return <WorkbenchShell section={section} locale={appearance.locale} theme={appearance.theme} onNavigate={navigate} navigationDisabled={mutationBusy||proxyBusy||extensionBusy||migrationBusy||accountBusy||templateBusy||appearance.phase==='saving'||api.busy} stats={stats} onCreateProfile={createProfile} onShowRunning={showRunning}>
     <div className="source-page-root preview-panel" hidden={section!=='kernels'}><KernelPage binding={binding} t={t} pageVisible={section==='kernels'}/></div>
-    <div className="preview-panel" hidden={!recordsActive}><ProfileGroupPage active={recordsActive} section={lastRecordsSection} binding={profileBinding} locale={lang} onMutationBusyChange={setMutationBusy} createProfileRequest={createProfileRequest} templateWindowRequest={templateWindowRequest} templateBinding={templateBinding} showOpenedRequest={showOpenedRequest} onStats={setStats}/></div>
+    <div className="preview-panel" hidden={!recordsActive}><ProfileGroupPage active={recordsActive} section={lastRecordsSection} binding={profileBinding} transferBinding={transferBinding} onOpenAutomation={()=>navigate('agent')} locale={lang} onMutationBusyChange={setMutationBusy} createProfileRequest={createProfileRequest} templateWindowRequest={templateWindowRequest} templateBinding={templateBinding} showOpenedRequest={showOpenedRequest} onStats={setStats}/></div>
     {visitedAppearance&&<div className="preview-panel" hidden={section!=='appearance'}><AppearanceSettings controller={appearance}/></div>}
     {section==='localapi'&&<div className="preview-panel"><LocalAPISettings controller={api} locale={appearance.locale}/></div>}
     {section==='proxies'&&<div className="preview-panel"><ProxyPage binding={proxyBinding} locale={lang} onMutationBusyChange={setProxyBusy}/></div>}
@@ -152,6 +214,8 @@ function Preview(){
     {section==='migration'&&<div className="preview-panel"><MigrationPage binding={migrationBinding} locale={lang} onBusyChange={setMigrationBusy}/></div>}
     {section==='accounts'&&<div className="preview-panel"><AccountPage binding={accountBinding} locale={lang} onMutationBusyChange={setAccountBusy}/></div>}
     {section==='windowtemplates'&&<div className="preview-panel"><TemplatePage binding={templateBinding} locale={lang} onMutationBusyChange={setTemplateBusy} onOpenWindowDraft={openTemplateDraft}/></div>}
+    {section==='sync'&&<div className="preview-panel"><SyncPage binding={syncBinding} locale={appearance.locale} active={section==='sync'}/></div>}
+    {automationActive&&<div className="preview-panel"><AgentConsole binding={automationBinding} locale={appearance.locale} subRoute={section as AutomationSubRoute} active={automationActive} onNavigateSub={sub=>navigate(sub)} onBackToProfiles={()=>navigate('profiles')}/></div>}
   </WorkbenchShell>;
 }
 root.render(<StrictMode><Preview/></StrictMode>);

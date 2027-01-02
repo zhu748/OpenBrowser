@@ -14,12 +14,20 @@ export function ApplyPreviewProfileRollback(arg1, arg2, arg3, arg4, arg5, arg6, 
   return window['go']['main']['App']['ApplyPreviewProfileRollback'](arg1, arg2, arg3, arg4, arg5, arg6, arg7);
 }
 
+export function ApproveAndRunAgentPlan(arg1, arg2, arg3) {
+  return window['go']['main']['App']['ApproveAndRunAgentPlan'](arg1, arg2, arg3);
+}
+
 export function ArchivePreviewProfile(arg1, arg2) {
   return window['go']['main']['App']['ArchivePreviewProfile'](arg1, arg2);
 }
 
 export function BeginKernelInstall(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['BeginKernelInstall'](arg1, arg2, arg3, arg4);
+}
+
+export function CancelAutomationTask(arg1) {
+  return window['go']['main']['App']['CancelAutomationTask'](arg1);
 }
 
 export function CancelKernelInstall(arg1) {
@@ -62,6 +70,10 @@ export function CommitPreviewExtensionImport(arg1) {
   return window['go']['main']['App']['CommitPreviewExtensionImport'](arg1);
 }
 
+export function CreateAgentConversation(arg1) {
+  return window['go']['main']['App']['CreateAgentConversation'](arg1);
+}
+
 export function CreatePreviewAccount(arg1, arg2, arg3) {
   return window['go']['main']['App']['CreatePreviewAccount'](arg1, arg2, arg3);
 }
@@ -90,6 +102,22 @@ export function CreatePreviewTemplate(arg1, arg2, arg3, arg4, arg5) {
   return window['go']['main']['App']['CreatePreviewTemplate'](arg1, arg2, arg3, arg4, arg5);
 }
 
+export function DeleteAgentConversation(arg1) {
+  return window['go']['main']['App']['DeleteAgentConversation'](arg1);
+}
+
+export function DeleteAutomationSkill(arg1) {
+  return window['go']['main']['App']['DeleteAutomationSkill'](arg1);
+}
+
+export function DeleteAutomationTask(arg1) {
+  return window['go']['main']['App']['DeleteAutomationTask'](arg1);
+}
+
+export function DeleteAutomationTemplate(arg1) {
+  return window['go']['main']['App']['DeleteAutomationTemplate'](arg1);
+}
+
 export function DeleteEmptyPreviewGroup(arg1, arg2) {
   return window['go']['main']['App']['DeleteEmptyPreviewGroup'](arg1, arg2);
 }
@@ -98,8 +126,20 @@ export function DeletePreviewTemplate(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['DeletePreviewTemplate'](arg1, arg2, arg3, arg4);
 }
 
+export function DeleteTransferJob(arg1) {
+  return window['go']['main']['App']['DeleteTransferJob'](arg1);
+}
+
 export function DisablePreviewLocalAPI() {
   return window['go']['main']['App']['DisablePreviewLocalAPI']();
+}
+
+export function DownloadTransferPackage(arg1) {
+  return window['go']['main']['App']['DownloadTransferPackage'](arg1);
+}
+
+export function DuplicateAutomationTemplate(arg1) {
+  return window['go']['main']['App']['DuplicateAutomationTemplate'](arg1);
 }
 
 export function DuplicatePreviewProfile(arg1, arg2, arg3, arg4) {
@@ -110,12 +150,24 @@ export function EnablePreviewLocalAPI() {
   return window['go']['main']['App']['EnablePreviewLocalAPI']();
 }
 
+export function ExportAutomationTemplateJSON(arg1) {
+  return window['go']['main']['App']['ExportAutomationTemplateJSON'](arg1);
+}
+
 export function ExportPreviewProfileConfig(arg1) {
   return window['go']['main']['App']['ExportPreviewProfileConfig'](arg1);
 }
 
 export function ExportPreviewProfileCookies(arg1) {
   return window['go']['main']['App']['ExportPreviewProfileCookies'](arg1);
+}
+
+export function ExportProfileTransfer(arg1, arg2, arg3) {
+  return window['go']['main']['App']['ExportProfileTransfer'](arg1, arg2, arg3);
+}
+
+export function GetAgentConfig() {
+  return window['go']['main']['App']['GetAgentConfig']();
 }
 
 export function GetKernelCacheStats() {
@@ -158,6 +210,18 @@ export function GetPreviewTemplate(arg1) {
   return window['go']['main']['App']['GetPreviewTemplate'](arg1);
 }
 
+export function GetWindowSyncStatus() {
+  return window['go']['main']['App']['GetWindowSyncStatus']();
+}
+
+export function ImportAutomationSkillZip(arg1, arg2) {
+  return window['go']['main']['App']['ImportAutomationSkillZip'](arg1, arg2);
+}
+
+export function ImportAutomationTemplateJSON(arg1) {
+  return window['go']['main']['App']['ImportAutomationTemplateJSON'](arg1);
+}
+
 export function ImportPreviewProfileConfig(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['ImportPreviewProfileConfig'](arg1, arg2, arg3, arg4);
 }
@@ -166,16 +230,56 @@ export function ImportPreviewProfileCookies(arg1, arg2) {
   return window['go']['main']['App']['ImportPreviewProfileCookies'](arg1, arg2);
 }
 
+export function ImportTransferPackage(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['ImportTransferPackage'](arg1, arg2, arg3, arg4);
+}
+
 export function InspectPreviewMigrationProfile(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['InspectPreviewMigrationProfile'](arg1, arg2, arg3, arg4);
+}
+
+export function InspectTransferPackage(arg1, arg2) {
+  return window['go']['main']['App']['InspectTransferPackage'](arg1, arg2);
+}
+
+export function InstallHubTemplate(arg1) {
+  return window['go']['main']['App']['InstallHubTemplate'](arg1);
+}
+
+export function ListAgentConversations() {
+  return window['go']['main']['App']['ListAgentConversations']();
+}
+
+export function ListAgentMessages(arg1) {
+  return window['go']['main']['App']['ListAgentMessages'](arg1);
 }
 
 export function ListArchivedPreviewProfiles() {
   return window['go']['main']['App']['ListArchivedPreviewProfiles']();
 }
 
+export function ListAutomationRuns(arg1) {
+  return window['go']['main']['App']['ListAutomationRuns'](arg1);
+}
+
+export function ListAutomationSkills() {
+  return window['go']['main']['App']['ListAutomationSkills']();
+}
+
+export function ListAutomationTasks() {
+  return window['go']['main']['App']['ListAutomationTasks']();
+}
+
+export function ListAutomationTemplates() {
+  return window['go']['main']['App']['ListAutomationTemplates']();
+}
+
 export function ListGroups() {
   return window['go']['main']['App']['ListGroups']();
+}
+
+export function ListHubTemplates() {
+  return window['go']['main']['App']['ListHubTemplates']();
 }
 
 export function ListInstalledKernels() {
@@ -226,6 +330,14 @@ export function ListProfiles() {
   return window['go']['main']['App']['ListProfiles']();
 }
 
+export function ListTransferJobs() {
+  return window['go']['main']['App']['ListTransferJobs']();
+}
+
+export function ListTransferPackages() {
+  return window['go']['main']['App']['ListTransferPackages']();
+}
+
 export function OpenPreviewProfileTab(arg1, arg2) {
   return window['go']['main']['App']['OpenPreviewProfileTab'](arg1, arg2);
 }
@@ -258,6 +370,30 @@ export function ReviewPreviewMigrationProfile(arg1, arg2, arg3, arg4, arg5) {
   return window['go']['main']['App']['ReviewPreviewMigrationProfile'](arg1, arg2, arg3, arg4, arg5);
 }
 
+export function RunAutomationTask(arg1) {
+  return window['go']['main']['App']['RunAutomationTask'](arg1);
+}
+
+export function SaveAgentConfig(arg1, arg2, arg3, arg4, arg5, arg6) {
+  return window['go']['main']['App']['SaveAgentConfig'](arg1, arg2, arg3, arg4, arg5, arg6);
+}
+
+export function SaveAutomationSkill(arg1, arg2) {
+  return window['go']['main']['App']['SaveAutomationSkill'](arg1, arg2);
+}
+
+export function SaveAutomationTask(arg1) {
+  return window['go']['main']['App']['SaveAutomationTask'](arg1);
+}
+
+export function SaveAutomationTemplate(arg1) {
+  return window['go']['main']['App']['SaveAutomationTemplate'](arg1);
+}
+
+export function SaveWindowSyncPrefs(arg1) {
+  return window['go']['main']['App']['SaveWindowSyncPrefs'](arg1);
+}
+
 export function SelectPreviewExtension(arg1) {
   return window['go']['main']['App']['SelectPreviewExtension'](arg1);
 }
@@ -268,6 +404,14 @@ export function SelectPreviewMigrationGroupStage(arg1, arg2) {
 
 export function SelectPreviewMigrationPlan(arg1) {
   return window['go']['main']['App']['SelectPreviewMigrationPlan'](arg1);
+}
+
+export function SendAgentMessage(arg1, arg2, arg3, arg4, arg5) {
+  return window['go']['main']['App']['SendAgentMessage'](arg1, arg2, arg3, arg4, arg5);
+}
+
+export function SetAutomationSkillEnabled(arg1, arg2) {
+  return window['go']['main']['App']['SetAutomationSkillEnabled'](arg1, arg2);
 }
 
 export function SetPreviewProfileExtensions(arg1, arg2, arg3) {
@@ -306,8 +450,16 @@ export function StartPreviewProfile(arg1, arg2) {
   return window['go']['main']['App']['StartPreviewProfile'](arg1, arg2);
 }
 
+export function StartWindowSync(arg1, arg2, arg3) {
+  return window['go']['main']['App']['StartWindowSync'](arg1, arg2, arg3);
+}
+
 export function StopPreviewProfile(arg1) {
   return window['go']['main']['App']['StopPreviewProfile'](arg1);
+}
+
+export function StopWindowSync() {
+  return window['go']['main']['App']['StopWindowSync']();
 }
 
 export function UpdatePreviewAccount(arg1, arg2, arg3, arg4, arg5) {
@@ -330,6 +482,26 @@ export function UpdatePreviewTemplate(arg1, arg2, arg3, arg4, arg5, arg6, arg7) 
   return window['go']['main']['App']['UpdatePreviewTemplate'](arg1, arg2, arg3, arg4, arg5, arg6, arg7);
 }
 
+export function UploadTransferPackage(arg1, arg2) {
+  return window['go']['main']['App']['UploadTransferPackage'](arg1, arg2);
+}
+
 export function VerifyPreviewProfileBackup(arg1, arg2) {
   return window['go']['main']['App']['VerifyPreviewProfileBackup'](arg1, arg2);
+}
+
+export function WindowSyncCloseExtraTabs(arg1) {
+  return window['go']['main']['App']['WindowSyncCloseExtraTabs'](arg1);
+}
+
+export function WindowSyncOpenSites(arg1, arg2) {
+  return window['go']['main']['App']['WindowSyncOpenSites'](arg1, arg2);
+}
+
+export function WindowSyncReloadAll(arg1) {
+  return window['go']['main']['App']['WindowSyncReloadAll'](arg1);
+}
+
+export function WindowSyncSendText(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['WindowSyncSendText'](arg1, arg2, arg3, arg4);
 }

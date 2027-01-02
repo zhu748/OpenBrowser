@@ -21,16 +21,19 @@ test('Legacy workbench structure, order and safe unavailable entries; absent obs
  assert.deepEqual([...u.root.querySelectorAll('.ob-shell-primary .ob-shell-navlabel')].map(x=>x.textContent),['窗口管理','项目管理','代理 IP','平台账号','扩展中心','内核管理']);
  assert.deepEqual([...u.root.querySelectorAll('.ob-shell-automation .ob-shell-navlabel')].map(x=>x.textContent),['窗口同步','AI Agent','模板商城','任务管理','我的模板','API & AI MCP','Skill 管理']);
  assert.equal(u.route('kernels').getAttribute('aria-current'),'page');
- for (const btn of u.root.querySelectorAll('.ob-shell-automation button')) {
-  if (btn.dataset.shellRoute === 'localapi') continue;
-  assert.equal(btn.disabled, true, 'automation/cloud entry must stay disabled: '+btn.textContent);
-  btn.click();
+ const expectedAuto=[['sync','窗口同步'],['agent','AI Agent'],['templates','模板商城'],['tasks','任务管理'],['myTemplates','我的模板'],['localapi','API & AI MCP'],['skills','Skill 管理']];
+ for (const [routeId, label] of expectedAuto) {
+  const b = u.route(routeId);
+  assert(b, 'missing automation route: '+routeId);
+  assert.equal(b.disabled, false, 'implemented automation entry should be enabled: '+label);
+  assert.equal(b.querySelector('.ob-shell-navlabel').textContent, label);
  }
- assert(u.root.querySelector('.ob-shell-agent').disabled);assert.deepEqual(calls,[]);
- assert(!u.route('accounts').disabled);u.route('accounts').click();assert.deepEqual(calls,['accounts']);
- assert(!u.route('proxies').disabled);u.route('proxies').click();assert.deepEqual(calls,['accounts','proxies']);
- assert(!u.route('localapi').disabled);u.route('localapi').click();assert.deepEqual(calls,['accounts','proxies','localapi']);
- assert(!u.route('extensions').disabled);u.route('extensions').click();assert.deepEqual(calls,['accounts','proxies','localapi','extensions']);
+ u.route('sync').click();u.route('agent').click();u.route('skills').click();
+ assert.deepEqual(calls,['sync','agent','skills']);
+ assert(!u.route('accounts').disabled);u.route('accounts').click();assert.deepEqual(calls,['sync','agent','skills','accounts']);
+ assert(!u.route('proxies').disabled);u.route('proxies').click();assert.deepEqual(calls,['sync','agent','skills','accounts','proxies']);
+ assert(!u.route('localapi').disabled);u.route('localapi').click();assert.deepEqual(calls,['sync','agent','skills','accounts','proxies','localapi']);
+ assert(!u.route('extensions').disabled);u.route('extensions').click();assert.deepEqual(calls,['sync','agent','skills','accounts','proxies','localapi','extensions']);
  assert(u.root.querySelector('.ob-shell-create').disabled);
  assert(u.root.querySelector('[data-stat=profiles] strong').textContent==='—');
  assert(u.root.querySelector('[data-stat=running] strong').textContent==='—');

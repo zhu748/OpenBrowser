@@ -54,10 +54,11 @@ import {tagLabels} from './tagLabels';
 import {useBatchMove} from './useBatchMove';
 import type {TemplateWindowRequest} from '../templates/handoff';
 import type {TemplateBinding} from '../templates/data';
+import {TransferPanel,type TransferBinding} from './TransferPanel';
 
 export type Section = 'profiles'|'groups';
 export type ProfileStats={profileCount?:number;runningCount?:number};
-export type ProfileGroupPageProps={binding?:ProfileBinding;section:Section;locale:string;onMutationBusyChange?:(busy:boolean)=>void;createProfileRequest?:number;templateWindowRequest?:TemplateWindowRequest;templateBinding?:TemplateBinding;showOpenedRequest?:number;onStats?:(stats:ProfileStats)=>void;active?:boolean};
+export type ProfileGroupPageProps={binding?:ProfileBinding;transferBinding?:TransferBinding;onOpenAutomation?:()=>void;section:Section;locale:string;onMutationBusyChange?:(busy:boolean)=>void;createProfileRequest?:number;templateWindowRequest?:TemplateWindowRequest;templateBinding?:TemplateBinding;showOpenedRequest?:number;onStats?:(stats:ProfileStats)=>void;active?:boolean};
 const PAGE_SIZES=[10,20,50] as const;
 function RefreshIcon(){return <svg width="15" height="15" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.8" fill="none" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20.4 12a8.4 8.4 0 1 1-2.5-5.9M20 3v6h-6"/></svg>}
 function SearchIcon(){return <svg width="15" height="15" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="1.8" fill="none" strokeLinecap="round" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 5 5"/></svg>}
@@ -103,13 +104,13 @@ export function ProfileGroupPage(props:ProfileGroupPageProps) {
   // view state as before when switching between profiles and groups.
   return active||visited?<RecordSection key={props.section} {...props} metadata={view} processes={processes} openedObservation={opened} handledCreateRequest={handledCreateRequest} handledOpenedRequest={handledOpenedRequest} handledTemplateRequest={handledTemplateRequest}/>:null;
 }
-function RecordSection({binding,section,locale,onMutationBusyChange,processes,createProfileRequest,templateWindowRequest,templateBinding,showOpenedRequest,active,metadata,openedObservation,handledCreateRequest,handledOpenedRequest,handledTemplateRequest}:ProfileGroupPageProps&{processes:ProcessController;metadata:SnapshotController;openedObservation?:ReadonlySet<string>;handledCreateRequest:RefObject<number>;handledOpenedRequest:RefObject<number>;handledTemplateRequest:RefObject<number>}){
+function RecordSection({binding,transferBinding,onOpenAutomation,section,locale,onMutationBusyChange,processes,createProfileRequest,templateWindowRequest,templateBinding,showOpenedRequest,active,metadata,openedObservation,handledCreateRequest,handledOpenedRequest,handledTemplateRequest}:ProfileGroupPageProps&{processes:ProcessController;metadata:SnapshotController;openedObservation?:ReadonlySet<string>;handledCreateRequest:RefObject<number>;handledOpenedRequest:RefObject<number>;handledTemplateRequest:RefObject<number>}){
   const t=labels(locale),m=mutationLabels(locale),pt=processLabels(locale),vt=versionLabels(locale),bt=backupLabels(locale),at=archiveLabels(locale),gt=groupRemovalLabels(locale),ft=favoriteLabels(locale),rt=remarkLabels(locale),fpText=fingerprintLabels(locale),tbText=tabsLabels(locale),exText=extensionAssignLabels(locale),bcText=batchCreateLabels(locale),blankText=blankPageLabels(locale),batchText=batchMoveLabels(locale);
   const {snapshot,phase,refresh}=metadata;
-  const archive=useArchiveCatalog(binding),[archiveOpen,setArchiveOpen]=useState(false),[archiveChecking,setArchiveChecking]=useState(false),archiveTicket=useRef(0);
+  const archive=useArchiveCatalog(binding),[archiveOpen,setArchiveOpen]=useState(false),[transferOpen,setTransferOpen]=useState(false),[archiveChecking,setArchiveChecking]=useState(false),archiveTicket=useRef(0);
   const [archiveDraft,setArchiveDraft]=useState<{binding?:ProfileBinding;row:Profile;target:boolean}|null>(null);
   const shownArchiveDraft=archiveDraft?.binding===binding?archiveDraft:null;
-  useEffect(()=>{++archiveTicket.current;setArchiveOpen(false);setArchiveDraft(null);setArchiveChecking(false)},[binding]);
+  useEffect(()=>{++archiveTicket.current;setArchiveOpen(false);setTransferOpen(false);setArchiveDraft(null);setArchiveChecking(false)},[binding]);
   const [groupRemovalReview,setGroupRemovalReview]=useState<{binding?:ProfileBinding;group:Group;checking:boolean;observation?:ArchiveObservation}|null>(null);
   const shownGroupRemovalReview=groupRemovalReview?.binding===binding?groupRemovalReview:null;
   useEffect(()=>{setGroupRemovalReview(null)},[binding]);
@@ -229,8 +230,8 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
   const search=(e:FormEvent)=>{e.preventDefault();setQuery(draft);setPage(1);};
   const detailTitle=detail?(byGroup.get(detail.id)??t.unknownGroup):undefined;
   const clearQuery=()=>{setDraft('');setQuery('');setPage(1);};
-  const openGroup=(g:Group)=>{setArchiveOpen(false);setDetail(g);selectGroup(null);setFavoritesOnly(false);setOpenedOnly(false);clearQuery();};
-  const closeGroup=()=>{setArchiveOpen(false);setDetail(null);setFavoritesOnly(false);setOpenedOnly(false);clearQuery();};
+  const openGroup=(g:Group)=>{setArchiveOpen(false);setTransferOpen(false);setDetail(g);selectGroup(null);setFavoritesOnly(false);setOpenedOnly(false);clearQuery();};
+  const closeGroup=()=>{setArchiveOpen(false);setTransferOpen(false);setDetail(null);setFavoritesOnly(false);setOpenedOnly(false);clearQuery();};
   const emptyState=phase==='ready'&&listKnown&&total===0;
   const createKind:DraftKind=showProfiles?{kind:'profile',initialGroup:currentGroup??''}:{kind:'group'};
   const actionBusy=mutationBusy||!!tagAction.pending||!!processes.pending||!!favoriteAction.pending||!!remarkAction.pending||!!blankAction.pending||!!batchAction.pending||!!archiveAction.pending||!!groupRemoval.pending;
@@ -241,8 +242,8 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
   // Restore the existing profile-table multi-selection only for its local,
   // explicitly reviewed Move to project operation. No hidden page/route
   // selection, no browser action, no legacy split-inventory mutation.
-  const batchAvailable=active!==false&&showProfiles&&!archiveOpen&&!favoritesOnly&&!openedOnly&&!missingGroup&&snapshot?.consistency==='atomic'&&supportsBatchMove(binding)&&snapshot.groups.length>0;
-  const batchScope=JSON.stringify([section,detail?.id??null,currentGroup,query,page,size,archiveOpen,favoritesOnly,openedOnly,order]);
+  const batchAvailable=active!==false&&showProfiles&&!archiveOpen&&!transferOpen&&!favoritesOnly&&!openedOnly&&!missingGroup&&snapshot?.consistency==='atomic'&&supportsBatchMove(binding)&&snapshot.groups.length>0;
+  const batchScope=JSON.stringify([section,detail?.id??null,currentGroup,query,page,size,archiveOpen,transferOpen,favoritesOnly,openedOnly,order]);
   const eligibleVisible=batchAvailable&&phase==='ready'?(visible as Profile[]).filter(row=>batchEligible(row)&&!archiveConflicts.has(row.id)):[];
   const selectedRows=selection?.binding===binding&&selection?.scope===batchScope&&selection.rows.every(row=>eligibleVisible.some(current=>sameObservedProfile(current,row)))?selection.rows:[];
   useLayoutEffect(()=>{if(selection&&(selection.binding!==binding||selection.scope!==batchScope||selectedRows.length!==selection.rows.length))setSelection(null)},[binding,batchScope,selection,selectedRows.length]);
@@ -266,11 +267,13 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
     if(result){setBatchReview(current=>current===review?null:current);setSelection(null)}
   };
   const favoriteFilterReady=favoritesKnown&&phase==='ready'&&!viewLocked&&!editor&&!versionEditor;
-  const selectFavorites=(only:boolean)=>{if(viewLocked||editor||versionEditor||only&&!favoriteFilterReady)return;setArchiveOpen(false);setOpenedOnly(false);setFavoritesOnly(only);setPage(1);};
+  const selectFavorites=(only:boolean)=>{if(viewLocked||editor||versionEditor||only&&!favoriteFilterReady)return;setArchiveOpen(false);setTransferOpen(false);setOpenedOnly(false);setFavoritesOnly(only);setPage(1);};
   const openedTabEnabled=processes.enabled&&!viewLocked&&!editor&&!versionEditor&&!unavailable;
-  const selectOpened=()=>{if(!openedTabEnabled||openedChecking)return;setArchiveOpen(false);setFavoritesOnly(false);setOpenedOnly(true);setPage(1);void refreshOpened();};
+  const selectOpened=()=>{if(!openedTabEnabled||openedChecking)return;setArchiveOpen(false);setTransferOpen(false);setFavoritesOnly(false);setOpenedOnly(true);setPage(1);void refreshOpened();};
   const archiveTabEnabled=supportsArchiveList(binding)&&!viewLocked&&!editor&&!versionEditor;
-  const selectArchive=()=>{if(!archiveTabEnabled||archiveOpen)return;setOpenedOnly(false);setArchiveOpen(true);void reconcileArchive();};
+  const selectArchive=()=>{if(!archiveTabEnabled||archiveOpen)return;setOpenedOnly(false);setTransferOpen(false);setArchiveOpen(true);void reconcileArchive();};
+  const transferTabEnabled=!viewLocked&&!editor&&!versionEditor&&!!transferBinding;
+  const selectTransfer=()=>{if(!transferTabEnabled)return;setArchiveOpen(false);setOpenedOnly(false);setFavoritesOnly(false);setTransferOpen(true);};
   const toggleFavorite=(row:Profile)=>{
     if(!profileEditable(row)||!favoritesKnown||editor||!canSetFavorite(binding,row)||!snapshot?.profiles.some(p=>sameObservedProfile(p,row)))return;
     void favoriteAction.run(row,!row.favorite);
@@ -382,10 +385,10 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
   return <section className="ob-records" aria-label={showProfiles?t.profiles:t.groups}>
     {showProfiles?<header className="ob-rec-tabs">
       {detail&&<button className="ob-rec-btn" disabled={viewLocked} onClick={closeGroup}>{t.back}</button>}
-      <h1 className={!favoritesOnly&&!archiveOpen&&!openedOnly?"ob-rec-active-tab":undefined}><button type="button" className="ob-rec-all-tab" aria-pressed={!favoritesOnly&&!archiveOpen&&!openedOnly} disabled={viewLocked||!!editor||!!versionEditor} onClick={()=>selectFavorites(false)}>{detailTitle??t.allProfiles}</button></h1>
-      <button type="button" className={"ob-rec-tab"+(favoritesOnly&&!archiveOpen?" ob-rec-active-tab":"")} aria-pressed={favoritesOnly&&!archiveOpen} disabled={!favoriteFilterReady} title={favoriteFilterReady?undefined:ft.unavailable} onClick={()=>selectFavorites(true)}>{t.favorite}</button>
-      <button type="button" className={"ob-rec-tab"+(openedOnly&&!archiveOpen?" ob-rec-active-tab":"")} aria-pressed={openedOnly&&!archiveOpen} disabled={!openedTabEnabled||openedChecking} title={!openedTabEnabled?pt.unavailable:undefined} onClick={selectOpened}>{t.opened}</button>
-      <button type="button" className="ob-rec-tab" {...disabled}>{t.transfer}</button>
+      <h1 className={!favoritesOnly&&!archiveOpen&&!transferOpen&&!openedOnly?"ob-rec-active-tab":undefined}><button type="button" className="ob-rec-all-tab" aria-pressed={!favoritesOnly&&!archiveOpen&&!transferOpen&&!openedOnly} disabled={viewLocked||!!editor||!!versionEditor} onClick={()=>selectFavorites(false)}>{detailTitle??t.allProfiles}</button></h1>
+      <button type="button" className={"ob-rec-tab"+(favoritesOnly&&!archiveOpen&&!transferOpen?" ob-rec-active-tab":"")} aria-pressed={favoritesOnly&&!archiveOpen&&!transferOpen} disabled={!favoriteFilterReady} title={favoriteFilterReady?undefined:ft.unavailable} onClick={()=>selectFavorites(true)}>{t.favorite}</button>
+      <button type="button" className={"ob-rec-tab"+(openedOnly&&!archiveOpen&&!transferOpen?" ob-rec-active-tab":"")} aria-pressed={openedOnly&&!archiveOpen&&!transferOpen} disabled={!openedTabEnabled||openedChecking} title={!openedTabEnabled?pt.unavailable:undefined} onClick={selectOpened}>{t.opened}</button>
+      <button type="button" className={"ob-rec-tab"+(transferOpen?" ob-rec-active-tab":"")} aria-pressed={transferOpen} disabled={!transferTabEnabled} title={transferTabEnabled?t.transfer:t.unavailable} onClick={selectTransfer}>{t.transfer}</button>
       <button type="button" className={"ob-rec-tab"+(archiveOpen?" ob-rec-active-tab":"")} aria-pressed={archiveOpen} disabled={!archiveTabEnabled} title={archiveTabEnabled?at.scope:at.unavailable} onClick={selectArchive}><TrashIcon/>{supportsArchiveList(binding)?at.tab:t.trash}</button>
       <div className="ob-rec-tabs-suffix">
         <button type="button" className="ob-rec-tab-icon-btn" aria-label={t.tabSettings} title={t.tabSettings+' · '+t.unavailable} disabled><GearIcon/></button>
@@ -394,7 +397,7 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
     </header>:<header className="ob-rec-group-header"><h1>{t.groups}</h1><form className="ob-rec-group-search" onSubmit={search}>{searchField}</form><button className="ob-rec-btn ob-rec-primary" disabled={!canCreate} onClick={()=>openEditor(createKind)}>＋ {t.newGroup}</button><span className="ob-rec-toolbar-divider" aria-hidden="true"/><button className="ob-rec-btn ob-rec-icon-btn" aria-label={t.refresh} title={t.refresh} disabled={busy||unavailable||viewLocked} onClick={()=>void refreshRecordLists()}><RefreshIcon/></button></header>}
     {groupRemoval.outcome&&<p className={groupRemoval.outcome==='deleted'?'ob-rec-notice':'ob-rec-error'} role={groupRemoval.outcome==='deleted'?'status':'alert'}>{gt[groupRemoval.outcome]}</p>}
     {archiveAction.outcome&&<p className={archiveAction.outcome==='archived'||archiveAction.outcome==='restored'?'ob-rec-notice':'ob-rec-error'} role={archiveAction.outcome==='archived'||archiveAction.outcome==='restored'?'status':'alert'}>{at[archiveAction.outcome]}</p>}
-    {showProfiles&&archiveOpen?<ArchivedProfiles binding={binding} catalog={archive} t={t} at={at} pt={pt} groups={snapshot?.groups??[]} fixedGroup={detail?.id} coherent={archiveCoherent} checking={archiveChecking} locked={viewLocked||!!editor||!!versionEditor} showRemarks={showRemarks} safe={archiveRowSafe} onRestore={row=>openArchiveDraft(row,false)} onPurge={()=>{void refresh();void reconcileArchive();}} onHistory={row=>{if(archiveRowSafe(row)&&!viewLocked&&!editor&&!versionEditor)setVersionEditor(row)}} onRefresh={()=>void reconcileArchive()} onProcessRefresh={()=>void reconcileArchive()}/>:<>
+    {showProfiles&&transferOpen?<TransferPanel binding={transferBinding} locale={locale==='en'?'en':locale==='ru'?'ru':'zh-CN'} profiles={snapshot?.profiles??[]} defaultGroupId={detail?.id??currentGroup??''} onImported={async()=>{await refresh();}}/>:showProfiles&&archiveOpen?<ArchivedProfiles binding={binding} catalog={archive} t={t} at={at} pt={pt} groups={snapshot?.groups??[]} fixedGroup={detail?.id} coherent={archiveCoherent} checking={archiveChecking} locked={viewLocked||!!editor||!!versionEditor} showRemarks={showRemarks} safe={archiveRowSafe} onRestore={row=>openArchiveDraft(row,false)} onPurge={()=>{void refresh();void reconcileArchive();}} onHistory={row=>{if(archiveRowSafe(row)&&!viewLocked&&!editor&&!versionEditor)setVersionEditor(row)}} onRefresh={()=>void reconcileArchive()} onProcessRefresh={()=>void reconcileArchive()}/>:<>
     {showProfiles&&<form className="ob-rec-toolbar" onSubmit={search}>
       <div className="ob-rec-split" ref={splitRef}>
         <button className="ob-rec-btn ob-rec-quick" type="button" disabled={!canCreate||favoritesOnly||openedOnly} title={canCreate&&!favoritesOnly&&!openedOnly?m.newProfile:t.unavailable} onClick={()=>openEditor(createKind)}><QuickCreateIcon/>{t.quick}</button>
@@ -413,7 +416,7 @@ function RecordSection({binding,section,locale,onMutationBusyChange,processes,cr
       </select></label>}</>}
       {selectedRows.length>0&&<button className="ob-rec-btn" type="button" disabled={!batchCanSelect} title={batchText.limit} onClick={openBatchReview}>{batchText.move} ({selectedRows.length})</button>}
       <div className="ob-rec-toolbar-right">
-        <button type="button" className="ob-rec-ai-btn" disabled title={t.unavailable}><AiBotIcon/>{t.aiAuto}</button>
+        <button type="button" className="ob-rec-ai-btn" disabled={!onOpenAutomation} title={onOpenAutomation?t.aiAuto:t.unavailable} onClick={onOpenAutomation}><AiBotIcon/>{t.aiAuto}</button>
         <button type="button" className="ob-rec-btn" disabled title={t.unavailable}><GaugeIcon/>{t.testAllProxies}</button>
         <button type="button" className="ob-rec-btn ob-rec-icon-btn" aria-label={t.columnSettings} title={t.columnSettings+' · '+t.unavailable} disabled><SlidersIcon/></button>
         <span className="ob-rec-toolbar-divider" aria-hidden="true"/>
