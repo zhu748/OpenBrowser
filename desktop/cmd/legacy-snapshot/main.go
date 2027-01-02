@@ -37,6 +37,8 @@ const help = `OpenBrowser legacy-snapshot (offline SQLite only)
   prepare --source ABSOLUTE_FROZEN_DB_ONLY_DIR --destination ABSOLUTE_PRIVATE_DESTINATION_DIR --confirm-offline-copy
   verify --snapshot ABSOLUTE_PRIVATE_SNAPSHOT_DIR --expect-sha256 LOWERCASE_DIGEST --confirm-private-snapshot
   stage-groups --snapshot ABSOLUTE_PRIVATE_SNAPSHOT_DIR --destination ABSOLUTE_PRIVATE_EMPTY_STAGE_DIR --expect-sha256 LOWERCASE_DIGEST --approved-plan-sha256 LOWERCASE_DIGEST --group-id EXACT_LEGACY_ID [--group-id EXACT_LEGACY_ID ...] --confirm-group-metadata-only
+  inspect-obe1 --snapshot ABSOLUTE_PRIVATE_SNAPSHOT_DIR --expect-sha256 LOWERCASE_DIGEST --master-key-file ABSOLUTE_KEY_FILE --confirm-private-snapshot
+  stage-data-dir --source ABSOLUTE_STOPPED_PROFILE_DIR --destination ABSOLUTE_NEW_PRIVATE_DIR --family chromium|firefox --confirm-offline-copy
 
 Before prepare: close the old application, browsers and services. Select a
 separate offline copy containing only openbrowser-data.db and its optional
@@ -50,23 +52,28 @@ hashes only. A verified result permits private read-only review, not migration
 or use of credentials, browser data, other stores, or browser settings.
 stage-groups only converts explicitly selected reviewed candidate group names
 and IDs to a local private inert manifest, never the active preview store.
+inspect-obe1 counts OBE1 envelopes decryptable with an existing local master
+key without printing any decrypted records. stage-data-dir copies one stopped
+family-isolated profile directory verbatim with a SHA-256 manifest.
 A warning/nonzero exit after publication means inspect and verify the existing
 snapshot; never replace or retry over that destination automatically.
 `
 
 type output struct {
-	Schema              int                                `json:"schema"`
-	Status              string                             `json:"status"`
-	Issue               string                             `json:"issue,omitempty"`
-	Receipt             *legacymigration.SnapshotReceipt   `json:"receipt,omitempty"`
-	GroupStage          *legacymigration.GroupStageReceipt `json:"groupStage,omitempty"`
-	SnapshotSHA256      string                             `json:"snapshotSha256,omitempty"`
-	SnapshotBytes       int64                              `json:"snapshotBytes,omitempty"`
-	PlanSHA256          string                             `json:"planSha256,omitempty"`
-	Summary             *legacymigration.PlanSummary       `json:"summary,omitempty"`
-	ReadOnlyReviewReady bool                               `json:"readOnlyReviewReady"`
-	DurabilityConfirmed bool                               `json:"durabilityConfirmed"`
-	ApplyAllowed        bool                               `json:"applyAllowed"`
+	Schema              int                                  `json:"schema"`
+	Status              string                               `json:"status"`
+	Issue               string                               `json:"issue,omitempty"`
+	Receipt             *legacymigration.SnapshotReceipt     `json:"receipt,omitempty"`
+	GroupStage          *legacymigration.GroupStageReceipt   `json:"groupStage,omitempty"`
+	OBE1Summary         *legacymigration.OBE1SnapshotSummary `json:"obe1Summary,omitempty"`
+	DataCopy            *legacymigration.DataCopyManifest    `json:"dataCopy,omitempty"`
+	SnapshotSHA256      string                               `json:"snapshotSha256,omitempty"`
+	SnapshotBytes       int64                                `json:"snapshotBytes,omitempty"`
+	PlanSHA256          string                               `json:"planSha256,omitempty"`
+	Summary             *legacymigration.PlanSummary         `json:"summary,omitempty"`
+	ReadOnlyReviewReady bool                                 `json:"readOnlyReviewReady"`
+	DurabilityConfirmed bool                                 `json:"durabilityConfirmed"`
+	ApplyAllowed        bool                                 `json:"applyAllowed"`
 }
 
 func result(status, issue string) output {
@@ -98,6 +105,12 @@ func errorCode(err error) string {
 		{legacymigration.ErrGroupStageApproval, "group_stage_approval_required"},
 		{legacymigration.ErrGroupStageSelection, "group_stage_selection_invalid"},
 		{legacymigration.ErrGroupStageConflict, "group_stage_conflict"},
+		{legacymigration.ErrSafeStorageRequired, "obs1_safestorage_required"},
+		{legacymigration.ErrOBE1Format, "obe1_format_invalid"},
+		{legacymigration.ErrOBE1Decrypt, "obe1_decrypt_failed"},
+		{legacymigration.ErrFamilyMismatch, "browser_family_mismatch"},
+		{legacymigration.ErrUnsafeDataEntry, "unsafe_browser_data_entry"},
+		{legacymigration.ErrDataCopyLimit, "browser_data_copy_limit"},
 	} {
 		if errors.Is(err, item.err) {
 			return item.code
@@ -275,6 +288,41 @@ func run(ctx context.Context, args []string, out, stderr io.Writer) int {
 			r.Status, r.Issue = "group_metadata_stage_durability_unconfirmed", errorCode(err)
 			return emit(out, stderr, r, exitDurabilityWarning)
 		}
+		return emit(out, stderr, r, exitOK)
+	case "inspect-obe1":
+		dir := f.String("snapshot", "", "")
+		expected := f.String("expect-sha256", "", "")
+		keyFile := f.String("master-key-file", "", "")
+		confirmed := f.Bool("confirm-private-snapshot", false, "")
+		if err := parseFlags(f, args[1:]); err != nil || f.NArg() != 0 || !*confirmed || !absolute(*dir) || !digest(*expected) || !absolute(*keyFile) {
+			return usage()
+		}
+		key, err := legacymigration.ReadMasterKeyFile(*keyFile)
+		if err != nil {
+			return emit(out, stderr, result("refused", errorCode(err)), exitRefused)
+		}
+		summary, err := legacymigration.InspectSnapshotOBE1(ctx, *dir, *expected, key)
+		if err != nil {
+			return emit(out, stderr, result("refused", errorCode(err)), exitRefused)
+		}
+		r := result("obe1_readiness_inspected", "")
+		r.OBE1Summary = &summary
+		r.SnapshotSHA256 = summary.SnapshotSHA256
+		return emit(out, stderr, r, exitOK)
+	case "stage-data-dir":
+		src := f.String("source", "", "")
+		dst := f.String("destination", "", "")
+		family := f.String("family", "", "")
+		confirmed := f.Bool("confirm-offline-copy", false, "")
+		if err := parseFlags(f, args[1:]); err != nil || f.NArg() != 0 || !*confirmed || !absolute(*src) || !absolute(*dst) || (*family != "chromium" && *family != "firefox") {
+			return usage()
+		}
+		manifest, err := legacymigration.StageBrowserDataDir(ctx, *src, *dst, *family, true)
+		if err != nil {
+			return emit(out, stderr, result("refused", errorCode(err)), exitRefused)
+		}
+		r := result("browser_data_staged", "")
+		r.DataCopy = &manifest
 		return emit(out, stderr, r, exitOK)
 	default:
 		return usage()

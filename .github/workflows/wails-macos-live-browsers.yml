@@ -1,0 +1,108 @@
+name: macOS arm64 live Camoucat (no release)
+
+# Runs real official Camoucat mac.arm64 on a free public-repo macos-15 runner.
+# Triggered only by workflow_dispatch, changes to this workflow/test, or an
+# explicit [verify-macos-live] marker on refactor/wails-go-react.
+on:
+  push:
+    branches: ['refactor/wails-go-react']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  select:
+    if: github.repository == 'zhu748/OpenBrowser' && github.ref == 'refs/heads/refactor/wails-go-react' && github.event.repository.private == false && github.event.repository.visibility == 'public'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      requested: ${{ steps.confirm_public.outputs.requested }}
+    steps:
+      - if: github.event_name == 'push' && !contains(github.event.head_commit.message, '[verify-macos-live]')
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: select
+        shell: bash
+        env:
+          MARKED: ${{ contains(github.event.head_commit.message, '[verify-macos-live]') }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          requested=false
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch || "$MARKED" == true ]]; then
+            requested=true
+          elif [[ "$BEFORE_SHA" =~ ^[a-f0-9]{40}$ && "$BEFORE_SHA" != 0000000000000000000000000000000000000000 ]] &&
+               git fetch --quiet --no-tags --depth=1 origin "$BEFORE_SHA"; then
+            diff_status=0
+            git diff --quiet "$BEFORE_SHA" "$GITHUB_SHA" -- .github/workflows/wails-macos-live-browsers.yml desktop/internal/integration/macos_camoucat_live_test.go || diff_status=$?
+            if [[ "$diff_status" == 1 ]]; then requested=true; fi
+          fi
+          echo "requested=$requested" >> "$GITHUB_OUTPUT"
+      - id: confirm_public
+        if: steps.select.outputs.requested == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          requested=false
+          if curl --fail --silent --show-error --connect-timeout 5 --max-time 15 https://api.github.com/repos/zhu748/OpenBrowser |
+             jq -e '.full_name == "zhu748/OpenBrowser" and .visibility == "public" and .private == false' >/dev/null; then
+            requested=true
+          else
+            echo "::warning::Public visibility unverified; skipping macOS live runner"
+          fi
+          echo "requested=$requested" >> "$GITHUB_OUTPUT"
+
+  camoucat_arm64:
+    needs: select
+    if: github.repository == 'zhu748/OpenBrowser' && github.ref == 'refs/heads/refactor/wails-go-react' && github.event.repository.private == false && github.event.repository.visibility == 'public' && needs.select.outputs.requested == 'true'
+    concurrency:
+      group: wails-macos-live-camoucat-${{ github.ref }}
+      cancel-in-progress: false
+    runs-on: macos-15
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: desktop
+        shell: bash
+    env:
+      CGO_ENABLED: '1'
+      GOOS: darwin
+      GOARCH: arm64
+      OPENBROWSER_TEST_MACOS_LIVE: '1'
+      OPENBROWSER_REAL_BROWSER_ALLOW_PRERELEASE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Confirm standard hosted arm64 runner and disk space
+        env:
+          HOSTED_ENV: ${{ runner.environment }}
+          HOSTED_ARCH: ${{ runner.arch }}
+        run: |
+          set -euo pipefail
+          [[ "$HOSTED_ENV" == github-hosted && "$HOSTED_ARCH" == ARM64 && "$(uname -m)" == arm64 ]]
+          sw_vers
+          df -h
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: desktop/go.mod
+          cache: false
+      - name: Run native macOS arm64 Camoucat live test
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/macos-camoucat-live.log"
+          set +e
+          go test -count=1 -timeout 38m -v -run '^TestMacOSCamoucatLive$' ./internal/integration 2>&1 | tee "$log"
+          rc=${PIPESTATUS[0]}
+          set -e
+          echo "LIVE_LOG=$log" >> "$GITHUB_ENV"
+          exit "$rc"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always() && env.LIVE_LOG != ''
+        with:
+          name: macos-arm64-camoucat-live-log
+          path: ${{ env.LIVE_LOG }}
+          if-no-files-found: warn
+          retention-days: 7

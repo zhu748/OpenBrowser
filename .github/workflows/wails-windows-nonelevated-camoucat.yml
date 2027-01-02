@@ -1,0 +1,177 @@
+name: Windows non-elevated Camoucat (no release)
+
+# Runs official Camoucat win.x86_64 under a disposable standard (non-elevated)
+# local Windows user to satisfy CheckBrowserLaunchHost(Firefox). Never touches
+# real user accounts or publishes a release.
+on:
+  push:
+    branches: ['refactor/wails-go-react']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  select:
+    if: github.repository == 'zhu748/OpenBrowser' && github.ref == 'refs/heads/refactor/wails-go-react'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      requested: ${{ steps.select.outputs.requested }}
+    steps:
+      - if: github.event_name == 'push' && !contains(github.event.head_commit.message, '[verify-win-camoucat]')
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: select
+        shell: bash
+        env:
+          MARKED: ${{ contains(github.event.head_commit.message, '[verify-win-camoucat]') }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          requested=false
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch || "$MARKED" == true ]]; then
+            requested=true
+          elif [[ "$BEFORE_SHA" =~ ^[a-f0-9]{40}$ && "$BEFORE_SHA" != 0000000000000000000000000000000000000000 ]] &&
+               git fetch --quiet --no-tags --depth=1 origin "$BEFORE_SHA"; then
+            diff_status=0
+            git diff --quiet "$BEFORE_SHA" "$GITHUB_SHA" -- .github/workflows/wails-windows-nonelevated-camoucat.yml || diff_status=$?
+            if [[ "$diff_status" == 1 ]]; then requested=true; fi
+          fi
+          echo "requested=$requested" >> "$GITHUB_OUTPUT"
+
+  win_nonelevated_camoucat:
+    needs: select
+    if: github.repository == 'zhu748/OpenBrowser' && github.ref == 'refs/heads/refactor/wails-go-react' && needs.select.outputs.requested == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 55
+    defaults:
+      run:
+        working-directory: desktop
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: desktop/go.mod
+          cache-dependency-path: desktop/go.sum
+      - name: Compile integration test binary into isolated directory
+        run: |
+          $root = 'C:\obstd'
+          if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
+          New-Item -ItemType Directory -Path "$root\tmp","$root\profile","$root\local","$root\roaming" -Force | Out-Null
+          Get-PSDrive C | Select-Object Name,@{N='FreeGB';E={[math]::Round($_.Free/1GB,2)}}
+          go test -c -o "$root\integration.test.exe" ./internal/integration
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath "$root\integration.test.exe" -PathType Leaf)) {
+            throw 'Failed to compile integration.test.exe'
+          }
+      - name: Run Camoucat live test as disposable non-elevated local user
+        timeout-minutes: 45
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = 'C:\obstd'
+          $taskName = 'OpenBrowserNonElevatedCamoucat'
+          $userName = 'obstd'
+
+          # Generate a random password and never log it.
+          $bytes = New-Object byte[] 24
+          [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+          $pwdPlain = 'Ob!' + [Convert]::ToBase64String($bytes) + '9z'
+          $secPwd = ConvertTo-SecureString $pwdPlain -AsPlainText -Force
+
+          if (Get-LocalUser -Name $userName -ErrorAction SilentlyContinue) {
+            Remove-LocalUser -Name $userName
+          }
+          New-LocalUser -Name $userName -Password $secPwd -Description 'Disposable non-elevated Camoucat CI user' -PasswordNeverExpires -UserMayNotChangePassword | Out-Null
+          Add-LocalGroupMember -Group 'Users' -Member $userName
+
+          # Verify obstd is NOT a member of Administrators.
+          $adminMembers = Get-LocalGroupMember -Group 'Administrators' | Select-Object -ExpandProperty Name
+          if ($adminMembers | Where-Object { $_ -like "*\$userName" -or $_ -eq $userName }) {
+            throw 'Disposable test user unexpectedly belongs to Administrators'
+          }
+
+          # Grant ACL only on C:\obstd.
+          icacls $root /grant "${userName}:(OI)(CI)F" /T /Q | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'icacls grant failed' }
+
+          $cmdPath = Join-Path $root 'run.cmd'
+          $cmdLines = @(
+            '@echo off'
+            'setlocal'
+            'set "RUNNER_TEMP=C:\obstd\tmp"'
+            'set "TEMP=C:\obstd\tmp"'
+            'set "TMP=C:\obstd\tmp"'
+            'set "USERPROFILE=C:\obstd\profile"'
+            'set "LOCALAPPDATA=C:\obstd\local"'
+            'set "APPDATA=C:\obstd\roaming"'
+            'set "OPENBROWSER_NATIVE_SMOKE_CHANNEL=camoucat"'
+            'set "OPENBROWSER_REAL_BROWSER_SMOKE=1"'
+            'set "OPENBROWSER_REAL_DEFAULT_UA=1"'
+            'set "OPENBROWSER_REAL_BROWSER_ALLOW_PRERELEASE=1"'
+            'echo === WHOAMI GROUPS === > "C:\obstd\test.log" 2>&1'
+            'whoami /groups >> "C:\obstd\test.log" 2>&1'
+            'echo === TEST START === >> "C:\obstd\test.log" 2>&1'
+            '"C:\obstd\integration.test.exe" -test.v -test.timeout 35m -test.run "^TestLiveInstalledBrowser$" >> "C:\obstd\test.log" 2>&1'
+            'set "OB_RC=%ERRORLEVEL%"'
+            'echo EXIT_CODE=%OB_RC% >> "C:\obstd\test.log" 2>&1'
+            '> "C:\obstd\exit.code" echo %OB_RC%'
+            'exit /b 0'
+          )
+          Set-Content -LiteralPath $cmdPath -Value ($cmdLines -join "`r`n") -Encoding ASCII
+
+          # Run under a genuine Limited (non-elevated) scheduled-task token.
+          $action = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument '/c C:\obstd\run.cmd' -WorkingDirectory $root
+          Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+          Register-ScheduledTask -TaskName $taskName -Action $action -User $userName -Password $pwdPlain -RunLevel Limited -Force | Out-Null
+          Start-ScheduledTask -TaskName $taskName
+
+          $deadline = (Get-Date).AddMinutes(40)
+          while ((Get-Date) -lt $deadline) {
+            Start-Sleep -Seconds 5
+            $task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+            if (-not $task -or $task.State -ne 'Running') { break }
+          }
+          $info = Get-ScheduledTaskInfo -TaskName $taskName -ErrorAction SilentlyContinue
+          Write-Host "Task LastTaskResult=$($info.LastTaskResult) LastRunTime=$($info.LastRunTime)"
+
+          $logPath = Join-Path $root 'test.log'
+          if (-not (Test-Path -LiteralPath $logPath -PathType Leaf)) {
+            throw 'Non-elevated test produced no log file'
+          }
+          $logText = Get-Content -LiteralPath $logPath -Raw
+          Write-Host $logText
+
+          $exitPath = Join-Path $root 'exit.code'
+          if (-not (Test-Path -LiteralPath $exitPath -PathType Leaf)) {
+            throw 'Non-elevated test did not write exit.code (timed out or crashed)'
+          }
+          $rc = [int](Get-Content -LiteralPath $exitPath -Raw).Trim()
+          if ($logText -notmatch 'Medium Mandatory Level') {
+            Write-Warning 'Expected Medium Mandatory Level in whoami /groups; inspect log'
+          }
+          if ($rc -ne 0) {
+            throw "Non-elevated Camoucat test exited with code $rc"
+          }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: windows-nonelevated-camoucat-evidence
+          path: |
+            C:\obstd\test.log
+            C:\obstd\exit.code
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Clean up disposable user and directory
+        if: always()
+        run: |
+          Unregister-ScheduledTask -TaskName 'OpenBrowserNonElevatedCamoucat' -Confirm:$false -ErrorAction SilentlyContinue
+          if (Get-LocalUser -Name 'obstd' -ErrorAction SilentlyContinue) {
+            Remove-LocalUser -Name 'obstd' -ErrorAction SilentlyContinue
+          }
+          if (Test-Path -LiteralPath 'C:\obstd') {
+            Remove-Item -LiteralPath 'C:\obstd' -Recurse -Force -ErrorAction SilentlyContinue
+          }

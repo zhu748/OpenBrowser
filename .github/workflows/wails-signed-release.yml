@@ -1,0 +1,147 @@
+name: Signed release candidates (manual, fail-closed)
+
+# Manual workflow only. Refuses to emit unsigned or self-signed release
+# artifacts when official Windows Authenticode or Apple Developer ID secrets
+# are not configured. Never creates a GitHub Release automatically.
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: 'Target platform to build and sign'
+        type: choice
+        options:
+          - windows-x64
+          - macos-arm64
+        default: windows-x64
+
+permissions:
+  contents: read
+
+jobs:
+  windows_signed:
+    if: github.event.inputs.platform == 'windows-x64' && github.ref == 'refs/heads/refactor/wails-go-react'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: desktop
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify required Windows signing secrets exist (fail-closed)
+        env:
+          HAS_PFX: ${{ secrets.WINDOWS_CERT_PFX_BASE64 != '' }}
+          HAS_PWD: ${{ secrets.WINDOWS_CERT_PASSWORD != '' }}
+        run: |
+          if ($env:HAS_PFX -ne 'true' -or $env:HAS_PWD -ne 'true') {
+            throw 'MISSING_SIGNING_CREDENTIALS: configure WINDOWS_CERT_PFX_BASE64 and WINDOWS_CERT_PASSWORD repository secrets.'
+          }
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: desktop/go.mod
+          cache-dependency-path: desktop/go.sum
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: desktop/frontend/package-lock.json
+      - run: npm ci --prefix frontend
+      - run: npm run build --prefix frontend
+      - name: Build and sign Windows executable and installer
+        env:
+          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP 'ob-signed-win'
+          New-Item -ItemType Directory -Path $stage -Force | Out-Null
+          $exe = Join-Path $stage 'OpenBrowser-preview.exe'
+          go build -tags desktop,production -ldflags "-s -w -H windowsgui" -o $exe .
+          if ($LASTEXITCODE -ne 0) { throw 'Windows build failed' }
+          ./packaging/windows/Sign-ReleaseBinary.ps1 -InputFile $exe -OutputManifest (Join-Path $stage 'exe-signature.json')
+          $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          $nsis = & ./packaging/windows/Provision-PreviewNsis.ps1
+          $out = Join-Path $stage 'installer'
+          ./packaging/windows/Build-PreviewInstaller.ps1 -InputExe $exe -ExpectedSha256 $hash -OutputDirectory $out -MakeNsis $nsis
+          $setup = Join-Path $out 'OpenBrowser-Migration-Preview-x64-Setup.exe'
+          ./packaging/windows/Sign-ReleaseBinary.ps1 -InputFile $setup -OutputManifest (Join-Path $out 'setup-signature.json')
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: windows-x64-signed-candidate
+          path: |
+            ${{ runner.temp }}/ob-signed-win/installer/OpenBrowser-Migration-Preview-x64-Setup.exe
+            ${{ runner.temp }}/ob-signed-win/installer/*.json
+            ${{ runner.temp }}/ob-signed-win/exe-signature.json
+          retention-days: 7
+          if-no-files-found: error
+
+  macos_signed:
+    if: github.event.inputs.platform == 'macos-arm64' && github.repository == 'zhu748/OpenBrowser' && github.ref == 'refs/heads/refactor/wails-go-react' && github.event.repository.private == false && github.event.repository.visibility == 'public'
+    runs-on: macos-15
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: desktop
+        shell: bash
+    env:
+      CGO_ENABLED: '1'
+      GOOS: darwin
+      GOARCH: arm64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify required Apple Developer ID secrets exist (fail-closed)
+        env:
+          HAS_P12: ${{ secrets.MACOS_CERT_P12_BASE64 != '' }}
+          HAS_PWD: ${{ secrets.MACOS_CERT_PASSWORD != '' }}
+          HAS_ID: ${{ secrets.MACOS_SIGN_IDENTITY != '' }}
+          HAS_APPLE_ID: ${{ secrets.APPLE_ID != '' }}
+          HAS_APP_PWD: ${{ secrets.APPLE_APP_PASSWORD != '' }}
+          HAS_TEAM: ${{ secrets.APPLE_TEAM_ID != '' }}
+        run: |
+          set -euo pipefail
+          if [[ "$HAS_P12" != true || "$HAS_PWD" != true || "$HAS_ID" != true || "$HAS_APPLE_ID" != true || "$HAS_APP_PWD" != true || "$HAS_TEAM" != true ]]; then
+            echo "MISSING_SIGNING_CREDENTIALS: configure MACOS_CERT_P12_BASE64, MACOS_CERT_PASSWORD, MACOS_SIGN_IDENTITY, APPLE_ID, APPLE_APP_PASSWORD, and APPLE_TEAM_ID secrets." >&2
+            exit 2
+          fi
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: desktop/go.mod
+          cache: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Build frontend
+        working-directory: desktop/frontend
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run build
+      - name: Build, sign, notarize, and staple macOS app bundle
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          MACOS_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/ob-signed-mac"
+          app="$stage/OpenBrowser.app"
+          mkdir -p "$app/Contents/MacOS"
+          go build -tags desktop,production -ldflags "-s -w" -o "$app/Contents/MacOS/OpenBrowser-preview" .
+          cp packaging/macos-preview/Info.plist "$app/Contents/Info.plist"
+          ./packaging/macos-preview/sign-and-notarize.sh --app "$app" --evidence "$stage/signature.json"
+          ditto -c -k --keepParent "$app" "$stage/OpenBrowser-macOS-arm64-signed.zip"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: macos-arm64-signed-candidate
+          path: |
+            ${{ runner.temp }}/ob-signed-mac/OpenBrowser-macOS-arm64-signed.zip
+            ${{ runner.temp }}/ob-signed-mac/signature.json
+          retention-days: 7
+          if-no-files-found: error

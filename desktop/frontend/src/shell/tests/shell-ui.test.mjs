@@ -21,7 +21,12 @@ test('Legacy workbench structure, order and safe unavailable entries; absent obs
  assert.deepEqual([...u.root.querySelectorAll('.ob-shell-primary .ob-shell-navlabel')].map(x=>x.textContent),['窗口管理','项目管理','代理 IP','平台账号','扩展中心','内核管理']);
  assert.deepEqual([...u.root.querySelectorAll('.ob-shell-automation .ob-shell-navlabel')].map(x=>x.textContent),['窗口同步','AI Agent','模板商城','任务管理','我的模板','API & AI MCP','Skill 管理']);
  assert.equal(u.route('kernels').getAttribute('aria-current'),'page');
- assert(u.root.querySelector('.ob-shell-agent').disabled);u.root.querySelector('.ob-shell-agent').click();assert.deepEqual(calls,[]);
+ for (const btn of u.root.querySelectorAll('.ob-shell-automation button')) {
+  if (btn.dataset.shellRoute === 'localapi') continue;
+  assert.equal(btn.disabled, true, 'automation/cloud entry must stay disabled: '+btn.textContent);
+  btn.click();
+ }
+ assert(u.root.querySelector('.ob-shell-agent').disabled);assert.deepEqual(calls,[]);
  assert(!u.route('accounts').disabled);u.route('accounts').click();assert.deepEqual(calls,['accounts']);
  assert(!u.route('proxies').disabled);u.route('proxies').click();assert.deepEqual(calls,['accounts','proxies']);
  assert(!u.route('localapi').disabled);u.route('localapi').click();assert.deepEqual(calls,['accounts','proxies','localapi']);
