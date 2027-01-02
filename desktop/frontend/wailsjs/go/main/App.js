@@ -46,6 +46,10 @@ export function CheckPreviewProxy(arg1, arg2) {
   return window['go']['main']['App']['CheckPreviewProxy'](arg1, arg2);
 }
 
+export function ClosePreviewProfileTab(arg1, arg2) {
+  return window['go']['main']['App']['ClosePreviewProfileTab'](arg1, arg2);
+}
+
 export function CommitPreviewExtensionImport(arg1) {
   return window['go']['main']['App']['CommitPreviewExtensionImport'](arg1);
 }
@@ -170,6 +174,10 @@ export function ListPreviewProfileCatalog(arg1) {
   return window['go']['main']['App']['ListPreviewProfileCatalog'](arg1);
 }
 
+export function ListPreviewProfileTabs(arg1) {
+  return window['go']['main']['App']['ListPreviewProfileTabs'](arg1);
+}
+
 export function ListPreviewProxies() {
   return window['go']['main']['App']['ListPreviewProxies']();
 }
@@ -184,6 +192,10 @@ export function ListPreviewTemplates() {
 
 export function ListProfiles() {
   return window['go']['main']['App']['ListProfiles']();
+}
+
+export function OpenPreviewProfileTab(arg1, arg2) {
+  return window['go']['main']['App']['OpenPreviewProfileTab'](arg1, arg2);
 }
 
 export function RandomizePreviewProfileFingerprint(arg1, arg2) {

@@ -50,6 +50,9 @@ type LaunchSpec struct {
 	// KernelPrefsReset removes a stale managed user.js when a profile has no
 	// identity so earlier preferences cannot outlive a cleared configuration.
 	KernelPrefsReset bool `json:"kernelPrefsReset,omitempty"`
+	// Automation enables the kernel's local automation endpoint (Chromium
+	// DevTools). It is set by the trusted backend for tab management.
+	Automation bool `json:"automation,omitempty"`
 }
 
 type launchRequest struct {
@@ -81,6 +84,9 @@ type Status struct {
 	// CleanupUnconfirmed means ownership could not be safely resolved; a failed
 	// exit code alone does not set this flag. Do not present it as stopped.
 	CleanupUnconfirmed bool `json:"cleanupUnconfirmed,omitempty"`
+	// DebugPort is the loopback DevTools port Chromium publishes in its
+	// profile directory; zero until observed or when automation is off.
+	DebugPort int `json:"debugPort,omitempty"`
 	// StartupDiagnostics is opt-in backend/test evidence only; it is never
 	// serialized in renderer status or exposed as arbitrary browser output.
 	StartupDiagnostics DiagnosticReport `json:"-"`
@@ -216,6 +222,11 @@ func (s *Supervisor) resolve(spec LaunchSpec) (string, string, []string, error) 
 	default:
 		return "", "", nil, errors.New("unsupported browser family")
 	}
+	if spec.Automation && spec.Family == Chromium {
+		// Port 0 lets the kernel pick a free loopback port; it writes the
+		// chosen port to DevToolsActivePort, which the supervisor reads.
+		args = append(args, "--remote-debugging-port=0")
+	}
 	if spec.OpenBlankPage {
 		args = append(args, "about:blank")
 	}
@@ -288,7 +299,8 @@ func (s *Supervisor) Start(ctx context.Context, spec LaunchSpec) (Status, error)
 	stopCancel := context.AfterFunc(s.admission, cancelSpawn)
 	defer func() { stopCancel(); cancelSpawn() }()
 	proc, err := spawn(spawnCtx, launchRequest{KernelRoot: s.kernelRoot, DataRoot: s.dataRoot, CaptureStartupDiagnostics: s.captureStartupDiagnostics, Spec: LaunchSpec{ProfileID: spec.ProfileID, Family: spec.Family, Executable: exe, DataDir: dir, OpenBlankPage: spec.OpenBlankPage,
-		KernelArgs: spec.KernelArgs, KernelEnv: spec.KernelEnv, KernelPrefs: spec.KernelPrefs, KernelPrefsReset: spec.KernelPrefsReset}}, args, lock)
+		KernelArgs: spec.KernelArgs, KernelEnv: spec.KernelEnv, KernelPrefs: spec.KernelPrefs, KernelPrefsReset: spec.KernelPrefsReset,
+		Automation: spec.Automation}}, args, lock)
 	if err != nil {
 		return Status{}, errors.Join(fmt.Errorf("launch browser: %w", err), lock.Close())
 	}
@@ -301,6 +313,9 @@ func (s *Supervisor) Start(ctx context.Context, spec LaunchSpec) (Status, error)
 	}
 	s.active[spec.ProfileID] = r
 	s.emit(r.status)
+	if spec.Automation && spec.Family == Chromium {
+		go s.watchDebugPort(r)
+	}
 	go s.reap(r)
 	return r.status, nil
 }

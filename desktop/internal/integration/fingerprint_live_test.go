@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/zhu748/OpenBrowser/desktop/internal/kernelcfg"
+	"github.com/zhu748/OpenBrowser/desktop/internal/processes"
 	"github.com/zhu748/OpenBrowser/desktop/internal/proxybridge"
 )
 
@@ -472,5 +473,96 @@ func TestRealKernelAuthenticatedProxyBridge(t *testing.T) {
 	}
 	if up.hits.Load() == 0 || up.denied.Load() == 0 {
 		t.Fatalf("upstream saw hits=%d denied=%d", up.hits.Load(), up.denied.Load())
+	}
+}
+
+// TestRealKernelDevToolsTabs drives the real supervisor and Fingerprint
+// Chromium: the port published in DevToolsActivePort must be observed, the
+// loopback page must be listed, a new tab must open and close.
+func TestRealKernelDevToolsTabs(t *testing.T) {
+	chromium := os.Getenv("OPENBROWSER_TEST_FP_CHROMIUM")
+	if chromium == "" {
+		t.Skip("set OPENBROWSER_TEST_FP_CHROMIUM to run")
+	}
+	srv, _ := newIdentityServer(t)
+	dataRoot := t.TempDir()
+	sup, err := processes.New(filepath.Dir(chromium), dataRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		sctx, c := context.WithTimeout(context.Background(), 20*time.Second)
+		defer c()
+		_ = sup.Shutdown(sctx)
+	}()
+	dir := filepath.Join(dataRoot, "profile-a")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := chromiumIdentity(21, "linux", "en-US", "UTC")
+	plan, err := kernelcfg.Plan(&cfg, "158.0.8127.107", filepath.Dir(chromium), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := strings.Repeat("a", 32)
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	// The page to open is passed as a kernel plan argument so the browser
+	// navigates to it on startup.
+	plan.Args = append(plan.Args, srv.URL+"/")
+	if _, err := sup.Start(ctx, processes.LaunchSpec{ProfileID: id, Family: processes.Chromium, Executable: chromium, DataDir: dir, Automation: true, KernelArgs: plan.Args}); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		sctx, c := context.WithTimeout(context.Background(), 20*time.Second)
+		defer c()
+		_ = sup.Stop(sctx, id)
+	}()
+	// Wait for the published port.
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		st, ok := sup.Status(id)
+		if ok && st.DebugPort != 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			entries, _ := os.ReadDir(dir)
+			names := make([]string, 0, len(entries))
+			for _, e := range entries {
+				names = append(names, e.Name())
+			}
+			t.Fatalf("debug port not observed: %+v\n dir=%s entries=%v", st, dir, names)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	var tabs []processes.Tab
+	for time.Now().Before(deadline) {
+		tabs, err = sup.ListTabs(ctx, id)
+		if err == nil && len(tabs) >= 1 {
+			break
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+	if err != nil || len(tabs) < 1 {
+		t.Fatalf("no tabs listed: %v %v", err, tabs)
+	}
+	found := false
+	for _, tb := range tabs {
+		if strings.HasPrefix(tb.URL, srv.URL) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("loopback page not among tabs: %+v", tabs)
+	}
+	opened, err := sup.OpenTab(ctx, id, srv.URL+"/second")
+	if err != nil || opened.ID == "" {
+		t.Fatalf("open tab: %v %+v", err, opened)
+	}
+	if err := sup.CloseTab(ctx, id, opened.ID); err != nil {
+		t.Fatalf("close tab: %v", err)
+	}
+	if _, err := sup.OpenTab(ctx, id, "file:///etc/passwd"); err == nil {
+		t.Fatal("non-http URL accepted")
 	}
 }

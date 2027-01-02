@@ -177,3 +177,10 @@ th[aria-sort=ascending] .ob-rec-sort .down,th[aria-sort=descending] .ob-rec-sort
 .ob-rec-fp-spoof label{display:inline-flex;align-items:center;gap:6px;margin:0}
 .ob-rec-fp-actions{margin-top:14px}
 :host([data-theme="dark"]) .ob-rec-fp-summary,:host([data-theme="dark"]) .ob-rec-fp-spoof{background:var(--ob-surface-2,#1f2730);border-color:var(--ob-border,#3a4450)}
+.ob-rec-tabs-dialog{width:min(640px,100%);max-height:calc(100vh - 48px);overflow:auto}
+.ob-rec-tabs-list{list-style:none;margin:8px 0 12px;padding:0;display:grid;gap:6px}
+.ob-rec-tabs-list li{display:grid;grid-template-columns:1fr auto;gap:2px 10px;align-items:center;padding:6px 10px;border:1px solid var(--ob-border,#d9dee3);border-radius:8px;font-size:12.5px}
+.ob-rec-tab-title{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ob-rec-tab-url{grid-column:1;color:var(--ob-text-muted,#6b7280);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ob-rec-tabs-list li button{grid-column:2;grid-row:1 / span 2}
+.ob-rec-tabs-open{display:grid;gap:6px}

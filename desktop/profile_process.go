@@ -149,7 +149,10 @@ func (a *App) StartPreviewProfile(id string, revision uint64) (ProfileProcessVie
 	}
 	spec := processes.LaunchSpec{ProfileID: id, Family: processes.Family(p.Family), Executable: exe, DataDir: dir, OpenBlankPage: bool(p.OpenBlankPage),
 		KernelArgs: plan.Args, KernelEnv: plan.Env, KernelPrefs: plan.Prefs,
-		KernelPrefsReset: p.Family == profiledb.Firefox && p.Fingerprint == nil}
+		KernelPrefsReset: p.Family == profiledb.Firefox && p.Fingerprint == nil,
+		// Chromium exposes its local DevTools endpoint so tabs can be
+		// listed, opened and closed; no page content is injected.
+		Automation: p.Family == profiledb.Chromium}
 	state, err := manager.Start(ctx, spec)
 	if err != nil {
 		if closer != nil {

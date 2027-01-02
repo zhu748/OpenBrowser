@@ -30,6 +30,8 @@ export function CheckPreviewMetadataSQLite():Promise<main.PreviewMetadataSQLiteC
 
 export function CheckPreviewProxy(arg1:string,arg2:string):Promise<main.ProxyCheckResult>;
 
+export function ClosePreviewProfileTab(arg1:string,arg2:string):Promise<void>;
+
 export function CommitPreviewExtensionImport(arg1:string):Promise<main.ExtensionImportResult>;
 
 export function CreatePreviewAccount(arg1:string,arg2:string,arg3:string):Promise<main.AccountMutation>;
@@ -92,6 +94,8 @@ export function ListPreviewProcesses():Promise<Array<main.ProfileProcessView>>;
 
 export function ListPreviewProfileCatalog(arg1:Array<string>):Promise<main.ProfileCatalogView>;
 
+export function ListPreviewProfileTabs(arg1:string):Promise<Array<main.PreviewTab>>;
+
 export function ListPreviewProxies():Promise<Array<proxies.View>>;
 
 export function ListPreviewRecoveries():Promise<Array<main.ProfileRecoveryView>>;
@@ -99,6 +103,8 @@ export function ListPreviewRecoveries():Promise<Array<main.ProfileRecoveryView>>
 export function ListPreviewTemplates():Promise<Array<main.TemplateView>>;
 
 export function ListProfiles():Promise<Array<main.ProfileView>>;
+
+export function OpenPreviewProfileTab(arg1:string,arg2:string):Promise<main.PreviewTab>;
 
 export function RandomizePreviewProfileFingerprint(arg1:string,arg2:number):Promise<main.FingerprintMutation>;
 

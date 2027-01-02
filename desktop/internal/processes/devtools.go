@@ -1,0 +1,201 @@
+package processes
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// DevToolsActivePortFile is written by Chromium inside the profile directory
+// once the remote debugging endpoint is listening: first line is the port.
+const DevToolsActivePortFile = "DevToolsActivePort"
+
+// Tab is one page target observed through the kernel's DevTools endpoint.
+type Tab struct {
+	ID    string `json:"id"`
+	URL   string `json:"url"`
+	Title string `json:"title"`
+}
+
+var (
+	ErrNoDevTools     = errors.New("profile has no automation endpoint")
+	ErrDevToolsTarget = errors.New("invalid tab target")
+)
+
+// watchDebugPort polls the kernel-written DevToolsActivePort file for a
+// bounded time and publishes the loopback port on the run status. It never
+// opens the port itself and stops as soon as the run leaves Running.
+func (s *Supervisor) watchDebugPort(r *run) {
+	deadline := time.Now().Add(25 * time.Second)
+	path := r.dir + string([]byte{filepathSeparator}) + DevToolsActivePortFile
+	for time.Now().Before(deadline) {
+		s.mu.Lock()
+		running := s.active[r.status.ProfileID] == r && r.status.State == Running
+		s.mu.Unlock()
+		if !running {
+			return
+		}
+		if port, ok := readDevToolsPort(path); ok {
+			s.mu.Lock()
+			if s.active[r.status.ProfileID] == r && r.status.State == Running {
+				r.status.DebugPort = port
+				st := r.status
+				s.mu.Unlock()
+				s.emit(st)
+				return
+			}
+			s.mu.Unlock()
+			return
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+}
+
+const filepathSeparator = '/'
+
+var osReadFile = os.ReadFile
+var ioReadAll = io.ReadAll
+
+func ioLimit(r io.Reader, n int64) io.Reader { return io.LimitReader(r, n) }
+
+func readDevToolsPort(path string) (int, bool) {
+	body, err := readFileWithin(path)
+	if err != nil || len(body) > 512 {
+		return 0, false
+	}
+	first, _, _ := strings.Cut(string(body), "\n")
+	first = strings.TrimSpace(first)
+	port, err := strconv.Atoi(first)
+	if err != nil || port < 1 || port > 65535 {
+		return 0, false
+	}
+	return port, true
+}
+
+// DevToolsClient queries the loopback DevTools HTTP endpoint of one run.
+type DevToolsClient struct {
+	port int
+}
+
+func (s *Supervisor) devToolsClient(profileID string) (DevToolsClient, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.active[profileID]
+	if !ok || r.status.State != Running || r.status.DebugPort == 0 {
+		return DevToolsClient{}, ErrNoDevTools
+	}
+	return DevToolsClient{port: r.status.DebugPort}, nil
+}
+
+// Isolate the tiny file read for tests.
+var readFileWithin = func(path string) ([]byte, error) { return osReadFile(path) }
+
+func (c DevToolsClient) get(ctx context.Context, path string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://127.0.0.1:"+strconv.Itoa(c.port)+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Host = "127.0.0.1:" + strconv.Itoa(c.port)
+	res, err := devToolsHTTP.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("devtools endpoint status %d", res.StatusCode)
+	}
+	b, err := ioReadAll(ioLimit(res.Body, 1<<20))
+	if err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+// devToolsHTTP never uses a proxy and only ever talks to 127.0.0.1.
+var devToolsHTTP = &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{Proxy: nil}}
+
+// ListTabs returns the page targets of a running Chromium profile.
+func (s *Supervisor) ListTabs(ctx context.Context, profileID string) ([]Tab, error) {
+	c, err := s.devToolsClient(profileID)
+	if err != nil {
+		return nil, err
+	}
+	body, err := c.get(ctx, "/json/list")
+	if err != nil {
+		return nil, err
+	}
+	var rows []struct {
+		ID    string `json:"id"`
+		Type  string `json:"type"`
+		URL   string `json:"url"`
+		Title string `json:"title"`
+	}
+	if err := json.Unmarshal(body, &rows); err != nil {
+		return nil, err
+	}
+	tabs := []Tab{}
+	for _, r := range rows {
+		if r.Type == "page" {
+			tabs = append(tabs, Tab{ID: r.ID, URL: r.URL, Title: r.Title})
+		}
+	}
+	return tabs, nil
+}
+
+// OpenTab asks the kernel to open a URL in a new tab of a running profile.
+func (s *Supervisor) OpenTab(ctx context.Context, profileID, rawURL string) (Tab, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return Tab{}, ErrDevToolsTarget
+	}
+	c, err := s.devToolsClient(profileID)
+	if err != nil {
+		return Tab{}, err
+	}
+	body, err := c.put(ctx, "/json/new?"+u.String(), 1<<20)
+	if err != nil {
+		return Tab{}, err
+	}
+	var t Tab
+	if err := json.Unmarshal(body, &t); err != nil {
+		return Tab{}, err
+	}
+	return t, nil
+}
+
+// CloseTab asks the kernel to close one tab target.
+func (s *Supervisor) CloseTab(ctx context.Context, profileID, target string) error {
+	if target == "" || len(target) > 128 || strings.ContainsAny(target, "/?#\r\n ") {
+		return ErrDevToolsTarget
+	}
+	c, err := s.devToolsClient(profileID)
+	if err != nil {
+		return err
+	}
+	_, err = c.get(ctx, "/json/close/"+target)
+	return err
+}
+
+func (c DevToolsClient) put(ctx context.Context, path string, limit int64) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, "http://127.0.0.1:"+strconv.Itoa(c.port)+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	res, err := devToolsHTTP.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("devtools endpoint status %d", res.StatusCode)
+	}
+	return ioReadAll(ioLimit(res.Body, limit))
+}
