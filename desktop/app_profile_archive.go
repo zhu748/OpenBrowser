@@ -96,3 +96,50 @@ func archiveResult(p, next profiledb.Profile, archived bool, e error) (ProfileMu
 	}
 	return ProfileMutation{Profile: profileView(next), DurabilityUncertain: e != nil}, nil
 }
+
+// PurgeArchivedPreviewProfile permanently removes an archived profile and its
+// browser data directory. The profile must be archived, must not be running,
+// and the typed name must match the record exactly.
+func (a *App) PurgeArchivedPreviewProfile(id string, expected uint64, confirmedName string) (ProfileMutation, error) {
+	if a.profilesRunning(id) {
+		return ProfileMutation{}, previewBoundaryError(processes.ErrBusy, errPreviewProfileMetadataUnavailable, processes.ErrBusy)
+	}
+	s, err := a.profileStore()
+	if err != nil {
+		return ProfileMutation{}, previewBoundaryError(err, errPreviewProfileMetadataUnavailable)
+	}
+	a.profiles.operations.Lock()
+	defer a.profiles.operations.Unlock()
+	if err = a.ctx.Err(); err != nil {
+		return ProfileMutation{}, previewBoundaryError(err, errPreviewProfileMetadataUnavailable)
+	}
+	p, err := s.GetProfile(id)
+	if err != nil {
+		return ProfileMutation{}, previewBoundaryError(err, errPreviewProfileMetadataUnavailable)
+	}
+	ctx, cancel := context.WithTimeout(a.ctx, 2*time.Minute)
+	defer cancel()
+	err = s.PurgeArchivedProfile(ctx, id, expected, confirmedName)
+	if err != nil && !errors.Is(err, profiledb.ErrDurabilityUncertain) {
+		return ProfileMutation{Profile: profileView(p)}, previewBoundaryError(err, errPreviewProfileMetadataUnavailable,
+			profiledb.ErrPurgeNotArchived, profiledb.ErrPurgeConfirm, profiledb.ErrPurgeDirectoryRemains, profiledb.ErrStale, profiledb.ErrNotFound, profiledb.ErrInvalid)
+	}
+	return ProfileMutation{Profile: profileView(p), DurabilityUncertain: err != nil}, nil
+}
+
+// profilesRunning reports whether a browser process is currently observed
+// for the profile.
+func (a *App) profilesRunning(id string) bool {
+	a.processes.mu.Lock()
+	m := a.processes.manager
+	a.processes.mu.Unlock()
+	if m == nil {
+		return false
+	}
+	for _, st := range m.List() {
+		if st.ProfileID == id && st.State == processes.Running {
+			return true
+		}
+	}
+	return false
+}

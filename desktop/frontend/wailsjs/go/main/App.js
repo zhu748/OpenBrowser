@@ -206,6 +206,10 @@ export function OpenPreviewProfileTab(arg1, arg2) {
   return window['go']['main']['App']['OpenPreviewProfileTab'](arg1, arg2);
 }
 
+export function PurgeArchivedPreviewProfile(arg1, arg2, arg3) {
+  return window['go']['main']['App']['PurgeArchivedPreviewProfile'](arg1, arg2, arg3);
+}
+
 export function RandomizePreviewProfileFingerprint(arg1, arg2) {
   return window['go']['main']['App']['RandomizePreviewProfileFingerprint'](arg1, arg2);
 }

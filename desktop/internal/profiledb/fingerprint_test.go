@@ -3,6 +3,7 @@ package profiledb
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -152,5 +153,43 @@ func TestProfileProxyBinding(t *testing.T) {
 	cleared, err := s.SetProfileProxy(p.ID, bound.Revision, "")
 	if err != nil || cleared.ProxyID != "" {
 		t.Fatal("unbind failed", err)
+	}
+}
+
+func TestPurgeArchivedProfileRemovesRecordAndDirectory(t *testing.T) {
+	s := openFingerprintStore(t)
+	p, err := s.CreateProfile(simple())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := s.SetProfileRemark(p.ID, p.Revision, "keep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	// Not archived: refused.
+	if err := s.PurgeArchivedProfile(ctx, p.ID, r.Revision, p.Name); !errors.Is(err, ErrPurgeNotArchived) {
+		t.Fatal("unarchived purge accepted", err)
+	}
+	a, err := s.SetProfileArchived(ctx, p.ID, r.Revision, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PurgeArchivedProfile(ctx, p.ID, a.Revision, "wrong name"); !errors.Is(err, ErrPurgeConfirm) {
+		t.Fatal("wrong confirmation accepted", err)
+	}
+	if err := s.PurgeArchivedProfile(ctx, p.ID, a.Revision, p.Name); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.GetProfile(p.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatal("record still present", err)
+	}
+	if _, err := s.data.Stat(p.DataDirID); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("data directory still present", err)
+	}
+	// The ID is never reused.
+	again, err := s.CreateProfile(simple())
+	if err != nil || again.ID == p.ID || again.DataDirID == p.DataDirID {
+		t.Fatal("identifier reused", err)
 	}
 }

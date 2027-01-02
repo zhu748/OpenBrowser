@@ -184,3 +184,6 @@ th[aria-sort=ascending] .ob-rec-sort .down,th[aria-sort=descending] .ob-rec-sort
 .ob-rec-tab-url{grid-column:1;color:var(--ob-text-muted,#6b7280);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ob-rec-tabs-list li button{grid-column:2;grid-row:1 / span 2}
 .ob-rec-tabs-open{display:grid;gap:6px}
+.ob-archive-purge{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:6px;padding:6px 8px;border:1px solid var(--ob-border,#d9dee3);border-radius:8px;font-size:12px}
+.ob-archive-purge input{max-width:180px}
+.ob-archive-purge [role=alert]{color:var(--ob-danger,#b42318)}

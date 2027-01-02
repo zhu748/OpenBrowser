@@ -110,6 +110,8 @@ export function ListProfiles():Promise<Array<main.ProfileView>>;
 
 export function OpenPreviewProfileTab(arg1:string,arg2:string):Promise<main.PreviewTab>;
 
+export function PurgeArchivedPreviewProfile(arg1:string,arg2:number,arg3:string):Promise<main.ProfileMutation>;
+
 export function RandomizePreviewProfileFingerprint(arg1:string,arg2:number):Promise<main.FingerprintMutation>;
 
 export function RemovePreviewKernel(arg1:string,arg2:string):Promise<main.KernelRemovalReceipt>;
