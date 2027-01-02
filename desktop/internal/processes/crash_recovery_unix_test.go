@@ -128,6 +128,7 @@ func TestWatchdogCrashLeavesPersistentAdmissionGate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	another.hostBudget = nil // synthetic child
 	if _, err := another.Start(t.Context(), spec); !errors.Is(err, ErrRecoveryRequired) {
 		t.Fatalf("new manager should fail closed: %v", err)
 	}

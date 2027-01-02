@@ -16,6 +16,7 @@ func TestStartupDiagnosticsOptInAcrossWatchdog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	s.hostBudget = nil // synthetic child; the real budget is covered by TestHostThreadBudget
 	defer func() {
 		if err := s.Shutdown(t.Context()); err != nil {
 			t.Errorf("diagnostic manager cleanup: %v", err)
