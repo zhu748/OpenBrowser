@@ -11,7 +11,7 @@ export function LocalAPISettings({controller,locale}:{controller:LocalAPIControl
   const warning=controller.warning?t[controller.warning]:null;
   const routes=[
     ['/preview/v1/status',t.routeStatus],['/preview/v1/profiles',t.routeProfiles],
-    ['/preview/v1/groups',t.routeGroups],['/preview/v1/processes',t.routeProcesses]
+    ['/preview/v1/groups',t.routeGroups],['/preview/v1/processes',t.routeProcesses],['/preview/v1/profiles/{id}/…',t.routeActions]
   ];
   return <section className="ob-localapi" aria-labelledby="ob-localapi-title">
     <header className="ob-la-header"><h1 id="ob-localapi-title">{t.title}</h1>

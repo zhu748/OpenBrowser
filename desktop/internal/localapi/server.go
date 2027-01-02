@@ -26,7 +26,14 @@ type Server struct {
 // Start is the only operation that opens a socket. Its caller must obtain
 // explicit opt-in, deliver the token privately and never log it. Nothing is
 // persisted. To revoke all clients and rotate the token, close and start again.
+// Start serves the read-only metadata API.
 func Start(parent context.Context, source Source) (*Server, string, error) {
+	return StartWithController(parent, source, nil)
+}
+
+// StartWithController additionally exposes per-profile operations through
+// the controller; the same loopback, token and request rules apply.
+func StartWithController(parent context.Context, source Source, controller Controller) (*Server, string, error) {
 	if parent == nil || source == nil {
 		return nil, "", errors.New("missing local API context or source")
 	}
@@ -49,7 +56,7 @@ func Start(parent context.Context, source Source) (*Server, string, error) {
 	}
 	ctx, cancel := context.WithCancel(parent)
 	s := &Server{address: listener.Addr().String(), cancel: cancel, done: make(chan struct{})}
-	api := &apiHandler{source: source, authority: s.address, digest: sha256.Sum256([]byte(token)), active: make(chan struct{}, 8)}
+	api := &apiHandler{source: source, controller: controller, authority: s.address, digest: sha256.Sum256([]byte(token)), active: make(chan struct{}, 8)}
 	h := &http.Server{
 		Handler: api.handler(3 * time.Second), BaseContext: func(net.Listener) context.Context { return ctx },
 		ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 4 * time.Second,

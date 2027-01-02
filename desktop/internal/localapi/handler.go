@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"strconv"
@@ -20,10 +21,11 @@ const (
 )
 
 type apiHandler struct {
-	source    Source
-	authority string
-	digest    [sha256.Size]byte
-	active    chan struct{}
+	source     Source
+	controller Controller
+	authority  string
+	digest     [sha256.Size]byte
+	active     chan struct{}
 }
 
 func (a *apiHandler) handler(timeout time.Duration) http.Handler {
@@ -49,6 +51,21 @@ func (a *apiHandler) handler(timeout time.Duration) http.Handler {
 		}
 		if len(r.RequestURI) > 256 {
 			reject(w, http.StatusRequestURITooLong, "target_too_long")
+			return
+		}
+		if r.URL.RawPath != "" {
+			reject(w, http.StatusNotFound, "route_not_found")
+			return
+		}
+		// Per-profile operations accept a bounded JSON body; the metadata
+		// routes stay body-less.
+		if act, ok := matchAction(r.URL.Path); ok {
+			if r.ContentLength > maxActionBody {
+				w.Header().Set("Connection", "close")
+				reject(w, http.StatusRequestEntityTooLarge, "body_too_large")
+				return
+			}
+			a.serveAction(w, r, act)
 			return
 		}
 		if r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
@@ -96,7 +113,8 @@ func (a *apiHandler) serveData(w http.ResponseWriter, r *http.Request) {
 			reject(w, 400, "invalid_query")
 			return
 		}
-		_, _ = w.Write([]byte(`{"service":"openbrowser-preview","apiVersion":1,"readOnly":true}`))
+		readOnly := a.controller == nil
+		_, _ = fmt.Fprintf(w, `{"service":"openbrowser-preview","apiVersion":1,"readOnly":%t}`, readOnly)
 		return
 	}
 	offset, limit, ok := pagination(r.URL.RawQuery)

@@ -30,7 +30,21 @@ environment variable or persistent setting enables it.
 | `/preview/v1/groups` | Preview group ID and revision. |
 | `/preview/v1/processes` | Observed profile ID, running/stopping/exited/failed state, cleanup-unconfirmed flag. Archived profile IDs are omitted. No observation is **not** proof of a stopped process. |
 
-The last three routes accept only `offset` (default 0, maximum 2^30) and
+When the owner attaches a controller (`StartWithController`), the same token, loopback and request rules also gate these per-profile operations; without one every operation answers `403 read_only` and `status` reports `readOnly: true`:
+
+| Method and route | Body | Effect |
+| --- | --- | --- |
+| `POST /preview/v1/profiles/{id}/start` | none | Launch the profile through the normal launch path (stored identity, proxy, extensions). |
+| `POST /preview/v1/profiles/{id}/stop` | none | Stop the running profile. |
+| `GET /preview/v1/profiles/{id}/tabs` | none | Pages open in the running profile. |
+| `POST /preview/v1/profiles/{id}/tabs` | `{"url":"https://…"}` ≤ 1 MiB | Open an absolute http(s) URL in a new tab. |
+| `POST /preview/v1/profiles/{id}/tabs/close` | `{"target":"<id>"}` | Close one tab. |
+| `GET /preview/v1/profiles/{id}/cookies` | none | Export cookies of the running profile. |
+| `PUT /preview/v1/profiles/{id}/cookies` | `{"cookies":[…]}` ≤ 1 MiB | Import cookies; a malformed set changes nothing. |
+
+The profile id must be 32 lowercase hex characters. Only ids, http(s) URLs and cookie fields are accepted — never an executable path, a kernel flag or a page script. Failures answer a bare `operation_failed` (400; 409 without an automation endpoint, 429 when busy or short of host resources) with no kernel detail.
+
+The last three metadata routes accept only `offset` (default 0, maximum 2^30) and
 `limit` (default 50, range 1–100) as canonical unsigned decimal integers.
 Lists return `{"items":[],"nextOffset":null}`; a non-null offset indicates
 another page was observed. The built-in stores list by profile/group ID. Each

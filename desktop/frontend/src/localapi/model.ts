@@ -4,7 +4,7 @@ export type LocalAPIBinding = {
   EnablePreviewLocalAPI: () => Promise<unknown>;
   DisablePreviewLocalAPI: () => Promise<void>;
 };
-export type LocalAPIStatus = { enabled: false; readOnly: true } | { enabled: true; address: string; readOnly: true };
+export type LocalAPIStatus = { enabled: false; readOnly: true } | { enabled: true; address: string; readOnly: boolean };
 export function hasLocalAPIBinding(b:LocalAPIBinding|undefined):b is LocalAPIBinding {
   return typeof b?.GetPreviewLocalAPIStatus==='function' && typeof b.EnablePreviewLocalAPI==='function' && typeof b.DisablePreviewLocalAPI==='function';
 }
@@ -19,9 +19,9 @@ function loopbackAddress(value:unknown):value is string{
 }
 export function parseStatus(value:unknown):LocalAPIStatus{
   const data=record(value);
-  if(data.readOnly!==true)throw Error('invalid local API mode');
-  if(data.enabled===true && loopbackAddress(data.address))return {enabled:true,address:data.address,readOnly:true};
-  if(data.enabled===false&&(data.address===undefined||data.address===''))return {enabled:false,readOnly:true};
+  if(typeof data.readOnly!=='boolean')throw Error('invalid local API mode');
+  if(data.enabled===true && loopbackAddress(data.address))return {enabled:true,address:data.address,readOnly:data.readOnly};
+  if(data.enabled===false&&data.readOnly===true&&(data.address===undefined||data.address===''))return {enabled:false,readOnly:true};
   throw Error('invalid local API status');
 }
 export function parseEnabled(value:unknown):{status:Extract<LocalAPIStatus,{enabled:true}>;token:string}{

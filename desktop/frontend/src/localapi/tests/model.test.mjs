@@ -10,7 +10,8 @@ test('Only canonical loopback addresses and read-only mode pass validation',()=>
   for(const address of ['127.0.0.1:0','127.0.0.1:01','127.0.0.1:65536','127.0.0.1:5\n','0.0.0.0:80','localhost:80','[::1]:80','http://127.0.0.1:80','127.0.0.1:80/a','127.0.0.1:81?secret','',undefined,null,42]){
     assert.throws(()=>parseStatus({enabled:true,readOnly:true,address}));
   }
-  for(const data of [null,[],{}, {enabled:1,readOnly:true},{enabled:false,readOnly:false},{enabled:false,readOnly:true,address:'127.0.0.1:1'}])assert.throws(()=>parseStatus(data));
+  assert.deepEqual(parseStatus({enabled:true,readOnly:false,address:'127.0.0.1:1'}),{enabled:true,readOnly:false,address:'127.0.0.1:1'});
+  for(const data of [null,[],{}, {enabled:1,readOnly:true},{enabled:true,address:'127.0.0.1:1'},{enabled:false,readOnly:false},{enabled:false,readOnly:true,address:'127.0.0.1:1'}])assert.throws(()=>parseStatus(data));
 });
 test('Only successful activation returns a well-formed token',()=>{
   const status={enabled:true,readOnly:true,address:'127.0.0.1:1'},token='A'.repeat(43);
