@@ -913,6 +913,7 @@ export namespace main {
 	    openBlankPage: boolean;
 	    fingerprint?: kernelcfg.Config;
 	    proxyId?: string;
+	    extensionIds?: profiledb.ExtensionSet;
 	
 	    static createFrom(source: any = {}) {
 	        return new ProfileView(source);
@@ -934,6 +935,7 @@ export namespace main {
 	        this.openBlankPage = source["openBlankPage"];
 	        this.fingerprint = this.convertValues(source["fingerprint"], kernelcfg.Config);
 	        this.proxyId = source["proxyId"];
+	        this.extensionIds = this.convertValues(source["extensionIds"], profiledb.ExtensionSet);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -2061,6 +2063,8 @@ export namespace main {
 	    detail?: string;
 	    cleanupUnconfirmed?: boolean;
 	    historyStatus?: string;
+	    extensionsLoaded?: number;
+	    extensionFailures?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new ProfileProcessView(source);
@@ -2077,6 +2081,8 @@ export namespace main {
 	        this.detail = source["detail"];
 	        this.cleanupUnconfirmed = source["cleanupUnconfirmed"];
 	        this.historyStatus = source["historyStatus"];
+	        this.extensionsLoaded = source["extensionsLoaded"];
+	        this.extensionFailures = source["extensionFailures"];
 	    }
 	}
 	export class ProfileRecoveryView {
@@ -2323,6 +2329,18 @@ export namespace main {
 
 export namespace profiledb {
 	
+	export class ExtensionSet {
+	
+	
+	    static createFrom(source: any = {}) {
+	        return new ExtensionSet(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	
+	    }
+	}
 	export class Group {
 	    id: string;
 	    name: string;

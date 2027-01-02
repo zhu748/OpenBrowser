@@ -31,6 +31,9 @@ type ProfileView struct {
 	// Fingerprint is the stored identity; nil means kernel-native defaults.
 	Fingerprint *kernelcfg.Config `json:"fingerprint,omitempty"`
 	ProxyID     string            `json:"proxyId,omitempty"`
+	// ExtensionIDs lists assigned extension packages (Chromium only) as a
+	// JSON array; absent when none are assigned.
+	ExtensionIDs *profiledb.ExtensionSet `json:"extensionIds,omitempty"`
 }
 
 func (a *App) profileStore() (*profiledb.Store, error) {
@@ -54,7 +57,7 @@ func (a *App) profileStore() (*profiledb.Store, error) {
 	return p.store, err
 }
 func profileView(v profiledb.Profile) ProfileView {
-	return ProfileView{ID: v.ID, Name: v.Name, GroupID: v.GroupID, Family: string(v.Family), Version: v.Version, KernelDigest: v.KernelDigest, Revision: v.Revision, PreviewNumber: v.PreviewNumber, Favorite: v.Favorite, Remark: v.Remark, Archived: v.Archived, OpenBlankPage: bool(v.OpenBlankPage), Fingerprint: kernelcfg.CloneConfig(v.Fingerprint), ProxyID: v.ProxyID}
+	return ProfileView{ID: v.ID, Name: v.Name, GroupID: v.GroupID, Family: string(v.Family), Version: v.Version, KernelDigest: v.KernelDigest, Revision: v.Revision, PreviewNumber: v.PreviewNumber, Favorite: v.Favorite, Remark: v.Remark, Archived: v.Archived, OpenBlankPage: bool(v.OpenBlankPage), Fingerprint: kernelcfg.CloneConfig(v.Fingerprint), ProxyID: v.ProxyID, ExtensionIDs: v.ExtensionIDs.Clone()}
 }
 func (a *App) ListProfiles() ([]ProfileView, error) {
 	return a.listProfilesByArchive(false)
@@ -94,4 +97,11 @@ func (a *App) closeProfiles() {
 		_ = p.store.Close()
 		p.store = nil
 	}
+}
+
+func extensionIDsOf(v profiledb.Profile) []string {
+	if v.ExtensionIDs == nil {
+		return nil
+	}
+	return append([]string{}, v.ExtensionIDs.IDs...)
 }

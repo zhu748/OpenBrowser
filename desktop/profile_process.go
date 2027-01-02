@@ -7,6 +7,7 @@ import (
 	"github.com/zhu748/OpenBrowser/desktop/internal/kernelcfg"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -45,6 +46,11 @@ type ProfileProcessView struct {
 	Detail             string `json:"detail,omitempty"`
 	CleanupUnconfirmed bool   `json:"cleanupUnconfirmed,omitempty"`
 	HistoryStatus      string `json:"historyStatus,omitempty"`
+	// ExtensionsLoaded counts assigned packages the kernel reported enabled;
+	// ExtensionFailures names refused packages by store id prefix, one per
+	// line. The view stays comparable for the existing revision checks.
+	ExtensionsLoaded  int    `json:"extensionsLoaded,omitempty"`
+	ExtensionFailures string `json:"extensionFailures,omitempty"`
 }
 
 func processView(s processes.Status) ProfileProcessView {
@@ -52,7 +58,8 @@ func processView(s processes.Status) ProfileProcessView {
 	if !s.EndedAt.IsZero() {
 		ended = s.EndedAt.UTC().Format(time.RFC3339Nano)
 	}
-	return ProfileProcessView{ProfileID: s.ProfileID, State: string(s.State), PID: s.PID, ExitCode: s.ExitCode, StartedAt: s.StartedAt.UTC().Format(time.RFC3339Nano), EndedAt: ended, Detail: publicProcessDetail(s), CleanupUnconfirmed: s.CleanupUnconfirmed}
+	return ProfileProcessView{ProfileID: s.ProfileID, State: string(s.State), PID: s.PID, ExitCode: s.ExitCode, StartedAt: s.StartedAt.UTC().Format(time.RFC3339Nano), EndedAt: ended, Detail: publicProcessDetail(s), CleanupUnconfirmed: s.CleanupUnconfirmed,
+		ExtensionsLoaded: s.ExtensionsLoaded, ExtensionFailures: strings.Join(s.ExtensionFailures, "\n")}
 }
 func (a *App) processManager(s *profiledb.Store) (processService, error) {
 	p := a.processes
@@ -147,9 +154,17 @@ func (a *App) StartPreviewProfile(id string, revision uint64) (ProfileProcessVie
 		}
 		return ProfileProcessView{}, publicPreviewProcessError(fingerprintBoundaryError(err), errPreviewLaunchUnavailable)
 	}
+	extDirs, extRoot, err := a.launchExtensions(extensionIDsOf(p))
+	if err != nil {
+		if closer != nil {
+			a.releaseBridge(id, closer)
+		}
+		return ProfileProcessView{}, publicPreviewProcessError(err, errPreviewLaunchUnavailable)
+	}
 	spec := processes.LaunchSpec{ProfileID: id, Family: processes.Family(p.Family), Executable: exe, DataDir: dir, OpenBlankPage: bool(p.OpenBlankPage),
 		KernelArgs: plan.Args, KernelEnv: plan.Env, KernelPrefs: plan.Prefs,
 		KernelPrefsReset: p.Family == profiledb.Firefox && p.Fingerprint == nil,
+		Extensions:       extDirs, ExtensionRoot: extRoot,
 		// Both kernels expose a local automation endpoint (Chromium DevTools,
 		// Camoucat WebDriver BiDi) so tabs can be listed, opened and closed
 		// and cookies exported or imported; no page content is injected.

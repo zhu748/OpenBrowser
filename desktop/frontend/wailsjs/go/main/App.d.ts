@@ -134,6 +134,8 @@ export function SelectPreviewMigrationGroupStage(arg1:string,arg2:string):Promis
 
 export function SelectPreviewMigrationPlan(arg1:boolean):Promise<main.MigrationSelection>;
 
+export function SetPreviewProfileExtensions(arg1:string,arg2:number,arg3:Array<string>):Promise<main.ProxyBindingMutation>;
+
 export function SetPreviewProfileFavorite(arg1:string,arg2:number,arg3:boolean):Promise<main.ProfileMutation>;
 
 export function SetPreviewProfileFingerprint(arg1:string,arg2:number,arg3:kernelcfg.Config):Promise<main.FingerprintMutation>;

@@ -254,6 +254,10 @@ export function SelectPreviewMigrationPlan(arg1) {
   return window['go']['main']['App']['SelectPreviewMigrationPlan'](arg1);
 }
 
+export function SetPreviewProfileExtensions(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SetPreviewProfileExtensions'](arg1, arg2, arg3);
+}
+
 export function SetPreviewProfileFavorite(arg1, arg2, arg3) {
   return window['go']['main']['App']['SetPreviewProfileFavorite'](arg1, arg2, arg3);
 }

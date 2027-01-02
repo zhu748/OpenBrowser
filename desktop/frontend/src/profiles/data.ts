@@ -1,3 +1,4 @@
+import {decodeExtensionIDs} from './extensionAssign';
 import {parseFingerprint,type Fingerprint} from './fingerprint';
 import {readCatalog,tagQuery,type WorkspaceCatalog} from './workspaceCatalog';
 import {validRemarkText} from './remarkText';
@@ -32,6 +33,7 @@ export type ProfileBinding = {
   RandomizePreviewProfileFingerprint?(id:string,expectedRevision:number):Promise<unknown>;
   SetPreviewProfileFingerprint?(id:string,expectedRevision:number,cfg:unknown):Promise<unknown>;
   SetPreviewProfileProxy?(id:string,expectedRevision:number,proxyID:string):Promise<unknown>;
+  SetPreviewProfileExtensions?(id:string,expectedRevision:number,extensionIDs:string[]):Promise<unknown>;
   PurgeArchivedPreviewProfile?(id:string,expectedRevision:number,confirmedName:string):Promise<unknown>;
   ExportPreviewProfileCookies?(id:string):Promise<unknown>;
   ImportPreviewProfileCookies?(id:string,cookies:unknown):Promise<unknown>;
@@ -41,7 +43,7 @@ export type ProfileBinding = {
   ListPreviewProxies?():Promise<unknown>;
 };
 export type Group = {id:string; name:string; revision:number};
-export type Profile = {id:string; name:string; groupId:string; family:'chromium'|'firefox'; version:string; kernelDigest?:string; revision:number; favorite?:boolean; remark?:string; archived?:boolean; openBlankPage?:boolean; previewNumber?:number; fingerprint?:Fingerprint; proxyId?:string};
+export type Profile = {id:string; name:string; groupId:string; family:'chromium'|'firefox'; version:string; kernelDigest?:string; revision:number; favorite?:boolean; remark?:string; archived?:boolean; openBlankPage?:boolean; previewNumber?:number; fingerprint?:Fingerprint; proxyId?:string; extensionIds?:string[]};
 export type Snapshot = {profiles:Profile[]; groups:Group[]; consistency?:'atomic'|'legacy-split';catalog?:WorkspaceCatalog};
 export const maxRows = 10000;
 const idPattern = /^[0-9a-f]{32}$/;
@@ -60,8 +62,10 @@ export function parseProfile(x:unknown):Profile {
       ||typeof x.version!=='string'||!versionPattern.test(x.version)||!/[0-9]/.test(x.version)||x.version.includes('..')||(x.openBlankPage!==undefined&&typeof x.openBlankPage!=='boolean')||(x.archived!==undefined&&typeof x.archived!=='boolean')||(x.favorite!==undefined&&typeof x.favorite!=='boolean')||(x.remark!==undefined&&!validRemarkText(x.remark))||(x.kernelDigest!==undefined&&(typeof x.kernelDigest!=='string'||!(/^[0-9a-f]{64}$/).test(x.kernelDigest)))) throw new Error('Invalid profile list');
   const fingerprint=x.fingerprint===undefined?undefined:parseFingerprint(x.fingerprint);
   if (x.proxyId!==undefined&&(typeof x.proxyId!=='string'||(x.proxyId!==''&&!idPattern.test(x.proxyId)))) throw new Error('Invalid profile list');
+  const extensionIds=decodeExtensionIDs(x.extensionIds);
+  if (x.extensionIds!==undefined&&!extensionIds) throw new Error('Invalid profile list');
   // Deliberately project the DTO: never retain dataDirId, path or any other backend-only metadata.
-  return {id:x.id,name:x.name,revision:x.revision,...(fingerprint?{fingerprint}:{}),...(typeof x.proxyId==='string'&&x.proxyId!==''?{proxyId:x.proxyId}:{}),...(typeof x.previewNumber==='number'?{previewNumber:x.previewNumber}:{}),groupId:x.groupId,family:x.family,version:x.version,...(typeof x.kernelDigest==='string'?{kernelDigest:x.kernelDigest}:{}),...(typeof x.favorite==='boolean'?{favorite:x.favorite}:{}),...(typeof x.remark==='string'?{remark:x.remark}:{}),...(typeof x.archived==='boolean'?{archived:x.archived}:{}),...(typeof x.openBlankPage==='boolean'?{openBlankPage:x.openBlankPage}:{})};
+  return {id:x.id,name:x.name,revision:x.revision,...(fingerprint?{fingerprint}:{}),...(typeof x.proxyId==='string'&&x.proxyId!==''?{proxyId:x.proxyId}:{}),...(extensionIds&&extensionIds.length?{extensionIds}:{}),...(typeof x.previewNumber==='number'?{previewNumber:x.previewNumber}:{}),groupId:x.groupId,family:x.family,version:x.version,...(typeof x.kernelDigest==='string'?{kernelDigest:x.kernelDigest}:{}),...(typeof x.favorite==='boolean'?{favorite:x.favorite}:{}),...(typeof x.remark==='string'?{remark:x.remark}:{}),...(typeof x.archived==='boolean'?{archived:x.archived}:{}),...(typeof x.openBlankPage==='boolean'?{openBlankPage:x.openBlankPage}:{})};
 }
 export function rows<T extends {id:string}>(raw:unknown,parse:(x:unknown)=>T):T[] {
   if (raw===null) return [];

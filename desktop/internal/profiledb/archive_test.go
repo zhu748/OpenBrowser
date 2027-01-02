@@ -57,7 +57,7 @@ func TestArchiveAndRestorePreserveProfileAndDataAcrossReopen(t *testing.T) {
 	expected.Archived = true
 	expected.Revision++
 	got, e := s.SetProfileArchived(ctx, p.ID, p.Revision, true)
-	if e != nil || got != expected {
+	if e != nil || !sameProfile(got, expected) {
 		t.Fatal(got, e)
 	}
 	if s.state.RetiredDataDirs[p.DataDirID] || len(s.state.RetiredDataDirs) != 0 {

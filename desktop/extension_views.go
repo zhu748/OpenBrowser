@@ -21,6 +21,10 @@ type extensionState struct {
 	candidate *extensions.Candidate
 	token     string
 }
+
+// ErrExtensionNotFound marks an assigned package that is not committed.
+var ErrExtensionNotFound = errors.New("extension package not found")
+
 type ExtensionView struct {
 	ID         string              `json:"id"`
 	SHA256     string              `json:"sha256"`

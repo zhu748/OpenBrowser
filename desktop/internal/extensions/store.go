@@ -612,6 +612,16 @@ func (s *Store) CancelImport(c *Candidate) error {
 	return s.drop(c)
 }
 
+// ContentDir returns the absolute content directory (the one holding
+// manifest.json) of a committed package after re-reading and re-checking its
+// record. It is the directory a Chromium-family kernel loads unpacked.
+func (s *Store) ContentDir(id string) (string, error) {
+	if _, err := s.readCommitted(id); err != nil {
+		return "", err
+	}
+	return filepath.Join(s.path, "packages", id, "content"), nil
+}
+
 // List observes only committed local metadata and manifest declarations. No
 // code executes or is installed; the payload is fully rehashed on dedupe,
 // not scanned or assumed trustworthy merely from an inventory row.

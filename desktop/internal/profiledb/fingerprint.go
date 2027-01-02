@@ -2,6 +2,7 @@ package profiledb
 
 import (
 	"errors"
+	"sort"
 
 	"github.com/zhu748/OpenBrowser/desktop/internal/kernelcfg"
 )
@@ -90,4 +91,82 @@ func (s *Store) SetProfileProxy(id string, expected Revision, proxyID string) (P
 		return Profile{}, e
 	}
 	return p, nil
+}
+
+// SetProfileExtensions replaces the extension assignment of a Chromium
+// profile. The trusted backend verifies every package exists; this store
+// validates the shape, refuses other kernel families and applies the
+// revision check. An identical assignment is a no-op.
+func (s *Store) SetProfileExtensions(id string, expected Revision, extensionIDs []string) (Profile, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e := s.checkState(); e != nil {
+		return Profile{}, e
+	}
+	p, ok := s.state.Profiles[id]
+	if !ok {
+		return Profile{}, ErrNotFound
+	}
+	if p.Revision != expected {
+		return Profile{}, ErrStale
+	}
+	if p.Archived {
+		return Profile{}, ErrProfileArchived
+	}
+	ids := append([]string{}, extensionIDs...)
+	sort.Strings(ids)
+	if len(ids) == 0 {
+		ids = nil
+	}
+	var set *ExtensionSet
+	if ids != nil {
+		set = &ExtensionSet{IDs: ids}
+	}
+	if set != nil && p.Family != Chromium {
+		return Profile{}, ErrExtensionsUnsupported
+	}
+	if !validExtensionIDs(ids) {
+		return Profile{}, ErrInvalid
+	}
+	if extensionSetsEqual(p.ExtensionIDs, set) {
+		return p, nil
+	}
+	if e := checkRevision(p.Revision, expected); e != nil {
+		return Profile{}, e
+	}
+	p.ExtensionIDs = set
+	p.Revision++
+	next := s.state.copy()
+	next.Profiles[id] = p
+	if e := s.commit(next, nil); e != nil && !errors.Is(e, ErrDurabilityUncertain) {
+		return Profile{}, e
+	}
+	return p, nil
+}
+
+func sameStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// sameProfile compares two records field by field; Profile carries a slice
+// (ExtensionIDs) and is therefore not comparable with ==.
+func sameProfile(a, b Profile) bool {
+	return a.ID == b.ID && a.ProfileDraft == b.ProfileDraft && a.DataDirID == b.DataDirID && a.Revision == b.Revision && a.PreviewNumber == b.PreviewNumber &&
+		a.Favorite == b.Favorite && a.Remark == b.Remark && a.Archived == b.Archived && a.OpenBlankPage == b.OpenBlankPage &&
+		kernelcfg.SameIdentityPtr(a.Fingerprint, b.Fingerprint) && a.ProxyID == b.ProxyID && extensionSetsEqual(a.ExtensionIDs, b.ExtensionIDs)
+}
+
+func extensionSetsEqual(a, b *ExtensionSet) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return sameStrings(a.IDs, b.IDs)
 }

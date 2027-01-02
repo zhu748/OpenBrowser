@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -31,9 +32,11 @@ var (
 )
 
 // watchDebugPort polls the kernel-written DevToolsActivePort file for a
-// bounded time and publishes the loopback port on the run status. It never
-// opens the port itself and stops as soon as the run leaves Running.
-func (s *Supervisor) watchDebugPort(r *run) {
+// bounded time, publishes the loopback port on the run status and then, for
+// a profile with assigned extensions, reconciles them through the kernel's
+// DevTools commands. It never opens the port itself and stops as soon as
+// the run leaves Running.
+func (s *Supervisor) watchDebugPort(r *run, extensionRoot string, extensions []string) {
 	deadline := time.Now().Add(25 * time.Second)
 	path := r.dir + string([]byte{filepathSeparator}) + DevToolsActivePortFile
 	for time.Now().Before(deadline) {
@@ -43,13 +46,16 @@ func (s *Supervisor) watchDebugPort(r *run) {
 		if !running {
 			return
 		}
-		if port, ok := readDevToolsPort(path); ok {
+		if port, ok := readDevToolsPort(path); ok && loopbackListening(port) {
 			s.mu.Lock()
 			if s.active[r.status.ProfileID] == r && r.status.State == Running {
 				r.status.DebugPort = port
 				st := r.status
 				s.mu.Unlock()
 				s.emit(st)
+				if len(extensions) > 0 {
+					s.reconcileExtensions(r, extensionRoot, extensions)
+				}
 				return
 			}
 			s.mu.Unlock()
@@ -78,6 +84,17 @@ func readDevToolsPort(path string) (int, bool) {
 		return 0, false
 	}
 	return port, true
+}
+
+// loopbackListening reports whether something accepts connections on the
+// loopback port; a stale port file alone is not an endpoint.
+func loopbackListening(port int) bool {
+	c, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(port), 500*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	_ = c.Close()
+	return true
 }
 
 // DevToolsClient queries the loopback DevTools HTTP endpoint of one run.

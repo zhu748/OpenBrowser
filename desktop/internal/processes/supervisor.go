@@ -66,6 +66,12 @@ type LaunchSpec struct {
 	// Firefox-family automation endpoint before resolving the launch. The
 	// watchdog resolves the same spec, so the kernel receives one port.
 	DebugPort int `json:"debugPort,omitempty"`
+	// Extensions lists content directories of committed packages inside
+	// ExtensionRoot that a Chromium-family kernel loads through its public
+	// DevTools commands once its endpoint is up. The trusted backend
+	// verifies the packages; the renderer never supplies a path.
+	Extensions    []string `json:"extensions,omitempty"`
+	ExtensionRoot string   `json:"extensionRoot,omitempty"`
 }
 
 type launchRequest struct {
@@ -102,6 +108,11 @@ type Status struct {
 	// supervisor reserved. Zero until the endpoint was observed or when
 	// automation is off.
 	DebugPort int `json:"debugPort,omitempty"`
+	// ExtensionsLoaded counts assigned packages the kernel listed as
+	// enabled after reconciliation; ExtensionFailures names (by store id
+	// prefix) the packages it refused, never an absolute path.
+	ExtensionsLoaded  int      `json:"extensionsLoaded,omitempty"`
+	ExtensionFailures []string `json:"extensionFailures,omitempty"`
 	// StartupDiagnostics is opt-in backend/test evidence only; it is never
 	// serialized in renderer status or exposed as arbitrary browser output.
 	StartupDiagnostics DiagnosticReport `json:"-"`
@@ -275,6 +286,12 @@ func (s *Supervisor) resolve(spec LaunchSpec) (string, string, []string, error) 
 			return "", "", nil, fmt.Errorf("%w: invalid managed preference", ErrInvalidLaunch)
 		}
 	}
+	if len(spec.Extensions) > 0 && (spec.Family != Chromium || !spec.Automation) {
+		return "", "", nil, fmt.Errorf("%w: extensions need the Chromium automation endpoint", ErrInvalidLaunch)
+	}
+	if err := validateExtensionDirs(spec.ExtensionRoot, spec.Extensions); err != nil {
+		return "", "", nil, fmt.Errorf("%w: %v", ErrInvalidLaunch, err)
+	}
 	return exe, dir, args, nil
 }
 
@@ -340,6 +357,11 @@ func (s *Supervisor) Start(ctx context.Context, spec LaunchSpec) (Status, error)
 	if err := checkRecovery(dir); err != nil {
 		return Status{}, errors.Join(err, lock.Close())
 	}
+	// A port file left by an earlier run must never be mistaken for the
+	// endpoint of this launch; the kernel writes a new one when it listens.
+	if err := os.Remove(filepath.Join(dir, DevToolsActivePortFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return Status{}, errors.Join(err, lock.Close())
+	}
 	if err := ctx.Err(); err != nil {
 		_ = lock.Close()
 		return Status{}, err
@@ -352,7 +374,7 @@ func (s *Supervisor) Start(ctx context.Context, spec LaunchSpec) (Status, error)
 	defer func() { stopCancel(); cancelSpawn() }()
 	proc, err := spawn(spawnCtx, launchRequest{KernelRoot: s.kernelRoot, DataRoot: s.dataRoot, CaptureStartupDiagnostics: s.captureStartupDiagnostics, Spec: LaunchSpec{ProfileID: spec.ProfileID, Family: spec.Family, Executable: exe, DataDir: dir, OpenBlankPage: spec.OpenBlankPage,
 		KernelArgs: spec.KernelArgs, KernelEnv: spec.KernelEnv, KernelPrefs: spec.KernelPrefs, KernelPrefsReset: spec.KernelPrefsReset,
-		Automation: spec.Automation, DebugPort: spec.DebugPort}}, args, lock)
+		Automation: spec.Automation, DebugPort: spec.DebugPort, Extensions: spec.Extensions, ExtensionRoot: spec.ExtensionRoot}}, args, lock)
 	if err != nil {
 		return Status{}, errors.Join(fmt.Errorf("launch browser: %w", err), lock.Close())
 	}
@@ -368,7 +390,7 @@ func (s *Supervisor) Start(ctx context.Context, spec LaunchSpec) (Status, error)
 	if spec.Automation {
 		switch spec.Family {
 		case Chromium:
-			go s.watchDebugPort(r)
+			go s.watchDebugPort(r, spec.ExtensionRoot, spec.Extensions)
 		case Firefox:
 			go s.watchBiDiPort(r, spec.DebugPort)
 		}

@@ -4,6 +4,7 @@
 package profiledb
 
 import (
+	"encoding/json"
 	"errors"
 	"github.com/zhu748/OpenBrowser/desktop/internal/kernelcfg"
 	"regexp"
@@ -97,6 +98,66 @@ type Profile struct {
 	// means a direct connection. The profile store only validates the shape;
 	// the trusted backend verifies the referenced record exists.
 	ProxyID string `json:"proxyId,omitempty"`
+	// ExtensionIDs lists committed packages of the extension store the
+	// profile launches with. Only the Chromium family loads extensions
+	// through its kernel's public DevTools command; the store refuses the
+	// assignment for other families instead of recording a no-op. The
+	// wrapper keeps Profile comparable with == for the existing revision
+	// checks; it serializes as a plain JSON array.
+	ExtensionIDs *ExtensionSet `json:"extensionIds,omitempty"`
+}
+
+// ExtensionSet is a digest-shaped, unique, sorted list of package ids.
+type ExtensionSet struct {
+	IDs []string `json:"-"`
+}
+
+// MarshalJSON writes the set as a JSON array (null when absent).
+func (e *ExtensionSet) MarshalJSON() ([]byte, error) {
+	if e == nil {
+		return []byte("null"), nil
+	}
+	return json.Marshal(e.IDs)
+}
+
+// UnmarshalJSON reads a JSON array; it never accepts a non-array shape.
+func (e *ExtensionSet) UnmarshalJSON(raw []byte) error {
+	var ids []string
+	if err := json.Unmarshal(raw, &ids); err != nil {
+		return err
+	}
+	if !validExtensionIDs(ids) {
+		return ErrInvalid
+	}
+	e.IDs = ids
+	return nil
+}
+
+// Clone returns a deep copy; nil stays nil.
+func (e *ExtensionSet) Clone() *ExtensionSet {
+	if e == nil {
+		return nil
+	}
+	return &ExtensionSet{IDs: append([]string{}, e.IDs...)}
+}
+
+var extensionIDPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// ErrExtensionsUnsupported rejects an extension assignment for a kernel
+// family whose public interface cannot load unpacked extensions.
+var ErrExtensionsUnsupported = errors.New("extensions cannot be loaded for this kernel family")
+
+// validExtensionIDs reports whether ids are unique, sorted digest-shaped
+// package identifiers.
+func validExtensionIDs(ids []string) bool {
+	seen := map[string]bool{}
+	for i, id := range ids {
+		if !extensionIDPattern.MatchString(id) || seen[id] || (i > 0 && ids[i-1] >= id) {
+			return false
+		}
+		seen[id] = true
+	}
+	return true
 }
 
 // validFingerprint guards the persisted form: a stored configuration must
@@ -139,6 +200,7 @@ func (s snapshot) copy() snapshot {
 	}
 	for id, p := range s.Profiles {
 		p.Fingerprint = kernelcfg.CloneConfig(p.Fingerprint)
+		p.ExtensionIDs = p.ExtensionIDs.Clone()
 		n.Profiles[id] = p
 	}
 	for id, v := range s.RetiredDataDirs {
@@ -203,7 +265,7 @@ func (s snapshot) validate() bool {
 	}
 	for id, p := range s.Profiles {
 		if id != p.ID || !idPattern.MatchString(id) || !validDraft(p.ProfileDraft) || !validRevision(p.Revision) || !validRemark(p.Remark) ||
-			!idPattern.MatchString(p.DataDirID) || dirs[p.DataDirID] || !validFingerprint(p.Fingerprint, p.Family) || (p.ProxyID != "" && !idPattern.MatchString(p.ProxyID)) {
+			!idPattern.MatchString(p.DataDirID) || dirs[p.DataDirID] || !validFingerprint(p.Fingerprint, p.Family) || (p.ProxyID != "" && !idPattern.MatchString(p.ProxyID)) || (p.ExtensionIDs != nil && (p.Family != Chromium || p.ExtensionIDs.IDs == nil || !validExtensionIDs(p.ExtensionIDs.IDs))) {
 			return false
 		}
 		if p.GroupID != "" {

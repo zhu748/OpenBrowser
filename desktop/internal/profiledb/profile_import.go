@@ -279,7 +279,7 @@ func (s *Store) ApplyReviewedProfileImportContext(ctx context.Context, v Reviewe
 	}
 	proof, ok := s.state.ProfileImports[v.SourceKey]
 	actual, exists := s.state.Profiles[p.ID]
-	if !ok || !exists || proof != profileImportProofFor(v, p) || actual != p || p.Revision != 1 || p.Archived || p.Favorite || p.Remark != "" || bool(p.OpenBlankPage) {
+	if !ok || !exists || proof != profileImportProofFor(v, p) || !sameProfile(actual, p) || p.Revision != 1 || p.Archived || p.Favorite || p.Remark != "" || bool(p.OpenBlankPage) {
 		s.invalid = true
 		return ProfileImportResult{}, ErrPublicationUnconfirmed
 	}

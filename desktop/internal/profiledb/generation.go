@@ -226,7 +226,7 @@ func (s *Store) CommitGeneration(c *GenerationCandidate, validate func(dir strin
 	if p.Archived {
 		return Profile{}, ErrProfileArchived
 	}
-	if p != c.source {
+	if !sameProfile(p, c.source) {
 		return Profile{}, ErrCandidateInvalid
 	}
 	if !validPin(c.target) {
@@ -326,7 +326,7 @@ func (s *Store) CheckGenerationDirectory(c *GenerationCandidate, held *os.Root) 
 	if p.Archived {
 		return ErrProfileArchived
 	}
-	if p != c.source || !s.candidateDirectoriesMatch(c) {
+	if !sameProfile(p, c.source) || !s.candidateDirectoriesMatch(c) {
 		return ErrCandidateInvalid
 	}
 	actual, e := held.Stat(".")
