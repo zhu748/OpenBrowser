@@ -91,6 +91,17 @@ func TestActionRoutes(t *testing.T) {
 	if w := invoke(h, put); w.Code != http.StatusNoContent {
 		t.Fatalf("import cookies: %d %s", w.Code, w.Body)
 	}
+	emptyPut := request(http.MethodPut, prefix+"profiles/"+id+"/cookies")
+	emptyPut.ContentLength = 0
+	if w := invoke(h, emptyPut); w.Code != http.StatusBadRequest {
+		t.Fatalf("empty cookie body accepted: %d %s", w.Code, w.Body)
+	}
+	emptyArr := request(http.MethodPut, prefix+"profiles/"+id+"/cookies")
+	emptyArr.Body = io.NopCloser(strings.NewReader(`{"cookies":[]}`))
+	emptyArr.ContentLength = 14
+	if w := invoke(h, emptyArr); w.Code != http.StatusBadRequest {
+		t.Fatalf("empty cookies array accepted: %d %s", w.Code, w.Body)
+	}
 	if w := invoke(h, request(http.MethodDelete, prefix+"profiles/"+id+"/start")); w.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("method rule: %d", w.Code)
 	}

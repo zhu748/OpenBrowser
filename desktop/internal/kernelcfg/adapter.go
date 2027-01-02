@@ -2,6 +2,7 @@ package kernelcfg
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -65,6 +66,34 @@ func Plan(cfg *Config, kernelVersion, kernelDir string, proxy *Proxy) (LaunchPla
 		}
 		return LaunchPlan{}, nil
 	}
+	return PlanForFamily(cfg.Family, cfg, kernelVersion, kernelDir, proxy)
+}
+
+// PlanForFamily derives the runtime plan for family even when cfg is nil,
+// allowing proxy-only launches when a profile uses kernel defaults.
+func PlanForFamily(family Family, cfg *Config, kernelVersion, kernelDir string, proxy *Proxy) (LaunchPlan, error) {
+	if cfg == nil {
+		if proxy == nil {
+			return LaunchPlan{}, nil
+		}
+		switch family {
+		case Chromium:
+			if proxy.Username != "" || proxy.Password != "" {
+				return LaunchPlan{}, fmt.Errorf("%w: Fingerprint Chromium proxies do not authenticate", ErrUnsupported)
+			}
+			return LaunchPlan{Args: []string{"--proxy-server=" + proxy.URL(), "--proxy-bypass-list=<-loopback>"}}, nil
+		case Firefox:
+			prefs, err := firefoxProxyPrefs(proxy)
+			if err != nil {
+				return LaunchPlan{}, err
+			}
+			return LaunchPlan{Prefs: prefs}, nil
+		}
+		return LaunchPlan{}, fmt.Errorf("%w: %q", ErrUnknownFamily, string(family))
+	}
+	if cfg.Family != family {
+		return LaunchPlan{}, invalid(ReasonFamily, "does not match profile family")
+	}
 	if err := Validate(*cfg); err != nil {
 		return LaunchPlan{}, err
 	}
@@ -75,6 +104,29 @@ func Plan(cfg *Config, kernelVersion, kernelDir string, proxy *Proxy) (LaunchPla
 		return planFirefox(*cfg, kernelVersion, kernelDir, proxy)
 	}
 	return LaunchPlan{}, fmt.Errorf("%w: %q", ErrUnknownFamily, string(cfg.Family))
+}
+
+func firefoxProxyPrefs(proxy *Proxy) ([]Pref, error) {
+	if proxy == nil {
+		return nil, nil
+	}
+	if proxy.Scheme != "http" && proxy.Scheme != "https" && proxy.Scheme != "socks5" {
+		return nil, fmt.Errorf("%w: proxy scheme %q", ErrUnsupported, proxy.Scheme)
+	}
+	if proxy.Username != "" || proxy.Password != "" {
+		return nil, fmt.Errorf("%w: Camoucat proxy authentication is not wired through prefs", ErrUnsupported)
+	}
+	// Loopback is proxied too, matching Fingerprint Chromium's <-loopback>
+	// bypass list and the legacy application.
+	prefs := []Pref{IntPref("network.proxy.type", 1), BoolPref("network.proxy.allow_hijacking_localhost", true)}
+	if proxy.Scheme == "socks5" {
+		prefs = append(prefs, StrPref("network.proxy.socks", proxy.Host), IntPref("network.proxy.socks_port", proxy.Port),
+			IntPref("network.proxy.socks_version", 5), BoolPref("network.proxy.socks_remote_dns", true))
+	} else {
+		prefs = append(prefs, StrPref("network.proxy.http", proxy.Host), IntPref("network.proxy.http_port", proxy.Port),
+			StrPref("network.proxy.ssl", proxy.Host), IntPref("network.proxy.ssl_port", proxy.Port))
+	}
+	return prefs, nil
 }
 
 func planChromium(cfg Config, proxy *Proxy) (LaunchPlan, error) {
@@ -167,29 +219,20 @@ func planFirefox(cfg Config, kernelVersion, kernelDir string, proxy *Proxy) (Lau
 	}
 	if runtime.GOOS == "linux" && kernelDir != "" {
 		// The bundled fontconfig of the claimed platform, as the launcher does.
-		env = append(env, "FONTCONFIG_PATH="+filepath.Join(kernelDir, "fontconfig", cfg.Platform))
+		fcDir := filepath.Join(kernelDir, "fontconfig", cfg.Platform)
+		if info, err := os.Stat(fcDir); err == nil && info.IsDir() {
+			env = append(env, "FONTCONFIG_PATH="+fcDir)
+		}
 	}
 	prefs := []Pref{
 		StrPref("intl.accept_languages", AcceptLanguages(cfg.Language)),
 	}
 	if proxy != nil {
-		if proxy.Scheme != "http" && proxy.Scheme != "https" && proxy.Scheme != "socks5" {
-			return LaunchPlan{}, fmt.Errorf("%w: proxy scheme %q", ErrUnsupported, proxy.Scheme)
+		proxyPrefs, err := firefoxProxyPrefs(proxy)
+		if err != nil {
+			return LaunchPlan{}, err
 		}
-		if proxy.Username != "" || proxy.Password != "" {
-			return LaunchPlan{}, fmt.Errorf("%w: Camoucat proxy authentication is not wired through prefs", ErrUnsupported)
-		}
-		// Loopback is proxied too, matching Fingerprint Chromium's
-		// <-loopback> bypass list and the legacy application. Firefox refuses
-		// to route localhost through a proxy unless this is set explicitly.
-		prefs = append(prefs, IntPref("network.proxy.type", 1), BoolPref("network.proxy.allow_hijacking_localhost", true))
-		if proxy.Scheme == "socks5" {
-			prefs = append(prefs, StrPref("network.proxy.socks", proxy.Host), IntPref("network.proxy.socks_port", proxy.Port),
-				IntPref("network.proxy.socks_version", 5), BoolPref("network.proxy.socks_remote_dns", true))
-		} else {
-			prefs = append(prefs, StrPref("network.proxy.http", proxy.Host), IntPref("network.proxy.http_port", proxy.Port),
-				StrPref("network.proxy.ssl", proxy.Host), IntPref("network.proxy.ssl_port", proxy.Port))
-		}
+		prefs = append(prefs, proxyPrefs...)
 	}
 	return LaunchPlan{Env: env, Prefs: prefs}, nil
 }

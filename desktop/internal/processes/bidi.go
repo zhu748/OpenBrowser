@@ -218,21 +218,41 @@ func (h *biDiHandle) call(ctx context.Context, method string, params any, out an
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	rawParams, err := json.Marshal(params)
+	if err != nil {
+		return err
+	}
 	h.mu.Lock()
+	if h.ws == nil || h.err != nil {
+		err := h.err
+		h.mu.Unlock()
+		if err == nil {
+			return ErrBiDiProtocol
+		}
+		return errors.Join(ErrBiDiProtocol, err)
+	}
 	ws, dead := h.ws, h.dead
 	h.next++
 	id := h.next
 	ch := make(chan biDiReply, 1)
 	h.pending[id] = ch
 	h.mu.Unlock()
-	payload, err := json.Marshal(map[string]any{"id": id, "method": method, "params": params})
+	defer func() {
+		h.mu.Lock()
+		delete(h.pending, id)
+		h.mu.Unlock()
+	}()
+	payload, err := json.Marshal(struct {
+		ID     int             `json:"id"`
+		Method string          `json:"method"`
+		Params json.RawMessage `json:"params"`
+	}{ID: id, Method: method, Params: rawParams})
 	if err != nil {
 		return err
 	}
 	_ = ws.SetWriteDeadline(time.Now().Add(10 * time.Second))
 	if err := ws.WriteMessage(websocket.TextMessage, payload); err != nil {
 		h.mu.Lock()
-		delete(h.pending, id)
 		h.fail(err)
 		h.mu.Unlock()
 		return err
@@ -262,6 +282,9 @@ func (h *biDiHandle) close() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.ws != nil {
+		if h.err == nil {
+			h.err = ErrBiDiSessionLost
+		}
 		_ = h.ws.Close()
 	}
 }
@@ -288,6 +311,9 @@ func (s *Supervisor) biDiHandleFor(profileID string) (*biDiHandle, error) {
 func (s *Supervisor) watchBiDiPort(r *run, port int) {
 	deadline := time.Now().Add(25 * time.Second)
 	for time.Now().Before(deadline) {
+		if s.admission.Err() != nil {
+			return
+		}
 		s.mu.Lock()
 		running := s.active[r.status.ProfileID] == r && r.status.State == Running
 		s.mu.Unlock()
@@ -438,7 +464,11 @@ func fromBiDiCookie(k biDiCookie) Cookie {
 // and records the cookie for the domain as a whole.
 func toBiDiCookie(k Cookie) map[string]any {
 	domain := strings.TrimPrefix(k.Domain, ".")
-	out := map[string]any{"name": k.Name, "value": biDiBytesValue{Type: "string", Value: k.Value}, "domain": domain, "path": k.Path}
+	path := k.Path
+	if path == "" {
+		path = "/"
+	}
+	out := map[string]any{"name": k.Name, "value": biDiBytesValue{Type: "string", Value: k.Value}, "domain": domain, "path": path}
 	if k.Expires > 0 {
 		out["expiry"] = int64(k.Expires)
 	}

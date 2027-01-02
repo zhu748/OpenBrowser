@@ -9,9 +9,10 @@ export function LocalAPISettings({controller,locale}:{controller:LocalAPIControl
   const state=enabled?t.enabled:off?t.disabled:phase==='ready'?t.unknown:t[phase];
   const canRefresh=phase==='ready'||phase==='unknown';
   const warning=controller.warning?t[controller.warning]:null;
-  const routes=[
-    ['/preview/v1/status',t.routeStatus],['/preview/v1/profiles',t.routeProfiles],
-    ['/preview/v1/groups',t.routeGroups],['/preview/v1/processes',t.routeProcesses],['/preview/v1/profiles/{id}/…',t.routeActions]
+  const routes:[string,string][]=[
+    ['GET /preview/v1/status',t.routeStatus],['GET /preview/v1/profiles',t.routeProfiles],
+    ['GET /preview/v1/groups',t.routeGroups],['GET /preview/v1/processes',t.routeProcesses],
+    ['POST/GET/PUT /preview/v1/profiles/{id}/…',t.routeActions]
   ];
   return <section className="ob-localapi" aria-labelledby="ob-localapi-title">
     <header className="ob-la-header"><h1 id="ob-localapi-title">{t.title}</h1>
@@ -42,7 +43,7 @@ export function LocalAPISettings({controller,locale}:{controller:LocalAPIControl
     </div>
     <div className="ob-la-card">
       <h2>{t.routesTitle}</h2>
-      <dl className="ob-la-routes">{routes.map(([path,description])=><div key={path}><dt><code>GET {path}</code></dt><dd>{description}</dd></div>)}</dl>
+      <dl className="ob-la-routes">{routes.map(([label,description])=><div key={label}><dt><code>{label}</code></dt><dd>{description}</dd></div>)}</dl>
       <p className="ob-la-description ob-la-pagination">{t.pagination}</p>
     </div>
     <div className="ob-la-card">

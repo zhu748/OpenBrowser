@@ -83,41 +83,51 @@ func (a *App) launchProxy(profileID, proxyID string) (*kernelcfg.Proxy, func(), 
 		return nil, nil, ErrProxyNotFound
 	}
 	scheme := string(ep.Protocol)
-	if scheme == "https" {
-		scheme = "http"
-	}
-	if scheme != "http" && scheme != "socks5" {
+	if scheme != "http" && scheme != "https" && scheme != "socks5" {
 		return nil, nil, errUnsupportedProxyScheme
 	}
-	if ep.Username == "" && ep.Password == "" {
+	if ep.Username == "" && ep.Password == "" && scheme != "https" {
 		return &kernelcfg.Proxy{Scheme: scheme, Host: ep.Host, Port: ep.Port}, nil, nil
 	}
 	bridge, err := proxybridge.Start(proxybridge.Upstream{Scheme: scheme, Host: ep.Host, Port: ep.Port, Username: ep.Username, Password: ep.Password})
 	if err != nil {
 		return nil, nil, err
 	}
+	entry := &bridgeEntry{close: func() { _ = bridge.Close() }}
 	a.processes.mu.Lock()
-	if a.processes.bridges == nil {
-		a.processes.bridges = map[string]func(){}
+	if err := a.ctx.Err(); err != nil {
+		a.processes.mu.Unlock()
+		entry.close()
+		return nil, nil, err
 	}
-	closer := func() { _ = bridge.Close() }
-	// Each profile owns its bridge; the registry exists so shutdown can
-	// close whatever is still open.
-	a.processes.bridges[profileID] = closer
+	if a.processes.bridges == nil {
+		a.processes.bridges = map[string]*bridgeEntry{}
+	}
+	a.processes.bridges[profileID] = entry
 	a.processes.mu.Unlock()
-	return &kernelcfg.Proxy{Scheme: "http", Host: "127.0.0.1", Port: portOf(bridge.Addr())}, closer, nil
+	return &kernelcfg.Proxy{Scheme: "http", Host: "127.0.0.1", Port: portOf(bridge.Addr())}, func() {
+		a.releaseBridgeEntry(profileID, entry)
+	}, nil
 }
 
-// releaseBridge closes the bridge serving one profile; every profile owns
-// exactly one bridge, so no reference counting is needed.
+// releaseBridge removes the bridge entry only if it still belongs to this run
+// and closes it.
 func (a *App) releaseBridge(profileID string, closer func()) {
-	if closer == nil {
+	if closer != nil {
+		closer()
+	}
+}
+
+func (a *App) releaseBridgeEntry(profileID string, entry *bridgeEntry) {
+	if entry == nil {
 		return
 	}
 	a.processes.mu.Lock()
-	delete(a.processes.bridges, profileID)
+	if a.processes.bridges[profileID] == entry {
+		delete(a.processes.bridges, profileID)
+	}
 	a.processes.mu.Unlock()
-	closer()
+	entry.close()
 }
 
 func portOf(addr string) int {
@@ -224,13 +234,19 @@ func (a *App) CheckPreviewProxy(id, target string) (ProxyCheckResult, error) {
 		return ProxyCheckResult{}, errUnsupportedProxyScheme
 	}
 	scheme := string(ep.Protocol)
-	if scheme == "https" {
-		scheme = "http"
+	targetPort := u.Port()
+	if targetPort == "" {
+		if u.Scheme == "https" {
+			targetPort = "443"
+		} else {
+			targetPort = "80"
+		}
 	}
+	targetHostPort := net.JoinHostPort(u.Hostname(), targetPort)
 	ctx, cancel := context.WithTimeout(a.ctx, 25*time.Second)
 	defer cancel()
 	start := time.Now()
-	conn, err := proxybridge.Tunnel(ctx, proxybridge.Upstream{Scheme: scheme, Host: ep.Host, Port: ep.Port, Username: ep.Username, Password: ep.Password}, u.Host)
+	conn, err := proxybridge.Tunnel(ctx, proxybridge.Upstream{Scheme: scheme, Host: ep.Host, Port: ep.Port, Username: ep.Username, Password: ep.Password}, targetHostPort)
 	if err != nil {
 		return ProxyCheckResult{Error: "upstream unreachable"}, nil
 	}

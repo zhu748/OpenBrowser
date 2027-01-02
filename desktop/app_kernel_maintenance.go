@@ -47,6 +47,8 @@ func (a *App) RemovePreviewKernel(kernel, digest string) (KernelRemovalReceipt, 
 	if err != nil {
 		return KernelRemovalReceipt{}, previewBoundaryError(err, errPreviewProfileMetadataUnavailable)
 	}
+	a.profiles.operations.Lock()
+	defer a.profiles.operations.Unlock()
 	// Count references by digest over both active and archived records so a
 	// generation can never be deleted out from under a profile.
 	all, err := s.ListProfiles()
@@ -185,10 +187,14 @@ func (a *App) CheckKernelUpdates() ([]KernelUpdate, error) {
 					u.LatestStable = v.Tag
 				}
 			}
+			newestInstalled := ""
 			for _, tag := range u.Installed {
-				if u.LatestStable != "" && kernels.CompareTags(u.LatestStable, tag) > 0 {
-					u.UpdateAvailable = true
+				if newestInstalled == "" || kernels.CompareTags(tag, newestInstalled) > 0 {
+					newestInstalled = tag
 				}
+			}
+			if u.LatestStable != "" && newestInstalled != "" && kernels.CompareTags(u.LatestStable, newestInstalled) > 0 {
+				u.UpdateAvailable = true
 			}
 		}
 		out = append(out, u)

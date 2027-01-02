@@ -7,6 +7,7 @@ package proxybridge
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -21,7 +22,7 @@ import (
 
 // Upstream is the proxy the bridge forwards to.
 type Upstream struct {
-	Scheme   string // http or socks5
+	Scheme   string // http, https or socks5
 	Host     string
 	Port     int
 	Username string
@@ -42,6 +43,39 @@ const (
 	maxConns      = 256
 )
 
+func validateUpstream(up Upstream) (Upstream, error) {
+	if (up.Scheme != "http" && up.Scheme != "https" && up.Scheme != "socks5") || up.Port < 1 || up.Port > 65535 {
+		return Upstream{}, ErrInvalid
+	}
+	host := strings.TrimSpace(up.Host)
+	if host == "" || strings.ContainsAny(host, "/\r\n @") || strings.ContainsAny(up.Username+up.Password, "\r\n") {
+		return Upstream{}, ErrInvalid
+	}
+	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		host = host[1 : len(host)-1]
+	}
+	if strings.Contains(host, ":") && net.ParseIP(host) == nil {
+		return Upstream{}, ErrInvalid
+	}
+	up.Host = host
+	return up, nil
+}
+
+func targetWithDefaultPort(hostPort, scheme string) string {
+	if _, _, err := net.SplitHostPort(hostPort); err == nil {
+		return hostPort
+	}
+	port := "80"
+	if scheme == "https" {
+		port = "443"
+	}
+	host := hostPort
+	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		host = host[1 : len(host)-1]
+	}
+	return net.JoinHostPort(host, port)
+}
+
 // Bridge is a running loopback proxy. It is safe for concurrent use.
 type Bridge struct {
 	listener net.Listener
@@ -57,11 +91,9 @@ type Bridge struct {
 // Start binds 127.0.0.1:0 and begins serving. Call Close when the browser
 // process it serves has exited.
 func Start(up Upstream) (*Bridge, error) {
-	if (up.Scheme != "http" && up.Scheme != "socks5") || strings.TrimSpace(up.Host) == "" || up.Port < 1 || up.Port > 65535 {
-		return nil, ErrInvalid
-	}
-	if strings.ContainsAny(up.Host, "/\r\n @:") || strings.ContainsAny(up.Username+up.Password, "\r\n") {
-		return nil, ErrInvalid
+	up, err := validateUpstream(up)
+	if err != nil {
+		return nil, err
 	}
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -136,7 +168,7 @@ func (b *Bridge) serve() {
 func (b *Bridge) handle(c net.Conn) {
 	defer c.Close()
 	_ = c.SetDeadline(time.Now().Add(handshakeWait))
-	br := bufio.NewReaderSize(io.LimitReader(c, maxHeaderLine*4), 8*1024)
+	br := bufio.NewReaderSize(c, 8*1024)
 	req, err := http.ReadRequest(br)
 	if err != nil {
 		return
@@ -146,7 +178,7 @@ func (b *Bridge) handle(c net.Conn) {
 		b.relay(c, req)
 		return
 	}
-	b.plain(c, br, req)
+	b.plain(c, req)
 }
 
 // relay tunnels a CONNECT request through the upstream.
@@ -157,10 +189,12 @@ func (b *Bridge) relay(c net.Conn, req *http.Request) {
 		return
 	}
 	defer up.Close()
-	if !b.connect(up, req.Host) {
+	_ = up.SetDeadline(time.Now().Add(handshakeWait))
+	if !b.connect(up, targetWithDefaultPort(req.Host, "https")) {
 		b.fail(c, http.StatusBadGateway)
 		return
 	}
+	_ = up.SetDeadline(time.Time{})
 	if _, err := io.WriteString(c, "HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
 		return
 	}
@@ -168,7 +202,7 @@ func (b *Bridge) relay(c net.Conn, req *http.Request) {
 }
 
 // plain forwards an ordinary proxied HTTP request (absolute-form target).
-func (b *Bridge) plain(c net.Conn, br *bufio.Reader, req *http.Request) {
+func (b *Bridge) plain(c net.Conn, req *http.Request) {
 	if req.URL.Host == "" {
 		b.fail(c, http.StatusBadRequest)
 		return
@@ -179,15 +213,14 @@ func (b *Bridge) plain(c net.Conn, br *bufio.Reader, req *http.Request) {
 		return
 	}
 	defer up.Close()
-	if !b.connect(up, req.URL.Host) {
+	_ = up.SetDeadline(time.Now().Add(handshakeWait))
+	if !b.connect(up, targetWithDefaultPort(req.URL.Host, req.URL.Scheme)) {
 		b.fail(c, http.StatusBadGateway)
 		return
 	}
 	// Strip hop-by-hop and client proxy headers; the bridge authenticates.
 	out := req.Clone(req.Context())
 	out.RequestURI = ""
-	_ = req.Body.Close()
-	out.Body = nil
 	for _, h := range []string{"Proxy-Authorization", "Proxy-Connection", "Connection", "Keep-Alive"} {
 		out.Header.Del(h)
 	}
@@ -196,6 +229,7 @@ func (b *Bridge) plain(c net.Conn, br *bufio.Reader, req *http.Request) {
 		b.fail(c, http.StatusBadGateway)
 		return
 	}
+	_ = req.Body.Close()
 	_ = up.SetDeadline(time.Time{})
 	b.pipe(c, up)
 }
@@ -225,7 +259,7 @@ func (b *Bridge) fail(c net.Conn, code int) {
 // connect asks the upstream to reach host:port and reports success.
 func (b *Bridge) connect(up net.Conn, hostPort string) bool {
 	switch b.upstream.Scheme {
-	case "http":
+	case "http", "https":
 		var auth string
 		if b.upstream.Username != "" || b.upstream.Password != "" {
 			auth = "Proxy-Authorization: Basic " + basicAuth(b.upstream.Username, b.upstream.Password) + "\r\n"
@@ -249,8 +283,21 @@ func (b *Bridge) connect(up net.Conn, hostPort string) bool {
 
 // dial opens a connection to the upstream proxy itself.
 func (b *Bridge) dial(ctx context.Context) (net.Conn, error) {
+	addr := net.JoinHostPort(b.upstream.Host, strconv.Itoa(b.upstream.Port))
 	d := net.Dialer{Timeout: dialTimeout}
-	return d.DialContext(ctx, "tcp", net.JoinHostPort(b.upstream.Host, strconv.Itoa(b.upstream.Port)))
+	conn, err := d.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	if b.upstream.Scheme == "https" {
+		tc := tls.Client(conn, &tls.Config{ServerName: b.upstream.Host, MinVersion: tls.VersionTLS12})
+		if err := tc.HandshakeContext(ctx); err != nil {
+			_ = conn.Close()
+			return nil, err
+		}
+		return tc, nil
+	}
+	return conn, nil
 }
 
 func socks5(c net.Conn, up Upstream, hostPort string) bool {
@@ -340,19 +387,30 @@ func socks5(c net.Conn, up Upstream, hostPort string) bool {
 // Tunnel dials target through the upstream and returns the connected stream.
 // It is the connectivity primitive used by the proxy check.
 func Tunnel(ctx context.Context, up Upstream, target string) (net.Conn, error) {
-	if (up.Scheme != "http" && up.Scheme != "socks5") || strings.TrimSpace(up.Host) == "" || up.Port < 1 {
-		return nil, ErrInvalid
+	up, err := validateUpstream(up)
+	if err != nil {
+		return nil, err
 	}
-	d := net.Dialer{Timeout: dialTimeout}
-	c, err := d.DialContext(ctx, "tcp", net.JoinHostPort(up.Host, strconv.Itoa(up.Port)))
+	b := &Bridge{upstream: up}
+	c, err := b.dial(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrUpstream, err)
 	}
-	b := &Bridge{upstream: up}
-	if !b.connect(c, target) {
+	stop := context.AfterFunc(ctx, func() { _ = c.Close() })
+	defer stop()
+	if dl, ok := ctx.Deadline(); ok {
+		_ = c.SetDeadline(dl)
+	} else {
+		_ = c.SetDeadline(time.Now().Add(handshakeWait))
+	}
+	if !b.connect(c, targetWithDefaultPort(target, "https")) {
 		_ = c.Close()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		return nil, ErrUpstream
 	}
+	_ = c.SetDeadline(time.Time{})
 	return c, nil
 }
 

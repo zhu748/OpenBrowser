@@ -30,8 +30,11 @@ func TestPreviewLocalAPIExplicitEnableAndPrivateToken(t *testing.T) {
 		}
 		t.Fatal(e)
 	}
-	if !enabled.Status.Enabled || !strings.HasPrefix(enabled.Status.Address, "127.0.0.1:") || enabled.Token == "" {
-		t.Fatal("missing loopback result")
+	if !enabled.Status.Enabled || enabled.Status.ReadOnly || !strings.HasPrefix(enabled.Status.Address, "127.0.0.1:") || enabled.Token == "" {
+		t.Fatalf("missing loopback result or wrong readOnly flag: %+v", enabled.Status)
+	}
+	if status := a.GetPreviewLocalAPIStatus(); !status.Enabled || status.ReadOnly || status.Address != enabled.Status.Address {
+		t.Fatalf("status mismatch after enable: %+v", status)
 	}
 	if _, e = a.EnablePreviewLocalAPI(); e == nil {
 		t.Fatal("enable silently rotated token")

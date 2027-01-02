@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -33,7 +36,7 @@ var (
 )
 
 // call performs one browser-level DevTools command over the browser
-// websocket. Only the loopback endpoint is ever dialed.
+// websocket. Only the loopback endpoint of this client is ever dialed.
 func (c DevToolsClient) call(ctx context.Context, method string, params any, out any) error {
 	version, err := c.get(ctx, "/json/version")
 	if err != nil {
@@ -42,7 +45,11 @@ func (c DevToolsClient) call(ctx context.Context, method string, params any, out
 	var v struct {
 		WS string `json:"webSocketDebuggerUrl"`
 	}
-	if err := json.Unmarshal(version, &v); err != nil || !strings.HasPrefix(v.WS, "ws://127.0.0.1:") {
+	if err := json.Unmarshal(version, &v); err != nil {
+		return ErrDevToolsProtocol
+	}
+	u, err := url.Parse(v.WS)
+	if err != nil || u.Scheme != "ws" || u.Host != "127.0.0.1:"+strconv.Itoa(c.port) {
 		return ErrDevToolsProtocol
 	}
 	dialer := websocket.Dialer{Proxy: nil, HandshakeTimeout: 5 * time.Second}
@@ -51,11 +58,20 @@ func (c DevToolsClient) call(ctx context.Context, method string, params any, out
 		return err
 	}
 	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+	if dl, ok := ctx.Deadline(); ok {
+		_ = conn.SetWriteDeadline(dl)
+		_ = conn.SetReadDeadline(dl)
+	}
 	payload, err := json.Marshal(map[string]any{"id": 1, "method": method, "params": params})
 	if err != nil {
 		return err
 	}
 	if err := conn.WriteMessage(websocket.TextMessage, payload); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return err
 	}
 	conn.SetReadLimit(maxCookieMessage)
@@ -68,6 +84,9 @@ func (c DevToolsClient) call(ctx context.Context, method string, params any, out
 			Result json.RawMessage `json:"result"`
 		}
 		if err := conn.ReadJSON(&reply); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			return err
 		}
 		if reply.ID != 1 {
@@ -110,25 +129,46 @@ func (s *Supervisor) ExportCookies(ctx context.Context, profileID string) ([]Coo
 
 const maxImportCookies = 5000
 
+func normalizeCookies(in []Cookie) ([]Cookie, error) {
+	if len(in) == 0 || len(in) > maxImportCookies {
+		return nil, ErrDevToolsTarget
+	}
+	out := make([]Cookie, len(in))
+	for i, k := range in {
+		if k.Name == "" || k.Domain == "" || strings.ContainsAny(k.Name+k.Domain+k.Path, "\r\n") || len(k.Value) > 1<<20 {
+			return nil, ErrDevToolsTarget
+		}
+		if math.IsNaN(k.Expires) || math.IsInf(k.Expires, 0) || k.Expires < 0 {
+			return nil, ErrDevToolsTarget
+		}
+		if k.Path == "" {
+			k.Path = "/"
+		}
+		switch strings.ToLower(k.SameSite) {
+		case "", "strict", "lax", "none", "no_restriction":
+		default:
+			return nil, ErrDevToolsTarget
+		}
+		out[i] = k
+	}
+	return out, nil
+}
+
 // ImportCookies writes cookies into the running profile's default context.
 // Malformed entries are rejected as a whole; nothing is partially applied.
 func (s *Supervisor) ImportCookies(ctx context.Context, profileID string, cookies []Cookie) error {
-	if len(cookies) == 0 || len(cookies) > maxImportCookies {
-		return ErrDevToolsTarget
-	}
-	for _, k := range cookies {
-		if k.Name == "" || k.Domain == "" || strings.ContainsAny(k.Name+k.Domain+k.Path, "\r\n") || len(k.Value) > 1<<20 {
-			return ErrDevToolsTarget
-		}
+	normalized, err := normalizeCookies(cookies)
+	if err != nil {
+		return err
 	}
 	if s.isBiDi(profileID) {
 		return s.withBiDi(ctx, profileID, func(ctx context.Context, c *biDiHandle) error {
-			return biDiImportCookies(ctx, c, cookies)
+			return biDiImportCookies(ctx, c, normalized)
 		})
 	}
 	c, err := s.devToolsClient(profileID)
 	if err != nil {
 		return err
 	}
-	return c.call(ctx, "Storage.setCookies", map[string]any{"cookies": cookies}, nil)
+	return c.call(ctx, "Storage.setCookies", map[string]any{"cookies": normalized}, nil)
 }

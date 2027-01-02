@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -52,7 +53,7 @@ func (a *App) CreatePreviewProfilesBatch(req BatchCreateRequest) (BatchCreateRes
 	if err != nil {
 		return BatchCreateResult{}, err
 	}
-	prefix := req.Prefix
+	prefix := strings.TrimSpace(req.Prefix)
 	if err := a.ctx.Err(); err != nil {
 		return BatchCreateResult{}, err
 	}
@@ -109,8 +110,7 @@ func (a *App) CreatePreviewProfilesBatch(req BatchCreateRequest) (BatchCreateRes
 			return BatchCreateResult{}, previewBoundaryError(err, errPreviewProfileMetadataUnavailable)
 		}
 	}
-	ids := append([]string{}, req.ExtensionIDs...)
-	sort.Strings(ids)
+	ids := dedupeSorted(req.ExtensionIDs)
 	if len(ids) > 0 {
 		if profiledb.Family(req.Family) != profiledb.Chromium {
 			return BatchCreateResult{}, profiledb.ErrExtensionsUnsupported
@@ -154,13 +154,16 @@ func (a *App) CreatePreviewProfilesBatch(req BatchCreateRequest) (BatchCreateRes
 		identity, err := newIdentity(kernelcfg.Family(req.Family))
 		if err != nil {
 			firstErr = err
+			result.NotCreated = len(names) - len(result.Created)
 			break
 		}
 		p, err := s.CreateProfileWithFingerprint(profiledb.ProfileDraft{Name: name, GroupID: req.GroupID, Family: profiledb.Family(req.Family), Version: req.Version, KernelDigest: req.Digest}, identity)
 		if err != nil {
 			if errors.Is(err, profiledb.ErrDurabilityUncertain) {
 				result.DurabilityUncertain = true
-				result.Created = append(result.Created, profileView(p))
+				if p.ID != "" {
+					result.Created = append(result.Created, profileView(p))
+				}
 			}
 			firstErr = err
 			result.NotCreated = len(names) - len(result.Created)
@@ -197,4 +200,19 @@ func (a *App) CreatePreviewProfilesBatch(req BatchCreateRequest) (BatchCreateRes
 		return result, profileMetadataBoundaryError(firstErr)
 	}
 	return result, nil
+}
+
+func dedupeSorted(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	cp := append([]string{}, in...)
+	sort.Strings(cp)
+	out := cp[:0]
+	for _, s := range cp {
+		if len(out) == 0 || out[len(out)-1] != s {
+			out = append(out, s)
+		}
+	}
+	return out
 }

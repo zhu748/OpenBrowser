@@ -92,6 +92,13 @@ func CompareTags(a, b string) int {
 		}
 	}
 	if sa != sb {
+		ra, rb := prereleaseRank(sa), prereleaseRank(sb)
+		if ra != rb {
+			if ra > rb {
+				return 1
+			}
+			return -1
+		}
 		if na, nb := trailing(sa), trailing(sb); na != nb {
 			if na > nb {
 				return 1
@@ -100,6 +107,22 @@ func CompareTags(a, b string) int {
 		}
 	}
 	return 0
+}
+
+func prereleaseRank(suffix string) int {
+	s := strings.ToLower(suffix)
+	switch {
+	case s == "":
+		return 4 // stable release outranks every prerelease
+	case strings.HasPrefix(s, "rc"):
+		return 3
+	case strings.HasPrefix(s, "beta"):
+		return 2
+	case strings.HasPrefix(s, "alpha"):
+		return 1
+	default:
+		return 0
+	}
 }
 
 func splitTag(tag string) ([]int, string) {

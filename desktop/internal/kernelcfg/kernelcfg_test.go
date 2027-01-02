@@ -202,6 +202,14 @@ func TestNilPlanAndMergeGuards(t *testing.T) {
 	if _, err := Plan(nil, "", "", &Proxy{Scheme: "http", Host: "x", Port: 1}); err == nil {
 		t.Fatal("proxy without identity must fail")
 	}
+	cp, err := PlanForFamily(Chromium, nil, "", "", &Proxy{Scheme: "http", Host: "127.0.0.1", Port: 8080})
+	if err != nil || len(cp.Args) != 2 || cp.Args[0] != "--proxy-server=http://127.0.0.1:8080" {
+		t.Fatalf("chromium proxy-only plan: %+v %v", cp, err)
+	}
+	fp, err := PlanForFamily(Firefox, nil, "", "", &Proxy{Scheme: "socks5", Host: "127.0.0.1", Port: 1080})
+	if err != nil || len(fp.Prefs) < 4 {
+		t.Fatalf("firefox proxy-only plan: %+v %v", fp, err)
+	}
 	if _, err := MergeArgs([]string{"--user-data-dir=/d"}, []string{"--user-data-dir=/evil"}); err == nil {
 		t.Fatal("reserved override accepted")
 	}

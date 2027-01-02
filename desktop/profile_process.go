@@ -29,10 +29,13 @@ type processService interface {
 	Shutdown(context.Context) error
 	List() []processes.Status
 }
+type bridgeEntry struct {
+	close func()
+}
 type processState struct {
 	// bridges holds loopback proxy bridges by profile ID; each closes when
 	// its profile exits or the application shuts down.
-	bridges map[string]func()
+	bridges map[string]*bridgeEntry
 	mu      sync.Mutex
 	manager processService
 }
@@ -147,7 +150,7 @@ func (a *App) StartPreviewProfile(id string, revision uint64) (ProfileProcessVie
 	if err != nil {
 		return ProfileProcessView{}, publicPreviewProcessError(err, errPreviewLaunchUnavailable)
 	}
-	plan, err := kernelcfg.Plan(p.Fingerprint, p.Version, filepath.Dir(exe), proxy)
+	plan, err := kernelcfg.PlanForFamily(kernelcfg.Family(p.Family), p.Fingerprint, p.Version, filepath.Dir(exe), proxy)
 	if err != nil {
 		if closer != nil {
 			a.releaseBridge(id, closer)
@@ -231,8 +234,8 @@ func (a *App) closeProcesses() {
 	bridges := a.processes.bridges
 	a.processes.bridges = nil
 	a.processes.mu.Unlock()
-	for _, close := range bridges {
-		close()
+	for _, b := range bridges {
+		b.close()
 	}
 }
 

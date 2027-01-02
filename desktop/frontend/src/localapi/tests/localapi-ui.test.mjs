@@ -136,6 +136,17 @@ test('Chinese, English and Russian panels use the same explicit action and list 
   assert.match(u.root.textContent,/По умолчанию выключен/);
   u.render(b,true,'en');await until(()=>u.button('Enable API'));
   for(const route of ['status','profiles','groups','processes'])assert.match(u.root.textContent,new RegExp('/preview/v1/'+route));
+  assert.match(u.root.textContent,/POST\/GET\/PUT \/preview\/v1\/profiles\/\{id\}\//);
   assert.match(u.root.textContent,/tabs\/close/);
   assert.match(u.root.textContent,/MCP/);u.absent();
+});
+
+test('Active status with readOnly=false parses and displays cleanly',async t=>{
+  const active={enabled:true,address:'127.0.0.1:49153',readOnly:false};
+  const b={GetPreviewLocalAPIStatus:async()=>active,EnablePreviewLocalAPI:async()=>({status:active,token}),DisablePreviewLocalAPI:async()=>{}};
+  const u=setup(t,b,true,'en');await until(()=>u.phase()==='ready');
+  assert.match(u.root.textContent,/127\.0\.0\.1:49153/);
+  assert(u.button('Enable API').disabled);
+  assert(!u.button('Turn off API').disabled);
+  u.absent();
 });

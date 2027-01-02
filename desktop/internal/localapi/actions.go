@@ -158,7 +158,7 @@ func (a *apiHandler) serveAction(w http.ResponseWriter, r *http.Request, act act
 			var body struct {
 				Cookies []processes.Cookie `json:"cookies"`
 			}
-			if !readBody(r, &body) {
+			if r.ContentLength == 0 || !readBody(r, &body) || len(body.Cookies) == 0 {
 				rejectAction(w, http.StatusBadRequest, "invalid_body")
 				return
 			}

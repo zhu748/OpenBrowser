@@ -22,9 +22,10 @@ test('form round trip only includes fields the kernel supports',()=>{
   assert.equal(sameForm(start,edited),false);
   const cfg=configFromForm(edited,undefined,view);
   assert.equal(cfg.platform,'macos');assert.equal(cfg.timezone,'Asia/Tokyo');assert.equal(cfg.brand,'Edge');assert.equal(cfg.hardwareConcurrency,8);assert.deepEqual(cfg.disableSpoofing,['gpu']);assert.equal(cfg.screen,undefined);
-  const ff=firefoxView(),ffForm={...formFromConfig(undefined,ff),platform:'windows',brand:'Edge',webrtc:'proxy_only',disableSpoofing:['gpu']};
+  const ff=firefoxView(),ffForm={...formFromConfig(undefined,ff),platform:'windows',brand:'Edge',webrtc:'proxy_only',disableSpoofing:['gpu'],screenKey:'1440x900@2'};
   const ffCfg=configFromForm(ffForm,undefined,ff);
   assert.equal(ffCfg.brand,undefined);assert.equal(ffCfg.webrtc,undefined);assert.equal(ffCfg.disableSpoofing,undefined);
+  assert.deepEqual(ffCfg.screen,{width:1440,height:900,availWidth:1440,availHeight:875,devicePixelRatio:2});
 });
 
 test('error classification uses the backend token, never localized text',()=>{

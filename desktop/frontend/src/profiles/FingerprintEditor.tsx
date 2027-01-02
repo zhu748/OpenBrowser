@@ -1,13 +1,16 @@
 import {useEffect,useRef,useState,type FormEvent} from 'react';
 import type {Profile,ProfileBinding} from './data';
-import {classifyFingerprintError,configFromForm,formFromConfig,parseCapabilitiesView,parseFingerprintMutation,sameForm,supportsFingerprintEditor,type CapabilitiesView,type FingerprintForm} from './fingerprint';
+import {SCREEN_PRESETS,classifyFingerprintError,configFromForm,formFromConfig,parseCapabilitiesView,parseFingerprintMutation,sameForm,screenKeyOf,supportsFingerprintEditor,type CapabilitiesView,type FingerprintForm} from './fingerprint';
 import type {FingerprintLabels} from './fingerprintLabels';
 
 // Identity editor for one profile. Every value shown comes from the stored
 // record; "Random" and "Save" are the only actions that change it. Fields the
 // kernel does not support natively are not rendered at all.
-export function FingerprintEditor({binding,row,t,safe,busy,onClose,onReconcile}:{binding:ProfileBinding;row:Profile;t:FingerprintLabels;safe:boolean;busy:boolean;onClose:()=>void;onReconcile:()=>Promise<void>}){
+export function FingerprintEditor({binding,row,t,safe,busy,onClose,onReconcile,onRowUpdated}:{binding:ProfileBinding;row:Profile;t:FingerprintLabels;safe:boolean;busy:boolean;onClose:()=>void;onReconcile:()=>Promise<void>;onRowUpdated?:(next:Partial<Profile>)=>void}){
   const [view,setView]=useState<CapabilitiesView|null>(null),[loadFailed,setLoadFailed]=useState(false),[proxies,setProxies]=useState<{id:string;name:string}[]>([]),[proxyId,setProxyId]=useState(row.proxyId??'');
+  const [revision,setRevision]=useState(row.revision);
+  useEffect(()=>{setRevision(row.revision);},[row.revision]);
+  useEffect(()=>{setProxyId(row.proxyId??'');},[row.proxyId]);
   const initial=row.fingerprint;
   const [form,setForm]=useState<FingerprintForm|null>(null),[sending,setSending]=useState(false),[failure,setFailure]=useState<ReturnType<typeof classifyFingerprintError>|null>(null);
   const dialog=useRef<HTMLDivElement>(null),firstField=useRef<HTMLSelectElement>(null);
@@ -35,7 +38,7 @@ export function FingerprintEditor({binding,row,t,safe,busy,onClose,onReconcile}:
     e.preventDefault();if(!editable||!changed||!form)return;
     setSending(true);setFailure(null);
     try{
-      await binding.SetPreviewProfileFingerprint!(row.id,row.revision,configFromForm(form,initial,view));
+      await binding.SetPreviewProfileFingerprint!(row.id,revision,configFromForm(form,initial,view));
       await onReconcile();onClose();return;
     }catch(err){setFailure(classifyFingerprintError(err));}
     finally{setSending(false);}
@@ -44,7 +47,7 @@ export function FingerprintEditor({binding,row,t,safe,busy,onClose,onReconcile}:
     if(!editable)return;
     setSending(true);setFailure(null);
     try{
-      const result=parseFingerprintMutation(await binding.RandomizePreviewProfileFingerprint!(row.id,row.revision));
+      const result=parseFingerprintMutation(await binding.RandomizePreviewProfileFingerprint!(row.id,revision));
       setForm(formFromConfig(result.fingerprint??undefined,view));
       await onReconcile();onClose();return;
     }catch(err){setFailure(classifyFingerprintError(err));}
@@ -53,12 +56,28 @@ export function FingerprintEditor({binding,row,t,safe,busy,onClose,onReconcile}:
   const reset=async()=>{
     if(!editable||!initial)return;
     setSending(true);setFailure(null);
-    try{await binding.SetPreviewProfileFingerprint!(row.id,row.revision,null);await onReconcile();onClose();return;}
+    try{await binding.SetPreviewProfileFingerprint!(row.id,revision,null);await onReconcile();onClose();return;}
     catch(err){setFailure(classifyFingerprintError(err));}
     finally{setSending(false);}
   };
-  const changeProxy=async(next:string)=>{if(!editable)return;setSending(true);setFailure(null);try{await binding.SetPreviewProfileProxy!(row.id,row.revision,next);setProxyId(next);await onReconcile();}catch(err){setFailure(classifyFingerprintError(err));}finally{setSending(false);}};
+  const changeProxy=async(next:string)=>{
+    if(!editable)return;
+    setSending(true);setFailure(null);
+    try{
+      const res=await binding.SetPreviewProfileProxy!(row.id,revision,next);
+      const updated=res&&typeof res==='object'?(res as {profile?:{revision?:unknown;proxyId?:unknown}}).profile:undefined;
+      if(updated&&typeof updated.revision==='number'&&Number.isSafeInteger(updated.revision)&&updated.revision>=revision){
+        setRevision(updated.revision);
+        onRowUpdated?.({revision:updated.revision,proxyId:typeof updated.proxyId==='string'?updated.proxyId:next});
+      }
+      setProxyId(next);
+      await onReconcile();
+    }catch(err){setFailure(classifyFingerprintError(err));}
+    finally{setSending(false);}
+  };
   const failureText=failure==='stale'?t.stale:failure==='unavailable'?t.unavailable:failure==='uncertain'?t.uncertain:failure?failure.outcome==='unsupported'?t.unsupported+t.field[failure.reason]:t.invalid+t.field[failure.reason]:null;
+  const currentScreenKey=screenKeyOf(initial?.screen);
+  const customLang=form&&!view.options.locales.some(l=>l.language===form.language)?form.language:null;
   return <div className="ob-rec-modal-backdrop"><div className="ob-rec-draft ob-rec-fingerprint-dialog" ref={dialog} role="dialog" aria-modal="true" aria-labelledby="ob-rec-fp-title" onKeyDown={e=>{
     if(e.key==='Escape'&&!sending){e.preventDefault();onClose();return;}
     if(e.key==='Tab'){
@@ -74,7 +93,7 @@ export function FingerprintEditor({binding,row,t,safe,busy,onClose,onReconcile}:
       <div className="ob-rec-fp-summary" role="table" aria-label={t.summary}>
         <div role="row"><span role="rowheader">{t.family}</span><span role="cell">{row.family==='chromium'?'Fingerprint Chromium':'Camoucat'} · {row.version}</span></div>
         <div role="row"><span role="rowheader">{t.seed}</span><span role="cell">{initial?String(initial.seed):t.native}</span></div>
-        {caps.screen&&form&&<div role="row"><span role="rowheader">{t.screen}</span><span role="cell">{initial?.screen?`${initial.screen.width}×${initial.screen.height} @${initial.screen.devicePixelRatio}`:t.derived}</span></div>}
+        {caps.screen&&form&&<div role="row"><span role="rowheader">{t.screen}</span><span role="cell">{form.screenKey||t.derived}</span></div>}
       </div>
       <label htmlFor="ob-rec-fp-platform">{t.platform}</label>
       <select id="ob-rec-fp-platform" ref={firstField} value={form!.platform} disabled={!editable} onChange={e=>patch({platform:e.target.value})}>
@@ -83,11 +102,17 @@ export function FingerprintEditor({binding,row,t,safe,busy,onClose,onReconcile}:
       {!caps.crossOSRendering&&form!.platform!==view.hostPlatform&&<p className="ob-rec-draft-notice" role="note">{t.crossOS}</p>}
       <label htmlFor="ob-rec-fp-language">{t.language}</label>
       <select id="ob-rec-fp-language" value={form!.language} disabled={!editable} onChange={e=>{const l=view.options.locales.find(x=>x.language===e.target.value);patch({language:e.target.value,...(l?{timezone:l.timezone}:{})});}}>
+        {customLang&&<option value={customLang}>{customLang}</option>}
         {view.options.locales.map(l=><option key={l.language} value={l.language}>{l.language}{l.region?' · '+l.region:''}</option>)}
       </select>
       {caps.timezone&&<><label htmlFor="ob-rec-fp-timezone">{t.timezone}</label><input id="ob-rec-fp-timezone" value={form!.timezone} disabled={!editable} placeholder={locale?.timezone??''} onChange={e=>patch({timezone:e.target.value})}/></>}
       {caps.hardwareConcurrency&&<><label htmlFor="ob-rec-fp-cores">{t.cores}</label><select id="ob-rec-fp-cores" value={form!.cores} disabled={!editable} onChange={e=>patch({cores:e.target.value})}>
         {!caps.screen&&<option value="">{t.coresAuto}</option>}{view.options.cores.map(c=><option key={c} value={String(c)}>{c}</option>)}
+      </select></>}
+      {caps.screen&&form&&<><label htmlFor="ob-rec-fp-screen">{t.screen}</label><select id="ob-rec-fp-screen" value={form.screenKey} disabled={!editable} onChange={e=>patch({screenKey:e.target.value})}>
+        {currentScreenKey&&!SCREEN_PRESETS.some(s=>screenKeyOf(s)===currentScreenKey)&&<option value={currentScreenKey}>{currentScreenKey}</option>}
+        {!initial?.screen&&<option value="">{t.derived}</option>}
+        {SCREEN_PRESETS.map(s=>{const k=screenKeyOf(s);return <option key={k} value={k}>{s.width}×{s.height} @{s.devicePixelRatio}</option>;})}
       </select></>}
       {caps.brand&&<><label htmlFor="ob-rec-fp-brand">{t.brand}</label><select id="ob-rec-fp-brand" value={form!.brand} disabled={!editable} onChange={e=>patch({brand:e.target.value,brandVersion:''})}>
         <option value="">Chromium</option>{view.options.brands.map(b=><option key={b} value={b}>{b}</option>)}

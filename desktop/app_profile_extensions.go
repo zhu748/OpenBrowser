@@ -58,9 +58,5 @@ func (a *App) launchExtensions(ids []string) (dirs []string, root string, err er
 		}
 		dirs = append(dirs, dir)
 	}
-	first, err := store.ContentDir(ids[0])
-	if err != nil {
-		return nil, "", err
-	}
-	return dirs, filepath.Dir(filepath.Dir(first)), nil
+	return dirs, filepath.Dir(filepath.Dir(dirs[0])), nil
 }

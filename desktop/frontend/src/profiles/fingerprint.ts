@@ -73,13 +73,26 @@ export function classifyFingerprintError(e:unknown):FingerprintFailure|'stale'|'
   return 'uncertain';
 }
 
+export const SCREEN_PRESETS:readonly Screen[]=[
+  {width:1920,height:1080,availWidth:1920,availHeight:1040,devicePixelRatio:1},
+  {width:1440,height:900,availWidth:1440,availHeight:875,devicePixelRatio:2},
+  {width:1536,height:864,availWidth:1536,availHeight:824,devicePixelRatio:1.25},
+  {width:1366,height:768,availWidth:1366,availHeight:728,devicePixelRatio:1},
+  {width:2560,height:1440,availWidth:2560,availHeight:1400,devicePixelRatio:1},
+];
+export const screenKeyOf=(s:Screen|undefined)=>s?`${s.width}x${s.height}@${s.devicePixelRatio}`:'';
+export const screenFromKey=(key:string,current:Screen|undefined):Screen|undefined=>{
+  if(current&&screenKeyOf(current)===key)return current;
+  return SCREEN_PRESETS.find(s=>screenKeyOf(s)===key)??current;
+};
+
 // Form state bound to the editor inputs.
-export type FingerprintForm = {platform:string; language:string; timezone:string; cores:string; brand:string; brandVersion:string; platformVersion:string; webrtc:'proxy_only'|'default'; disableSpoofing:string[]};
+export type FingerprintForm = {platform:string; language:string; timezone:string; cores:string; brand:string; brandVersion:string; platformVersion:string; webrtc:'proxy_only'|'default'; disableSpoofing:string[]; screenKey:string};
 export function formFromConfig(cfg:Fingerprint|undefined, view:CapabilitiesView):FingerprintForm {
   const locale = view.options.locales.find(l=>l.language===cfg?.language);
-  return {platform:cfg?.platform??view.hostPlatform,language:cfg?.language??'en-US',timezone:cfg?.timezone??locale?.timezone??'',cores:cfg?.hardwareConcurrency!==undefined?String(cfg.hardwareConcurrency):'',brand:cfg?.brand??'',brandVersion:cfg?.brandVersion??'',platformVersion:cfg?.platformVersion??'',webrtc:cfg?.webrtc==='default'?'default':'proxy_only',disableSpoofing:[...(cfg?.disableSpoofing??[])]};
+  return {platform:cfg?.platform??view.hostPlatform,language:cfg?.language??'en-US',timezone:cfg?.timezone??locale?.timezone??'',cores:cfg?.hardwareConcurrency!==undefined?String(cfg.hardwareConcurrency):'',brand:cfg?.brand??'',brandVersion:cfg?.brandVersion??'',platformVersion:cfg?.platformVersion??'',webrtc:cfg?.webrtc==='default'?'default':'proxy_only',disableSpoofing:[...(cfg?.disableSpoofing??[])],screenKey:screenKeyOf(cfg?.screen)};
 }
-export const sameForm = (a:FingerprintForm,b:FingerprintForm)=>a.platform===b.platform&&a.language===b.language&&a.timezone===b.timezone&&a.cores===b.cores&&a.brand===b.brand&&a.brandVersion===b.brandVersion&&a.platformVersion===b.platformVersion&&a.webrtc===b.webrtc&&a.disableSpoofing.length===b.disableSpoofing.length&&a.disableSpoofing.every((v,i)=>v===b.disableSpoofing[i]);
+export const sameForm = (a:FingerprintForm,b:FingerprintForm)=>a.platform===b.platform&&a.language===b.language&&a.timezone===b.timezone&&a.cores===b.cores&&a.brand===b.brand&&a.brandVersion===b.brandVersion&&a.platformVersion===b.platformVersion&&a.webrtc===b.webrtc&&a.screenKey===b.screenKey&&a.disableSpoofing.length===b.disableSpoofing.length&&a.disableSpoofing.every((v,i)=>v===b.disableSpoofing[i]);
 
 // Builds the submission from the form. Fields the kernel does not support
 // are omitted rather than sent. The backend reconciles and validates again.
@@ -93,7 +106,7 @@ export function configFromForm(form:FingerprintForm, current:Fingerprint|undefin
   if (caps.hardwareConcurrency&&form.cores) cfg.hardwareConcurrency = Number(form.cores);
   if (caps.webrtcPolicy) cfg.webrtc = form.webrtc;
   if (caps.disableSpoofing&&caps.disableSpoofing.length>0&&form.disableSpoofing.length>0) cfg.disableSpoofing = [...form.disableSpoofing];
-  if (caps.screen) cfg.screen = current?.screen;
+  if (caps.screen) cfg.screen = screenFromKey(form.screenKey, current?.screen);
   if (cfg.timezone===undefined) delete cfg.timezone;
   return cfg;
 }

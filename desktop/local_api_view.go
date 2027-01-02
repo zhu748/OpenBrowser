@@ -79,7 +79,7 @@ func (a *App) GetPreviewLocalAPIStatus() LocalAPIStatus {
 		state.server = nil
 		return LocalAPIStatus{ReadOnly: true}
 	default:
-		return LocalAPIStatus{true, state.server.Address(), true}
+		return LocalAPIStatus{true, state.server.Address(), false}
 	}
 }
 func (a *App) DisablePreviewLocalAPI() {

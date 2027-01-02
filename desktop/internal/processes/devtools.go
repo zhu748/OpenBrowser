@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -38,8 +39,11 @@ var (
 // the run leaves Running.
 func (s *Supervisor) watchDebugPort(r *run, extensionRoot string, extensions []string) {
 	deadline := time.Now().Add(25 * time.Second)
-	path := r.dir + string([]byte{filepathSeparator}) + DevToolsActivePortFile
+	path := filepath.Join(r.dir, DevToolsActivePortFile)
 	for time.Now().Before(deadline) {
+		if s.admission.Err() != nil {
+			return
+		}
 		s.mu.Lock()
 		running := s.active[r.status.ProfileID] == r && r.status.State == Running
 		s.mu.Unlock()
@@ -64,8 +68,6 @@ func (s *Supervisor) watchDebugPort(r *run, extensionRoot string, extensions []s
 		time.Sleep(250 * time.Millisecond)
 	}
 }
-
-const filepathSeparator = '/'
 
 var osReadFile = os.ReadFile
 var ioReadAll = io.ReadAll
@@ -205,15 +207,27 @@ func (s *Supervisor) OpenTab(ctx context.Context, profileID, rawURL string) (Tab
 	if err != nil {
 		return Tab{}, err
 	}
-	body, err := c.put(ctx, "/json/new?"+u.String(), 1<<20)
-	if err != nil {
-		return Tab{}, err
+	// Use CDP Target.createTarget instead of PUT /json/new?<url> so query
+	// strings and #fragments arrive intact.
+	var created struct {
+		TargetID string `json:"targetId"`
 	}
-	var t Tab
-	if err := json.Unmarshal(body, &t); err != nil {
-		return Tab{}, err
+	if err := c.call(ctx, "Target.createTarget", map[string]any{"url": u.String()}, &created); err != nil {
+		// Fall back to /json/new only if the endpoint returned a non-WS reply.
+		body, perr := c.put(ctx, "/json/new?"+u.String(), 1<<20)
+		if perr != nil {
+			return Tab{}, err
+		}
+		var t Tab
+		if jerr := json.Unmarshal(body, &t); jerr != nil {
+			return Tab{}, jerr
+		}
+		return t, nil
 	}
-	return t, nil
+	if created.TargetID == "" {
+		return Tab{}, ErrDevToolsProtocol
+	}
+	return Tab{ID: created.TargetID, URL: u.String()}, nil
 }
 
 // CloseTab asks the kernel to close one tab target.
@@ -242,6 +256,7 @@ func (c DevToolsClient) put(ctx context.Context, path string, limit int64) ([]by
 	if err != nil {
 		return nil, err
 	}
+	req.Host = "127.0.0.1:" + strconv.Itoa(c.port)
 	res, err := devToolsHTTP.Do(req)
 	if err != nil {
 		return nil, err

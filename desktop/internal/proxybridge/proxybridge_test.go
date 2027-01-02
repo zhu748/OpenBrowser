@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -19,6 +21,7 @@ import (
 // tunnels; it records the credentials it saw.
 type fakeUpstream struct {
 	lis    net.Listener
+	mu     sync.Mutex
 	saw    string
 	denied int
 }
@@ -44,11 +47,15 @@ func startFakeUpstream(t *testing.T, user, pass string) *fakeUpstream {
 					return
 				}
 				if req.Header.Get("Proxy-Authorization") != want {
+					f.mu.Lock()
 					f.denied++
+					f.mu.Unlock()
 					io.WriteString(c, "HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic\r\nContent-Length: 0\r\n\r\n")
 					return
 				}
+				f.mu.Lock()
 				f.saw = req.Header.Get("Proxy-Authorization")
+				f.mu.Unlock()
 				up, err := net.Dial("tcp", req.Host)
 				if err != nil {
 					io.WriteString(c, "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
@@ -86,8 +93,11 @@ func TestBridgeTunnelsConnectWithUpstreamCredentials(t *testing.T) {
 	}
 	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if string(body) != "through-bridge" || up.saw == "" {
-		t.Fatalf("body=%q saw=%q", body, up.saw)
+	up.mu.Lock()
+	saw := up.saw
+	up.mu.Unlock()
+	if string(body) != "through-bridge" || saw == "" {
+		t.Fatalf("body=%q saw=%q", body, saw)
 	}
 	// Wrong credentials are refused by the upstream, not silently passed.
 	bad, _ := Start(Upstream{Scheme: "http", Host: "127.0.0.1", Port: port, Username: "alice", Password: "wrong"})
@@ -204,11 +214,59 @@ func socks5AuthServer(c net.Conn) {
 }
 
 func TestStartRejectsInvalidUpstream(t *testing.T) {
-	for _, u := range []Upstream{{Scheme: "ftp", Host: "h", Port: 1}, {Scheme: "http", Host: "h", Port: 0}, {Scheme: "http", Host: "bad host", Port: 1}, {Scheme: "http", Host: "h", Port: 1, Username: "a\r\nb"}} {
+	for _, u := range []Upstream{{Scheme: "ftp", Host: "h", Port: 1}, {Scheme: "http", Host: "h", Port: 0}, {Scheme: "http", Host: "h", Port: 65536}, {Scheme: "http", Host: "bad host", Port: 1}, {Scheme: "http", Host: "not:ipv6", Port: 1}, {Scheme: "http", Host: "h", Port: 1, Username: "a\r\nb"}} {
 		if b, err := Start(u); err == nil {
 			b.Close()
 			t.Fatal("accepted", u)
 		}
+	}
+	if _, err := Tunnel(context.Background(), Upstream{Scheme: "http", Host: "bad host", Port: 80}, "127.0.0.1:80"); err != ErrInvalid {
+		t.Fatalf("expected ErrInvalid from Tunnel, got %v", err)
+	}
+	b, err := Start(Upstream{Scheme: "http", Host: "[::1]", Port: 1080})
+	if err != nil {
+		t.Fatalf("IPv6 upstream rejected: %v", err)
+	}
+	b.Close()
+}
+
+func TestBridgeForwardsPlainPOSTBodyThroughSocks5(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go socks5AuthServer(c)
+		}
+	}()
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		_, _ = io.WriteString(w, r.Method+":"+string(body))
+	}))
+	defer origin.Close()
+	_, portS, _ := net.SplitHostPort(l.Addr().String())
+	port := 0
+	fmtSscan(portS, &port)
+	b, err := Start(Upstream{Scheme: "socks5", Host: "127.0.0.1", Port: port, Username: "u", Password: "p"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(parseURL("http://" + b.Addr()))}, Timeout: 10 * time.Second}
+	resp, err := client.Post(origin.URL+"/submit", "text/plain", strings.NewReader("hello-proxy"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if string(got) != "POST:hello-proxy" {
+		t.Fatalf("got %q", got)
 	}
 }
 
