@@ -1,5 +1,5 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
-import {activeStatus,launchPathRefused,pathRefusal,parseProcess,parseProcessList,parseRecoveryList,processEnabled,reconcile,type Observation,type ProcessStatus,type RecoveryState,type LaunchRefusal} from './processData';
+import {activeStatus,launchHostResourcesRefused,launchPathRefused,pathRefusal,hostResourcesRefusal,parseProcess,parseProcessList,parseRecoveryList,processEnabled,reconcile,type Observation,type ProcessStatus,type RecoveryState,type LaunchRefusal} from './processData';
 import {errorMessage,isActiveProfile,type Profile,type ProfileBinding} from './data';
 type Pending={id:string;action:'start'|'stop'};
 type ReadPhase='unavailable'|'loading'|'ready'|'error';
@@ -71,7 +71,7 @@ export function usePreviewProcesses(binding:ProfileBinding|undefined,onBusy?:((b
     commit({...state,refusals:priorRefusals,pending:{id:row.id,action},stale:false});
     flight.notify?.(true);
     let observation:ProcessStatus|undefined;
-    let stale=false,recovery=false,pathBlocked=false;
+    let stale=false,recovery=false,pathBlocked=false,hostRefused=false;
     try {
       if(action==='start')observation=parseProcess(await binding.StartPreviewProfile!(row.id,row.revision),row.id);
       else await binding.StopPreviewProfile!(row.id);
@@ -79,6 +79,7 @@ export function usePreviewProcesses(binding:ProfileBinding|undefined,onBusy?:((b
       const message=errorMessage(e);
       stale=action==='start'&&message==='preview record revision is stale';
       pathBlocked=action==='start'&&launchPathRefused(message);
+      if(action==='start'&&!pathBlocked&&launchHostResourcesRefused(message))pathBlocked=true,hostRefused=true;
       recovery=message.includes('previous browser cleanup was not confirmed; profile recovery required');
     }
     try {
@@ -87,7 +88,7 @@ export function usePreviewProcesses(binding:ProfileBinding|undefined,onBusy?:((b
       if(observation){observed.set(row.id,observation);uncertain.delete(row.id);refusals.delete(row.id);}
       // Known path refusal occurs before launch: no PID, terminal state, or
       // uncertain mutation is synthesized. Only another explicit Start can retry.
-      else if(pathBlocked){refusals.set(row.id,pathRefusal(row));uncertain.delete(row.id);}
+      else if(pathBlocked){refusals.set(row.id,hostRefused?hostResourcesRefusal(row):pathRefusal(row));uncertain.delete(row.id);}
       // A void stop acknowledgment isn't evidence of the browser's actual
       // status. A transport failure may have accepted work: reconcile first.
       else if(!stale)uncertain.set(row.id,{action:recovery?'recovery':action,before});

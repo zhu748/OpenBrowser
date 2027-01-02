@@ -190,6 +190,7 @@ func newFixtureSupervisor(k, d string) (*Supervisor, error) {
 		return nil, err
 	}
 	s.checkBrowserHost = func(Family) error { return nil }
+	s.hostBudget = nil
 	return s, nil
 }
 func setup(t *testing.T) *env {

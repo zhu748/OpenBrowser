@@ -98,7 +98,9 @@ type Event struct {
 }
 
 type run struct {
-	status    Status
+	status Status
+	// reserve is the host thread budget held while this run is active.
+	reserve   int
 	process   *child
 	lock      *os.File
 	done      chan struct{}
@@ -121,13 +123,16 @@ type Supervisor struct {
 	kernelRoot, dataRoot      string
 	grace                     time.Duration
 	captureStartupDiagnostics bool
-	checkBrowserHost          func(Family) error
-	closed                    bool
-	active                    map[string]*run
-	unresolved                map[string]unresolvedRun
-	recent                    []Status
-	subs                      map[chan Event]struct{}
-	sequence                  uint64
+	// hostBudget refuses launches the host thread table cannot hold; the
+	// synthetic fixtures clear it because their children are tiny.
+	hostBudget       func(Family, int) error
+	checkBrowserHost func(Family) error
+	closed           bool
+	active           map[string]*run
+	unresolved       map[string]unresolvedRun
+	recent           []Status
+	subs             map[chan Event]struct{}
+	sequence         uint64
 }
 
 func New(kernelRoot, dataRoot string) (*Supervisor, error) {
@@ -143,7 +148,7 @@ func New(kernelRoot, dataRoot string) (*Supervisor, error) {
 		return nil, errors.New("kernel and user data roots must be disjoint")
 	}
 	admission, stopAdmission := context.WithCancel(context.Background())
-	return &Supervisor{admission: admission, stopAdmission: stopAdmission, kernelRoot: k, dataRoot: d, grace: 3 * time.Second, checkBrowserHost: CheckBrowserLaunchHost, active: map[string]*run{}, unresolved: map[string]unresolvedRun{}, subs: map[chan Event]struct{}{}}, nil
+	return &Supervisor{admission: admission, stopAdmission: stopAdmission, kernelRoot: k, dataRoot: d, grace: 3 * time.Second, checkBrowserHost: CheckBrowserLaunchHost, hostBudget: checkHostThreadBudget, active: map[string]*run{}, unresolved: map[string]unresolvedRun{}, subs: map[chan Event]struct{}{}}, nil
 }
 
 // NewWithStartupDiagnostics enables bounded, nonpersisted startup stderr
@@ -263,6 +268,7 @@ func (s *Supervisor) Start(ctx context.Context, spec LaunchSpec) (Status, error)
 	if err := s.checkBrowserHost(spec.Family); err != nil {
 		return Status{}, err
 	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed || s.admission.Err() != nil {
@@ -274,6 +280,17 @@ func (s *Supervisor) Start(ctx context.Context, spec LaunchSpec) (Status, error)
 	for _, r := range s.active {
 		if samePath(r.dir, dir) || within(dir, r.dir) || within(r.dir, dir) {
 			return Status{}, ErrBusy
+		}
+	}
+	// Admitted browsers reserve thread budget until they exit, because a
+	// kernel creates most of its threads shortly after admission.
+	reserved := 0
+	for _, r := range s.active {
+		reserved += r.reserve
+	}
+	if s.hostBudget != nil {
+		if err := s.hostBudget(spec.Family, reserved); err != nil {
+			return Status{}, err
 		}
 	}
 	for id, r := range s.unresolved {
@@ -304,7 +321,7 @@ func (s *Supervisor) Start(ctx context.Context, spec LaunchSpec) (Status, error)
 	if err != nil {
 		return Status{}, errors.Join(fmt.Errorf("launch browser: %w", err), lock.Close())
 	}
-	r := &run{status: Status{ProfileID: spec.ProfileID, Family: spec.Family, State: Running, PID: proc.pid(), StartedAt: time.Now().UTC(), StartupDiagnostics: DiagnosticReport{Enabled: s.captureStartupDiagnostics, Supported: startupDiagnosticsSupported()}}, process: proc, lock: lock, done: make(chan struct{}), dir: dir}
+	r := &run{status: Status{ProfileID: spec.ProfileID, Family: spec.Family, State: Running, PID: proc.pid(), StartedAt: time.Now().UTC(), StartupDiagnostics: DiagnosticReport{Enabled: s.captureStartupDiagnostics, Supported: startupDiagnosticsSupported()}}, process: proc, lock: lock, done: make(chan struct{}), dir: dir, reserve: threadReserve(spec.Family)}
 	for i, st := range s.recent {
 		if st.ProfileID == spec.ProfileID {
 			s.recent = append(s.recent[:i], s.recent[i+1:]...)
