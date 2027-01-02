@@ -29,6 +29,9 @@ type processService interface {
 	List() []processes.Status
 }
 type processState struct {
+	// bridges holds loopback proxy bridges by proxy record ID for running
+	// authenticated proxies; each closes when its last profile exits.
+	bridges map[string]func()
 	mu      sync.Mutex
 	manager processService
 }
@@ -133,12 +136,15 @@ func (a *App) StartPreviewProfile(id string, revision uint64) (ProfileProcessVie
 	// The runtime plan is derived from the stored identity on every launch.
 	// Launch never writes the identity back; an invalid stored identity is a
 	// launch refusal, not a silent fallback.
-	proxy, err := a.profileLaunchProxy(p.ProxyID)
+	proxy, closer, err := a.launchProxy(p.ProxyID)
 	if err != nil {
 		return ProfileProcessView{}, publicPreviewProcessError(err, errPreviewLaunchUnavailable)
 	}
 	plan, err := kernelcfg.Plan(p.Fingerprint, p.Version, filepath.Dir(exe), proxy)
 	if err != nil {
+		if closer != nil {
+			a.releaseBridge(p.ProxyID, closer)
+		}
 		return ProfileProcessView{}, publicPreviewProcessError(fingerprintBoundaryError(err), errPreviewLaunchUnavailable)
 	}
 	spec := processes.LaunchSpec{ProfileID: id, Family: processes.Family(p.Family), Executable: exe, DataDir: dir, OpenBlankPage: bool(p.OpenBlankPage),
@@ -146,7 +152,13 @@ func (a *App) StartPreviewProfile(id string, revision uint64) (ProfileProcessVie
 		KernelPrefsReset: p.Family == profiledb.Firefox && p.Fingerprint == nil}
 	state, err := manager.Start(ctx, spec)
 	if err != nil {
+		if closer != nil {
+			a.releaseBridge(p.ProxyID, closer)
+		}
 		return ProfileProcessView{}, publicPreviewProcessError(err, errPreviewLaunchUnavailable)
+	}
+	if closer != nil {
+		a.closeBridgeOnExit(manager, id, p.ProxyID, closer)
 	}
 	view := processView(state)
 	if state.State == processes.Running {

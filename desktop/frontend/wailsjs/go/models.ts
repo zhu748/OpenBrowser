@@ -2026,6 +2026,24 @@ export namespace main {
 		    return a;
 		}
 	}
+	export class ProxyCheckResult {
+	    ok: boolean;
+	    statusCode?: number;
+	    latencyMs: number;
+	    error?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ProxyCheckResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.ok = source["ok"];
+	        this.statusCode = source["statusCode"];
+	        this.latencyMs = source["latencyMs"];
+	        this.error = source["error"];
+	    }
+	}
 	export class ProxyMutation {
 	    proxy: proxies.View;
 	    conflict: boolean;

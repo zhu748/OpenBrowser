@@ -138,7 +138,9 @@ type Capabilities struct {
 	Screen bool
 	// Proxy reports a native proxy configuration path without authentication.
 	Proxy bool
-	// ProxyAuth reports that authenticated proxies are supported natively.
+	// ProxyAuth reports that authenticated proxies can be used at launch.
+	// Both families achieve it through the backend's loopback bridge, never
+	// by handing credentials to the kernel.
 	ProxyAuth bool
 	// ArbitraryUserAgent reports that a raw user-agent string can be set
 	// directly. Neither supported kernel exposes this; the user agent is
@@ -200,7 +202,7 @@ func CapabilitiesFor(family Family) (Capabilities, error) {
 			DisableSpoofing:     []string{"font", "audio", "canvas", "clientrects", "gpu"},
 			Screen:              false,
 			Proxy:               true,
-			ProxyAuth:           false,
+			ProxyAuth:           true,
 			ArbitraryUserAgent:  false,
 		}, nil
 	case Firefox:
@@ -218,7 +220,7 @@ func CapabilitiesFor(family Family) (Capabilities, error) {
 			DisableSpoofing:     nil,
 			Screen:              true,
 			Proxy:               true,
-			ProxyAuth:           false,
+			ProxyAuth:           true,
 			ArbitraryUserAgent:  false,
 		}, nil
 	}

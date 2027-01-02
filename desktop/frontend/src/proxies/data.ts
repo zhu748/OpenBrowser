@@ -6,6 +6,7 @@ export type ProxyBinding={
   ListPreviewProxies():Promise<unknown>;
   CreatePreviewProxy?(name:string,protocol:string,host:string,port:number,remark:string):Promise<unknown>;
   UpdatePreviewProxy?(id:string,revision:number,name:string,protocol:string,host:string,port:number,remark:string):Promise<unknown>;
+  CheckPreviewProxy?(id:string,target:string):Promise<unknown>;
 };
 export type ProxyOutcome='saved'|'conflict'|'durability'|'uncertain';
 const rec=(x:unknown):x is Record<string,unknown>=>typeof x==='object'&&x!==null;

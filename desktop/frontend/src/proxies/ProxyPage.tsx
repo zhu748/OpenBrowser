@@ -1,3 +1,4 @@
+const CHECK_TARGET='https://www.gstatic.com/generate_204';
 import {useEffect,useMemo,useState,useRef} from 'react';
 import {formatEndpoint,canWrite,protocols,type ProxyBinding,type ProxyDraft,type ProxyRecord,type Protocol} from './data';
 import {proxyLabels,type Labels} from './labels';
@@ -22,6 +23,14 @@ function EmptyProxy({t,canAdd,onAdd}:{t:Labels;canAdd:boolean;onAdd:()=>void}){
 }
 export function ProxyPage({binding,locale,onMutationBusyChange}:ProxyPageProps){
   const t=proxyLabels(locale),catalog=useProxyCatalog(binding,onMutationBusyChange);
+  const [checking,setChecking]=useState<Record<string,boolean>>({}),[results,setResults]=useState<Record<string,string>>({});
+  const check=async(row:ProxyRecord)=>{
+    if(!binding?.CheckPreviewProxy||checking[row.id])return;
+    setChecking(c=>({...c,[row.id]:true}));setResults(r=>({...r,[row.id]:''}));
+    try{const raw=await binding.CheckPreviewProxy(row.id,CHECK_TARGET);const x=raw as {ok?:boolean;statusCode?:number;latencyMs?:number;error?:string};setResults(r=>({...r,[row.id]:x.ok?t.checkOK(x.statusCode??0,x.latencyMs??0):t.checkFail(x.error??'')}));}
+    catch{setResults(r=>({...r,[row.id]:t.checkFail('')}));}
+    finally{setChecking(c=>({...c,[row.id]:false}));}
+  };
   const [editor,setEditor]=useState<{prior?:ProxyRecord}|null>(null),[query,setQuery]=useState(''),[filter,setFilter]=useState<Protocol|''>(''),[filterOpen,setFilterOpen]=useState(false),[size,setSize]=useState(10),[pageRequest,setPage]=useState(1);
   const searchInput=useRef<HTMLInputElement>(null);
   const known=catalog.rows,ready=catalog.phase==='ready',busy=catalog.saving,canAdd=ready&&!busy&&canWrite(binding);
@@ -50,7 +59,8 @@ export function ProxyPage({binding,locale,onMutationBusyChange}:ProxyPageProps){
       <tbody>{visible.map(row=><tr key={row.id}>
         <td><input type="checkbox" aria-label={t.unavailable} disabled/></td><td>{t.notObserved}</td><th scope="row"><span className="ob-proxy-name">{row.name}</span><small className="ob-proxy-address">{row.protocol.toUpperCase()} · {formatEndpoint(row)}</small><small>{row.authenticated?t.authenticated:t.unauthenticated}</small></th>
         <td className="ob-proxy-remark">{row.remark||t.notObserved}</td><td>{t.notObserved}</td><td>{t.notObserved}</td><td>{t.notObserved}</td><td>{t.local}</td>
-        <td><button className="ob-proxy-btn" disabled={!ready||busy||!canWrite(binding,row)} onClick={()=>setEditor({prior:row})}>{t.edit}</button></td>
+        <td>{typeof binding?.CheckPreviewProxy==='function'&&<button className="ob-proxy-btn" disabled={!ready||busy||!!checking[row.id]} title={t.checkHelp} onClick={()=>void check(row)}>{checking[row.id]?t.checking:t.test}</button>}{results[row.id]&&<small className="ob-proxy-address" role="status">{results[row.id]}</small>}
+          <button className="ob-proxy-btn" disabled={!ready||busy||!canWrite(binding,row)} onClick={()=>setEditor({prior:row})}>{t.edit}</button></td>
       </tr>)}</tbody></table>
       {catalog.phase==='unavailable'&&<div className="ob-proxy-center" role="status">{t.hostUnavailable}</div>}
       {catalog.phase==='loading'&&!known&&<div className="ob-proxy-center" role="status">{t.loading}</div>}

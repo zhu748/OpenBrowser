@@ -42,6 +42,10 @@ export function CheckPreviewMetadataSQLite() {
   return window['go']['main']['App']['CheckPreviewMetadataSQLite']();
 }
 
+export function CheckPreviewProxy(arg1, arg2) {
+  return window['go']['main']['App']['CheckPreviewProxy'](arg1, arg2);
+}
+
 export function CommitPreviewExtensionImport(arg1) {
   return window['go']['main']['App']['CommitPreviewExtensionImport'](arg1);
 }

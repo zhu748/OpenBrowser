@@ -3,21 +3,27 @@
 package integration
 
 import (
+	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/zhu748/OpenBrowser/desktop/internal/kernelcfg"
+	"github.com/zhu748/OpenBrowser/desktop/internal/proxybridge"
 )
 
 // Real-kernel identity verification. Both kernels are launched through the
@@ -344,5 +350,127 @@ func TestRealKernelProxyIsApplied(t *testing.T) {
 				t.Fatal("page did not load without a proxy")
 			}
 		})
+	}
+}
+
+// authenticatedUpstream is a minimal HTTP CONNECT proxy that requires Basic
+// credentials and records whether it saw them.
+type authenticatedUpstream struct {
+	lis     net.Listener
+	allowed string
+	hits    atomic.Int32
+	denied  atomic.Int32
+}
+
+func startAuthenticatedUpstream(t *testing.T, user, pass string) *authenticatedUpstream {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := &authenticatedUpstream{lis: l, allowed: "Basic " + base64.StdEncoding.EncodeToString([]byte(user+":"+pass))}
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				req, err := http.ReadRequest(bufio.NewReader(c))
+				if err != nil || req.Method != http.MethodConnect {
+					return
+				}
+				if req.Header.Get("Proxy-Authorization") != u.allowed {
+					u.denied.Add(1)
+					_, _ = io.WriteString(c, "HTTP/1.1 407 Proxy Authentication Required\r\nContent-Length: 0\r\n\r\n")
+					return
+				}
+				u.hits.Add(1)
+				up, err := net.Dial("tcp", req.Host)
+				if err != nil {
+					_, _ = io.WriteString(c, "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
+					return
+				}
+				_, _ = io.WriteString(c, "HTTP/1.1 200 Connection Established\r\n\r\n")
+				go func() { _, _ = io.Copy(up, c); up.Close() }()
+				_, _ = io.Copy(c, up)
+			}(c)
+		}
+	}()
+	t.Cleanup(func() { _ = l.Close() })
+	return u
+}
+
+// TestRealKernelAuthenticatedProxyBridge drives a real kernel through the
+// backend's loopback bridge to an upstream proxy that demands credentials.
+// Correct credentials must carry the page; wrong ones must not. Credentials
+// never appear in the kernel's command line or preferences.
+func TestRealKernelAuthenticatedProxyBridge(t *testing.T) {
+	chromium, camoucat := os.Getenv("OPENBROWSER_TEST_FP_CHROMIUM"), os.Getenv("OPENBROWSER_TEST_FP_CAMOUCAT")
+	if chromium == "" && camoucat == "" {
+		t.Skip("set OPENBROWSER_TEST_FP_CHROMIUM and/or OPENBROWSER_TEST_FP_CAMOUCAT to run")
+	}
+	srv, observed := newIdentityServer(t)
+	up := startAuthenticatedUpstream(t, "alice", "s3cret")
+	_, portS, _ := net.SplitHostPort(up.lis.Addr().String())
+	port, _ := strconv.Atoi(portS)
+	run := func(t *testing.T, family kernelcfg.Family, binary, version string, user, pass string) bool {
+		bridge, err := proxybridge.Start(proxybridge.Upstream{Scheme: "http", Host: "127.0.0.1", Port: port, Username: user, Password: pass})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer bridge.Close()
+		addr := bridge.Addr()
+		_, p, _ := net.SplitHostPort(addr)
+		n, _ := strconv.Atoi(p)
+		cfg := chromiumIdentity(11, "linux", "en-US", "UTC")
+		if family == kernelcfg.Firefox {
+			cfg = firefoxIdentity(11, "en-US", "UTC")
+		}
+		plan, err := kernelcfg.Plan(&cfg, version, filepath.Dir(binary), &kernelcfg.Proxy{Scheme: "http", Host: "127.0.0.1", Port: n})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, a := range plan.Args {
+			if strings.Contains(a, "alice") || strings.Contains(a, "s3cret") {
+				t.Fatalf("credential leaked into kernel args: %s", a)
+			}
+		}
+		done := make(chan bool, 1)
+		go func() {
+			_, ok, stop := runKernelWithPlan(t, family, binary, plan, t.TempDir(), srv.URL+"/", observed)
+			stop()
+			done <- ok
+		}()
+		select {
+		case ok := <-done:
+			return ok
+		case <-time.After(20 * time.Second):
+			return false
+		}
+	}
+	if chromium != "" {
+		t.Run("chromium", func(t *testing.T) {
+			if !run(t, kernelcfg.Chromium, chromium, "158.0.8127.107", "alice", "s3cret") {
+				t.Fatal("page did not load through the authenticated bridge")
+			}
+			if run(t, kernelcfg.Chromium, chromium, "158.0.8127.107", "alice", "wrong") {
+				t.Fatal("page loaded with wrong upstream credentials")
+			}
+		})
+	}
+	if camoucat != "" {
+		t.Run("camoucat", func(t *testing.T) {
+			if !run(t, kernelcfg.Firefox, camoucat, "v159.0-beta.54", "alice", "s3cret") {
+				t.Fatal("page did not load through the authenticated bridge")
+			}
+			if run(t, kernelcfg.Firefox, camoucat, "v159.0-beta.54", "alice", "wrong") {
+				t.Fatal("page loaded with wrong upstream credentials")
+			}
+		})
+	}
+	if up.hits.Load() == 0 || up.denied.Load() == 0 {
+		t.Fatalf("upstream saw hits=%d denied=%d", up.hits.Load(), up.denied.Load())
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"crypto/cipher"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -431,4 +432,53 @@ func (s *Store) Update(id string, expected uint64, d Draft, a AuthChange) (View,
 	} else {
 		return next.view(), e
 	}
+}
+
+// LaunchEndpoint is everything the trusted launch path needs to route a
+// browser through a stored proxy. It is only ever handed to the in-process
+// proxy bridge; it is never serialized to the renderer.
+type LaunchEndpoint struct {
+	Protocol Protocol
+	Host     string
+	Port     int
+	Username string
+	Password string
+}
+
+// LaunchEndpoint returns the endpoint and, when present, the decrypted
+// credentials of one record. This is the single read path for credentials and
+// exists for the backend's loopback proxy bridge; nothing else may call it.
+func (s *Store) LaunchEndpoint(id string) (LaunchEndpoint, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !idRE.MatchString(id) {
+		return LaunchEndpoint{}, ErrInvalid
+	}
+	p, _, e := s.read()
+	if e != nil {
+		return LaunchEndpoint{}, e
+	}
+	i, found := p.find(id)
+	if !found {
+		return LaunchEndpoint{}, ErrNotFound
+	}
+	r := p.Records[i]
+	out := LaunchEndpoint{Protocol: r.Protocol, Host: r.Host, Port: r.Port}
+	if len(r.Sealed) > 0 {
+		if s.cipher == nil {
+			return LaunchEndpoint{}, ErrKeyRequired
+		}
+		body, e := s.cipher.Open(nil, nil, r.Sealed, aad(s.storeID, r.ID, r.Draft))
+		if e != nil {
+			return LaunchEndpoint{}, ErrCorrupt
+		}
+		var pair credentialPair
+		e = json.Unmarshal(body, &pair)
+		clear(body)
+		if e != nil || !credentialsValid(r.Protocol, SetAuth(pair.Username, pair.Password)) {
+			return LaunchEndpoint{}, ErrCorrupt
+		}
+		out.Username, out.Password = pair.Username, pair.Password
+	}
+	return out, nil
 }

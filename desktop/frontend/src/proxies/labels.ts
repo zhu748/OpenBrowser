@@ -8,10 +8,12 @@ const zh={
   addTitle:'添加代理 IP',editTitle:'编辑代理 IP',single:'单个添加',batch:'批量添加',recognition:'智能识别',type:'代理 IP 类型',hostname:'主机名',name:'名称',
   protocol:'协议',host:'代理 IP 主机',port:'代理 IP 端口',username:'代理 IP 用户名',password:'代理 IP 密码',refreshURL:'刷新 URL',detect:'代理 IP 检测',test:'测试代理 IP',
   save:'保存',saving:'正在保存…',back:'返回列表',scope:'迁移预览仅保存你明确输入的基础元数据。不执行网络请求，不填写账号、密码或代理 URL。',
+  checkHelp:'通过该代理访问一个公开的连通性检测地址；只有点击时才会发起网络请求。',checking:'检测中…',checkOK:(c:number,l:number)=>`可达 · HTTP ${c} · ${l} ms`,checkFail:(e:string)=>`不可达${e?' · '+e:''}`,
   authNotice:'此记录已有认证信息。由于预览不处理凭据，仅可编辑名称和备注，端点字段已锁定。',invalid:'请输入有效名称、单独主机名/IP 地址、1–65535 的整数端口及可选备注（不含 URL 或控制字符）。'
 };
 export type Labels=typeof zh;
 const en:Labels={
+  checkHelp:'Reaches a public connectivity endpoint through this proxy; a network request is made only when you click.',checking:'Checking…',checkOK:(c:number,l:number)=>`Reachable · HTTP ${c} · ${l} ms`,checkFail:(e:string)=>`Unreachable${e?' · '+e:''}`,
   title:'Proxies',add:'Add',edit:'Edit',filter:'Filter',all:'All protocols',search:'Search',refresh:'Refresh list',testAll:'Test all',columns:'Column settings',
   outbound:'Outbound IP',info:'Proxy Info',notes:'Notes',related:'Related Profiles',purpose:'IP purpose',channel:'IP Query Channel',source:'Source',actions:'Actions',
   noProxy:'No Proxy',emptyDescription:'Add local proxy metadata. The migration preview does not connect, test or assign profiles.',illustration:'Illustration',noMatch:'No matching results',
@@ -24,6 +26,7 @@ const en:Labels={
   authNotice:'This record has stored credentials. The preview does not handle credentials; only name and notes may be edited. Endpoint fields are locked.',invalid:'Enter a valid name, a separate hostname/IP address, an integer port 1–65535, and optional notes without URLs or control characters.'
 };
 const ru:Labels={
+  checkHelp:'Обращается к публичному адресу проверки связи через этот прокси; запрос выполняется только по нажатию.',checking:'Проверка…',checkOK:(c:number,l:number)=>`Доступен · HTTP ${c} · ${l} мс`,checkFail:(e:string)=>`Недоступен${e?' · '+e:''}`,
   title:'Ресурсы прокси',add:'Добавить',edit:'Изменить',filter:'Фильтр',all:'Все протоколы',search:'Поиск',refresh:'Обновить список',testAll:'Тестировать все',columns:'Столбцы',
   outbound:'IP выхода',info:'Информация о прокси',notes:'Заметки',related:'Связанные профили',purpose:'Назначение IP',channel:'Канал запроса IP',source:'Источник',actions:'Действия',
   noProxy:'Нет прокси',emptyDescription:'Добавьте локальные метаданные прокси. Предпросмотр не подключает, не проверяет и не назначает профили.',illustration:'Иллюстрация',noMatch:'Нет результатов',
