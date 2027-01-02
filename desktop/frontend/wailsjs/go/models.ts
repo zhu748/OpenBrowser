@@ -213,24 +213,24 @@ export namespace extensions {
 export namespace kernelcfg {
 	
 	export class Capabilities {
-	    Family: string;
-	    Platforms: string[];
-	    CrossOSRendering: boolean;
-	    PlatformVersion: boolean;
-	    Brand: boolean;
-	    Brands: string[];
-	    BrandVersion: boolean;
-	    SeedDriven: boolean;
-	    HardwareConcurrency: boolean;
-	    Language: boolean;
-	    AcceptLanguage: boolean;
-	    Timezone: boolean;
-	    WebRTCPolicy: boolean;
-	    DisableSpoofing: string[];
-	    Screen: boolean;
-	    Proxy: boolean;
-	    ProxyAuth: boolean;
-	    ArbitraryUserAgent: boolean;
+	    family: string;
+	    platforms: string[];
+	    crossOSRendering: boolean;
+	    platformVersion: boolean;
+	    brand: boolean;
+	    brands: string[];
+	    brandVersion: boolean;
+	    seedDriven: boolean;
+	    hardwareConcurrency: boolean;
+	    language: boolean;
+	    acceptLanguage: boolean;
+	    timezone: boolean;
+	    webrtcPolicy: boolean;
+	    disableSpoofing: string[];
+	    screen: boolean;
+	    proxy: boolean;
+	    proxyAuth: boolean;
+	    arbitraryUserAgent: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new Capabilities(source);
@@ -238,24 +238,24 @@ export namespace kernelcfg {
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.Family = source["Family"];
-	        this.Platforms = source["Platforms"];
-	        this.CrossOSRendering = source["CrossOSRendering"];
-	        this.PlatformVersion = source["PlatformVersion"];
-	        this.Brand = source["Brand"];
-	        this.Brands = source["Brands"];
-	        this.BrandVersion = source["BrandVersion"];
-	        this.SeedDriven = source["SeedDriven"];
-	        this.HardwareConcurrency = source["HardwareConcurrency"];
-	        this.Language = source["Language"];
-	        this.AcceptLanguage = source["AcceptLanguage"];
-	        this.Timezone = source["Timezone"];
-	        this.WebRTCPolicy = source["WebRTCPolicy"];
-	        this.DisableSpoofing = source["DisableSpoofing"];
-	        this.Screen = source["Screen"];
-	        this.Proxy = source["Proxy"];
-	        this.ProxyAuth = source["ProxyAuth"];
-	        this.ArbitraryUserAgent = source["ArbitraryUserAgent"];
+	        this.family = source["family"];
+	        this.platforms = source["platforms"];
+	        this.crossOSRendering = source["crossOSRendering"];
+	        this.platformVersion = source["platformVersion"];
+	        this.brand = source["brand"];
+	        this.brands = source["brands"];
+	        this.brandVersion = source["brandVersion"];
+	        this.seedDriven = source["seedDriven"];
+	        this.hardwareConcurrency = source["hardwareConcurrency"];
+	        this.language = source["language"];
+	        this.acceptLanguage = source["acceptLanguage"];
+	        this.timezone = source["timezone"];
+	        this.webrtcPolicy = source["webrtcPolicy"];
+	        this.disableSpoofing = source["disableSpoofing"];
+	        this.screen = source["screen"];
+	        this.proxy = source["proxy"];
+	        this.proxyAuth = source["proxyAuth"];
+	        this.arbitraryUserAgent = source["arbitraryUserAgent"];
 	    }
 	}
 	export class Screen {
@@ -286,6 +286,7 @@ export namespace kernelcfg {
 	    platformVersion?: string;
 	    brand?: string;
 	    brandVersion?: string;
+	    userAgent?: string;
 	    hardwareConcurrency?: number;
 	    language: string;
 	    timezone?: string;
@@ -306,6 +307,7 @@ export namespace kernelcfg {
 	        this.platformVersion = source["platformVersion"];
 	        this.brand = source["brand"];
 	        this.brandVersion = source["brandVersion"];
+	        this.userAgent = source["userAgent"];
 	        this.hardwareConcurrency = source["hardwareConcurrency"];
 	        this.language = source["language"];
 	        this.timezone = source["timezone"];

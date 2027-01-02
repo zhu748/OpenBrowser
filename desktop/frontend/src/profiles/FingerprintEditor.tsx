@@ -35,12 +35,20 @@ export function FingerprintEditor({binding,row,t,safe,busy,onClose,onReconcile,o
   const start=formFromConfig(initial,view);
   const changed=form?!sameForm(form,start):false;
   const patch=(p:Partial<FingerprintForm>)=>setForm(f=>f?{...f,...p}:f);
+  const finishMutation=async(response:unknown)=>{
+    const result=parseFingerprintMutation(response);
+    await onReconcile();
+    if(result.durabilityUncertain){
+      setFailure('uncertain');
+      return;
+    }
+    onClose();
+  };
   const submit=async(e:FormEvent)=>{
     e.preventDefault();if(!editable||!changed||!form)return;
     setSending(true);setFailure(null);
     try{
-      await binding.SetPreviewProfileFingerprint!(row.id,revision,configFromForm(form,initial,view));
-      await onReconcile();onClose();return;
+      await finishMutation(await binding.SetPreviewProfileFingerprint!(row.id,revision,configFromForm(form,initial,view)));
     }catch(err){setFailure(classifyFingerprintError(err));}
     finally{setSending(false);}
   };
@@ -48,16 +56,14 @@ export function FingerprintEditor({binding,row,t,safe,busy,onClose,onReconcile,o
     if(!editable)return;
     setSending(true);setFailure(null);
     try{
-      const result=parseFingerprintMutation(await binding.RandomizePreviewProfileFingerprint!(row.id,revision));
-      setForm(formFromConfig(result.fingerprint??undefined,view));
-      await onReconcile();onClose();return;
+      await finishMutation(await binding.RandomizePreviewProfileFingerprint!(row.id,revision));
     }catch(err){setFailure(classifyFingerprintError(err));}
     finally{setSending(false);}
   };
   const reset=async()=>{
     if(!editable||!initial)return;
     setSending(true);setFailure(null);
-    try{await binding.SetPreviewProfileFingerprint!(row.id,revision,null);await onReconcile();onClose();return;}
+    try{await finishMutation(await binding.SetPreviewProfileFingerprint!(row.id,revision,null));}
     catch(err){setFailure(classifyFingerprintError(err));}
     finally{setSending(false);}
   };
@@ -142,6 +148,11 @@ export function FingerprintEditor({binding,row,t,safe,busy,onClose,onReconcile,o
         <option value="">Chromium</option>{view.options.brands.map(b=><option key={b} value={b}>{b}</option>)}
       </select></>}
       {caps.brandVersion&&form!.brand&&<><label htmlFor="ob-rec-fp-brand-version">{t.brandVersion}</label><input id="ob-rec-fp-brand-version" value={form!.brandVersion} disabled={!editable} placeholder={t.brandVersionAuto} onChange={e=>patch({brandVersion:e.target.value})}/></>}
+      {caps.arbitraryUserAgent&&<>
+        <label htmlFor="ob-rec-fp-user-agent">{t.userAgent}</label>
+        <input id="ob-rec-fp-user-agent" value={form!.userAgent} disabled={!editable} maxLength={512}
+          placeholder={t.userAgentAuto} onChange={e=>patch({userAgent:e.target.value})}/>
+      </>}
       {caps.platformVersion&&<><label htmlFor="ob-rec-fp-platform-version">{t.platformVersion}</label><input id="ob-rec-fp-platform-version" value={form!.platformVersion} disabled={!editable} placeholder={t.platformVersionAuto} onChange={e=>patch({platformVersion:e.target.value})}/></>}
       {caps.webrtcPolicy&&<><label htmlFor="ob-rec-fp-webrtc">{t.webrtc}</label><select id="ob-rec-fp-webrtc" value={form!.webrtc} disabled={!editable} onChange={e=>patch({webrtc:e.target.value as 'proxy_only'|'default'})}>
         <option value="proxy_only">{t.webrtcProxy}</option><option value="default">{t.webrtcDefault}</option>

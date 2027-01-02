@@ -29,14 +29,20 @@ func TestRandomizeProducesValidDistinctIdentities(t *testing.T) {
 			t.Fatal("unexpected brand", cfg.Brand)
 		}
 	}
+	firefoxUAs := make(map[string]bool)
+	g = NewSeededGenerator(42)
 	for i := 0; i < 50; i++ {
 		cfg, err := g.Randomize(Firefox)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if cfg.Screen == nil || cfg.Platform != HostPlatform() || cfg.Brand != "" {
+		if cfg.Screen == nil || cfg.Brand != "" || cfg.UserAgent != "" {
 			t.Fatal("incoherent firefox identity", cfg)
 		}
+		firefoxUAs[FirefoxIdentity(cfg, "159.0")["navigator.userAgent"]] = true
+	}
+	if len(firefoxUAs) < 2 {
+		t.Fatal("Firefox UA generation did not vary the native identity")
 	}
 }
 
@@ -241,8 +247,11 @@ func TestReconcileKeepsSeedAndAlignsDependents(t *testing.T) {
 	next.Language = "ja-JP"
 	next.Brand = "Chrome"
 	out := Reconcile(next, prev, caps)
-	if out.Seed != 5 || out.Timezone != "Asia/Tokyo" || out.Brand != "" {
+	if out.Seed != 5 || out.Timezone != "Asia/Tokyo" {
 		t.Fatal(out)
+	}
+	if err := Validate(out); !errors.Is(err, ErrUnsupported) {
+		t.Fatalf("unsupported explicit brand should be rejected: %v", err)
 	}
 	// A deliberately chosen foreign timezone is preserved.
 	custom := prev

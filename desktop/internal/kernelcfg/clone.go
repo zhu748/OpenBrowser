@@ -29,7 +29,7 @@ func CloneConfig(c *Config) *Config {
 // consuming a revision.
 func (c Config) SameIdentity(o Config) bool {
 	if c.Schema != o.Schema || c.Family != o.Family || c.Seed != o.Seed || c.Platform != o.Platform || c.PlatformVersion != o.PlatformVersion ||
-		c.Brand != o.Brand || c.BrandVersion != o.BrandVersion || c.HardwareConcurrency != o.HardwareConcurrency || c.Language != o.Language ||
+		c.Brand != o.Brand || c.BrandVersion != o.BrandVersion || c.UserAgent != o.UserAgent || c.HardwareConcurrency != o.HardwareConcurrency || c.Language != o.Language ||
 		c.Timezone != o.Timezone || c.WebRTC != o.WebRTC || len(c.DisableSpoofing) != len(o.DisableSpoofing) {
 		return false
 	}

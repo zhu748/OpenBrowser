@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
-	"github.com/zhu748/OpenBrowser/desktop/internal/kernelcfg"
 	"io"
 	"io/fs"
 	"maps"
@@ -13,6 +12,8 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+
+	"github.com/zhu748/OpenBrowser/desktop/internal/kernelcfg"
 )
 
 const (
@@ -438,9 +439,7 @@ func (s *Store) ListProfiles() ([]Profile, error) {
 	ids := slices.Sorted(maps.Keys(s.state.Profiles))
 	result := make([]Profile, 0, len(ids))
 	for _, id := range ids {
-		p := s.state.Profiles[id]
-		p.Fingerprint = kernelcfg.CloneConfig(p.Fingerprint)
-		result = append(result, p)
+		result = append(result, s.state.Profiles[id].clone())
 	}
 	return result, nil
 }
@@ -454,8 +453,7 @@ func (s *Store) GetProfile(id string) (Profile, error) {
 	if !ok {
 		return Profile{}, ErrNotFound
 	}
-	p.Fingerprint = kernelcfg.CloneConfig(p.Fingerprint)
-	return p, nil
+	return p.clone(), nil
 }
 func (s *Store) validateDraft(d ProfileDraft) error {
 	if !validDraft(d) {
@@ -469,36 +467,40 @@ func (s *Store) validateDraft(d ProfileDraft) error {
 	return nil
 }
 func (s *Store) CreateProfile(d ProfileDraft) (Profile, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if e := s.checkState(); e != nil {
-		return Profile{}, e
-	}
-	return s.createProfileLocked(context.Background(), d, nil, nil)
+	return s.CreateConfiguredProfile(context.Background(), d, InitialProfileSettings{})
 }
 
 // CreateProfileWithFingerprint creates a profile together with its initial
 // identity. The configuration must already be normalized and valid for the
 // draft's kernel family; the store never invents one implicitly.
 func (s *Store) CreateProfileWithFingerprint(d ProfileDraft, fingerprint *kernelcfg.Config) (Profile, error) {
+	return s.CreateConfiguredProfile(context.Background(), d, InitialProfileSettings{Fingerprint: fingerprint})
+}
+
+// InitialProfileSettings holds optional values for a new profile. The service
+// verifies proxy and extension references before calling the store.
+type InitialProfileSettings struct {
+	Fingerprint   *kernelcfg.Config
+	Remark        string
+	OpenBlankPage bool
+	ProxyID       string
+	ExtensionIDs  []string
+}
+
+// CreateConfiguredProfile publishes the complete profile in one store commit.
+func (s *Store) CreateConfiguredProfile(ctx context.Context, d ProfileDraft, settings InitialProfileSettings) (Profile, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if e := s.checkState(); e != nil {
 		return Profile{}, e
 	}
-	p, err := s.createProfileLocked(context.Background(), d, nil, fingerprint)
-	if err != nil {
-		return Profile{}, err
-	}
-	// Never hand out a pointer that aliases stored state.
-	p.Fingerprint = kernelcfg.CloneConfig(p.Fingerprint)
-	return p, nil
+	return s.createProfileLocked(ctx, d, nil, settings)
 }
 
 // createProfileLocked shares the existing private, exclusive data directory
 // allocation and atomic state proof. Only the trusted reviewed import path
 // passes provenance; its immutable receipt and new record publish together.
-func (s *Store) createProfileLocked(ctx context.Context, d ProfileDraft, reviewed *ReviewedProfileImport, fingerprint *kernelcfg.Config) (Profile, error) {
+func (s *Store) createProfileLocked(ctx context.Context, d ProfileDraft, reviewed *ReviewedProfileImport, settings InitialProfileSettings) (Profile, error) {
 	if ctx == nil {
 		return Profile{}, ErrInvalid
 	}
@@ -508,12 +510,16 @@ func (s *Store) createProfileLocked(ctx context.Context, d ProfileDraft, reviewe
 	if e := s.validateDraft(d); e != nil {
 		return Profile{}, e
 	}
-	if fingerprint != nil {
-		fingerprint = kernelcfg.CloneConfig(fingerprint)
-		fingerprint.Family = kernelcfg.Family(d.Family)
-		if e := kernelcfg.Validate(*fingerprint); e != nil {
-			return Profile{}, ErrInvalidFingerprint
-		}
+	fingerprint := kernelcfg.CloneConfig(settings.Fingerprint)
+	if !validFingerprint(fingerprint, d.Family) {
+		return Profile{}, ErrInvalidFingerprint
+	}
+	if !validRemark(settings.Remark) || (settings.ProxyID != "" && !idPattern.MatchString(settings.ProxyID)) {
+		return Profile{}, ErrInvalid
+	}
+	extras, err := extensionSet(d.Family, settings.ExtensionIDs)
+	if err != nil {
+		return Profile{}, err
 	}
 	if len(s.state.Profiles)+len(s.state.RetiredDataDirs) >= maxRows || s.state.PreviewNumberHighWater >= maxRevisions {
 		return Profile{}, ErrCapacity
@@ -576,7 +582,12 @@ func (s *Store) createProfileLocked(ctx context.Context, d ProfileDraft, reviewe
 	}()
 	next := s.state.copy()
 	next.PreviewNumberHighWater++
-	p := Profile{ID: id, ProfileDraft: d, DataDirID: dataID, Revision: 1, PreviewNumber: next.PreviewNumberHighWater, Fingerprint: fingerprint}
+	p := Profile{
+		ID: id, ProfileDraft: d, DataDirID: dataID, Revision: 1,
+		PreviewNumber: next.PreviewNumberHighWater, Fingerprint: fingerprint,
+		Remark: settings.Remark, OpenBlankPage: BlankPagePreference(settings.OpenBlankPage),
+		ProxyID: settings.ProxyID, ExtensionIDs: extras,
+	}
 	next.Profiles[id] = p
 	if reviewed != nil {
 		if next.ProfileImports == nil {
@@ -618,7 +629,7 @@ func (s *Store) createProfileLocked(ctx context.Context, d ProfileDraft, reviewe
 	} else {
 		s.activeDirs[dataID] = active
 		adopted = true
-		return p, err
+		return p.clone(), err
 	}
 }
 func (s *Store) UpdateProfile(id string, expected Revision, d ProfileDraft) (Profile, error) {

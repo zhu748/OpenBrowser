@@ -4,7 +4,7 @@
 
 export type Screen = {width:number; height:number; availWidth:number; availHeight:number; devicePixelRatio:number};
 export type Fingerprint = {
-  schema:number; family:'chromium'|'firefox'; seed:number; platform:string; platformVersion?:string; brand?:string; brandVersion?:string;
+  schema:number; family:'chromium'|'firefox'; seed:number; platform:string; platformVersion?:string; brand?:string; brandVersion?:string; userAgent?:string;
   hardwareConcurrency?:number; language:string; timezone?:string; webrtc?:''|'proxy_only'|'default'; disableSpoofing?:string[]; screen?:Screen;
 };
 export type Capabilities = {
@@ -32,6 +32,7 @@ export function parseFingerprint(x:unknown):Fingerprint|undefined {
   if (x.platformVersion!==undefined&&(!str(x.platformVersion)||!versionPattern.test(x.platformVersion))) throw new Error('Invalid fingerprint configuration');
   if (x.brand!==undefined&&(!str(x.brand)||!/^[A-Za-z][A-Za-z0-9 ]{0,31}$/.test(x.brand))) throw new Error('Invalid fingerprint configuration');
   if (x.brandVersion!==undefined&&(!str(x.brandVersion)||!versionPattern.test(x.brandVersion))) throw new Error('Invalid fingerprint configuration');
+  if (x.userAgent!==undefined&&(!str(x.userAgent)||x.userAgent.length>512||x.userAgent.trim()!==x.userAgent||/[^ -~]/.test(x.userAgent))) throw new Error('Invalid fingerprint configuration');
   if (x.hardwareConcurrency!==undefined&&(!int(x.hardwareConcurrency)||x.hardwareConcurrency<1||x.hardwareConcurrency>64)) throw new Error('Invalid fingerprint configuration');
   if (x.timezone!==undefined&&(!str(x.timezone)||!timezonePattern.test(x.timezone))) throw new Error('Invalid fingerprint configuration');
   if (x.webrtc!==undefined&&x.webrtc!==''&&x.webrtc!=='proxy_only'&&x.webrtc!=='default') throw new Error('Invalid fingerprint configuration');
@@ -42,7 +43,7 @@ export function parseFingerprint(x:unknown):Fingerprint|undefined {
     if (!rec(s)||!int(s.width)||!int(s.height)||!int(s.availWidth)||!int(s.availHeight)||typeof s.devicePixelRatio!=='number') throw new Error('Invalid fingerprint configuration');
     screen = {width:s.width,height:s.height,availWidth:s.availWidth,availHeight:s.availHeight,devicePixelRatio:s.devicePixelRatio};
   }
-  return {schema:x.schema,family:x.family,seed:x.seed,platform:x.platform,language:x.language,...(str(x.platformVersion)?{platformVersion:x.platformVersion}:{}),...(str(x.brand)?{brand:x.brand}:{}),...(str(x.brandVersion)?{brandVersion:x.brandVersion}:{}),...(int(x.hardwareConcurrency)?{hardwareConcurrency:x.hardwareConcurrency}:{}),...(str(x.timezone)?{timezone:x.timezone}:{}),...(x.webrtc!==undefined?{webrtc:x.webrtc as Fingerprint['webrtc']}:{}),...(Array.isArray(x.disableSpoofing)?{disableSpoofing:x.disableSpoofing.filter((v):v is string=>typeof v==='string')}:{}),...(screen?{screen}:{})};
+  return {schema:x.schema,family:x.family,seed:x.seed,platform:x.platform,language:x.language,...(str(x.platformVersion)?{platformVersion:x.platformVersion}:{}),...(str(x.brand)?{brand:x.brand}:{}),...(str(x.brandVersion)?{brandVersion:x.brandVersion}:{}),...(str(x.userAgent)?{userAgent:x.userAgent}:{}),...(int(x.hardwareConcurrency)?{hardwareConcurrency:x.hardwareConcurrency}:{}),...(str(x.timezone)?{timezone:x.timezone}:{}),...(x.webrtc!==undefined?{webrtc:x.webrtc as Fingerprint['webrtc']}:{}),...(Array.isArray(x.disableSpoofing)?{disableSpoofing:x.disableSpoofing.filter((v):v is string=>typeof v==='string')}:{}),...(screen?{screen}:{})};
 }
 
 export function parseCapabilitiesView(x:unknown):CapabilitiesView {
@@ -57,9 +58,9 @@ export function parseFingerprintMutation(x:unknown):FingerprintMutation {
 }
 
 // Field names the backend reports for unsupported/invalid values.
-export type FieldReason = 'schema'|'family'|'seed'|'platform'|'platformVersion'|'brand'|'brandVersion'|'hardwareConcurrency'|'language'|'timezone'|'webrtc'|'disableSpoofing'|'screen'|'unknown';
+export type FieldReason = 'schema'|'family'|'seed'|'platform'|'platformVersion'|'brand'|'brandVersion'|'userAgent'|'hardwareConcurrency'|'language'|'timezone'|'webrtc'|'disableSpoofing'|'screen'|'unknown';
 export type FingerprintFailure = {outcome:'invalid'|'unsupported'; reason:FieldReason};
-const reasons:FieldReason[] = ['schema','family','seed','platform','platformVersion','brand','brandVersion','hardwareConcurrency','language','timezone','webrtc','disableSpoofing','screen'];
+const reasons:FieldReason[] = ['schema','family','seed','platform','platformVersion','brand','brandVersion','userAgent','hardwareConcurrency','language','timezone','webrtc','disableSpoofing','screen'];
 
 // Classifies a binding error without parsing localized text: the backend
 // returns a typed {reason, unsupported} pair through the Wails error chain.
@@ -87,12 +88,12 @@ export const screenFromKey=(key:string,current:Screen|undefined):Screen|undefine
 };
 
 // Form state bound to the editor inputs.
-export type FingerprintForm = {platform:string; language:string; timezone:string; cores:string; brand:string; brandVersion:string; platformVersion:string; webrtc:'proxy_only'|'default'; disableSpoofing:string[]; screenKey:string};
+export type FingerprintForm = {platform:string; language:string; timezone:string; cores:string; brand:string; brandVersion:string; userAgent:string; platformVersion:string; webrtc:'proxy_only'|'default'; disableSpoofing:string[]; screenKey:string};
 export function formFromConfig(cfg:Fingerprint|undefined, view:CapabilitiesView):FingerprintForm {
   const locale = view.options.locales.find(l=>l.language===cfg?.language);
-  return {platform:cfg?.platform??view.hostPlatform,language:cfg?.language??'en-US',timezone:cfg?.timezone??locale?.timezone??'',cores:cfg?.hardwareConcurrency!==undefined?String(cfg.hardwareConcurrency):'',brand:cfg?.brand??'',brandVersion:cfg?.brandVersion??'',platformVersion:cfg?.platformVersion??'',webrtc:cfg?.webrtc==='default'?'default':'proxy_only',disableSpoofing:[...(cfg?.disableSpoofing??[])],screenKey:screenKeyOf(cfg?.screen)};
+  return {platform:cfg?.platform??view.hostPlatform,language:cfg?.language??'en-US',timezone:cfg?.timezone??locale?.timezone??'',cores:cfg?.hardwareConcurrency!==undefined?String(cfg.hardwareConcurrency):'',brand:cfg?.brand??'',brandVersion:cfg?.brandVersion??'',userAgent:cfg?.userAgent??'',platformVersion:cfg?.platformVersion??'',webrtc:cfg?.webrtc==='default'?'default':'proxy_only',disableSpoofing:[...(cfg?.disableSpoofing??[])],screenKey:screenKeyOf(cfg?.screen)};
 }
-export const sameForm = (a:FingerprintForm,b:FingerprintForm)=>a.platform===b.platform&&a.language===b.language&&a.timezone===b.timezone&&a.cores===b.cores&&a.brand===b.brand&&a.brandVersion===b.brandVersion&&a.platformVersion===b.platformVersion&&a.webrtc===b.webrtc&&a.screenKey===b.screenKey&&a.disableSpoofing.length===b.disableSpoofing.length&&a.disableSpoofing.every((v,i)=>v===b.disableSpoofing[i]);
+export const sameForm = (a:FingerprintForm,b:FingerprintForm)=>a.platform===b.platform&&a.language===b.language&&a.timezone===b.timezone&&a.cores===b.cores&&a.brand===b.brand&&a.brandVersion===b.brandVersion&&a.userAgent===b.userAgent&&a.platformVersion===b.platformVersion&&a.webrtc===b.webrtc&&a.screenKey===b.screenKey&&a.disableSpoofing.length===b.disableSpoofing.length&&a.disableSpoofing.every((v,i)=>v===b.disableSpoofing[i]);
 
 // Builds the submission from the form. Fields the kernel does not support
 // are omitted rather than sent. The backend reconciles and validates again.
@@ -102,6 +103,7 @@ export function configFromForm(form:FingerprintForm, current:Fingerprint|undefin
   const cfg:Fingerprint = {schema:current?.schema??1,family:view.family as 'chromium'|'firefox',seed:current?.seed??0,platform:form.platform,language:form.language,...(form.timezone||locale?.timezone?{timezone:form.timezone||locale?.timezone}:{})};
   if (caps.brand&&form.brand) cfg.brand = form.brand;
   if (caps.brandVersion&&form.brandVersion) cfg.brandVersion = form.brandVersion;
+  if (caps.arbitraryUserAgent&&form.userAgent) cfg.userAgent = form.userAgent;
   if (caps.platformVersion&&form.platformVersion) cfg.platformVersion = form.platformVersion;
   if (caps.hardwareConcurrency&&form.cores) cfg.hardwareConcurrency = Number(form.cores);
   if (caps.webrtcPolicy) cfg.webrtc = form.webrtc;

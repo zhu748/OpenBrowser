@@ -41,6 +41,9 @@ func TestPrivateFilesystemBoundary(t *testing.T) {
 	if e := os.WriteFile(state, original, 0644); e != nil {
 		t.Fatal(e)
 	}
+	if e := os.Chmod(state, 0644); e != nil {
+		t.Fatal(e)
+	}
 	if _, e := Open(dir); !errors.Is(e, ErrCorrupt) {
 		t.Fatal("group-readable state accepted", e)
 	}

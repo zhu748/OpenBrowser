@@ -152,9 +152,12 @@ func fixture(args []string) int {
 	if string(mode) == "crash" {
 		return 17
 	}
-	if string(mode) == "tree" || string(mode) == "detached-leader" {
+	if string(mode) == "tree" || string(mode) == "detached-leader" || string(mode) == "detached-child" {
 		e, _ := os.Executable()
 		c := exec.Command(e, "helper-child", dir)
+		if string(mode) == "detached-child" {
+			c = exec.Command("setsid", e, "helper-child", dir)
+		}
 		if err := c.Start(); err != nil {
 			return 13
 		}
@@ -400,15 +403,23 @@ func TestCrashRecordedAndRestartAllowed(t *testing.T) {
 }
 
 func TestTreeDiesWhenLeaderStopsOrExits(t *testing.T) {
-	for _, mode := range []string{"tree", "detached-leader"} {
+	for _, mode := range []string{"tree", "detached-leader", "detached-child"} {
 		t.Run(mode, func(t *testing.T) {
+			if mode == "detached-child" {
+				if runtime.GOOS != "linux" {
+					t.Skip("Linux watchdog subreaper")
+				}
+				if _, err := exec.LookPath("setsid"); err != nil {
+					t.Skip("setsid fixture unavailable")
+				}
+			}
 			e := setup(t)
 			spec := e.spec(t, "family", mode, Chromium)
 			if _, err := e.s.Start(t.Context(), spec); err != nil {
 				t.Fatal(err)
 			}
 			eventually(t, "descendant is alive", func() bool { _, err := os.Stat(filepath.Join(spec.DataDir, "helper.ready")); return err == nil })
-			if mode == "tree" {
+			if mode != "detached-leader" {
 				if err := e.s.Stop(t.Context(), spec.ProfileID); err != nil {
 					t.Fatal(err)
 				}

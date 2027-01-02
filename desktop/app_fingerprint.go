@@ -134,7 +134,10 @@ func (a *App) SetPreviewProfileFingerprint(id string, expected uint64, cfg *kern
 			return FingerprintMutation{}, &kernelcfg.FieldError{Reason: kernelcfg.ReasonFamily, Detail: string(cfg.Family)}
 		}
 		submitted := cfg.Clone()
-		submitted.Schema, submitted.Family = kernelcfg.Schema, family
+		if submitted.Schema == 0 {
+			submitted.Schema = kernelcfg.Schema
+		}
+		submitted.Family = family
 		previous := kernelcfg.Config{Family: family}
 		if p.Fingerprint != nil {
 			previous = *p.Fingerprint
@@ -152,6 +155,9 @@ func (a *App) SetPreviewProfileFingerprint(id string, expected uint64, cfg *kern
 			}
 			if submitted.Language == "" {
 				submitted.Language = fresh.Language
+			}
+			if family == kernelcfg.Firefox && submitted.HardwareConcurrency == 0 {
+				submitted.HardwareConcurrency = fresh.HardwareConcurrency
 			}
 		}
 		normalized := kernelcfg.Reconcile(submitted, previous, caps)

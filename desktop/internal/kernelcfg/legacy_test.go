@@ -17,17 +17,13 @@ func TestFromLegacyExportCarriesOnlyWhatKernelsSupport(t *testing.T) {
 	if err := Validate(cfg); err != nil {
 		t.Fatal(err)
 	}
-	joined := ""
-	for _, u := range notes.Unsupported {
-		joined += u + ";"
-	}
-	for _, want := range []string{"userAgent", "fonts", "webgl"} {
+	for _, want := range []string{"fonts", "webgl"} {
 		if !contains(notes.Unsupported, want) && !containsPrefix(notes.Unsupported, want) {
 			t.Fatalf("missing unsupported note %q in %v", want, notes.Unsupported)
 		}
 	}
-	_ = joined
-	if !contains(notes.Carried, "platform (from os)") || !contains(notes.Regenerated, "seed") {
+	if !contains(notes.Carried, "platform (from os)") || !contains(notes.Carried, "userAgent") ||
+		cfg.UserAgent == "" || !contains(notes.Regenerated, "seed") {
 		t.Fatalf("notes: %+v", notes)
 	}
 	// Deterministic: the same row yields the same identity.

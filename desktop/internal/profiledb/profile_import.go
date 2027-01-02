@@ -273,7 +273,7 @@ func (s *Store) ApplyReviewedProfileImportContext(ctx context.Context, v Reviewe
 			return ProfileImportResult{}, ErrProfileImportConflict
 		}
 	}
-	p, e := s.createProfileLocked(ctx, v.Draft, &v, nil)
+	p, e := s.createProfileLocked(ctx, v.Draft, &v, InitialProfileSettings{})
 	if e != nil && !errors.Is(e, ErrDurabilityUncertain) {
 		return ProfileImportResult{}, e
 	}

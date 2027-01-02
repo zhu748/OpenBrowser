@@ -1,5 +1,7 @@
 # OpenBrowser 重构最终交付报告（`refactor/wails-go-react`）
 
+手工 UA、原子创建与 Linux 进程回收的最新复测见[第七轮接续记录](RESUME-2027-01-02.zh-CN.md#第七轮远端接续)。
+
 - 日期：2027-01-02
 - 分支：`refactor/wails-go-react`（未改动 `main`，未发布正式 Release，未删除用户数据与旧 `Browserapp/` 入口）
 - 代码基准提交：`be0a83668fc7fbd3f96ee5297d3e4b169c6ab59a`（后续仅文档/标签文案与安装包 CI 触发提交）

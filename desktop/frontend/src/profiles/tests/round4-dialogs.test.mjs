@@ -105,26 +105,28 @@ test('BatchCreateDialog wires proxy, extensions, blank page and reports durabili
   assert.equal(JSON.stringify(submitted),JSON.stringify({prefix:'Shop',count:5,groupId:'g1',family:'chromium',version:'158.0.8127.107',digest:sha,proxyId:'pr1',extensionIds:[sha2],openBlankPage:true}));
 });
 
-test('FingerprintEditor keeps revision coherent after proxy change without stale error',async t=>{
+test('FingerprintEditor saves a custom UA at the revision returned by proxy editing',async t=>{
   const {w,doc,button}=setup(t);
   let savedRev=null;
-  const caps={family:'chromium',hostPlatform:'linux',capabilities:{family:'chromium',platforms:['windows','macos','linux'],crossOSRendering:true,platformVersion:true,brand:true,brands:['Chrome'],brandVersion:true,seedDriven:true,hardwareConcurrency:true,language:true,acceptLanguage:true,timezone:true,webrtcPolicy:true,disableSpoofing:['gpu'],screen:false,proxy:true,proxyAuth:true,arbitraryUserAgent:false},options:{locales:[{language:'en-US',timezone:'America/New_York',region:'US'}],brands:['Chrome'],cores:[4,8],platforms:['windows','macos','linux']}};
+  let savedUA=null;
+  const caps={family:'chromium',hostPlatform:'linux',capabilities:{family:'chromium',platforms:['windows','macos','linux'],crossOSRendering:true,platformVersion:true,brand:true,brands:['Chrome'],brandVersion:true,seedDriven:true,hardwareConcurrency:true,language:true,acceptLanguage:true,timezone:true,webrtcPolicy:true,disableSpoofing:['gpu'],screen:false,proxy:true,proxyAuth:true,arbitraryUserAgent:true},options:{locales:[{language:'en-US',timezone:'America/New_York',region:'US'}],brands:['Chrome'],cores:[4,8],platforms:['windows','macos','linux']}};
   const binding={
     GetKernelFingerprintCapabilities:async()=>caps,
     ListPreviewProxies:async()=>[{id:'pr1',name:'P1'}],
     SetPreviewProfileProxy:async(_id,rev,proxyId)=>({profile:{...baseRow,revision:rev+1,proxyId}}),
-    SetPreviewProfileFingerprint:async(_id,rev)=>{savedRev=rev;return {profile:{...baseRow,revision:rev+1}};},
+    SetPreviewProfileFingerprint:async(_id,rev,cfg)=>{savedRev=rev;savedUA=cfg.userAgent;return {profile:{...baseRow,revision:rev+1}};},
     RandomizePreviewProfileFingerprint:async(_id,rev)=>({profile:{...baseRow,revision:rev+1},fingerprint:null})
   };
   w.renderFingerprint(binding,baseRow,'en');
   await until(()=>doc.querySelector('#ob-rec-fp-proxy'));
   setValue(w,doc.querySelector('#ob-rec-fp-proxy'),'pr1');
   await until(()=>!doc.querySelector('#ob-rec-fp-proxy').disabled);
-  setValue(w,doc.querySelector('#ob-rec-fp-platform'),'macos');
+  setValue(w,doc.querySelector('#ob-rec-fp-user-agent'),'OpenBrowser-UI-Test/1.0');
   await until(()=>button('Save')&&!button('Save').disabled);
   button('Save').click();
   await until(()=>savedRev!==null);
   assert.equal(savedRev,2);
+  assert.equal(savedUA,'OpenBrowser-UI-Test/1.0');
 });
 
 test('FingerprintEditor duplicate submits name and keepFingerprint flag',async t=>{

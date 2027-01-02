@@ -155,49 +155,14 @@ func (a *App) DuplicatePreviewProfile(id string, expected uint64, name string, k
 		Version:      src.Version,
 		KernelDigest: src.KernelDigest,
 	}
-	p, err := s.CreateProfileWithFingerprint(draft, identity)
-	if err != nil {
-		if errors.Is(err, profiledb.ErrDurabilityUncertain) && p.ID != "" {
-			return ProfileMutation{Profile: profileView(p), DurabilityUncertain: true}, nil
-		}
+	p, err := s.CreateConfiguredProfile(ctx, draft, profiledb.InitialProfileSettings{
+		Fingerprint: identity, Remark: src.Remark, OpenBlankPage: bool(src.OpenBlankPage),
+		ProxyID: src.ProxyID, ExtensionIDs: extIDs,
+	})
+	if err != nil && !errors.Is(err, profiledb.ErrDurabilityUncertain) {
 		return ProfileMutation{}, profileMetadataBoundaryError(err)
 	}
-	uncertain := false
-	applyErr := func(next profiledb.Profile, e error) error {
-		if e == nil {
-			p = next
-			return nil
-		}
-		if errors.Is(e, profiledb.ErrDurabilityUncertain) {
-			if next.ID != "" {
-				p = next
-			}
-			uncertain = true
-			return nil
-		}
-		return e
-	}
-	if src.ProxyID != "" {
-		if e := applyErr(s.SetProfileProxy(p.ID, p.Revision, src.ProxyID)); e != nil {
-			return ProfileMutation{Profile: profileView(p), DurabilityUncertain: uncertain}, profileMetadataBoundaryError(e)
-		}
-	}
-	if len(extIDs) > 0 {
-		if e := applyErr(s.SetProfileExtensions(p.ID, p.Revision, extIDs)); e != nil {
-			return ProfileMutation{Profile: profileView(p), DurabilityUncertain: uncertain}, profileMetadataBoundaryError(e)
-		}
-	}
-	if bool(src.OpenBlankPage) {
-		if e := applyErr(s.SetProfileOpenBlankPage(p.ID, p.Revision, true)); e != nil {
-			return ProfileMutation{Profile: profileView(p), DurabilityUncertain: uncertain}, profileMetadataBoundaryError(e)
-		}
-	}
-	if src.Remark != "" {
-		if e := applyErr(s.SetProfileRemark(p.ID, p.Revision, src.Remark)); e != nil {
-			return ProfileMutation{Profile: profileView(p), DurabilityUncertain: uncertain}, profileMetadataBoundaryError(e)
-		}
-	}
-	return ProfileMutation{Profile: profileView(p), DurabilityUncertain: uncertain}, nil
+	return ProfileMutation{Profile: profileView(p), DurabilityUncertain: err != nil}, nil
 }
 
 // ExportPreviewProfileConfig returns the portable JSON configuration of one
@@ -250,6 +215,7 @@ var knownFingerprintKeys = map[string]bool{
 	"platformVersion":     true,
 	"brand":               true,
 	"brandVersion":        true,
+	"userAgent":           true,
 	"hardwareConcurrency": true,
 	"language":            true,
 	"timezone":            true,
@@ -391,7 +357,9 @@ func (a *App) ImportPreviewProfileConfig(rawJSON, nameOverride, groupID, kernelD
 		if submitted.Family != "" && submitted.Family != family {
 			return ProfileConfigImportResult{}, &kernelcfg.FieldError{Reason: kernelcfg.ReasonFamily, Detail: string(submitted.Family)}
 		}
-		submitted.Schema = kernelcfg.Schema
+		if _, provided := known["schema"]; !provided {
+			submitted.Schema = kernelcfg.Schema
+		}
 		submitted.Family = family
 		// Record capability-unsupported fields explicitly rather than silently dropping.
 		if !caps.HardwareConcurrency && submitted.HardwareConcurrency != 0 {
@@ -422,7 +390,11 @@ func (a *App) ImportPreviewProfileConfig(rawJSON, nameOverride, groupID, kernelD
 			unsupported = append(unsupported, "webrtc")
 			submitted.WebRTC = ""
 		}
-		if submitted.Seed == 0 {
+		if len(caps.DisableSpoofing) == 0 && len(submitted.DisableSpoofing) != 0 {
+			unsupported = append(unsupported, "disableSpoofing")
+			submitted.DisableSpoofing = nil
+		}
+		if _, provided := known["seed"]; !provided {
 			fresh, err := newIdentity(family)
 			if err != nil {
 				return ProfileConfigImportResult{}, fingerprintBoundaryError(err)
@@ -494,51 +466,16 @@ func (a *App) ImportPreviewProfileConfig(rawJSON, nameOverride, groupID, kernelD
 		Version:      installed.Tag,
 		KernelDigest: digest,
 	}
-	p, err := s.CreateProfileWithFingerprint(draft, identity)
-	if err != nil {
-		if errors.Is(err, profiledb.ErrDurabilityUncertain) && p.ID != "" {
-			return ProfileConfigImportResult{Profile: profileView(p), DurabilityUncertain: true, Warnings: warnings, UnsupportedFields: unsupported}, nil
-		}
+	p, err := s.CreateConfiguredProfile(ctx, draft, profiledb.InitialProfileSettings{
+		Fingerprint: identity, Remark: snap.Remark, OpenBlankPage: snap.OpenBlankPage,
+		ProxyID: proxyToBind, ExtensionIDs: extToBind,
+	})
+	if err != nil && !errors.Is(err, profiledb.ErrDurabilityUncertain) {
 		return ProfileConfigImportResult{}, profileMetadataBoundaryError(err)
-	}
-	uncertain := false
-	applyErr := func(next profiledb.Profile, e error) error {
-		if e == nil {
-			p = next
-			return nil
-		}
-		if errors.Is(e, profiledb.ErrDurabilityUncertain) {
-			if next.ID != "" {
-				p = next
-			}
-			uncertain = true
-			return nil
-		}
-		return e
-	}
-	if proxyToBind != "" {
-		if e := applyErr(s.SetProfileProxy(p.ID, p.Revision, proxyToBind)); e != nil {
-			return ProfileConfigImportResult{Profile: profileView(p), DurabilityUncertain: uncertain, Warnings: warnings, UnsupportedFields: unsupported}, profileMetadataBoundaryError(e)
-		}
-	}
-	if len(extToBind) > 0 {
-		if e := applyErr(s.SetProfileExtensions(p.ID, p.Revision, extToBind)); e != nil {
-			return ProfileConfigImportResult{Profile: profileView(p), DurabilityUncertain: uncertain, Warnings: warnings, UnsupportedFields: unsupported}, profileMetadataBoundaryError(e)
-		}
-	}
-	if snap.OpenBlankPage {
-		if e := applyErr(s.SetProfileOpenBlankPage(p.ID, p.Revision, true)); e != nil {
-			return ProfileConfigImportResult{Profile: profileView(p), DurabilityUncertain: uncertain, Warnings: warnings, UnsupportedFields: unsupported}, profileMetadataBoundaryError(e)
-		}
-	}
-	if snap.Remark != "" {
-		if e := applyErr(s.SetProfileRemark(p.ID, p.Revision, snap.Remark)); e != nil {
-			return ProfileConfigImportResult{Profile: profileView(p), DurabilityUncertain: uncertain, Warnings: warnings, UnsupportedFields: unsupported}, profileMetadataBoundaryError(e)
-		}
 	}
 	return ProfileConfigImportResult{
 		Profile:             profileView(p),
-		DurabilityUncertain: uncertain,
+		DurabilityUncertain: err != nil,
 		Warnings:            warnings,
 		UnsupportedFields:   unsupported,
 	}, nil

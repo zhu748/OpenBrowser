@@ -145,6 +145,9 @@ func planChromium(cfg Config, proxy *Proxy) (LaunchPlan, error) {
 	if cfg.BrandVersion != "" {
 		args = append(args, "--fingerprint-brand-version="+cfg.BrandVersion)
 	}
+	if cfg.UserAgent != "" {
+		args = append(args, "--user-agent="+cfg.UserAgent)
+	}
 	if cfg.HardwareConcurrency != 0 {
 		args = append(args, "--fingerprint-hardware-concurrency="+strconv.Itoa(cfg.HardwareConcurrency))
 	}
@@ -260,6 +263,9 @@ func FirefoxIdentity(cfg Config, version string) map[string]string {
 		oscpu = "Linux x86_64"
 		platform = "Linux x86_64"
 		appVersion = "5.0 (X11)"
+	}
+	if cfg.UserAgent != "" {
+		ua = cfg.UserAgent
 	}
 	s := cfg.Screen
 	// A maximized window occupies the available screen; the chrome height is

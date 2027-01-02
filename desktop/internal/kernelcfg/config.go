@@ -83,6 +83,9 @@ type Config struct {
 	// Brand and BrandVersion are Fingerprint Chromium only user-agent brands.
 	Brand        string `json:"brand,omitempty"`
 	BrandVersion string `json:"brandVersion,omitempty"`
+	// UserAgent overrides the HTTP and navigator user agent for compatibility testing.
+	// An empty value uses the UA derived from the remaining identity and kernel version.
+	UserAgent string `json:"userAgent,omitempty"`
 	// HardwareConcurrency is the claimed logical CPU count. Zero means
 	// "derive from the seed" for Fingerprint Chromium and is invalid for
 	// Camoucat, which needs an explicit value.
@@ -107,45 +110,43 @@ type Config struct {
 // public configuration interface. Anything absent here is not implemented by
 // a runtime patch; the frontend hides or disables it instead.
 type Capabilities struct {
-	Family Family
+	Family Family `json:"family"`
 	// Platforms lists selectable platform identities for the navigator and
 	// HTTP identity.
-	Platforms []string
+	Platforms []string `json:"platforms"`
 	// CrossOSRendering reports that the kernel also renders fonts, text
 	// metrics and canvas like the claimed platform when it differs from the
 	// host. The standard Camoucat build does not; its cross-OS identities are
 	// consistent at the navigator/header level only.
-	CrossOSRendering bool
+	CrossOSRendering bool `json:"crossOSRendering"`
 	// PlatformVersion, Brand and BrandVersion are Fingerprint Chromium only.
-	PlatformVersion bool
-	Brand           bool
-	Brands          []string
-	BrandVersion    bool
+	PlatformVersion bool     `json:"platformVersion"`
+	Brand           bool     `json:"brand"`
+	Brands          []string `json:"brands"`
+	BrandVersion    bool     `json:"brandVersion"`
 	// SeedDriven reports that a seed drives noise-based fingerprint domains.
-	SeedDriven bool
+	SeedDriven bool `json:"seedDriven"`
 	// HardwareConcurrency, Language, AcceptLanguage and Timezone are explicit
 	// switches or config keys of the kernel.
-	HardwareConcurrency bool
-	Language            bool
-	AcceptLanguage      bool
-	Timezone            bool
+	HardwareConcurrency bool `json:"hardwareConcurrency"`
+	Language            bool `json:"language"`
+	AcceptLanguage      bool `json:"acceptLanguage"`
+	Timezone            bool `json:"timezone"`
 	// WebRTCPolicy reports a native non-proxied-UDP restriction.
-	WebRTCPolicy bool
+	WebRTCPolicy bool `json:"webrtcPolicy"`
 	// DisableSpoofing lists the domains the kernel can selectively leave
 	// unspoofed.
-	DisableSpoofing []string
+	DisableSpoofing []string `json:"disableSpoofing"`
 	// Screen reports that the kernel accepts explicit screen dimensions.
-	Screen bool
+	Screen bool `json:"screen"`
 	// Proxy reports a native proxy configuration path without authentication.
-	Proxy bool
+	Proxy bool `json:"proxy"`
 	// ProxyAuth reports that authenticated proxies can be used at launch.
 	// Both families achieve it through the backend's loopback bridge, never
 	// by handing credentials to the kernel.
-	ProxyAuth bool
-	// ArbitraryUserAgent reports that a raw user-agent string can be set
-	// directly. Neither supported kernel exposes this; the user agent is
-	// always composed by the kernel from platform, brand and version.
-	ArbitraryUserAgent bool
+	ProxyAuth bool `json:"proxyAuth"`
+	// ArbitraryUserAgent covers the HTTP User-Agent header and navigator.userAgent.
+	ArbitraryUserAgent bool `json:"arbitraryUserAgent"`
 }
 
 var (
@@ -203,7 +204,7 @@ func CapabilitiesFor(family Family) (Capabilities, error) {
 			Screen:              false,
 			Proxy:               true,
 			ProxyAuth:           true,
-			ArbitraryUserAgent:  false,
+			ArbitraryUserAgent:  true,
 		}, nil
 	case Firefox:
 		return Capabilities{
@@ -221,7 +222,7 @@ func CapabilitiesFor(family Family) (Capabilities, error) {
 			Screen:              true,
 			Proxy:               true,
 			ProxyAuth:           true,
-			ArbitraryUserAgent:  false,
+			ArbitraryUserAgent:  true,
 		}, nil
 	}
 	return Capabilities{}, fmt.Errorf("%w: %q", ErrUnknownFamily, string(family))
@@ -241,6 +242,7 @@ const (
 	ReasonPlatformVersion Reason = "platformVersion"
 	ReasonBrand           Reason = "brand"
 	ReasonBrandVersion    Reason = "brandVersion"
+	ReasonUserAgent       Reason = "userAgent"
 	ReasonCores           Reason = "hardwareConcurrency"
 	ReasonLanguage        Reason = "language"
 	ReasonTimezone        Reason = "timezone"
@@ -325,6 +327,14 @@ func Validate(cfg Config) error {
 			return invalid(ReasonBrandVersion, cfg.BrandVersion)
 		}
 	}
+	if cfg.UserAgent != "" {
+		if !caps.ArbitraryUserAgent {
+			return unsupported(ReasonUserAgent, string(cfg.Family))
+		}
+		if !validUserAgent(cfg.UserAgent) {
+			return invalid(ReasonUserAgent, "use up to 512 printable ASCII characters without surrounding whitespace")
+		}
+	}
 	if cfg.HardwareConcurrency != 0 {
 		if !caps.HardwareConcurrency {
 			return unsupported(ReasonCores, string(cfg.Family))
@@ -371,6 +381,11 @@ func Validate(cfg Config) error {
 		return invalid(ReasonScreen, "required for "+string(Firefox))
 	}
 	return nil
+}
+
+func validUserAgent(value string) bool {
+	return len(value) <= 512 && strings.TrimSpace(value) == value &&
+		strings.IndexFunc(value, func(r rune) bool { return r < ' ' || r > '~' }) == -1
 }
 
 func validateScreen(s Screen) error {

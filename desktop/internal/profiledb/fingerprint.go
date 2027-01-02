@@ -41,8 +41,7 @@ func (s *Store) SetProfileFingerprint(id string, expected Revision, cfg *kernelc
 		}
 	}
 	if kernelcfg.SameIdentityPtr(p.Fingerprint, cfg) {
-		p.Fingerprint = kernelcfg.CloneConfig(p.Fingerprint)
-		return p, nil
+		return p.clone(), nil
 	}
 	if e := checkRevision(p.Revision, expected); e != nil {
 		return Profile{}, e
@@ -51,10 +50,11 @@ func (s *Store) SetProfileFingerprint(id string, expected Revision, cfg *kernelc
 	p.Revision++
 	next := s.state.copy()
 	next.Profiles[id] = p
-	if e := s.commit(next, nil); e != nil && !errors.Is(e, ErrDurabilityUncertain) {
+	e := s.commit(next, nil)
+	if e != nil && !errors.Is(e, ErrDurabilityUncertain) {
 		return Profile{}, e
 	}
-	return p, nil
+	return p.clone(), e
 }
 
 // SetProfileProxy binds or unbinds (empty proxyID) a proxy record. The
@@ -113,23 +113,12 @@ func (s *Store) SetProfileExtensions(id string, expected Revision, extensionIDs 
 	if p.Archived {
 		return Profile{}, ErrProfileArchived
 	}
-	ids := append([]string{}, extensionIDs...)
-	sort.Strings(ids)
-	if len(ids) == 0 {
-		ids = nil
-	}
-	var set *ExtensionSet
-	if ids != nil {
-		set = &ExtensionSet{IDs: ids}
-	}
-	if set != nil && p.Family != Chromium {
-		return Profile{}, ErrExtensionsUnsupported
-	}
-	if !validExtensionIDs(ids) {
-		return Profile{}, ErrInvalid
+	set, err := extensionSet(p.Family, extensionIDs)
+	if err != nil {
+		return Profile{}, err
 	}
 	if extensionSetsEqual(p.ExtensionIDs, set) {
-		return p, nil
+		return p.clone(), nil
 	}
 	if e := checkRevision(p.Revision, expected); e != nil {
 		return Profile{}, e
@@ -138,10 +127,34 @@ func (s *Store) SetProfileExtensions(id string, expected Revision, extensionIDs 
 	p.Revision++
 	next := s.state.copy()
 	next.Profiles[id] = p
-	if e := s.commit(next, nil); e != nil && !errors.Is(e, ErrDurabilityUncertain) {
+	e := s.commit(next, nil)
+	if e != nil && !errors.Is(e, ErrDurabilityUncertain) {
 		return Profile{}, e
 	}
-	return p, nil
+	return p.clone(), e
+}
+
+func extensionSet(family Family, ids []string) (*ExtensionSet, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	if family != Chromium {
+		return nil, ErrExtensionsUnsupported
+	}
+	sorted := append([]string(nil), ids...)
+	sort.Strings(sorted)
+	if !validExtensionIDs(sorted) {
+		return nil, ErrInvalid
+	}
+	return &ExtensionSet{IDs: sorted}, nil
+}
+
+func (p Profile) clone() Profile {
+	p.Fingerprint = kernelcfg.CloneConfig(p.Fingerprint)
+	if p.ExtensionIDs != nil {
+		p.ExtensionIDs = &ExtensionSet{IDs: append([]string(nil), p.ExtensionIDs.IDs...)}
+	}
+	return p
 }
 
 func sameStrings(a, b []string) bool {

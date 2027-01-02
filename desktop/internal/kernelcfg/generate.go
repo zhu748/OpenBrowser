@@ -73,7 +73,7 @@ func OptionsFor(family Family) (Options, error) {
 	if err != nil {
 		return Options{}, err
 	}
-	o := Options{Locales: Locales, Platform: caps.Platforms, Cores: CoresPool}
+	o := Options{Locales: Locales, Platform: caps.Platforms, Cores: CoresPool, Brands: []string{}}
 	if caps.Brand {
 		for _, b := range brands {
 			o.Brands = append(o.Brands, b.Name)
@@ -113,7 +113,7 @@ func (g *Generator) Randomize(family Family) (Config, error) {
 		return Config{}, err
 	}
 	cfg := Config{Schema: Schema, Family: family, Seed: int32(g.rng.Int31())}
-	cfg.Platform = g.pickPlatform(family, caps)
+	cfg.Platform = g.pickPlatform()
 	if caps.Brand && g.rng.Intn(100) < 90 {
 		cfg.Brand = g.pickBrand()
 	}
@@ -133,11 +133,7 @@ func (g *Generator) Randomize(family Family) (Config, error) {
 	return cfg, nil
 }
 
-func (g *Generator) pickPlatform(family Family, caps Capabilities) string {
-	if !caps.CrossOSRendering {
-		// Keep the host platform unless the user explicitly chooses another.
-		return HostPlatform()
-	}
+func (g *Generator) pickPlatform() string {
 	// Desktop market share: Windows dominates, then macOS, then Linux.
 	switch n := g.rng.Intn(100); {
 	case n < 62:
@@ -181,40 +177,23 @@ func screenFor(platform string) Screen {
 //   - Changing the language aligns the timezone only when the submitted
 //     timezone is still the previous one (the user did not touch it). A
 //     timezone the user changed in the same edit is always kept.
-//   - Changing the platform refreshes the screen (Firefox) so the screen fits
-//     the platform.
-//   - Family-specific fields the new family does not support are cleared
-//     rather than carried as dead data; the original values remain in the
-//     caller's revision history.
+//   - Changing the platform refreshes an unchanged screen (Firefox).
+//
+// Unsupported fields remain in the submitted configuration for validation.
 func Reconcile(cfg Config, previous Config, caps Capabilities) Config {
 	if cfg.Language != previous.Language && cfg.Timezone == previous.Timezone {
 		if n, ok := localeOf(cfg.Language); ok {
 			cfg.Timezone = n.Timezone
 		}
 	}
-	if cfg.Screen != nil && cfg.Platform != previous.Platform {
-		s := screenFor(cfg.Platform)
-		cfg.Screen = &s
-	}
-	if !caps.Brand {
-		cfg.Brand, cfg.BrandVersion = "", ""
-	}
-	if !caps.PlatformVersion {
-		cfg.PlatformVersion = ""
-	}
-	if !caps.WebRTCPolicy {
-		cfg.WebRTC = ""
-	}
-	if !caps.DisableSpoofingEnabled() {
-		cfg.DisableSpoofing = nil
-	}
-	if !caps.Screen {
-		cfg.Screen = nil
+	if caps.Screen {
+		if cfg.Screen == nil || (previous.Screen != nil && *cfg.Screen == *previous.Screen && cfg.Platform != previous.Platform) {
+			s := screenFor(cfg.Platform)
+			cfg.Screen = &s
+		}
 	}
 	return cfg
 }
-
-func (c Capabilities) DisableSpoofingEnabled() bool { return len(c.DisableSpoofing) > 0 }
 
 func localeOf(language string) (Locale, bool) {
 	for _, l := range Locales {

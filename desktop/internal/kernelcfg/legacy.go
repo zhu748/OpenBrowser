@@ -34,10 +34,9 @@ type MigrationNotes struct {
 // FromLegacyExport derives a new identity from a legacy export row for a
 // kernel family. The platform comes from the legacy OS field when it names a
 // desktop platform and is cross-checked against the user-agent token; a
-// conflict keeps the OS field and is reported. The legacy user-agent string
-// itself is never applied: neither kernel accepts one. The seed is derived
-// deterministically from the legacy row so re-importing the same export
-// yields the same identity.
+// conflict keeps the OS field and is reported. A valid desktop user-agent
+// string can be retained when it agrees with the selected platform. The seed
+// is derived deterministically so the same export yields the same identity.
 func FromLegacyExport(raw json.RawMessage, family Family) (Config, MigrationNotes, error) {
 	var row LegacyExportRow
 	if len(raw) > 0 {
@@ -56,8 +55,10 @@ func FromLegacyExport(raw json.RawMessage, family Family) (Config, MigrationNote
 	cfg.Seed = int32(h.Sum32() & 0x7fffffff)
 	notes.Regenerated = append(notes.Regenerated, "seed", "hardwareConcurrency", "language", "timezone")
 	platform := legacyPlatform(row.OS)
-	if uaPlatform := platformFromUserAgent(row.UserAgent); uaPlatform != "" && platform != "" && uaPlatform != platform {
-		notes.Unsupported = append(notes.Unsupported, "userAgent conflicts with os: "+row.UserAgent)
+	uaPlatform := platformFromUserAgent(row.UserAgent)
+	uaConflicts := uaPlatform != "" && platform != "" && uaPlatform != platform
+	if uaConflicts {
+		notes.Unsupported = append(notes.Unsupported, "userAgent conflicts with os")
 	} else if uaPlatform != "" && platform == "" {
 		platform = uaPlatform
 		notes.Carried = append(notes.Carried, "platform (from userAgent)")
@@ -73,8 +74,13 @@ func FromLegacyExport(raw json.RawMessage, family Family) (Config, MigrationNote
 		platform = HostPlatform()
 	}
 	cfg.Platform = platform
-	if row.UserAgent != "" {
-		notes.Unsupported = append(notes.Unsupported, "userAgent (no kernel accepts an arbitrary user-agent string)")
+	if row.UserAgent != "" && !uaConflicts {
+		if caps.ArbitraryUserAgent && uaPlatform == platform && validUserAgent(row.UserAgent) {
+			cfg.UserAgent = row.UserAgent
+			notes.Carried = append(notes.Carried, "userAgent")
+		} else {
+			notes.Unsupported = append(notes.Unsupported, "userAgent incompatible with selected desktop platform")
+		}
 	}
 	for _, legacy := range []string{"fonts", "webgl", "canvas", "audio", "clientRects", "screen", "webrtc", "mediaDevices", "battery", "network", "mac", "deviceName"} {
 		notes.Unsupported = append(notes.Unsupported, legacy)

@@ -146,8 +146,10 @@ func (a *App) CreatePreviewProfilesBatch(req BatchCreateRequest) (BatchCreateRes
 	if err = ctx.Err(); err != nil {
 		return BatchCreateResult{}, err
 	}
-	// Creation: each environment gets its own identity; proxy, extensions
-	// and the blank-page preference are applied as ordinary revisions.
+	settings := profiledb.InitialProfileSettings{
+		ProxyID: req.ProxyID, ExtensionIDs: ids,
+		OpenBlankPage: req.OpenBlankPage != nil && *req.OpenBlankPage,
+	}
 	var result BatchCreateResult
 	var firstErr error
 	for _, name := range names {
@@ -157,41 +159,15 @@ func (a *App) CreatePreviewProfilesBatch(req BatchCreateRequest) (BatchCreateRes
 			result.NotCreated = len(names) - len(result.Created)
 			break
 		}
-		p, err := s.CreateProfileWithFingerprint(profiledb.ProfileDraft{Name: name, GroupID: req.GroupID, Family: profiledb.Family(req.Family), Version: req.Version, KernelDigest: req.Digest}, identity)
+		settings.Fingerprint = identity
+		draft := profiledb.ProfileDraft{Name: name, GroupID: req.GroupID, Family: profiledb.Family(req.Family), Version: req.Version, KernelDigest: req.Digest}
+		p, err := s.CreateConfiguredProfile(ctx, draft, settings)
+		if p.ID != "" {
+			result.Created = append(result.Created, profileView(p))
+		}
 		if err != nil {
-			if errors.Is(err, profiledb.ErrDurabilityUncertain) {
-				result.DurabilityUncertain = true
-				if p.ID != "" {
-					result.Created = append(result.Created, profileView(p))
-				}
-			}
 			firstErr = err
-			result.NotCreated = len(names) - len(result.Created)
-			break
-		}
-		if req.ProxyID != "" {
-			p, err = s.SetProfileProxy(p.ID, p.Revision, req.ProxyID)
-			if err != nil {
-				firstErr = err
-			}
-		}
-		if firstErr == nil && len(ids) > 0 {
-			p, err = s.SetProfileExtensions(p.ID, p.Revision, ids)
-			if err != nil {
-				firstErr = err
-			}
-		}
-		if firstErr == nil && req.OpenBlankPage != nil && *req.OpenBlankPage {
-			p, err = s.SetProfileOpenBlankPage(p.ID, p.Revision, true)
-			if err != nil {
-				firstErr = err
-			}
-		}
-		result.Created = append(result.Created, profileView(p))
-		if firstErr != nil {
-			if errors.Is(firstErr, profiledb.ErrDurabilityUncertain) {
-				result.DurabilityUncertain = true
-			}
+			result.DurabilityUncertain = errors.Is(err, profiledb.ErrDurabilityUncertain)
 			result.NotCreated = len(names) - len(result.Created)
 			break
 		}

@@ -164,14 +164,16 @@ func TestRealAppLocalAPIAndRestartPersistence(t *testing.T) {
 	}}
 
 	type obs struct {
-		UA   string `json:"ua"`
-		Hash string `json:"hash"`
+		UA     string `json:"ua"`
+		Hash   string `json:"hash"`
+		HTTPUA string `json:"-"`
 	}
 	receipts := make(chan obs, 16)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/receipt" {
 			var o obs
 			_ = json.NewDecoder(r.Body).Decode(&o)
+			o.HTTPUA = r.UserAgent()
 			receipts <- o
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -204,7 +206,14 @@ func TestRealAppLocalAPIAndRestartPersistence(t *testing.T) {
 				t.Fatal(err)
 			}
 			pRec, _ := store.GetProfile(pid)
-			if _, err := a.SetPreviewProfileOpenBlankPage(pid, pRec.Revision, true); err != nil {
+			blank, err := a.SetPreviewProfileOpenBlankPage(pid, pRec.Revision, true)
+			if err != nil {
+				closeRealTestApp(a, store, sup)
+				t.Fatal(err)
+			}
+			savedIdentity := created.Profile.Fingerprint.Clone()
+			savedIdentity.UserAgent = "OpenBrowser-Local-E2E/1.0 (" + tc.name + ")"
+			if _, err := a.SetPreviewProfileFingerprint(pid, blank.Profile.Revision, &savedIdentity); err != nil {
 				closeRealTestApp(a, store, sup)
 				t.Fatal(err)
 			}
@@ -260,9 +269,9 @@ func TestRealAppLocalAPIAndRestartPersistence(t *testing.T) {
 			}
 			select {
 			case o := <-receipts:
-				if o.Hash != "#localapi" {
+				if o.Hash != "#localapi" || o.UA != savedIdentity.UserAgent || o.HTTPUA != savedIdentity.UserAgent {
 					closeRealTestApp(a, store, sup)
-					t.Fatalf("fragment lost through localapi tab open: %+v", o)
+					t.Fatalf("loopback tab did not receive saved UA and fragment: %+v", o)
 				}
 				t.Logf("%s localapi tab ok: hash=%s ua=%s", tc.name, o.Hash, o.UA)
 			case <-time.After(25 * time.Second):
@@ -293,8 +302,9 @@ func TestRealAppLocalAPIAndRestartPersistence(t *testing.T) {
 			}
 			code, body = localAPIReq(t, client, addr, token, http.MethodPost, "/preview/v1/profiles/"+pid+"/stop", nil)
 			if code != 204 {
+				status, _ := sup.Status(pid)
 				closeRealTestApp(a, store, sup)
-				t.Fatalf("localapi stop failed: %d %s", code, body)
+				t.Fatalf("localapi stop failed: %d %s (supervisor: %+v)", code, body, status)
 			}
 			// Simulate full app restart: close localapi, supervisor, App, and profiledb, then reopen.
 			closeRealTestApp(a, store, sup)
@@ -305,10 +315,28 @@ func TestRealAppLocalAPIAndRestartPersistence(t *testing.T) {
 			if err != nil {
 				t.Fatalf("reopen profile failed: %v", err)
 			}
-			if reopened.Fingerprint == nil || reopened.Fingerprint.Seed != savedSeed || reopened.Remark != "persist-note-"+tc.name || !bool(reopened.OpenBlankPage) {
+			if reopened.Fingerprint == nil || !reopened.Fingerprint.SameIdentity(savedIdentity) || reopened.Remark != "persist-note-"+tc.name || !bool(reopened.OpenBlankPage) {
 				t.Fatalf("state drifted across app restart: %+v", reopened)
 			}
-			t.Logf("%s full app restart persistence verified: seed=%d remark=%q", tc.name, reopened.Fingerprint.Seed, reopened.Remark)
+			if _, err := a2.StartPreviewProfile(pid, reopened.Revision); err != nil {
+				t.Fatal(err)
+			}
+			waitDebugPortApp(t, sup2, pid)
+			if _, err := a2.OpenPreviewProfileTab(pid, srv.URL+"/page#reopened"); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case o := <-receipts:
+				if o.Hash != "#reopened" || o.UA != savedIdentity.UserAgent || o.HTTPUA != savedIdentity.UserAgent {
+					t.Fatalf("loopback tab after restart did not receive saved UA: %+v", o)
+				}
+			case <-time.After(12 * time.Second):
+				t.Fatal("no loopback receipt after restart")
+			}
+			if err := a2.StopPreviewProfile(pid); err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("%s full app restart persistence verified: seed=%d UA=%q", tc.name, savedSeed, savedIdentity.UserAgent)
 		})
 	}
 }

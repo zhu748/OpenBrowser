@@ -7,7 +7,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -321,23 +320,6 @@ func TestRealDualKernelMultiTabDownloadAndProxyReconnect(t *testing.T) {
 			if err := os.MkdirAll(filepath.Join(profileDir, "Default"), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			// Configure non-interactive download directory via standard browser preferences.
-			if k.family == processes.Chromium {
-				prefs := map[string]any{
-					"download": map[string]any{
-						"default_directory":   dlDir,
-						"prompt_for_download": false,
-						"directory_upgrade":   true,
-						"extensions_to_open":  "",
-					},
-					"safebrowsing": map[string]any{"enabled": false},
-				}
-				b, _ := json.Marshal(prefs)
-				if err := os.WriteFile(filepath.Join(profileDir, "Default", "Preferences"), b, 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
-
 			plan, err := kernelcfg.Plan(&k.cfg, k.version, filepath.Dir(k.binary), &kernelcfg.Proxy{Scheme: "http", Host: "127.0.0.1", Port: proxy.port()})
 			if err != nil {
 				t.Fatal(err)
@@ -374,21 +356,28 @@ func TestRealDualKernelMultiTabDownloadAndProxyReconnect(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			waitDebugPort(t, sup, id)
+			state := waitDebugPort(t, sup, id)
+			if k.family == processes.Chromium {
+				callChromiumBrowser(t, state.DebugPort, "Browser.setDownloadBehavior",
+					map[string]any{"behavior": "allow", "downloadPath": dlDir}, nil)
+			}
 
-			waitTag := func(want string, timeout time.Duration) bool {
+			waitTags := func(timeout time.Duration, tags ...string) bool {
+				wanted := make(map[string]bool, len(tags))
+				for _, tag := range tags {
+					wanted[tag] = true
+				}
 				timer := time.NewTimer(timeout)
 				defer timer.Stop()
-				for {
+				for len(wanted) != 0 {
 					select {
 					case got := <-receipts:
-						if got == want {
-							return true
-						}
+						delete(wanted, got)
 					case <-timer.C:
 						return false
 					}
 				}
+				return true
 			}
 
 			// 1. Multi-tab navigation.
@@ -400,7 +389,7 @@ func TestRealDualKernelMultiTabDownloadAndProxyReconnect(t *testing.T) {
 			if err != nil {
 				t.Fatalf("open tab2: %v", err)
 			}
-			if !waitTag("p1", 15*time.Second) || !waitTag("p2", 15*time.Second) {
+			if !waitTags(15*time.Second, "p1", "p2") {
 				t.Fatal("did not observe both tabs loading through proxy")
 			}
 			if proxy.hits.Load() == 0 {
@@ -450,7 +439,7 @@ func TestRealDualKernelMultiTabDownloadAndProxyReconnect(t *testing.T) {
 			// 3. Proxy disconnect (must block — no direct fallback leak).
 			proxy.stop()
 			_, _ = sup.OpenTab(ctx, id, srv.URL+"/check?tag=down")
-			if waitTag("down", 5*time.Second) {
+			if waitTags(5*time.Second, "down") {
 				t.Fatal("traffic bypassed stopped proxy and reached loopback directly")
 			}
 			t.Logf("%s proxy disconnect verified: request did not fall back to direct", k.family)
@@ -461,7 +450,7 @@ func TestRealDualKernelMultiTabDownloadAndProxyReconnect(t *testing.T) {
 			if _, err := sup.OpenTab(ctx, id, srv.URL+"/check?tag=up"); err != nil {
 				t.Logf("%s open tab after proxy restart err (checking receipt): %v", k.family, err)
 			}
-			if !waitTag("up", 20*time.Second) {
+			if !waitTags(20*time.Second, "up") {
 				t.Fatal("traffic did not recover after proxy restarted on same port")
 			}
 			if proxy.hits.Load() <= hitsBefore {

@@ -65,7 +65,7 @@ func TestCreatePreviewProfilesBatchValidatesWholeBatchAndGivesEachProfileItsOwnI
 	}
 	seeds := map[int32]bool{}
 	for i, p := range r.Created {
-		if p.Name != "Batch-"+string(rune('1'+i)) || p.GroupID != g.Group.ID || p.Fingerprint == nil || p.Fingerprint.Family != "chromium" || !p.OpenBlankPage || p.Revision != 2 {
+		if p.Name != "Batch-"+string(rune('1'+i)) || p.GroupID != g.Group.ID || p.Fingerprint == nil || p.Fingerprint.Family != "chromium" || !p.OpenBlankPage || p.Revision != 1 {
 			t.Fatalf("profile %d wrong: %+v", i, p)
 		}
 		if seeds[p.Fingerprint.Seed] {

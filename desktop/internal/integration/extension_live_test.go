@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -131,39 +132,66 @@ func writeExtension(t *testing.T, store, id, name string) string {
 // installed, independent of the supervisor's own bookkeeping.
 func installedExtensionNames(t *testing.T, port int) []string {
 	t.Helper()
-	res, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/json/version", port))
+	var result struct {
+		Extensions []struct {
+			Name string `json:"name"`
+		} `json:"extensions"`
+	}
+	callChromiumBrowser(t, port, "Extensions.getExtensions", nil, &result)
+	names := make([]string, 0, len(result.Extensions))
+	for _, e := range result.Extensions {
+		names = append(names, e.Name)
+	}
+	return names
+}
+
+func callChromiumBrowser(t *testing.T, port int, method string, params map[string]any, result any) {
+	t.Helper()
+	host := fmt.Sprintf("127.0.0.1:%d", port)
+	client := http.Client{Timeout: 5 * time.Second}
+	res, err := client.Get("http://" + host + "/json/version")
 	if err != nil {
 		t.Fatal(err)
 	}
 	var v struct {
 		WS string `json:"webSocketDebuggerUrl"`
 	}
-	err = json.NewDecoder(res.Body).Decode(&v)
-	res.Body.Close()
-	if err != nil || !strings.HasPrefix(v.WS, "ws://127.0.0.1:") {
-		t.Fatalf("no browser socket: %v %q", err, v.WS)
+	defer res.Body.Close()
+	if err := json.NewDecoder(res.Body).Decode(&v); err != nil {
+		t.Fatal(err)
 	}
-	ws, _, err := websocket.DefaultDialer.Dial(v.WS, nil)
+	endpoint, err := url.Parse(v.WS)
+	if err != nil || endpoint.Scheme != "ws" || endpoint.Host != host || endpoint.User != nil {
+		t.Fatal("unexpected browser socket")
+	}
+	dialer := websocket.Dialer{HandshakeTimeout: 5 * time.Second}
+	ws, _, err := dialer.Dial(endpoint.String(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer ws.Close()
-	if err := ws.WriteJSON(map[string]any{"id": 1, "method": "Extensions.getExtensions", "params": map[string]any{}}); err != nil {
+	deadline := time.Now().Add(5 * time.Second)
+	_ = ws.SetWriteDeadline(deadline)
+	_ = ws.SetReadDeadline(deadline)
+	if params == nil {
+		params = map[string]any{}
+	}
+	if err := ws.WriteJSON(map[string]any{"id": 1, "method": method, "params": params}); err != nil {
 		t.Fatal(err)
 	}
 	var out struct {
-		Result struct {
-			Extensions []struct {
-				Name string `json:"name"`
-			} `json:"extensions"`
-		} `json:"result"`
+		Error  json.RawMessage `json:"error"`
+		Result json.RawMessage `json:"result"`
 	}
 	if err := ws.ReadJSON(&out); err != nil {
 		t.Fatal(err)
 	}
-	names := []string{}
-	for _, e := range out.Result.Extensions {
-		names = append(names, e.Name)
+	if len(out.Error) != 0 {
+		t.Fatalf("%s: %s", method, out.Error)
 	}
-	return names
+	if result != nil {
+		if err := json.Unmarshal(out.Result, result); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
