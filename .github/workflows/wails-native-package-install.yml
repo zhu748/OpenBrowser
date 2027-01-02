@@ -47,6 +47,7 @@ jobs:
       OPENBROWSER_NATIVE_PACKAGE_INSTALL: '1'
       OPENBROWSER_NATIVE_PACKAGE_OS: ${{ matrix.platform }}
       OPENBROWSER_NATIVE_PACKAGE_CHANNEL: ${{ matrix.channel }}
+      OPENBROWSER_GITHUB_TOKEN: ${{ github.token }}
       OPENBROWSER_NATIVE_PACKAGE_ALLOW_PRERELEASE: ${{ ((github.event_name == 'workflow_dispatch' && inputs.allow_prerelease) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[allow-package-prerelease]'))) && '1' || '0' }}
     defaults:
       run:

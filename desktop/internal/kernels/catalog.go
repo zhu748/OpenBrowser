@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"regexp"
 	"runtime"
 	"sort"
@@ -169,6 +170,11 @@ type cachedPage struct {
 // metadata is reused, and only after a conditional request (304).
 type Catalog struct {
 	client *http.Client
+	// token, when set, authenticates requests to api.github.com. GitHub
+	// grants unauthenticated clients a small shared quota that hosted CI
+	// runners routinely exhaust; an authenticated request has a far larger
+	// one. The token only ever authorizes reading public release metadata.
+	token func() string
 	// Serialize requests to the same official GitHub API. Queued requests
 	// recheck the shared cooldown after admission, and can be cancelled.
 	gate          chan struct{}
@@ -177,8 +183,25 @@ type Catalog struct {
 	now           func() time.Time
 }
 
+// githubTokenEnv lists the environment variables consulted for an optional
+// GitHub API token, most specific first.
+var githubTokenEnv = []string{"OPENBROWSER_GITHUB_TOKEN", "GITHUB_TOKEN", "GH_TOKEN"}
+
+// CatalogTokenFromEnv returns the first configured token or an empty string.
+func CatalogTokenFromEnv() string {
+	for _, k := range githubTokenEnv {
+		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// NewCatalog returns a catalog that authenticates to the GitHub API when a
+// token is configured in the environment.
 func NewCatalog() *Catalog {
-	return &Catalog{client: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("unexpected catalog redirect") }}, gate: make(chan struct{}, 1), pages: map[string]cachedPage{}, now: time.Now}
+	token := CatalogTokenFromEnv()
+	return &Catalog{token: func() string { return token }, client: &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("unexpected catalog redirect") }}, gate: make(chan struct{}, 1), pages: map[string]cachedPage{}, now: time.Now}
 }
 
 const metadataLimit = 8 << 20
@@ -249,6 +272,11 @@ func (c *Catalog) page(ctx context.Context, path string) ([]release, error) {
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "OpenBrowser-KernelCatalog")
+	if c.token != nil && req.URL.Host == "api.github.com" {
+		if t := strings.TrimSpace(c.token()); t != "" {
+			req.Header.Set("Authorization", "Bearer "+t)
+		}
+	}
 	if ok && cached.etag != "" {
 		req.Header.Set("If-None-Match", cached.etag)
 	}
