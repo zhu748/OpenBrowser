@@ -1,6 +1,6 @@
 # OpenBrowser 重构最终交付报告（`refactor/wails-go-react`）
 
-第八轮审查修复与短周期双内核复测（含扩展加载与 Camoucat 10 并发 6/6 通过）见[第八轮接续记录](RESUME-2027-01-02.zh-CN.md#第八轮接续深度审查修复与短周期双内核复测)；手工 UA、原子创建与 Linux 进程回收见[第七轮接续记录](RESUME-2027-01-02.zh-CN.md#第七轮远端接续)。
+第九轮 `/goal` 专项（macOS ARM64 原生 Camoucat、Windows 非提权 Camoucat、`OBE1`/目录迁移工具与 Node 互操作、模拟重启恢复、fail-closed 签名脚本与禁用功能断言）见[第九轮接续记录](RESUME-2027-01-02.zh-CN.md#第九轮接续goal-专项落地与跨平台实测)；第八轮审查修复见[第八轮接续记录](RESUME-2027-01-02.zh-CN.md#第八轮接续深度审查修复与短周期双内核复测)。
 
 - 日期：2027-01-02
 - 分支：`refactor/wails-go-react`（未改动 `main`，未发布正式 Release，未删除用户数据与旧 `Browserapp/` 入口）
@@ -103,9 +103,9 @@
 ## 9. 未解决问题、风险与边界清单
 
 1. **8h / 24h 长时间稳定性测试**：按用户指令跳过，未标记通过。
-2. **Camoucat 版本成熟度**：官方仅发布 beta 分支（`v159.0-beta.*`），无正式 GA 版本；默认更新逻辑不把预发布当作正式更新。
-3. **Fingerprint Chromium `150.0.7871.186` 上游缺陷**：默认 canvas 伪装下 `getImageData` 挂死渲染器；`158.0.8127.107` 已修复。
-4. **Windows 目标实机签名与 macOS 内核实跑**：CI 构建 Windows x64 未签名 NSIS 安装包并做打包验证；真实 Windows 代码签名、目标机非提权 Camoucat 及 macOS Apple Silicon 内核启动尚未执行。
-5. **未迁入的旧版云端/实验功能**：窗口同步、AI Agent、模板商城、任务管理、我的模板、Skill 管理、跨团队“转移中”及旧版 SQLite 加密凭据/浏览器目录自动迁移继续保持明确禁用或未实现状态。
-6. **物理操作系统重启验证**：已在软件层通过完整 `App` + `profiledb` 关闭重开及 `SIGKILL` 崩溃恢复验证持久化，未单独执行宿主 OS 重启。
+2. **Camoucat 版本成熟度**：官方仅发布 beta 分支（`v159.0-beta.*`），无正式 GA 版本；默认更新逻辑不把预发布当作正式更新；macOS 上游 `.app` 为 ad-hoc 签名未公证。
+3. **Fingerprint Chromium `150.0.7871.186` 上游缺陷与 macOS 缺包**：默认 canvas 伪装下 `getImageData` 挂死渲染器（`158.0.8127.107` 已修复）；上游 `158/150/144` 无 macOS arm64 发行包。
+4. **正式代码签名与公证**：Windows 非提权 Camoucat（CI `53293452047`）与 macOS `15.8.3` ARM64 原生 Camoucat（CI `53292185915`）已实跑通过；已新增 fail-closed 签名脚本与手动工作流，因缺少官方 Authenticode `.pfx` 与 Apple Developer ID `.p12`/公证凭据，无法在此签发正式签名包。
+5. **旧版生产数据与禁用功能**：已完成 `OBE1` 纯 Go 解密（含 Node `credential-crypto.js` 互操作）与家族隔离 `stage-data-dir` 迁移工具；因缺少用户真实生产 DB 与 Electron `safeStorage`（`OBS1` 系统密钥环）原宿主环境，尚未对真实生产库执行迁移。窗口同步、AI Agent、模板商城、任务管理、我的模板、Skill 管理及跨团队“转移中”维持显式禁用。
+6. **物理操作系统重启**：已在软件层通过完整 `App` + `profiledb` 重启、`SIGKILL` 崩溃恢复及 `TestRealDualKernelRebootSimulation` 模拟重启（Chromium 2.56s / Camoucat 6.47s）验证持久化；物理重启无法在远程 VM / 临时 CI 执行。
 7. **安全提醒**：此前用户在对话中提供的 GitHub token 未写入仓库或配置文件，建议任务结束后及时在 GitHub 轮换撤销。
