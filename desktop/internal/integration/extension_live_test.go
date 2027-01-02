@@ -169,7 +169,8 @@ func callChromiumBrowser(t *testing.T, port int, method string, params map[strin
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ws.Close()
+	// Browser-scoped test settings stay active for the life of the DevTools session.
+	t.Cleanup(func() { _ = ws.Close() })
 	deadline := time.Now().Add(5 * time.Second)
 	_ = ws.SetWriteDeadline(deadline)
 	_ = ws.SetReadDeadline(deadline)

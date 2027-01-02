@@ -58,7 +58,7 @@ type stressRun struct {
 
 func newStressRun(t *testing.T, k stressKernel) *stressRun {
 	root := t.TempDir()
-	sup, err := processes.New(filepath.Dir(k.binary), root)
+	sup, err := processes.NewWithStartupDiagnostics(filepath.Dir(k.binary), root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,6 +96,9 @@ func waitState(t *testing.T, sup *processes.Supervisor, id string, want processe
 		st, ok := sup.Status(id)
 		if ok && st.State == want {
 			return st
+		}
+		if ok && (st.State == processes.Failed || st.State == processes.Exited) {
+			t.Fatalf("profile %s reached %s before %s: %+v", id, st.State, want, st)
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("profile %s never reached %s: %+v", id[:8], want, st)

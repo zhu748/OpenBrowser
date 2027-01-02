@@ -277,7 +277,7 @@ func (p *restartableProxy) restart(t *testing.T) {
 func TestRealDualKernelMultiTabDownloadAndProxyReconnect(t *testing.T) {
 	payload := make([]byte, 32*1024)
 	for i := range payload {
-		payload[i] = byte((i*31 + 17) & 0xff)
+		payload[i] = "0123456789abcdef\n"[i%17]
 	}
 	wantSum := sha256.Sum256(payload)
 	wantHex := hex.EncodeToString(wantSum[:])
@@ -288,13 +288,13 @@ func TestRealDualKernelMultiTabDownloadAndProxyReconnect(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/download":
-					w.Header().Set("Content-Type", "application/octet-stream")
-					w.Header().Set("Content-Disposition", `attachment; filename="ob-dl-test.bin"`)
+					w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+					w.Header().Set("Content-Disposition", `attachment; filename="ob-dl-test.txt"`)
 					w.Header().Set("Content-Length", fmt.Sprintf("%d", len(payload)))
 					_, _ = w.Write(payload)
 				case "/dl-trigger":
 					w.Header().Set("Content-Type", "text/html; charset=utf-8")
-					_, _ = io.WriteString(w, `<!doctype html><title>dl</title><a id="a" href="/download" download="ob-dl-test.bin">dl</a><script>document.getElementById('a').click();</script>`)
+					_, _ = io.WriteString(w, `<!doctype html><title>dl</title><a id="a" href="/download" download="ob-dl-test.txt">dl</a><script>document.getElementById('a').click();</script>`)
 				case "/receipt":
 					receipts <- r.URL.Query().Get("tag")
 					w.WriteHeader(http.StatusNoContent)
@@ -329,7 +329,7 @@ func TestRealDualKernelMultiTabDownloadAndProxyReconnect(t *testing.T) {
 					kernelcfg.IntPref("browser.download.folderList", 2),
 					kernelcfg.StrPref("browser.download.dir", dlDir),
 					kernelcfg.BoolPref("browser.download.useDownloadDir", true),
-					kernelcfg.StrPref("browser.helperApps.neverAsk.saveToDisk", "application/octet-stream"),
+					kernelcfg.StrPref("browser.helperApps.neverAsk.saveToDisk", "text/plain"),
 					kernelcfg.BoolPref("browser.download.manager.showWhenStarting", false),
 				)
 			}
@@ -419,7 +419,7 @@ func TestRealDualKernelMultiTabDownloadAndProxyReconnect(t *testing.T) {
 			if _, err := sup.OpenTab(ctx, id, srv.URL+"/dl-trigger"); err != nil {
 				t.Fatalf("open dl-trigger: %v", err)
 			}
-			dlPath := filepath.Join(dlDir, "ob-dl-test.bin")
+			dlPath := filepath.Join(dlDir, "ob-dl-test.txt")
 			dlDeadline := time.Now().Add(25 * time.Second)
 			var gotHex string
 			for time.Now().Before(dlDeadline) {
