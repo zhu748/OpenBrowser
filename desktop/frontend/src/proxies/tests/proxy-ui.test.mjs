@@ -69,3 +69,10 @@ test('Local search, protocol filter, pagination and stale list read preserve dat
  fail=true;u.q('[aria-label="Refresh list"]').click();await until(()=>u.root.textContent.includes('Refresh failed'));
  assert.match(u.q('tbody').textContent,/Fixture 2/);assert(u.button('Edit').disabled);assert.equal(reads,2);
 });
+test('Test all checks every filtered proxy with bounded concurrency and shows outcomes',async t=>{
+ const rows=[row(1),row(2),row(3)];const called=[];let active=0,maxActive=0;
+ const b={ListPreviewProxies:async()=>rows,CheckPreviewProxy:async(id)=>{called.push(id);active++;maxActive=Math.max(maxActive,active);await delay(15);active--;return id===rows[1].id?{ok:false,error:'unreachable'}:{ok:true,statusCode:204,latencyMs:42};}};
+ const u=setup(t,{locale:'en',binding:b});await until(()=>u.button('Test all')&&!u.button('Test all').disabled);
+ u.button('Test all').click();await until(()=>called.length===3&&u.q('tbody')?.textContent.includes('HTTP 204')&&u.q('tbody')?.textContent.includes('Unreachable')&&u.button('Test all')&&!u.button('Test all').disabled);
+ assert(maxActive>=1&&maxActive<=4);
+});

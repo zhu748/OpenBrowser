@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/zhu748/OpenBrowser/desktop/internal/processes"
 )
@@ -90,7 +91,12 @@ func (a *apiHandler) serveAction(w http.ResponseWriter, r *http.Request, act act
 		result any
 		err    error
 	)
-	ctx := r.Context()
+	timeout := 30 * time.Second
+	if act.kind == "start" || act.kind == "stop" {
+		timeout = 60 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	defer cancel()
 	switch act.kind {
 	case "start":
 		if r.Method != http.MethodPost {

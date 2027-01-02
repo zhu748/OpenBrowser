@@ -4,6 +4,7 @@ import {TabsDialog} from '../TabsDialog';
 import {BatchCreateDialog} from '../BatchCreateDialog';
 import {ExtensionsDialog} from '../ExtensionsDialog';
 import {FingerprintEditor} from '../FingerprintEditor';
+import {ProfileConfigImportDialog} from '../ProfileConfigImportDialog';
 import {tabsLabels} from '../tabsLabels';
 import {batchCreateLabels} from '../batchCreate';
 import {extensionAssignLabels} from '../extensionAssign';
@@ -27,4 +28,7 @@ const mount=(el:React.ReactElement)=>{
 };
 (window as unknown as Record<string,unknown>).renderFingerprint=(binding:any,row:any,locale='en')=>{
   mount(<FingerprintEditor binding={binding} row={row} t={fingerprintLabels(locale)} safe={true} busy={false} onClose={()=>{}} onReconcile={async()=>{}}/>);
+};
+(window as unknown as Record<string,unknown>).renderImportConfig=(binding:any,groups:any[],groupId='',locale='en')=>{
+  mount(<ProfileConfigImportDialog binding={binding} groups={groups} initialGroupId={groupId} t={fingerprintLabels(locale)} safe={true} busy={false} onClose={()=>{}} onDone={async()=>{}}/>);
 };

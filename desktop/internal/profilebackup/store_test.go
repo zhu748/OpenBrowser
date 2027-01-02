@@ -341,3 +341,49 @@ func TestReservedSupervisorWorkingDirectoryCannotEnterBackup(t *testing.T) {
 		t.Fatalf("restore walk accepted retained working directory: %v", e)
 	}
 }
+
+func TestChromiumLockSymlinksSkippedOnBackupAndRejectedOnRestore(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("creating symlinks needs elevated/developer privileges")
+	}
+	f := makeFixture(t)
+	ctx := context.Background()
+	put(t, filepath.Join(f.data, "Default", "Cookies"), []byte("ck"))
+	for name, target := range map[string]string{
+		"SingletonLock":   "host-1234",
+		"SingletonCookie": "987654321",
+		"SingletonSocket": "/tmp/org.chromium.Chromium.abc/SingletonSocket",
+	} {
+		if e := os.Symlink(target, filepath.Join(f.data, name)); e != nil {
+			t.Fatal(e)
+		}
+	}
+	m, e := f.s.Create(ctx, f.p.ID, f.p.Revision)
+	if e != nil {
+		t.Fatalf("backup failed with top-level Chromium lock symlinks: %v", e)
+	}
+	// Lock symlinks must never be copied into the backup payload.
+	if _, e := os.Lstat(filepath.Join(f.s.dir, snapshotDir, m.ID, "payload", "SingletonLock")); !errors.Is(e, os.ErrNotExist) {
+		t.Fatalf("SingletonLock was copied into backup: %v", e)
+	}
+	// Restore walk (skipLease=false) still rejects SingletonLock symlinks.
+	restorePayload := t.TempDir()
+	if e := os.Symlink("host-1234", filepath.Join(restorePayload, "SingletonLock")); e != nil {
+		t.Fatal(e)
+	}
+	root, e := os.OpenRoot(restorePayload)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer root.Close()
+	if _, e := walk(ctx, root, nil, false); !errors.Is(e, ErrUnsafe) {
+		t.Fatalf("restore walk accepted SingletonLock symlink: %v", e)
+	}
+	// Nested SingletonLock symlink under Default/ must also be rejected.
+	if e := os.Symlink("host-1234", filepath.Join(f.data, "Default", "SingletonLock")); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := f.s.Create(ctx, f.p.ID, f.p.Revision); !errors.Is(e, ErrUnsafe) {
+		t.Fatalf("backup accepted nested SingletonLock symlink: %v", e)
+	}
+}

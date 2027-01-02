@@ -102,8 +102,16 @@ export function DisablePreviewLocalAPI() {
   return window['go']['main']['App']['DisablePreviewLocalAPI']();
 }
 
+export function DuplicatePreviewProfile(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['DuplicatePreviewProfile'](arg1, arg2, arg3, arg4);
+}
+
 export function EnablePreviewLocalAPI() {
   return window['go']['main']['App']['EnablePreviewLocalAPI']();
+}
+
+export function ExportPreviewProfileConfig(arg1) {
+  return window['go']['main']['App']['ExportPreviewProfileConfig'](arg1);
 }
 
 export function ExportPreviewProfileCookies(arg1) {
@@ -148,6 +156,10 @@ export function GetPreviewSettings() {
 
 export function GetPreviewTemplate(arg1) {
   return window['go']['main']['App']['GetPreviewTemplate'](arg1);
+}
+
+export function ImportPreviewProfileConfig(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['ImportPreviewProfileConfig'](arg1, arg2, arg3, arg4);
 }
 
 export function ImportPreviewProfileCookies(arg1, arg2) {

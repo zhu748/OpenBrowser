@@ -23,18 +23,32 @@ function EmptyProxy({t,canAdd,onAdd}:{t:Labels;canAdd:boolean;onAdd:()=>void}){
 }
 export function ProxyPage({binding,locale,onMutationBusyChange}:ProxyPageProps){
   const t=proxyLabels(locale),catalog=useProxyCatalog(binding,onMutationBusyChange);
-  const [checking,setChecking]=useState<Record<string,boolean>>({}),[results,setResults]=useState<Record<string,string>>({});
-  const check=async(row:ProxyRecord)=>{
-    if(!binding?.CheckPreviewProxy||checking[row.id])return;
+  const [checking,setChecking]=useState<Record<string,boolean>>({}),[testingAll,setTestingAll]=useState(false),[results,setResults]=useState<Record<string,string>>({});
+  const runCheck=async(row:ProxyRecord)=>{
+    if(!binding?.CheckPreviewProxy)return;
     setChecking(c=>({...c,[row.id]:true}));setResults(r=>({...r,[row.id]:''}));
     try{const raw=await binding.CheckPreviewProxy(row.id,CHECK_TARGET);const x=raw as {ok?:boolean;statusCode?:number;latencyMs?:number;error?:string};setResults(r=>({...r,[row.id]:x.ok?t.checkOK(x.statusCode??0,x.latencyMs??0):t.checkFail(x.error??'')}));}
     catch{setResults(r=>({...r,[row.id]:t.checkFail('')}));}
     finally{setChecking(c=>({...c,[row.id]:false}));}
   };
+  const check=async(row:ProxyRecord)=>{
+    if(!binding?.CheckPreviewProxy||checking[row.id]||testingAll)return;
+    await runCheck(row);
+  };
   const [editor,setEditor]=useState<{prior?:ProxyRecord}|null>(null),[query,setQuery]=useState(''),[filter,setFilter]=useState<Protocol|''>(''),[filterOpen,setFilterOpen]=useState(false),[size,setSize]=useState(10),[pageRequest,setPage]=useState(1);
   const searchInput=useRef<HTMLInputElement>(null);
   const known=catalog.rows,ready=catalog.phase==='ready',busy=catalog.saving,canAdd=ready&&!busy&&canWrite(binding);
   const filtered=useMemo(()=>known?.filter(row=>(!filter||row.protocol===filter)&&(!query.trim()||[row.name,row.host,formatEndpoint(row),row.remark,row.protocol].some(x=>x.toLowerCase().includes(query.trim().toLowerCase()))))??[],[known,filter,query]);
+  const checkAll=async()=>{
+    if(!binding?.CheckPreviewProxy||testingAll||!filtered.length)return;
+    setTestingAll(true);
+    try{
+      let next=0;
+      const queue=filtered.slice();
+      const worker=async()=>{while(next<queue.length){const row=queue[next++];if(row)await runCheck(row);}};
+      await Promise.all(Array.from({length:Math.min(4,queue.length)},worker));
+    }finally{setTestingAll(false);}
+  };
   const pages=Math.max(1,Math.ceil(filtered.length/size)),page=Math.min(pageRequest,pages),visible=filtered.slice((page-1)*size,page*size);
   useEffect(()=>{if(pageRequest!==page)setPage(page)},[pageRequest,page]);
   const openAdd=()=>{if(canAdd)setEditor({});};
@@ -47,7 +61,7 @@ export function ProxyPage({binding,locale,onMutationBusyChange}:ProxyPageProps){
       <button className="ob-proxy-btn" aria-expanded={filterOpen} disabled={!known} onClick={()=>setFilterOpen(x=>!x)}><Icon name="filter"/>{t.filter}</button>
       {filterOpen&&<select aria-label={t.filter} value={filter} onChange={e=>{setFilter(e.target.value as Protocol|'');setPage(1)}}><option value="">{t.all}</option>{protocols.map(p=><option key={p} value={p}>{p.toUpperCase()}</option>)}</select>}</div>
       <div className="ob-proxy-toolbar-right"><label className="ob-proxy-search"><Icon name="search"/><input ref={searchInput} aria-label={t.search} value={query} placeholder={t.search+' Ctrl + F'} disabled={!known} onChange={e=>{setQuery(e.target.value);setPage(1)}}/></label><span className="ob-proxy-divider"/>
-       <button className="ob-proxy-btn" disabled title={t.unavailable}><Icon name="test"/>{t.testAll}</button><span className="ob-proxy-divider"/>
+       <button className="ob-proxy-btn" type="button" disabled={typeof binding?.CheckPreviewProxy!=='function'||!ready||busy||testingAll||filtered.length===0} title={typeof binding?.CheckPreviewProxy==='function'?t.checkHelp:t.unavailable} onClick={()=>void checkAll()}><Icon name="test"/>{testingAll?t.checking:t.testAll}</button><span className="ob-proxy-divider"/>
        <button className="ob-proxy-btn ob-proxy-icon-btn" aria-label={t.columns} title={t.unavailable} disabled><Icon name="columns"/></button><span className="ob-proxy-divider"/>
        <button className="ob-proxy-btn ob-proxy-icon-btn" aria-label={t.refresh} title={t.refresh} disabled={catalog.phase==='loading'||catalog.phase==='unavailable'||busy} onClick={()=>void catalog.refresh()}><Icon name="refresh"/></button>
       </div>

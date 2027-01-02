@@ -41,6 +41,11 @@ export type ProfileBinding = {
   OpenPreviewProfileTab?(id:string,url:string):Promise<unknown>;
   ClosePreviewProfileTab?(id:string,target:string):Promise<unknown>;
   ListPreviewProxies?():Promise<unknown>;
+  ListPreviewExtensions?():Promise<unknown>;
+  CreatePreviewProfilesBatch?(req:unknown):Promise<unknown>;
+  DuplicatePreviewProfile?(id:string,expectedRevision:number,name:string,keepFingerprint:boolean):Promise<unknown>;
+  ExportPreviewProfileConfig?(id:string):Promise<string>;
+  ImportPreviewProfileConfig?(rawJSON:string,nameOverride:string,groupID:string,kernelDigest:string):Promise<unknown>;
 };
 export type Group = {id:string; name:string; revision:number};
 export type Profile = {id:string; name:string; groupId:string; family:'chromium'|'firefox'; version:string; kernelDigest?:string; revision:number; favorite?:boolean; remark?:string; archived?:boolean; openBlankPage?:boolean; previewNumber?:number; fingerprint?:Fingerprint; proxyId?:string; extensionIds?:string[]};

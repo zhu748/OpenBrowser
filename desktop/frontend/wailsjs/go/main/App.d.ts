@@ -58,7 +58,11 @@ export function DeletePreviewTemplate(arg1:string,arg2:number,arg3:string,arg4:b
 
 export function DisablePreviewLocalAPI():Promise<void>;
 
+export function DuplicatePreviewProfile(arg1:string,arg2:number,arg3:string,arg4:boolean):Promise<main.ProfileMutation>;
+
 export function EnablePreviewLocalAPI():Promise<main.LocalAPIEnabled>;
+
+export function ExportPreviewProfileConfig(arg1:string):Promise<string>;
 
 export function ExportPreviewProfileCookies(arg1:string):Promise<Array<main.PreviewCookie>>;
 
@@ -81,6 +85,8 @@ export function GetPreviewProfileSnapshot():Promise<main.PreviewProfileSnapshot>
 export function GetPreviewSettings():Promise<settings.Preferences>;
 
 export function GetPreviewTemplate(arg1:string):Promise<main.TemplateView>;
+
+export function ImportPreviewProfileConfig(arg1:string,arg2:string,arg3:string,arg4:string):Promise<main.ProfileConfigImportResult>;
 
 export function ImportPreviewProfileCookies(arg1:string,arg2:Array<main.PreviewCookie>):Promise<void>;
 

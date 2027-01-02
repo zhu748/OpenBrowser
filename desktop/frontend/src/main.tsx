@@ -3,7 +3,7 @@ import { StrictMode, useEffect, useRef, useState } from 'react';
 import css from '../../../Browserapp/frontend/src/kernels/kernels.css?inline';
 import kernelPreviewCss from './kernel-preview.css?inline';
 import type { CatalogBinding } from './catalog';
-import { ListKernelVersions, ListInstalledKernels, GetKernelCacheStats, GetPreviewKernelCapabilities, GetPreviewKernelReferences, BeginKernelInstall, GetKernelInstallStatus, CancelKernelInstall, ListProfiles, ListGroups, GetPreviewProfileSnapshot, ListArchivedPreviewProfiles, ArchivePreviewProfile, RestoreArchivedPreviewProfile, CreatePreviewGroup, RenamePreviewGroup, DeleteEmptyPreviewGroup, CreatePreviewProfile, RenamePreviewProfile, SetPreviewProfileFavorite, SetPreviewProfileTags, SetPreviewProfileRemark, SetPreviewProfileOpenBlankPage, StartPreviewProfile, StopPreviewProfile, ListPreviewProcesses, ListPreviewRecoveries, GetPreviewSettings, UpdatePreviewSettings, ListPreviewBackups, CreatePreviewProfileBackup, VerifyPreviewProfileBackup, UpdatePreviewProfileKernel, StagePreviewProfileRollback, ApplyPreviewProfileRollback, EnablePreviewLocalAPI, GetPreviewLocalAPIStatus, DisablePreviewLocalAPI, ListPreviewProxies, CreatePreviewProxy, UpdatePreviewProxy, ListPreviewExtensions, SelectPreviewExtension, CommitPreviewExtensionImport, CancelPreviewExtensionImport, CheckPreviewMetadataSQLite, SelectPreviewMigrationPlan, SelectPreviewMigrationGroupStage, ApplyPreviewMigrationGroupStage, CancelPreviewMigrationGroupStage, InspectPreviewMigrationProfile, ReviewPreviewMigrationProfile, ApplyPreviewMigrationProfile, CancelPreviewMigrationProfile, ListPreviewAccounts, CreatePreviewAccount, UpdatePreviewAccount, ListPreviewTemplates, GetPreviewTemplate, CreatePreviewTemplate, UpdatePreviewTemplate, DeletePreviewTemplate } from '../wailsjs/go/main/App';
+import { ListKernelVersions, ListInstalledKernels, GetKernelCacheStats, GetPreviewKernelCapabilities, GetPreviewKernelReferences, CheckKernelUpdates, ClearPreviewKernelCache, RemovePreviewKernel, BeginKernelInstall, GetKernelInstallStatus, CancelKernelInstall, ListProfiles, ListGroups, GetPreviewProfileSnapshot, ListArchivedPreviewProfiles, ArchivePreviewProfile, RestoreArchivedPreviewProfile, PurgeArchivedPreviewProfile, CreatePreviewGroup, RenamePreviewGroup, DeleteEmptyPreviewGroup, CreatePreviewProfile, CreatePreviewProfilesBatch, DuplicatePreviewProfile, ExportPreviewProfileConfig, ImportPreviewProfileConfig, RenamePreviewProfile, SetPreviewProfileFavorite, SetPreviewProfileTags, SetPreviewProfileRemark, SetPreviewProfileOpenBlankPage, GetKernelFingerprintCapabilities, RandomizePreviewProfileFingerprint, SetPreviewProfileFingerprint, SetPreviewProfileProxy, SetPreviewProfileExtensions, ExportPreviewProfileCookies, ImportPreviewProfileCookies, ListPreviewProfileTabs, OpenPreviewProfileTab, ClosePreviewProfileTab, StartPreviewProfile, StopPreviewProfile, ListPreviewProcesses, ListPreviewRecoveries, GetPreviewSettings, UpdatePreviewSettings, ListPreviewBackups, CreatePreviewProfileBackup, VerifyPreviewProfileBackup, UpdatePreviewProfileKernel, StagePreviewProfileRollback, ApplyPreviewProfileRollback, EnablePreviewLocalAPI, GetPreviewLocalAPIStatus, DisablePreviewLocalAPI, ListPreviewProxies, CreatePreviewProxy, UpdatePreviewProxy, CheckPreviewProxy, ListPreviewExtensions, SelectPreviewExtension, CommitPreviewExtensionImport, CancelPreviewExtensionImport, CheckPreviewMetadataSQLite, SelectPreviewMigrationPlan, SelectPreviewMigrationGroupStage, ApplyPreviewMigrationGroupStage, CancelPreviewMigrationGroupStage, InspectPreviewMigrationProfile, ReviewPreviewMigrationProfile, ApplyPreviewMigrationProfile, CancelPreviewMigrationProfile, ListPreviewAccounts, CreatePreviewAccount, UpdatePreviewAccount, ListPreviewTemplates, GetPreviewTemplate, CreatePreviewTemplate, UpdatePreviewTemplate, DeletePreviewTemplate } from '../wailsjs/go/main/App';
 import { strings } from './strings';
 import { KernelPage } from './KernelPage';
 import { ProfileGroupPage } from './profiles/ProfileGroupPage';
@@ -34,7 +34,7 @@ import type { TemplateBinding } from './templates/data';
 import type {TemplateWindowDraft,TemplateWindowRequest} from './templates/handoff';
 import templateCss from './templates/templates.css?inline';
 
-declare global { interface Window { go?:{main?:{App?:Partial<CatalogBinding & ProfileBinding & AppearanceBinding & LocalAPIBinding & ProxyBinding & ExtensionBinding & MigrationBinding & AccountBinding & TemplateBinding & { ListInstalledKernels:typeof ListInstalledKernels; GetPreviewKernelCapabilities:typeof GetPreviewKernelCapabilities; GetKernelCacheStats:typeof GetKernelCacheStats; GetPreviewKernelReferences:typeof GetPreviewKernelReferences; BeginKernelInstall:typeof BeginKernelInstall; GetKernelInstallStatus:typeof GetKernelInstallStatus; CancelKernelInstall:typeof CancelKernelInstall; }>}} } }
+declare global { interface Window { go?:{main?:{App?:Partial<CatalogBinding & ProfileBinding & AppearanceBinding & LocalAPIBinding & ProxyBinding & ExtensionBinding & MigrationBinding & AccountBinding & TemplateBinding & { ListInstalledKernels:typeof ListInstalledKernels; GetPreviewKernelCapabilities:typeof GetPreviewKernelCapabilities; GetKernelCacheStats:typeof GetKernelCacheStats; GetPreviewKernelReferences:typeof GetPreviewKernelReferences; CheckKernelUpdates:typeof CheckKernelUpdates; ClearPreviewKernelCache:typeof ClearPreviewKernelCache; RemovePreviewKernel:typeof RemovePreviewKernel; BeginKernelInstall:typeof BeginKernelInstall; GetKernelInstallStatus:typeof GetKernelInstallStatus; CancelKernelInstall:typeof CancelKernelInstall; }>}} } }
 const host = document.getElementById('app')!;
 const shadow = host.shadowRoot ?? host.attachShadow({mode:'open'});
 const style = document.createElement('style');
@@ -58,6 +58,9 @@ const binding = typeof native?.ListKernelVersions === 'function' ? {
   ...(typeof native.GetPreviewKernelCapabilities==='function'?{GetPreviewKernelCapabilities}:{}),
   ...(typeof native.GetPreviewKernelReferences==='function'&&typeof native.ListInstalledKernels==='function'?{GetPreviewKernelReferences}:{}),
   ...(typeof native.GetKernelCacheStats==='function'&&typeof native.ListInstalledKernels==='function'?{GetKernelCacheStats}:{}),
+  ...(typeof native.CheckKernelUpdates==='function'?{CheckKernelUpdates}:{}),
+  ...(typeof native.ClearPreviewKernelCache==='function'?{ClearPreviewKernelCache}:{}),
+  ...(typeof native.RemovePreviewKernel==='function'?{RemovePreviewKernel}:{}),
   ...(typeof native.ListInstalledKernels==='function'?{ListInstalledKernels}:{}),
   ...(typeof native.ListInstalledKernels==='function'&&typeof native.BeginKernelInstall==='function'&&typeof native.GetKernelInstallStatus==='function'&&typeof native.CancelKernelInstall==='function' ? {BeginKernelInstall,GetKernelInstallStatus,CancelKernelInstall}:{}),
 } : undefined;
@@ -69,14 +72,31 @@ const profileBinding:ProfileBinding|undefined=typeof native?.GetPreviewProfileSn
   ...(typeof native.RenamePreviewGroup==='function'?{RenamePreviewGroup}:{}),
   ...(typeof native.DeleteEmptyPreviewGroup==='function'?{DeleteEmptyPreviewGroup}:{}),
   ...(typeof native.CreatePreviewProfile==='function'?{CreatePreviewProfile}:{}),
+  ...(typeof native.CreatePreviewProfilesBatch==='function'?{CreatePreviewProfilesBatch}:{}),
+  ...(typeof native.DuplicatePreviewProfile==='function'?{DuplicatePreviewProfile}:{}),
+  ...(typeof native.ExportPreviewProfileConfig==='function'?{ExportPreviewProfileConfig}:{}),
+  ...(typeof native.ImportPreviewProfileConfig==='function'?{ImportPreviewProfileConfig}:{}),
   ...(typeof native.RenamePreviewProfile==='function'?{RenamePreviewProfile}:{}),
   ...(typeof native.SetPreviewProfileFavorite==='function'?{SetPreviewProfileFavorite}:{}),
   ...(typeof native.SetPreviewProfileTags==='function'&&typeof native.GetPreviewProfileSnapshot==='function'?{SetPreviewProfileTags}:{}),
   ...(typeof native.SetPreviewProfileRemark==='function'?{SetPreviewProfileRemark}:{}),
   ...(typeof native.SetPreviewProfileOpenBlankPage==='function'?{SetPreviewProfileOpenBlankPage}:{}),
+  ...(typeof native.GetKernelFingerprintCapabilities==='function'?{GetKernelFingerprintCapabilities}:{}),
+  ...(typeof native.RandomizePreviewProfileFingerprint==='function'?{RandomizePreviewProfileFingerprint}:{}),
+  ...(typeof native.SetPreviewProfileFingerprint==='function'?{SetPreviewProfileFingerprint}:{}),
+  ...(typeof native.SetPreviewProfileProxy==='function'?{SetPreviewProfileProxy}:{}),
+  ...(typeof native.SetPreviewProfileExtensions==='function'?{SetPreviewProfileExtensions}:{}),
+  ...(typeof native.ExportPreviewProfileCookies==='function'?{ExportPreviewProfileCookies}:{}),
+  ...(typeof native.ImportPreviewProfileCookies==='function'?{ImportPreviewProfileCookies}:{}),
+  ...(typeof native.ListPreviewProfileTabs==='function'?{ListPreviewProfileTabs}:{}),
+  ...(typeof native.OpenPreviewProfileTab==='function'?{OpenPreviewProfileTab}:{}),
+  ...(typeof native.ClosePreviewProfileTab==='function'?{ClosePreviewProfileTab}:{}),
+  ...(typeof native.ListPreviewProxies==='function'?{ListPreviewProxies}:{}),
+  ...(typeof native.ListPreviewExtensions==='function'?{ListPreviewExtensions}:{}),
   ...(typeof native.ListArchivedPreviewProfiles==='function'?{ListArchivedPreviewProfiles}:{}),
   ...(typeof native.ArchivePreviewProfile==='function'?{ArchivePreviewProfile}:{}),
   ...(typeof native.RestoreArchivedPreviewProfile==='function'?{RestoreArchivedPreviewProfile}:{}),
+  ...(typeof native.PurgeArchivedPreviewProfile==='function'?{PurgeArchivedPreviewProfile}:{}),
   ...(typeof native.ListInstalledKernels==='function'?{ListInstalledKernels}:{}),
   ...(typeof native.StartPreviewProfile==='function'?{StartPreviewProfile}:{}),
   ...(typeof native.StopPreviewProfile==='function'?{StopPreviewProfile}:{}),
@@ -91,7 +111,7 @@ const profileBinding:ProfileBinding|undefined=typeof native?.GetPreviewProfileSn
 }:undefined;
 const appearanceBinding:AppearanceBinding|undefined=typeof native?.GetPreviewSettings==='function'&&typeof native?.UpdatePreviewSettings==='function'?{GetPreviewSettings,UpdatePreviewSettings}:undefined;
 const localAPIBinding:LocalAPIBinding|undefined=typeof native?.EnablePreviewLocalAPI==='function'&&typeof native?.GetPreviewLocalAPIStatus==='function'&&typeof native?.DisablePreviewLocalAPI==='function'?{EnablePreviewLocalAPI,GetPreviewLocalAPIStatus,DisablePreviewLocalAPI}:undefined;
-const proxyBinding:ProxyBinding|undefined=typeof native?.ListPreviewProxies==='function'?{ListPreviewProxies,...(typeof native.CreatePreviewProxy==='function'?{CreatePreviewProxy}:{}),...(typeof native.UpdatePreviewProxy==='function'?{UpdatePreviewProxy}:{})}:undefined;
+const proxyBinding:ProxyBinding|undefined=typeof native?.ListPreviewProxies==='function'?{ListPreviewProxies,...(typeof native.CreatePreviewProxy==='function'?{CreatePreviewProxy}:{}),...(typeof native.UpdatePreviewProxy==='function'?{UpdatePreviewProxy}:{}),...(typeof native.CheckPreviewProxy==='function'?{CheckPreviewProxy}:{})}:undefined;
 const extensionBinding:ExtensionBinding|undefined=typeof native?.ListPreviewExtensions==='function'?{ListPreviewExtensions,...(typeof native.SelectPreviewExtension==='function'&&typeof native.CommitPreviewExtensionImport==='function'&&typeof native.CancelPreviewExtensionImport==='function'?{SelectPreviewExtension,CommitPreviewExtensionImport,CancelPreviewExtensionImport}:{})}:undefined;
 const migrationBinding:MigrationBinding|undefined=typeof native?.SelectPreviewMigrationPlan==='function'?{
   SelectPreviewMigrationPlan,

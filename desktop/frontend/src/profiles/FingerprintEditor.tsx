@@ -13,6 +13,7 @@ export function FingerprintEditor({binding,row,t,safe,busy,onClose,onReconcile,o
   useEffect(()=>{setProxyId(row.proxyId??'');},[row.proxyId]);
   const initial=row.fingerprint;
   const [form,setForm]=useState<FingerprintForm|null>(null),[sending,setSending]=useState(false),[failure,setFailure]=useState<ReturnType<typeof classifyFingerprintError>|null>(null);
+  const [dupOpen,setDupOpen]=useState(false),[dupName,setDupName]=useState(`${row.name} ${t.duplicateSuffix}`),[keepIdentity,setKeepIdentity]=useState(true),[extraError,setExtraError]=useState<string|null>(null);
   const dialog=useRef<HTMLDivElement>(null),firstField=useRef<HTMLSelectElement>(null);
   const editable=safe&&!busy&&!sending;
   useEffect(()=>{
@@ -75,6 +76,29 @@ export function FingerprintEditor({binding,row,t,safe,busy,onClose,onReconcile,o
     }catch(err){setFailure(classifyFingerprintError(err));}
     finally{setSending(false);}
   };
+  const duplicate=async()=>{
+    if(!editable||!binding.DuplicatePreviewProfile||!dupName.trim())return;
+    setSending(true);setFailure(null);setExtraError(null);
+    try{
+      await binding.DuplicatePreviewProfile(row.id,revision,dupName.trim(),keepIdentity);
+      await onReconcile();onClose();return;
+    }catch{setExtraError(t.duplicateFailed);}
+    finally{setSending(false);}
+  };
+  const exportConfig=async()=>{
+    if(!binding.ExportPreviewProfileConfig||sending)return;
+    setSending(true);setExtraError(null);
+    try{
+      const json=await binding.ExportPreviewProfileConfig(row.id);
+      const blob=new Blob([json],{type:'application/json'});
+      const url=URL.createObjectURL(blob);
+      const a=document.createElement('a');
+      a.href=url;a.download=`${row.name.replace(/[^A-Za-z0-9._-]+/g,'_')||'profile'}.openbrowser-profile.json`;
+      a.click();
+      setTimeout(()=>URL.revokeObjectURL(url),1000);
+    }catch{setExtraError(t.exportFailed);}
+    finally{setSending(false);}
+  };
   const failureText=failure==='stale'?t.stale:failure==='unavailable'?t.unavailable:failure==='uncertain'?t.uncertain:failure?failure.outcome==='unsupported'?t.unsupported+t.field[failure.reason]:t.invalid+t.field[failure.reason]:null;
   const currentScreenKey=screenKeyOf(initial?.screen);
   const customLang=form&&!view.options.locales.some(l=>l.language===form.language)?form.language:null;
@@ -128,11 +152,19 @@ export function FingerprintEditor({binding,row,t,safe,busy,onClose,onReconcile,o
       {binding.SetPreviewProfileProxy&&<><label htmlFor="ob-rec-fp-proxy">{t.proxy}</label><select id="ob-rec-fp-proxy" value={proxyId} disabled={!editable||sending} onChange={e=>{void changeProxy(e.target.value);}}>
         <option value="">{t.proxyDirect}</option>{proxyId&&!proxies.some(p=>p.id===proxyId)&&<option value={proxyId} disabled>{t.proxyMissing}</option>}{proxies.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
       </select></>}
+      {dupOpen&&binding.DuplicatePreviewProfile&&<fieldset className="ob-rec-fp-spoof" disabled={!editable}><legend>{t.duplicate}</legend>
+        <label>{t.duplicateName}<input value={dupName} onChange={e=>setDupName(e.target.value)} maxLength={100}/></label>
+        <label className="ob-rec-extension-row"><input type="checkbox" checked={keepIdentity} onChange={e=>setKeepIdentity(e.target.checked)}/><span>{t.keepIdentity}</span></label>
+        <button className="ob-rec-btn" type="button" disabled={!editable||!dupName.trim()} onClick={()=>void duplicate()}>{t.duplicateConfirm}</button>
+      </fieldset>}
       <p className="ob-rec-draft-notice">{t.applied}</p>
       {failureText&&<p role="alert">{failureText}</p>}
+      {extraError&&<p role="alert">{extraError}</p>}
       {!safe&&!sending&&<p role="alert">{t.stale}</p>}
       <div className="ob-rec-draft-actions ob-rec-fp-actions">
         <button className="ob-rec-btn ob-rec-icon-btn" type="button" disabled={!editable} title={t.random} aria-label={t.random} onClick={()=>void randomize()}>⟳</button>
+        {binding.DuplicatePreviewProfile&&<button className="ob-rec-btn" type="button" disabled={!editable} onClick={()=>{setDupOpen(x=>!x);setExtraError(null);}}>{t.duplicate}</button>}
+        {binding.ExportPreviewProfileConfig&&<button className="ob-rec-btn" type="button" disabled={sending} onClick={()=>void exportConfig()}>{t.exportConfig}</button>}
         {initial&&<button className="ob-rec-btn" type="button" disabled={!editable} title={t.resetTitle} onClick={()=>void reset()}>{t.reset}</button>}
         <button className="ob-rec-btn" type="button" disabled={sending} onClick={onClose}>{t.cancel}</button>
         <button className="ob-rec-btn ob-rec-primary" type="submit" disabled={!editable||!changed}>{sending?t.saving:t.save}</button>

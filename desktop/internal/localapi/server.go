@@ -60,7 +60,7 @@ func StartWithController(parent context.Context, source Source, controller Contr
 	h := &http.Server{
 		Handler: api.handler(3 * time.Second), BaseContext: func(net.Listener) context.Context { return ctx },
 		ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 4 * time.Second,
-		WriteTimeout: 5 * time.Second, IdleTimeout: 10 * time.Second, MaxHeaderBytes: 8 << 10,
+		WriteTimeout: 65 * time.Second, IdleTimeout: 10 * time.Second, MaxHeaderBytes: 8 << 10,
 		DisableGeneralOptionsHandler: true, ErrorLog: log.New(io.Discard, "", 0),
 	}
 	served := make(chan struct{})

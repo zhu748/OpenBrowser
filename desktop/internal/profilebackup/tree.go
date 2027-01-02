@@ -68,6 +68,17 @@ func modeFor(fi fs.FileInfo) fs.FileMode {
 	}
 	return 0600 | (fi.Mode().Perm() & 0100)
 }
+func isChromiumLockSymlink(name string, fi, base fs.FileInfo) bool {
+	if runtime.GOOS == "windows" {
+		return false
+	}
+	switch name {
+	case "SingletonLock", "SingletonCookie", "SingletonSocket":
+		return fi.Mode()&os.ModeSymlink != 0 && sameFilesystem(base, fi)
+	default:
+		return false
+	}
+}
 func walk(ctx context.Context, src, dst *os.Root, skipLease bool) (treeInfo, error) {
 	digest := sha256.New()
 	enc := json.NewEncoder(digest)
@@ -103,6 +114,11 @@ func walk(ctx context.Context, src, dst *os.Root, skipLease bool) (treeInfo, err
 			if !fi.Mode().IsRegular() {
 				return ErrUnsafe
 			}
+			return nil
+		}
+		if skipLease && isChromiumLockSymlink(name, fi, base) {
+			// Chromium leaves ephemeral ProcessSingleton symlinks behind on POSIX
+			// when stopped; never follow or archive them into a backup copy.
 			return nil
 		}
 		if !skipLease && runtime.GOOS != "windows" && fi.Mode().Perm()&0077 != 0 {

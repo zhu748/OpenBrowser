@@ -126,3 +126,50 @@ test('FingerprintEditor keeps revision coherent after proxy change without stale
   await until(()=>savedRev!==null);
   assert.equal(savedRev,2);
 });
+
+test('FingerprintEditor duplicate submits name and keepFingerprint flag',async t=>{
+  const {w,doc,button}=setup(t);
+  let dupCall=null;
+  const caps={family:'chromium',hostPlatform:'linux',capabilities:{family:'chromium',platforms:['linux'],crossOSRendering:true,platformVersion:true,brand:true,brands:['Chrome'],brandVersion:true,seedDriven:true,hardwareConcurrency:true,language:true,acceptLanguage:true,timezone:true,webrtcPolicy:true,disableSpoofing:[],screen:false,proxy:true,proxyAuth:true,arbitraryUserAgent:false},options:{locales:[{language:'en-US',timezone:'UTC',region:'US'}],brands:['Chrome'],cores:[4],platforms:['linux']}};
+  const binding={
+    GetKernelFingerprintCapabilities:async()=>caps,
+    DuplicatePreviewProfile:async(id,rev,name,keep)=>{dupCall={id,rev,name,keep};return {profile:{...baseRow,id:'p2',name,revision:1}};},
+    SetPreviewProfileFingerprint:async()=>({profile:baseRow}),
+    RandomizePreviewProfileFingerprint:async()=>({profile:baseRow,fingerprint:null})
+  };
+  w.renderFingerprint(binding,baseRow,'en');
+  await until(()=>button('Duplicate'));
+  button('Duplicate').click();
+  await until(()=>button('Create copy'));
+  const cb=doc.querySelector('fieldset input[type=checkbox]');
+  cb.click(); // uncheck keepIdentity
+  button('Create copy').click();
+  await until(()=>dupCall!==null);
+  assert.equal(JSON.stringify(dupCall),JSON.stringify({id:'p1',rev:1,name:'Profile 1 Copy',keep:false}));
+});
+
+test('ProfileConfigImportDialog filters matching kernel family and reports unsupported fields and warnings',async t=>{
+  const {w,doc,button}=setup(t);
+  let call=null;
+  const binding={
+    ListInstalledKernels:async()=>[
+      {kernel:'fingerprint-chromium',tag:'158.0.8127.107',sha256:sha,state:'verified'},
+      {kernel:'camoucat',tag:'v159.0-beta.54',sha256:sha2,state:'verified'}
+    ],
+    ImportPreviewProfileConfig:async(raw,name,groupId,digest)=>{
+      call={raw,name,groupId,digest};
+      return {profile:baseRow,durabilityUncertain:false,unsupportedFields:['deviceMemory'],warnings:['proxy_missing']};
+    }
+  };
+  w.renderImportConfig(binding,[{id:'g1',name:'Group A'}],'g1','en');
+  await until(()=>doc.querySelector('#ob-rec-import-json')&&doc.querySelector('#ob-rec-import-kernel')?.options.length===2);
+  const ta=doc.querySelector('#ob-rec-import-json');
+  Object.getOwnPropertyDescriptor(w.HTMLTextAreaElement.prototype,'value').set.call(ta,JSON.stringify({format:'openbrowser-profile-config',version:1,profile:{name:'Imp',family:'firefox'}}));
+  ta.dispatchEvent(new w.Event('input',{bubbles:true}));
+  await until(()=>doc.querySelector('#ob-rec-import-kernel').options.length===1);
+  assert.equal(doc.querySelector('#ob-rec-import-kernel').value,sha2);
+  button('Import & create').click();
+  await until(()=>doc.querySelector('[role=status]')?.textContent?.includes('deviceMemory'));
+  assert(doc.querySelector('[role=status]').textContent.includes('Missing proxy record'));
+  assert.equal(call.digest,sha2);
+});
